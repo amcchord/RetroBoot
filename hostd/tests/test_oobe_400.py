@@ -28,6 +28,7 @@ from retroboot.panel.g5_oobe import (
 )
 from retroboot.panel.installer import InstallerState, install_job
 from retroboot.panel.oobe import ChooseSystemScreen, OobeWelcome, g5_supported, pippin_supported
+from retroboot.panel.pippin_oobe import PippinWelcomeScreen
 from retroboot.panel.picker import ChooseMacs, Choice, Picker
 
 
@@ -650,6 +651,74 @@ class TestG5HardwareGraphicsWizard(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone(app.import_calls[1].get("family"))
         finally:
             app._td.cleanup()
+
+    async def test_catalog_list_includes_pippin_to_switch_from_os9_and_hides_on_zero2w(self):
+        app = make_fake_app(board="pi4", families={"powermac", "quadra800", "pippin"}, is_zero2w=False)
+        try:
+            os9 = SimpleNamespace(
+                id="os922", name="Mac OS 9.2.2", family="powermac",
+                osx=False, quadra=False, pippin=False, meta={"os_version": "9.2.2"},
+            )
+            app.machines._items["os922"] = os9
+            panel = Panel(app)
+            cat = CatalogList(panel, back=lambda: panel.show(cat))
+            os9_entry = {
+                "id": "os922-full-v6",
+                "name": "Mac OS 9.2.2 (v6)",
+                "summary": "Clean Mac OS 9.2.2 desktop.",
+                "osVersion": "9.2.2",
+                "machineFamily": "powerMacClassic",
+                "archiveURL": "https://example.org/os9.tgz",
+                "archiveBytes": 5 * 10**8,
+                "sha256": "a" * 64,
+                "diskBytes": 2 * 10**9,
+                "download_bytes": 5 * 10**8,
+                "disk_bytes": 2 * 10**9,
+            }
+            cat.items = [catalogs.Listed(source="internet", entry=os9_entry, known=True)]
+            cat.selected = "internet:os922-full-v6"
+            await panel.show(cat)
+
+            doc = cat.doc()
+            rows = next(n for n in _flatten_items(doc) if n.get("id") == "entry")["items"]
+            pip_row = next((r for r in rows if r["id"] == "__pippin_console__"), None)
+            self.assertIsNotNone(pip_row)
+            self.assertEqual(pip_row["label"], "Apple / Bandai Pippin")
+            self.assertEqual(pip_row["icon"], "pippin")
+            self.assertNotIn("Installed", pip_row["detail"])
+
+            await cat.change("entry", "__pippin_console__")
+            doc_sel = cat.doc()
+            inst_btn = next(b for b in _flatten_items(doc_sel) if b.get("id") == "install")
+            self.assertEqual(inst_btn.get("label"), "Set Up…")
+            self.assertFalse(inst_btn.get("disabled"))
+
+            await cat.action("install", {"entry": "__pippin_console__"})
+            self.assertIsInstance(panel.screen, PippinWelcomeScreen)
+
+            # Once a Pippin machine exists, detail marks it Installed
+            app.machines._items["pippin0"] = SimpleNamespace(
+                id="pippin0", name="Apple Pippin", family="pippin",
+                osx=False, quadra=False, pippin=True, meta={},
+            )
+            await panel.show(cat)
+            rows2 = next(n for n in _flatten_items(cat.doc()) if n.get("id") == "entry")["items"]
+            pip_row2 = next(r for r in rows2 if r["id"] == "__pippin_console__")
+            self.assertIn("Installed", pip_row2["detail"])
+        finally:
+            app._td.cleanup()
+
+        app_zero = make_fake_app(board="zero2w", families={"quadra800"}, is_zero2w=True)
+        try:
+            panel_z = Panel(app_zero)
+            cat_z = CatalogList(panel_z, back=lambda: None)
+            cat_z.items = [catalogs.Listed(source="internet", entry=os9_entry)]
+            cat_z.selected = "internet:os922-full-v6"
+            await panel_z.show(cat_z)
+            rows_z = next(n for n in _flatten_items(cat_z.doc()) if n.get("id") == "entry")["items"]
+            self.assertFalse(any(r["id"] == "__pippin_console__" for r in rows_z))
+        finally:
+            app_zero._td.cleanup()
 
     async def test_mac_options_and_display_sound_expose_g5_controls(self):
         tiger = SimpleNamespace(

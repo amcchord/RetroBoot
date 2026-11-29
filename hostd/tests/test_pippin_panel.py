@@ -469,6 +469,39 @@ class TestPippinChooserAndInGameOverlay(unittest.IsolatedAsyncioTestCase):
         finally:
             app._td.cleanup()
 
+    async def test_direct_boot_restarts_when_another_guest_is_running(self):
+        from retroboot.panel.pippin_oobe import _run_pippin_setup_finish
+
+        app = make_pippin_app()
+        lifecycle_calls: list[tuple[str, str]] = []
+
+        def fake_lifecycle(action, origin="panel"):
+            lifecycle_calls.append((action, origin))
+
+            async def _noop(job):
+                return {"action": action}
+
+            return app.jobs.start(f"guest.{action}", _noop)
+
+        app.lifecycle_job = fake_lifecycle
+        app.supervisor.active = True
+        app.pippin_catalog.list_installed = lambda: []
+        app.machines._items["os9"] = SimpleNamespace(id="os9", name="Mac OS 9.2.2", pippin=False)
+        try:
+            panel = Panel(app)
+            wiz = PippinWizardState()
+            wiz.copyright_accepted = True
+            wiz.boot_mode = "direct"
+            wiz.active_disc = "none"
+            await _run_pippin_setup_finish(panel, wiz, back=lambda: asyncio.sleep(0))
+            for _ in range(40):
+                if lifecycle_calls:
+                    break
+                await asyncio.sleep(0.05)
+            self.assertEqual(lifecycle_calls, [("restart", "panel")])
+        finally:
+            app._td.cleanup()
+
 
 if __name__ == "__main__":
     unittest.main()

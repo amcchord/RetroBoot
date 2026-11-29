@@ -8,6 +8,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from retroboot import apply, machines, pippin, roms, schema
 from retroboot.config import Paths
@@ -357,6 +358,12 @@ class WebApiG5PippinRomTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("g5", st["graphics"])
         self.assertIn("gamepads", st["input"])
         self.assertIn("gamepads", st["bluetooth"])
+
+        # 8. Pi Zero 2 W reports emulator_pippin=False via platform gate
+        with mock.patch.object(type(self.app.platform), "machine_unavailable", return_value="Not on Pi Zero 2 W"):
+            r_z = await self.client.get("/api/v1/pippin/games", headers=self._headers())
+            self.assertEqual(r_z.status, 200)
+            self.assertFalse((await r_z.json())["emulator_pippin"])
 
 
 if __name__ == "__main__":

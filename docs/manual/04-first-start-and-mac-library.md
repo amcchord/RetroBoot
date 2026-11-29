@@ -211,9 +211,12 @@ You can keep multiple Macs installed side by side—for example, Mega Deluxe v7 
    These per-machine overrides are shared directly with the Web UI.
 4. You can also create a **New Blank Disk…** (`2–64 GB` sparse disk for installing from a physical CD or ISO), boot once from an optical disc or ISO via **Start Up from CD…** (or **Start Up from Disc…** for OS X), **Eject** attached USB Share flash drives, or **Delete…** unused Macs (RetroBoot protects the currently running, active startup, and sole remaining Mac from accidental deletion).
 
-### Downloading Additional Macs
+### Downloading Additional Macs or Adding Apple Pippin
 
-Open **Ctrl+Alt+Delete → Download a Mac** (or click **Download a Mac…** inside **Startup Disk**) to browse the library, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. When a download completes while another Mac is running, RetroBoot asks whether to restart into your new Mac right away or keep it ready in **Startup Disk**:
+Open **Ctrl+Alt+Delete → Download a Mac** (or click **Download a Mac…** inside **Startup Disk**) to browse the Mac library, add **Apple / Bandai Pippin** alongside your existing Mac OS installations, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**.
+
+- **Switching to Apple Pippin after installing Mac OS:** On PCs, Raspberry Pi 4/5, and Gemini PDA builds with the Pippin runtime, **Download a Mac** lists **Apple / Bandai Pippin** at the bottom of the catalog (click **Browse all … Library Macs** if the featured hero picks are shown). Selecting it and clicking **Set Up…** launches the guided 6-step Pippin console wizard without removing your existing Macs; you can switch freely between Mac OS (for example **Mac OS 9.2.2**) and **Apple Pippin** anytime in **Startup Disk** or Web **`#/storage`** / **`#/machine`**.
+- When a Mac download completes while another Mac is running, RetroBoot asks whether to restart into your new Mac right away or keep it ready in **Startup Disk**:
 
 <img src="../images/download-finished.png" width="440" alt="Download complete prompt offering to restart into the newly imported Mac">
 

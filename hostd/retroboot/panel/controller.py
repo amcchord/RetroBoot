@@ -221,9 +221,9 @@ class Panel:
         from .oobe import OobeWelcome
         await self.show(OobeWelcome(self))
 
-    async def show_pippin_chooser(self) -> None:
+    async def show_pippin_chooser(self, back=None) -> None:
         from .pippin_oobe import PippinGameChooser
-        await self.show(PippinGameChooser(self))
+        await self.show(PippinGameChooser(self, back=back))
 
     async def show_needs_cd(self, name: str, blank: bool) -> None:
         await self.show(NeedsCD(self, name, blank))
@@ -3679,12 +3679,16 @@ def _catalog_hero_picks(items: list) -> tuple[Any, Any]:
     return None, None
 
 
+PIPPIN_CATALOG_KEY = "__pippin_console__"
+
+
 class CatalogList(Screen):
     """Download a Mac: RetroBoot downloads (with a stored sign-in) and the Internet catalog in
     one list (catalogs.arrange: one row per Mac, a family's older versions after "Show older
-    versions", Macs this computer already has marked Installed); From a USB Disk… for machine
-    archives.  ``then(panel, job, back)`` follows a download (after_download: start up with the
-    new Mac?); without it, first-time setup's Installed."""
+    versions", Macs this computer already has marked Installed); also includes Apple / Bandai Pippin
+    when the host runtime supports it so users can install or switch to Pippin from an existing Mac
+    setup; From a USB Disk… for machine archives.  ``then(panel, job, back)`` follows a download
+    (after_download: start up with the new Mac?); without it, first-time setup's Installed."""
     doc_id = "setup-catalog"
 
     def __init__(self, panel, back, on_installed=None, then=None):
@@ -3749,6 +3753,30 @@ class CatalogList(Screen):
     def find(self, key: str | None):
         return next((it for it in self.items or [] if it.key == key), None)
 
+    def _pippin_available(self) -> bool:
+        try:
+            from .oobe import pippin_supported
+            if not pippin_supported(self.app)[0]:
+                return False
+            caps = self.app.capabilities() if callable(getattr(self.app, "capabilities", None)) else {}
+            if isinstance(caps, dict) and "emulator_pippin" in caps and not caps.get("emulator_pippin"):
+                return False
+            return True
+        except Exception:
+            return False
+
+    def _pippin_installed(self) -> bool:
+        try:
+            return any(getattr(m, "pippin", False) for m in self.app.machines.list())
+        except Exception:
+            return False
+
+    def _pippin_row(self) -> dict:
+        detail = "Console - Archive.org ROM & games"
+        if self._pippin_installed():
+            detail += " · Installed"
+        return ui.row(PIPPIN_CATALOG_KEY, "Apple / Bandai Pippin", detail, "pippin")
+
     def _partial_info(self, it) -> tuple[int, int]:
         if it is None:
             return 0, 0
@@ -3802,12 +3830,21 @@ class CatalogList(Screen):
     def doc(self):
         items = [ui.text("Choose a Mac to download. It appears in Startup Disk." if self.app.machines.list() else
                          "Choose a Mac to download and install.")]
+        pippin_ok = self._pippin_available()
         if self.items is None:
             items += [ui.text("Loading the catalog…"), ui.progress(None)]
         elif self.error:
             items.append(ui.text(self.error, "emphasis"))
             if "network" not in self.error.lower():
                 items.append(ui.text("Check the network connection, then try again."))
+            if pippin_ok:
+                items.append(ui.lst("entry", [self._pippin_row()], self.selected, rows=2))
+                if self.selected == PIPPIN_CATALOG_KEY:
+                    items.append(ui.text(
+                        "Turn RetroBoot into an Apple / Bandai Pippin console with the 4 MB Kinka 1.3 ROM "
+                        "and Archive.org or USB games. Switch between Mac OS and Pippin anytime in Startup Disk.",
+                        "small",
+                    ))
         else:
             deluxe, base = _catalog_hero_picks(self.items)
             d_id = (deluxe.entry.get("id", "") if deluxe else "").lower()
@@ -3840,22 +3877,32 @@ class CatalogList(Screen):
             if show_lib:
                 rows = [ui.row(it.key, it.entry["name"], self.detail(it), "mac")
                         for it in self.visible()]
+                if pippin_ok:
+                    rows.append(self._pippin_row())
                 items.append(ui.lst("entry", rows, self.selected, rows=5 if hero_shown else 7))
                 if any(it.older for it in self.items):
                     items.append(ui.checkbox("older", "Show older versions", self.show_older))
             sel = self.find(self.selected)
             if sel and show_lib:
                 items.append(ui.text(ui.clip_words(sel.entry["summary"], 300), "small"))
+            elif self.selected == PIPPIN_CATALOG_KEY and show_lib and pippin_ok:
+                items.append(ui.text(
+                    "Set up Apple / Bandai Pippin (4 MB Kinka 1.3 ROM, Bluetooth/USB controllers, "
+                    "and Archive.org or USB games). Switch back and forth with Mac OS anytime in Startup Disk.",
+                    "small",
+                ))
             for sid, why in self.errors.items():
                 items.append(ui.text(f"{self.app.catalogs.label(sid)}: {why}", "small"))
         sel = self.find(self.selected)
+        pippin_sel = self.selected == PIPPIN_CATALOG_KEY and pippin_ok
         have, _ = self._partial_info(sel)
+        install_label = "Set Up…" if pippin_sel else ("Resume" if have > 0 else "Download")
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
                                 ui.btn("network", "Network…") if self.error or self.errors else None))
         items.append(ui.buttons(ui.btn("usb", "From a USB Disk…", align="left"),
                                 ui.btn("retry", "Try Again") if self.error or self.errors else None,
                                 ui.btn("cancel", "Cancel" if self.then else "Back"),
-                                ui.btn("install", "Resume" if have > 0 else "Download", default=True, disabled=not sel)))
+                                ui.btn("install", install_label, default=True, disabled=not (sel or pippin_sel))))
         return ui.window(self.doc_id, "Download a Mac", items, width=540)
 
     async def change(self, id, value):
@@ -3895,7 +3942,12 @@ class CatalogList(Screen):
                 await self._load()
             await p.show(NetworkWeb(p, back=back))
         elif id == "install":
-            it = self.find(values.get("entry") or self.selected)
+            chosen = values.get("entry") or self.selected
+            if chosen == PIPPIN_CATALOG_KEY and self._pippin_available():
+                from .pippin_oobe import PippinWelcomeScreen
+                await p.show(PippinWelcomeScreen(p, back=lambda: p.show(self)))
+                return
+            it = self.find(chosen)
             if not it:
                 return
             spec = {"source": "catalog", "id": it.entry["id"], "catalog": it.source}

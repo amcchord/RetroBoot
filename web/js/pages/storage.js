@@ -1,4 +1,4 @@
-import { get, post, del, asJob, friendlyMessage, uploadFile } from '../api.js';
+import { get, post, patch, del, asJob, friendlyMessage, uploadFile } from '../api.js';
 import { h, swap, Scope, formatBytes, fmtDateTime, relTime, uid, createTransferMeter, formatTransferText } from '../util.js';
 import { win, kv, button, badge, pageHeader, notice, loading, errorState, emptyState, progressBar, dialog, confirm, toast, copyButton } from '../ui.js';
 import { pixelIcon } from '../icons.js';
@@ -163,6 +163,7 @@ export function render() {
       pippinError = err;
     }
     renderPippin();
+    renderCatalog();
   }
 
   async function addPippinRom(file) {
@@ -282,7 +283,51 @@ export function render() {
     }
   }
 
+  function pippinSupported() {
+    return Boolean(pippinData && pippinData.emulator_pippin !== false);
+  }
+
+  async function setupPippinFromCatalog() {
+    pippinWin.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const romOk = !!(pippinData && pippinData.rom && pippinData.rom.present);
+    if (!romOk) {
+      openRomModal({
+        kind: 'pippin',
+        machineName: 'Apple / Bandai Pippin',
+        onDone: async () => {
+          await loadRoms();
+          await loadPippin();
+          if (!((data && data.machines) || []).some((m) => m.family === 'pippin')) {
+            await createPippinConsole();
+          }
+        },
+      });
+      return;
+    }
+    if (!((data && data.machines) || []).some((m) => m.family === 'pippin')) {
+      await createPippinConsole();
+    }
+  }
+
+  async function switchToPippin(m) {
+    try {
+      const mSet = store.settings || (await refreshSettings());
+      if (!mSet) throw new Error('Settings are not available yet.');
+      const res = await patch('/api/v1/settings', { revision: mSet.revision, changes: { 'machine.active': m.id } });
+      await post('/api/v1/settings/apply', { revision: res.revision, restart: false });
+      toast(`${m.name || 'Apple Pippin'} selected at startup. Restart Mac OS or Pippin to switch now.`, { level: 'ok', timeout: 8000 });
+      await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    }
+  }
+
   function renderPippin() {
+    if (pippinData && pippinData.emulator_pippin === false) {
+      pippinWin.hidden = true;
+      return;
+    }
+    pippinWin.hidden = false;
     if (pippinError && !pippinData) return swap(pippinEl, errorState(pippinError, loadPippin));
     if (!pippinData) return swap(pippinEl, loading());
     const haveConsole = !!(data && (data.machines || []).some((m) => m.family === 'pippin'));
@@ -584,6 +629,37 @@ export function render() {
     );
   }
 
+  function pippinCatalogItem() {
+    const existing = ((data && data.machines) || []).find((m) => m.family === 'pippin');
+    const isActive = !!(existing && existing.active);
+    const actions = [];
+    if (!existing) {
+      actions.push(button('Set Up Pippin…', { icon: 'pippin', className: 'btn-small', focusKey: 'catalog-setup-pippin', onClick: setupPippinFromCatalog }));
+    } else if (!isActive) {
+      actions.push(button('Use at Startup', { icon: 'pippin', className: 'btn-small', focusKey: 'catalog-use-pippin', onClick: () => switchToPippin(existing) }));
+    }
+    actions.push(button('Open Pippin Library', { className: 'btn-small', focusKey: 'catalog-open-pippin', onClick: () => pippinWin.scrollIntoView({ behavior: 'smooth', block: 'start' }) }));
+    return h(
+      'li',
+      { class: 'catalog-item' },
+      h(
+        'div',
+        { class: 'machine-head' },
+        h('strong', null, 'Apple / Bandai Pippin'),
+        h(
+          'span',
+          { class: 'tag-row' },
+          badge('Console', 'quiet'),
+          badge('Pippin', 'badge-arch'),
+          existing ? badge(isActive ? 'Active' : 'Installed', 'ok') : null,
+        ),
+      ),
+      h('p', null, 'Turn RetroBoot into an Apple / Bandai Pippin console with the 4 MB Kinka 1.3 boot ROM and Archive.org or USB games. Switch between Mac OS and Pippin anytime.'),
+      h('p', { class: 'muted small' }, '4 MB Kinka 1.3 ROM + Archive.org / USB games · Taos 640×480'),
+      h('div', { class: 'row-actions' }, ...actions),
+    );
+  }
+
   function renderCatalog() {
     if (loadError) return swap(catalogEl, errorState(loadError, load));
     if (!data) return;
@@ -593,6 +669,7 @@ export function render() {
     const olderCount = all.filter((c) => c.older).length;
     const items = all.filter((c) => showOlder || !c.older || importJobs.has(entryKey(c)));
     const fetching = data.catalog_state === 'loading' && !all.length;
+    const pippinOk = pippinSupported();
     const olderId = 'catalog-older';
     const olderToggle = olderCount
       ? h(
@@ -607,9 +684,15 @@ export function render() {
     const failed = all.length ? catalogs.filter((k) => k.state === 'error') : [];
     const err = catalogError || (data.catalog_state === 'error' ? { message: data.catalog_error || 'The catalog could not be loaded.' } : null);
     let body;
-    if (items.length) body = h('ul', { class: 'catalog-list' }, ...items.map((c) => catalogItem(c, several)));
-    else if (err) body = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
-    else if (fetching) body = loading('Loading the catalog…');
+    if (items.length) {
+      const listChildren = items.map((c) => catalogItem(c, several));
+      if (pippinOk) listChildren.push(pippinCatalogItem());
+      body = h('ul', { class: 'catalog-list' }, ...listChildren);
+    } else if (err) {
+      const errBlock = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
+      body = pippinOk ? h('div', null, errBlock, h('ul', { class: 'catalog-list' }, pippinCatalogItem())) : errBlock;
+    } else if (fetching) body = loading('Loading the catalog…');
+    else if (pippinOk) body = h('ul', { class: 'catalog-list' }, pippinCatalogItem());
     else body = emptyState('The catalog has no machines right now.', 'network');
     swap(
       catalogEl,

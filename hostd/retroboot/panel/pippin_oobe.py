@@ -1033,13 +1033,18 @@ async def _run_pippin_setup_finish(
             )
             return
         if res.get("boot_mode") == "direct":
+            running = bool(getattr(getattr(app, "supervisor", None), "active", False))
+            action = "restart" if running else "start"
+            title = "Switching to Apple Pippin" if running else "Starting Apple Pippin"
             await panel.start_job(
-                lambda: app.lifecycle_job("start", origin="panel"),
-                "Starting Apple Pippin",
-                lambda j: panel.close() if j.state == SUCCEEDED else panel.show_pippin_chooser(),
+                lambda: app.lifecycle_job(action, origin="panel"),
+                title,
+                lambda j: panel.close() if j.state == SUCCEEDED else panel.show_pippin_chooser(back=panel.show_recovery if len(app.machines.list()) > 1 else None),
+                allow_force=running,
             )
             return
-        await panel.show_pippin_chooser()
+        multi = len(app.machines.list()) > 1 or bool(getattr(getattr(app, "supervisor", None), "active", False))
+        await panel.show_pippin_chooser(back=panel.show_recovery if multi else None)
 
     await panel.start_job(starter, "Preparing Your Pippin Console", after, allow_cancel=True)
 

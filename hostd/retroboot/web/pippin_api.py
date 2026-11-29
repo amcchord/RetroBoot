@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from aiohttp import web
 
 from .. import pippin, roms
+from ..machines import PIPPIN
 
 if TYPE_CHECKING:  # pragma: no cover
     from .server import WebServer
@@ -57,7 +58,7 @@ class PippinApi:
             "installed": installed,
             "usb_discs": usb_discs,
             "rom": rom_slot,
-            "emulator_pippin": pippin.package_capable(h.paths.qemu_package),
+            "emulator_pippin": (h.platform.machine_unavailable(PIPPIN) is None) and pippin.package_capable(h.paths.qemu_package),
         })
 
     async def games_download(self, request):
