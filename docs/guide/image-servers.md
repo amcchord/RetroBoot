@@ -1,6 +1,6 @@
 # Host your own image catalog
 
-An image server publishes a small JSON catalog and downloadable machine archives. RetroBoot supports adding up to eight additional custom HTTPS catalogs alongside the built-in 13-Mac RetroBoot library.
+An image server publishes a small JSON catalog and downloadable machine archives. RetroBoot supports adding up to eight additional custom HTTPS catalogs alongside the built-in 14-Mac RetroBoot library.
 
 ## Add a server
 
@@ -10,7 +10,7 @@ An image server publishes a small JSON catalog and downloadable machine archives
 
 ![The Image Servers panel shows the public RetroBoot catalog URL](../images/image-servers.png)
 
-RetroBoot already includes the built-in 13-Mac library (`https://mcchord.net/retroboot-downloads/catalog.json`) out of the box—nothing extra is required. To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
+RetroBoot already includes the built-in 14-Mac library (`https://mcchord.net/retroboot-downloads/catalog.json`) out of the box—nothing extra is required. To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
 
 Use addresses such as `https://macs.example.org/catalog.json` with a certificate trusted by RetroBoot. URLs accept no embedded credentials, query strings or fragments. Custom servers do not receive your RetroBoot downloads sign-in. Removing a server removes its listings. Macs already imported from it stay on your disk.
 
@@ -26,7 +26,7 @@ python3 guest/build/catalog_archive.py ./machine ./system-9.thin.tar.gz \
 
 Use `--verify /path/to/a/scratch-directory` to extract the file through RetroBoot’s importer and compare the disk hash before publishing. Use `--classic` when you need a regular tar archive for a compatible older importer. The packer reads the machine source and writes the archive to the chosen output path.
 
-A Quadra archive may include its own `Quadra800.rom` and `pram.img` from your authorized inputs. A PowerPC Mac OS X archive includes the matching `nvram.img` alongside the disk and configuration. Use `machineFamily: powerMacOSX` with the corresponding `guestOS` and `osBuild` in its listing. See the family markers used by [the importer](../../hostd/retroboot/catalog.py).
+A Quadra archive may include its own `Quadra800.rom` and `pram.img` from your authorized inputs. A PowerPC Mac OS X archive includes the matching `nvram.img` alongside the disk and configuration; use `machineFamily: powerMacG5` (or `powerMacOSX`) with the corresponding `guestOS` and `osBuild` in its listing. See the family markers used by [the importer](../../hostd/retroboot/catalog.py) and [Chapter 10](../manual/10-creating-and-serving-images.md).
 
 ## Write the catalog
 

@@ -7,7 +7,9 @@ times a second.  mos6522-q800-via1 properties: adb-poll-ms (default 11, the
 Macintosh II family's ADB Manager rate; 0 keeps 20) is the period while
 there is input; adb-idle-poll-ms (default 100; 0 = off) is the period once no
 device has had input for adb-idle-after-ms (default 1000).  Input to the ADB
-keyboard or mouse polls at once and restores adb-poll-ms.  The settings
+keyboard or mouse polls at once after idle. Further input brings the
+next poll within 4 ms when a new burst starts and the bus is free.
+Continuous input uses the regular active interval. The settings
 live in the VIA's state and reach the bus at realize (qbus_init() in the
 VIA's instance_init zeroes the bus after the property defaults are set),
 the bus's own reset restores the VIA's period instead of 20 ms, and a new
@@ -69,7 +71,7 @@ index 29c09c7559..5f3a9770c7 100644
          } else {
              timer_del(s->autopoll_timer);
          }
-@@ -164,15 +167,43 @@ void adb_set_autopoll_mask(ADBBusState *s, uint16_t mask)
+@@ -164,15 +167,47 @@ void adb_set_autopoll_mask(ADBBusState *s, uint16_t mask)
      if (s->autopoll_mask != mask) {
          s->autopoll_mask = mask;
          if (s->autopoll_enabled && s->autopoll_mask) {
@@ -98,23 +100,27 @@ index 29c09c7559..5f3a9770c7 100644
 +    return s->autopoll_rate_ms;
 +}
 +
-+/* A device got input from the host: poll it now, then at the full rate. */
++/* Host input can advance the next poll without increasing the idle rate. */
 +void adb_input_activity(ADBBusState *s)
 +{
 +    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
 +    bool was_idle = adb_autopoll_delay(s) != s->autopoll_rate_ms;
++    bool new_burst = now - s->last_input_ms >= s->autopoll_rate_ms;
 +
 +    s->last_input_ms = now;
-+    if (was_idle && s->autopoll_enabled && s->autopoll_mask &&
-+        !s->autopoll_blocked) {
-+        timer_mod(s->autopoll_timer, now);
++    if (s->idle_rate_ms > s->autopoll_rate_ms && s->autopoll_enabled &&
++        s->autopoll_mask && !s->autopoll_blocked && (was_idle || new_burst)) {
++        int delay = was_idle ? 0 : MIN(s->autopoll_rate_ms, 4);
++
++        /* Advance the first report, then let ongoing input use normal polls. */
++        timer_mod_anticipate(s->autopoll_timer, now + delay);
 +    }
 +}
 +
  void adb_autopoll_block(ADBBusState *s)
  {
      s->autopoll_blocked = true;
-@@ -191,7 +222,7 @@ void adb_autopoll_unblock(ADBBusState *s)
+@@ -191,7 +226,7 @@ void adb_autopoll_unblock(ADBBusState *s)
      if (s->autopoll_enabled) {
          timer_mod(s->autopoll_timer,
                    qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
@@ -123,7 +129,7 @@ index 29c09c7559..5f3a9770c7 100644
      }
  }
  
-@@ -207,7 +238,7 @@ static void adb_autopoll(void *opaque)
+@@ -207,7 +242,7 @@ static void adb_autopoll(void *opaque)
  
      timer_mod(s->autopoll_timer,
                qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) +
@@ -132,7 +138,7 @@ index 29c09c7559..5f3a9770c7 100644
  }
  
  void adb_register_autopoll_callback(ADBBusState *s, void (*cb)(void *opaque),
-@@ -237,7 +268,7 @@ static void adb_bus_reset_hold(Object *obj, ResetType type)
+@@ -237,7 +272,7 @@ static void adb_bus_reset_hold(Object *obj, ResetType type)
  
      adb_bus->autopoll_enabled = false;
      adb_bus->autopoll_mask = 0xffff;

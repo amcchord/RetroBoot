@@ -1,14 +1,14 @@
-[← Previous](11-updates-recovery-and-troubleshooting.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)
+[← Previous](11-updates-recovery-and-troubleshooting.md) · [Table of Contents](README.md) · [Next →](13-apple-bandai-pippin.md)
 
 # Chapter 12 — Complete Settings & Technical Reference
 
-This chapter is a complete reference for every configuration key in RetroBoot's shared settings schema (`SCHEMA_VERSION = 1` in `hostd/retroboot/schema.py`), along with keyboard/mouse/touch/pen mappings, appliance filesystem paths, and network ports and protocols.
+This chapter is a complete reference for every configuration key in RetroBoot's shared settings schema (`SCHEMA_VERSION = 1` in `hostd/retroboot/schema.py`), along with keyboard/mouse/gamepad/touch/pen mappings, appliance filesystem paths, and network ports and protocols.
 
 ---
 
-## Settings Schema Reference (All 55 Keys)
+## Settings Schema Reference (All 66 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 55 settings keys. Each setting has one of three apply policies:
+Both the local Platinum panel and the Web UI read and validate the exact same 66 settings keys. Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -22,6 +22,8 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 | `machine.ram_mb` | Memory | `512` | `256`, `384`, `512`, `768`, `896` MB | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; capped at `768` MB when `machine.cpu` is `g3`. |
 | `machine.osx_ram_mb` | Memory | `"auto"` | `"auto"`, `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` MB | Mac OS Restart | PowerPC Mac OS X (`powermac`, `macosx-*`) only; `128` MB is disallowed on Tiger (`macosx-10.4`, min `256` MB). |
 | `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W. |
+| `machine.g5_cpus` | G5 processors | `2` | `1` to `16` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Mac OS X 10.3 is capped at `2`. |
+| `machine.g5_ram_mb` | G5 memory | `2048` | `512`, `1024`, `1536`, `2048`, `3072`, `4096`, `6144`, `8192`, `12288`, `16384` MB | Mac OS Restart | Power Mac G5 (`powermac-g5`) only (`1`–`16 GB`). |
 | `machine.cpu` | Processor | `"7400"` | `"7400"` (PowerPC G4), `"g3"` (PowerPC G3) | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always uses `7400`. |
 | `machine.boot_speed` | Startup speed | `"realtime"` | `"realtime"` *(hidden diagnostic option: `"accelerated"`)* | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always boots in real time. |
 | `system.timezone` | Time zone | `"UTC"` | Valid IANA tzdb zone name (e.g., `America/New_York`, `Europe/Berlin`, `UTC`) | Mac OS Restart | Sets Classic/68k Mac OS RTC zone; on Mac OS X, change guest time zone in System Preferences. |
@@ -40,7 +42,18 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 | `display.rotation` | Rotation | `"auto"` | `"auto"`, `"0"`, `"90"`, `"180"`, `"270"` | Live | Rotates the primary display (`90`/`270` give Mac OS a portrait screen). |
 | `display.rotation_lock` | Rotation Lock | `false` | `true`, `false` | Live | Requires `accelerometer` capability; freezes orientation when `display.rotation` is `"auto"`. |
 | `display.graphics` | Graphics card | `"standard"` | `"standard"`, `"ati-radeon"` (3D acceleration) | Mac OS Restart | PowerPC (`powermac`) only; requires capable emulator package, host OpenGL render node, and guest ATI software (Classic) or qualified Tiger (`8S165`). |
+| `display.g5_graphics` | G5 graphics card | `"ati-radeon9800"` | `"ati-radeon9800"`, `"ati-radeon7000"`, `"standard"` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Radeon cards require a verified 128 KB Mac FCode ROM. |
+| `display.g5_gl_mode` | G5 3D acceleration | `"fast"` | `"fast"` (Recommended), `"on"` (Full), `"off"` (Software) | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; controls host OpenGL 3.3 Core acceleration for ATI Radeon 9800. |
 | `display.host_mode` | Display resolution | `"auto"` | `"auto"` or `WxH@R` from detected display modes (e.g., `1920x1080@60`) | **Timed 15s** | Requires `display_modes` capability; reverts after 15 seconds unless confirmed. |
+
+### Apple / Bandai Pippin (`pippin`)
+
+| Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
+| --- | --- | --- | --- | --- | --- |
+| `pippin.video_out` | Pippin video output | `"ntsc"` | `"ntsc"` (`640 × 480`), `"pal"` (`640 × 512`), `"vga"` (`640 × 480`) | Mac OS Restart | Apple Pippin (`pippin`) only. |
+| `pippin.ram_mb` | Pippin memory | `13` | `5`, `6`, `8`, `13`, `16` MB | Mac OS Restart | Apple Pippin (`pippin`) only (`13` MB recommended). |
+| `pippin.boot_mode` | Pippin startup mode | `"chooser"` | `"chooser"` (Show Pippin Game Chooser), `"direct"` (Boot straight into game) | Live | Apple Pippin (`pippin`) only. |
+| `pippin.active_disc` | Active Pippin disc | `"none"` | `"none"` or installed Pippin disc ID (`^(none\|[A-Za-z0-9][A-Za-z0-9 ._()+,'&!-]{0,159})$`) | Mac OS Restart | Apple Pippin (`pippin`) only; chooses the disc inserted in the MESH SCSI CD-ROM drive. |
 
 ### Keyboard, Mouse, Touch & Bluetooth (`input`, `bluetooth`)
 
@@ -52,7 +65,10 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 | `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Used when `input.legacy_mouse` is active to normalize hardware DPI. |
 | `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap, drag, long-press/two-finger right-click, and two-finger scroll. |
-| `input.gamepad_mode` | Game controller | `"arrows"` | `"arrows"`, `"wasd"`, `"off"` | Live | Maps USB and Bluetooth game controllers to Arrow keys, WASD, or disables mapping. |
+| `input.gamepad_mode` | Game controller | `"arrows"` | `"arrows"`, `"wasd"`, `"pippin"` (AppleJack), `"off"` | Live | Maps USB and Bluetooth game controllers to Arrow keys, WASD, Apple Pippin AppleJack, or disables mapping. |
+| `input.pippin_stick_mode` | Pippin analog stick mode | `"bothTrackball"` | `"bothTrackball"`, `"leftTrackball"`, `"rightTrackball"`, `"leftDpadRightTrackball"`, `"disabled"` | Live | Maps analog thumbsticks to the Pippin AppleJack trackball and D-Pad. |
+| `input.pippin_keyboard_mode` | Pippin keyboard controller mapping | `true` | `true`, `false` | Live | Maps keyboard keys (Arrows, `Z/X/C/V`, `Q/E`, `1/2/3`) to AppleJack buttons alongside physical gamepads. |
+| `input.pippin_gamepad_map` | Pippin controller button map | `{}` | JSON object mapping `PIPPIN_EVDEV_BUTTONS` (`17` keys) to `PIPPIN_APPLEJACK_BUTTONS` (`14` targets) | Live | Custom button bindings for Pippin AppleJack (`{}` uses the built-in default mapping). |
 | `input.natural_scroll` | Natural scrolling | `false` | `true`, `false` | Live | Reverses scroll wheel / trackpad scroll direction. |
 | `input.mac_os_keys` | Volume and brightness keys in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `mac_os_keys` capability; PowerPC Classic (`powermac`, `classic`) only (triggers native PowerBook OSD windows). |
 | `bluetooth.enabled` | Bluetooth | `true` | `true`, `false` | Live | Requires `bluetooth` capability; powers the Bluetooth radio on or off while keeping pairings. |
@@ -170,9 +186,10 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 | `/var/lib/retroboot/config/settings.json` | Active settings store (`settings.json.bak` keeps prior revision) |
 | `/var/lib/retroboot/config/hostd.local.json` | Per-device `hostd` configuration overlay (survives A/B updates & Go Back) |
 | `/var/lib/retroboot/config/lab-auth.env` | Optional RetroBoot downloads sign-in (`0600`, never included in logs or `.rbu` bundles) |
-| `/var/lib/retroboot/machines/<id>/` | Per-Mac directory: `machine.json`, `disk.img`, `state.json` (plus `Quadra800.rom` & `pram.img` for 68k, or `nvram.img` for OS X) |
+| `/var/lib/retroboot/machines/<id>/` | Per-machine directory: `machine.json`, `disk.img`, `state.json` (plus `Quadra800.rom` & `pram.img` for 68k, `nvram.img` for OS X G4/G5, or `flash.img`, `nvram.img`, `pram.img` for Pippin) |
+| `/var/lib/retroboot/pippin/games/` | Extracted 2048-byte `.iso` Apple Pippin disc library |
 | `/var/lib/retroboot/checkpoints/<id>/<ts>/` | Clean-shutdown XFS reflink checkpoints (`checkpoint.json`, `disk.img`, `machine.json`, and `nvram.img` for OS X) |
-| `/var/lib/retroboot/roms/<sha256>.rom` | Root-only (`0700`/`0600`) verified Quadra 800 ROM store |
+| `/var/lib/retroboot/roms/` | Root-only (`0700`/`0600`) verified ROM store (`<sha256>.rom` for Quadra 800, `ati-radeon-9800.rom`, `ati-radeon-7000.rom`, `pippin.rom`) |
 | `/var/lib/retroboot/share/` | Host folder backing **RetroBoot Share** (`NAME`, `NAME.rdump`, `NAME.idump`, `Printed PDFs/`, `USB Drives/`) |
 | `/var/lib/retroboot/media/` | Registered Media Library (CD images, archives, disk images) |
 | `/var/lib/retroboot/network/connections/` | Root-only (`0700`/`0600`) NetworkManager Wi-Fi keyfiles |
@@ -190,8 +207,9 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 | `/usr/lib/retroboot/bin/rb-presenter` | DRM/KMS display compositor and input router (C) |
 | `/usr/lib/retroboot/bin/rb-splash` | Initramfs early checkerboard splash binary |
 | `/usr/lib/retroboot/hostd/` | `hostd` and `guest-launcher` Python package (`retroboot`) |
-| `/usr/lib/retroboot/qemu/` | Pinned PowerPC Classic emulator (`qemu-system-ppc`, OpenBIOS, `qemu_vga.ndrv`, `ndrvloader`) |
-| `/usr/lib/retroboot/qemu-osx/` | Pinned PowerPC Mac OS X emulator runtime (`openbios-ppc-osx`, `macosx-flash-seed.img`) |
+| `/usr/lib/retroboot/qemu/` | Pinned PowerPC Classic & Pippin emulator (`qemu-system-ppc`, `-M pippin`, OpenBIOS, `qemu_vga.ndrv`, `ndrvloader`) |
+| `/usr/lib/retroboot/qemu-osx/` | Pinned PowerPC G4 Mac OS X emulator runtime (`openbios-ppc-osx`, `macosx-flash-seed.img`) |
+| `/usr/lib/retroboot/qemu-g5/` | Pinned Power Mac G5 (`PowerMac7,3`) emulator runtime (`qemu-system-ppc64`, `openbios-ppc64-g5`, Radeon 9800 GL 3.3 Core) |
 | `/usr/lib/retroboot/qemu-m68k/` | Optional 68k Quadra 800 emulator (`qemu-system-m68k`, `mac_qfb.rom`, `classicvirtio-68k.rom`, `q800-pram-seed.img`) |
 | `/usr/lib/retroboot/qemu-ndrv/` | RetroBoot video driver overlay (`qemu_vga.ndrv`, `manifest.json`) |
 | `/usr/lib/retroboot/qemu-classicvirtio/` | RetroBoot `classicvirtio` shared-folder loader overlay (`ndrvloader`, `manifest.json`) |
@@ -236,4 +254,4 @@ Both the local Platinum panel and the Web UI read and validate the exact same 55
 
 ---
 
-[← Previous](11-updates-recovery-and-troubleshooting.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)
+[← Previous](11-updates-recovery-and-troubleshooting.md) · [Table of Contents](README.md) · [Next →](13-apple-bandai-pippin.md)

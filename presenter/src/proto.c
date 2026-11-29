@@ -31,12 +31,38 @@ static int parse_opt_gamepad_mode(const cJSON *req, bool *has, int *val, char *e
         return 0;
     int m = cJSON_IsString(gm) ? rb_gamepad_mode_parse(gm->valuestring) : -1;
     if (m < 0) {
-        snprintf(err, errlen, "gamepad_mode must be arrows, wasd or off");
+        snprintf(err, errlen, "gamepad_mode must be arrows, wasd, pippin or off");
         return -1;
     }
     *has = true;
     *val = m;
     return 0;
+}
+
+const char *rb_guest_family_name(enum rb_guest_family f)
+{
+    switch (f) {
+    case RB_FAMILY_QUADRA800: return "quadra800";
+    case RB_FAMILY_POWERMAC_G5: return "powermac-g5";
+    case RB_FAMILY_PIPPIN: return "pippin";
+    case RB_FAMILY_POWERMAC:
+    default: return "powermac";
+    }
+}
+
+int rb_guest_family_parse(const char *s)
+{
+    if (!s)
+        return -1;
+    if (!strcmp(s, "powermac"))
+        return RB_FAMILY_POWERMAC;
+    if (!strcmp(s, "quadra800"))
+        return RB_FAMILY_QUADRA800;
+    if (!strcmp(s, "powermac-g5"))
+        return RB_FAMILY_POWERMAC_G5;
+    if (!strcmp(s, "pippin"))
+        return RB_FAMILY_PIPPIN;
+    return -1;
 }
 
 const char *rb_scene_name(enum rb_scene s)
@@ -378,5 +404,54 @@ int rb_parse_set_config(const cJSON *req, struct rb_set_config_req *out, char *e
         return -1;
     if (parse_opt_bool(req, "crt_bezel", &out->has_crt_bezel, &out->crt_bezel, err, errlen) < 0)
         return -1;
+    const cJSON *sm = cJSON_GetObjectItemCaseSensitive(req, "pippin_stick_mode");
+    if (sm) {
+        int m = cJSON_IsString(sm) ? rb_pippin_stick_mode_parse(sm->valuestring) : -1;
+        if (m < 0) {
+            snprintf(err, errlen,
+                     "pippin_stick_mode must be bothTrackball, leftTrackball, rightTrackball, leftDpadRightTrackball or disabled");
+            return -1;
+        }
+        out->has_pippin_stick_mode = true;
+        out->pippin_stick_mode = m;
+    }
+    const cJSON *gm = cJSON_GetObjectItemCaseSensitive(req, "pippin_gamepad_map");
+    if (gm) {
+        rb_pippin_default_map(out->pippin_gamepad_map);
+        if (!cJSON_IsNull(gm)) {
+            if (!cJSON_IsObject(gm)) {
+                snprintf(err, errlen, "pippin_gamepad_map must be an object or null");
+                return -1;
+            }
+            const cJSON *entry = NULL;
+            cJSON_ArrayForEach(entry, gm) {
+                int btn = rb_gamepad_btn_parse(entry->string);
+                if (btn < 0) {
+                    snprintf(err, errlen, "unknown pippin_gamepad_map button '%.32s'", entry->string ? entry->string : "");
+                    return -1;
+                }
+                uint32_t bit = 0;
+                if (!cJSON_IsString(entry) || rb_applejack_bit_parse(entry->valuestring, &bit) < 0) {
+                    snprintf(err, errlen, "invalid AppleJack target for '%.32s'", entry->string);
+                    return -1;
+                }
+                out->pippin_gamepad_map[btn] = bit;
+            }
+        }
+        out->has_pippin_gamepad_map = true;
+    }
+    if (parse_opt_bool(req, "pippin_keyboard_mode", &out->has_pippin_keyboard_mode, &out->pippin_keyboard_mode,
+                       err, errlen) < 0)
+        return -1;
+    const cJSON *gf = cJSON_GetObjectItemCaseSensitive(req, "guest_family");
+    if (gf) {
+        int f = cJSON_IsString(gf) ? rb_guest_family_parse(gf->valuestring) : -1;
+        if (f < 0) {
+            snprintf(err, errlen, "guest_family must be powermac, quadra800, powermac-g5 or pippin");
+            return -1;
+        }
+        out->has_guest_family = true;
+        out->guest_family = f;
+    }
     return 0;
 }

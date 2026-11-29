@@ -1,0 +1,175 @@
+diff --git a/hw/m68k/q800.c b/hw/m68k/q800.c
+index c0317ce..b715b37 100644
+--- a/hw/m68k/q800.c
++++ b/hw/m68k/q800.c
+@@ -319,6 +319,11 @@ static void q800_machine_init(MachineState *machine)
+                           &m->macio, "mac-io.alias", IO_SIZE - IO_SLICE);
+     memory_region_add_subregion(get_system_memory(), IO_BASE + IO_SLICE,
+                                 &m->macio_alias);
++    memory_region_init_alias(&m->macio_50f, OBJECT(machine), "mac-io.50f",
++                             &m->macio, 0, IO_SLICE);
++    memory_region_add_subregion_overlap(get_system_memory(),
++                                        IO_BASE + 0x00f00000,
++                                        &m->macio_50f, 1);
+ 
+     memory_region_init_io(&m->machine_id, NULL, &machine_id_ops, NULL,
+                           "Machine ID", 4);
+@@ -492,10 +497,9 @@ static void q800_machine_init(MachineState *machine)
+                        qemu_irq_invert(
+                            qdev_get_gpio_in(DEVICE(&m->via2),
+                                                    VIA2_IRQ_SCSI_DATA_BIT)));
++    /* Map ESP registers (+0x000) and PDMA (+0x100) as one 4KB page to avoid subpage dispatch */
+     memory_region_add_subregion(&m->macio, ESP_BASE - IO_BASE,
+-                                sysbus_mmio_get_region(sysbus, 0));
+-    memory_region_add_subregion(&m->macio, ESP_PDMA - IO_BASE,
+-                                sysbus_mmio_get_region(sysbus, 1));
++                                sysbus_mmio_get_region(sysbus, 2));
+ 
+     scsi_bus_legacy_handle_cmdline(&esp->bus);
+ 
+@@ -796,6 +800,7 @@ static void q800_init(Object *obj)
+ static GlobalProperty hw_compat_q800[] = {
+     /* RetroBoot: Mac OS's Restart is a system reset (guest-reset) */
+     { M68K_CPU_TYPE_NAME("m68040"), "restart-resets", "on" },
++    { M68K_CPU_TYPE_NAME("m68040"), "fast-branch", "on" },
+     { "scsi-hd", "quirk_mode_page_vendor_specific_apple", "on" },
+     { "scsi-hd", "vendor", " SEAGATE" },
+     { "scsi-hd", "product", "          ST225N" },
+diff --git a/hw/scsi/esp.c b/hw/scsi/esp.c
+index 9332714..11d852b 100644
+--- a/hw/scsi/esp.c
++++ b/hw/scsi/esp.c
+@@ -1513,6 +1513,21 @@ static void sysbus_esp_pdma_write(void *opaque, hwaddr addr,
+         esp_pdma_write(s, val >> 8);
+         esp_pdma_write(s, val);
+         break;
++    case 4:
++        if (likely(fifo8_num_free(&s->fifo) >= 4)) {
++            uint8_t b[4] = { val >> 24, val >> 16, val >> 8, val };
++            uint32_t dmalen = esp_get_tc(s);
++            esp_fifo_push_buf(s, b, 4);
++            if (dmalen && s->drq_state) {
++                esp_set_tc(s, dmalen >= 4 ? dmalen - 4 : 0);
++            }
++        } else {
++            esp_pdma_write(s, val >> 24);
++            esp_pdma_write(s, val >> 16);
++            esp_pdma_write(s, val >> 8);
++            esp_pdma_write(s, val);
++        }
++        break;
+     }
+     esp_do_dma(s);
+ }
+@@ -1534,6 +1549,24 @@ static uint64_t sysbus_esp_pdma_read(void *opaque, hwaddr addr,
+         val = esp_pdma_read(s);
+         val = (val << 8) | esp_pdma_read(s);
+         break;
++    case 4:
++        if (likely(fifo8_num_used(&s->fifo) >= 4)) {
++            uint8_t b[4];
++            esp_fifo_pop_buf(s, b, 4);
++            val = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) |
++                  ((uint32_t)b[2] << 8) | b[3];
++            if (likely(esp_get_phase(s) == STAT_DI &&
++                       s->rregs[ESP_CMD] == (CMD_TI | CMD_DMA) &&
++                       !s->dma_memory_write &&
++                       fifo8_num_used(&s->fifo) >= 4)) {
++                return val;
++            }
++        } else {
++            for (int i = 0; i < 4; i++) {
++                val = (val << 8) | esp_pdma_read(s);
++            }
++        }
++        break;
+     }
+     esp_do_dma(s);
+     return val;
+@@ -1555,7 +1588,51 @@ static const MemoryRegionOps sysbus_esp_pdma_ops = {
+     .valid.min_access_size = 1,
+     .valid.max_access_size = 4,
+     .impl.min_access_size = 1,
+-    .impl.max_access_size = 2,
++    .impl.max_access_size = 4,
++};
++
++
++static uint64_t sysbus_esp_page_read(void *opaque, hwaddr addr,
++                                     unsigned int size)
++{
++    SysBusESPState *sysbus = opaque;
++    if (addr < (ESP_REGS << sysbus->it_shift)) {
++        return sysbus_esp_mem_read(opaque, addr, size);
++    }
++    if (addr >= 0x100 && addr < 0x104) {
++        return sysbus_esp_pdma_read(opaque, addr - 0x100, size);
++    }
++    return 0;
++}
++
++static void sysbus_esp_page_write(void *opaque, hwaddr addr,
++                                  uint64_t val, unsigned int size)
++{
++    SysBusESPState *sysbus = opaque;
++    if (addr < (ESP_REGS << sysbus->it_shift)) {
++        sysbus_esp_mem_write(opaque, addr, val, size);
++    } else if (addr >= 0x100 && addr < 0x104) {
++        sysbus_esp_pdma_write(opaque, addr - 0x100, val, size);
++    }
++}
++
++static bool sysbus_esp_page_accepts(void *opaque, hwaddr addr,
++                                    unsigned size, bool is_write,
++                                    MemTxAttrs attrs)
++{
++    SysBusESPState *sysbus = opaque;
++    if (addr < (ESP_REGS << sysbus->it_shift)) {
++        return esp_mem_accepts(opaque, addr, size, is_write, attrs);
++    }
++    return addr >= 0x100 && addr + size <= 0x104 &&
++           (size == 1 || size == 2 || size == 4);
++}
++
++static const MemoryRegionOps sysbus_esp_page_ops = {
++    .read = sysbus_esp_page_read,
++    .write = sysbus_esp_page_write,
++    .endianness = DEVICE_NATIVE_ENDIAN,
++    .valid.accepts = sysbus_esp_page_accepts,
+ };
+ 
+ static const struct SCSIBusInfo esp_scsi_info = {
+@@ -1605,6 +1682,9 @@ static void sysbus_esp_realize(DeviceState *dev, Error **errp)
+     memory_region_init_io(&sysbus->pdma, OBJECT(sysbus), &sysbus_esp_pdma_ops,
+                           sysbus, "esp-pdma", 4);
+     sysbus_init_mmio(sbd, &sysbus->pdma);
++    memory_region_init_io(&sysbus->page_iomem, OBJECT(sysbus),
++                          &sysbus_esp_page_ops, sysbus, "esp-page", 0x1000);
++    sysbus_init_mmio(sbd, &sysbus->page_iomem);
+ 
+     qdev_init_gpio_in(dev, sysbus_esp_gpio_demux, 2);
+ 
+diff --git a/include/hw/m68k/q800.h b/include/hw/m68k/q800.h
+index fa19ebe..bca1a49 100644
+--- a/include/hw/m68k/q800.h
++++ b/include/hw/m68k/q800.h
+@@ -68,6 +68,7 @@ struct Q800MachineState {
+     MemoryRegion ramio;
+     MemoryRegion macio;
+     MemoryRegion macio_alias;
++    MemoryRegion macio_50f;
+     MemoryRegion machine_id;
+     MemoryRegion escc_alias;
+ 
+diff --git a/include/hw/scsi/esp.h b/include/hw/scsi/esp.h
+index 8887ba8..97af48c 100644
+--- a/include/hw/scsi/esp.h
++++ b/include/hw/scsi/esp.h
+@@ -81,6 +81,7 @@ struct SysBusESPState {
+ 
+     MemoryRegion iomem;
+     MemoryRegion pdma;
++    MemoryRegion page_iomem;
+     uint32_t it_shift;
+     ESPState esp;
+ };

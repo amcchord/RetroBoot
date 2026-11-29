@@ -1,0 +1,210 @@
+RetroBoot: the Quadra 800's VIA timer 2 is one-shot, as on the real 6522 (m68k series).
+
+QEMU's generic 6522 re-armed timer 2 every latch + 2 ticks for as long as its
+interrupt was enabled, taking the low byte of the last T2C-L write as the
+latch.  The real chip's timer 2 interrupts once when the counter passes zero
+after a T2C-H load and then keeps counting down from $FFFF without another
+interrupt until the next load.  Mac OS's Time Manager leaves timer 2's
+interrupt enabled after its short loads (latch 2 or 7: a period of 5 to 12
+us), so an idle Mac OS 8.1 Finder on a Raspberry Pi Zero 2 W took ~22,000
+timer-2 callbacks a second.  Each one re-armed a QEMU timer and woke the main
+loop, which held the big lock: the main thread stayed at 100 % of a core, the
+vCPU thread was woken ~37,000 times a second for the lock (3 to 16 % CPU on an
+idle Finder) and USB mouse input reached Mac OS 150 to 3,000 ms late or not at
+all (a 60 ms click was lost).  The PowerPC package has had the same one-shot
+behaviour since retroboot-cuda-via-timers.patch / retroboot-pmu-via-timers.patch
+(coherent-timers); the m68k series left those out because mac_via counts in ns,
+which only the counter-coherence half of that change was about.
+
+mos6522-q800-via1.t2-one-shot and mos6522-q800-via2.t2-one-shot (default on;
+off is QEMU's periodic timer 2).  The fired state is migrated in an optional
+"mos6522/t2-one-shot" subsection.  t2-hold (retroboot-q800-t2-hold.patch) is
+unchanged: a held interrupt fires once when the hold ends.  Zero 2 W, idle
+8.1 Finder: QEMU main thread 104 % -> 6 %, context switches 63,000 -> 4,300 a
+second, pointer latency median 159 ms -> 1.4 ms
+(emulator/reports/zero2w-performance-2026-11-28.md).
+
+diff --git a/hw/misc/mac_via.c b/hw/misc/mac_via.c
+index 7095cea..c88eaea 100644
+--- a/hw/misc/mac_via.c
++++ b/hw/misc/mac_via.c
+@@ -1360,6 +1360,12 @@ static const Property mos6522_q800_via1_properties[] = {
+                        parent_obj.t2_hold_quiet_us, 100),
+     DEFINE_PROP_UINT32("x-t2-hold-max-us", MOS6522Q800VIA1State,
+                        parent_obj.t2_hold_max_us, 20000),
++    /*
++     * RetroBoot: timer 2 one-shot as on the real 6522 (get_next_irq_time() in
++     * hw/misc/mos6522.c).  t2-one-shot=off is QEMU's periodic timer 2.
++     */
++    DEFINE_PROP_BOOL("t2-one-shot", MOS6522Q800VIA1State, parent_obj.t2_one_shot,
++                     true),
+ };
+ 
+ static void mos6522_q800_via1_class_init(ObjectClass *oc, const void *data)
+@@ -1451,6 +1457,12 @@ static const VMStateDescription vmstate_q800_via2 = {
+     }
+ };
+ 
++static const Property mos6522_q800_via2_properties[] = {
++    /* RetroBoot: as VIA1's t2-one-shot */
++    DEFINE_PROP_BOOL("t2-one-shot", MOS6522Q800VIA2State, parent_obj.t2_one_shot,
++                     true),
++};
++
+ static void mos6522_q800_via2_class_init(ObjectClass *oc, const void *data)
+ {
+     DeviceClass *dc = DEVICE_CLASS(oc);
+@@ -1460,6 +1472,7 @@ static void mos6522_q800_via2_class_init(ObjectClass *oc, const void *data)
+     resettable_class_set_parent_phases(rc, NULL, mos6522_q800_via2_reset_hold,
+                                        NULL, &mdc->parent_phases);
+     dc->vmsd = &vmstate_q800_via2;
++    device_class_set_props(dc, mos6522_q800_via2_properties);
+     mdc->portB_write = mos6522_q800_via2_portB_write;
+ }
+ 
+diff --git a/hw/misc/mos6522.c b/hw/misc/mos6522.c
+index 571ba25..cd71421 100644
+--- a/hw/misc/mos6522.c
++++ b/hw/misc/mos6522.c
+@@ -176,6 +176,7 @@ static void set_counter(MOS6522State *s, MOS6522Timer *ti, unsigned int val)
+     trace_mos6522_set_counter(1 + ti->index, val);
+     if (ti->index == 1) {
+         s->t2_held_since = 0;
++        s->t2_fired = false;
+         if (s->t2_hold && !s->t2_watch) {
+             s->t2_watch = cpu_translation_watch();
+             s->t2_hold = s->t2_watch;   /* SMP, icount or no TCG: off */
+@@ -199,6 +200,28 @@ static int64_t get_next_irq_time(MOS6522State *s, MOS6522Timer *ti,
+     if (ti->frequency == 0) {
+         return INT64_MAX;
+     }
++    /*
++     * RetroBoot (t2_one_shot): the real 6522's timer 2 interrupts once when
++     * its counter passes zero after a load of T2C-H, then keeps counting down
++     * from $FFFF without interrupting until the next load.  QEMU re-armed it
++     * every latch + 2 ticks for as long as its interrupt was enabled, with
++     * the low byte of the last load as the latch.  Mac OS's Time Manager
++     * leaves timer 2's interrupt enabled after its short loads, so an idle
++     * Quadra 800 took ~20,000 timer-2 callbacks a second (latch 2 or 7, a
++     * period of 5 to 12 us) and each one woke QEMU's main loop and kicked
++     * the vCPU for the big lock: on a Raspberry Pi Zero 2 W the main thread
++     * stayed at 100 % and the vCPU spent most of its time waiting for it.
++     */
++    if (s->t2_one_shot && ti->index == 1) {
++        if (s->t2_fired) {
++            return INT64_MAX;
++        }
++        /* Keep the first deadline even when IER is changed after it passed.
++         * Use the loaded count: a T2C-L write only changes the next load. */
++        return ti->load_time +
++               muldiv64(ti->counter_value + 2, NANOSECONDS_PER_SECOND,
++                        ti->frequency);
++    }
+ 
+     /* current counter value */
+     d = muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - ti->load_time,
+@@ -254,7 +277,7 @@ static void mos6522_timer2_update(MOS6522State *s, MOS6522Timer *ti,
+         return;
+     }
+     ti->next_irq_time = get_next_irq_time(s, ti, current_time);
+-    if ((s->ier & T2_INT) == 0) {
++    if ((s->ier & T2_INT) == 0 || ti->next_irq_time == INT64_MAX) {
+         if (timer_pending(ti->timer)) {
+             timer_del(ti->timer);
+         }
+@@ -332,6 +355,7 @@ static void mos6522_timer2(void *opaque)
+         return;
+     }
+     s->t2_held_since = 0;
++    s->t2_fired = s->t2_one_shot;   /* one-shot: no more until a load */
+     mos6522_timer2_update(s, ti, ti->next_irq_time);
+     s->ifr |= T2_INT;
+     mos6522_update_irq(s);
+@@ -373,8 +397,13 @@ uint64_t mos6522_read(void *opaque, hwaddr addr, unsigned size)
+     }
+     if (now >= s->timers[1].next_irq_time && !mos6522_t2_hold(s, now)) {
+         s->t2_held_since = 0;
++        s->t2_fired = s->t2_one_shot;
+         mos6522_timer2_update(s, &s->timers[1], now);
+         s->ifr |= T2_INT;
++        if (s->t2_one_shot) {
++            /* The read canceled the scheduled callback, so deliver its IRQ. */
++            mos6522_update_irq(s);
++        }
+     }
+     switch (addr) {
+     case VIA_REG_B:
+@@ -528,6 +557,9 @@ void mos6522_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+         s->timers[1].latch = (s->timers[1].latch & 0xff) | (val << 8);
+         s->ifr &= ~T2_INT;
+         set_counter(s, &s->timers[1], s->timers[1].latch);
++        if (s->t2_one_shot) {
++            mos6522_update_irq(s);
++        }
+         break;
+     case VIA_REG_SR:
+         s->sr = val;
+@@ -689,6 +721,24 @@ static const VMStateDescription vmstate_mos6522_timer = {
+     }
+ };
+ 
++static bool vmstate_mos6522_t2_one_shot_needed(void *opaque)
++{
++    MOS6522State *s = opaque;
++
++    return s->t2_one_shot;
++}
++
++static const VMStateDescription vmstate_mos6522_t2_one_shot = {
++    .name = "mos6522/t2-one-shot",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = vmstate_mos6522_t2_one_shot_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_BOOL(t2_fired, MOS6522State),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ const VMStateDescription vmstate_mos6522 = {
+     .name = "mos6522",
+     .version_id = 1,
+@@ -707,6 +757,10 @@ const VMStateDescription vmstate_mos6522 = {
+         VMSTATE_STRUCT_ARRAY(timers, MOS6522State, 2, 0,
+                              vmstate_mos6522_timer, MOS6522Timer),
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_mos6522_t2_one_shot,
++        NULL
+     }
+ };
+ 
+@@ -733,6 +787,8 @@ static void mos6522_reset_hold(Object *obj, ResetType type)
+     s->timers[1].frequency = s->frequency;
+     s->timers[1].latch = 0xffff;
+     s->t2_held_since = 0;
++    s->t2_fired = s->t2_one_shot;   /* not loaded since reset */
++    s->timers[1].next_irq_time = s->t2_one_shot ? INT64_MAX : 0;
+     timer_del(s->timers[1].timer);
+ }
+ 
+diff --git a/include/hw/misc/mos6522.h b/include/hw/misc/mos6522.h
+index 395ceec..adf8db8 100644
+--- a/include/hw/misc/mos6522.h
++++ b/include/hw/misc/mos6522.h
+@@ -160,6 +160,14 @@ struct MOS6522State {
+     uint32_t t2_hold_max_us;
+     bool t2_watch;              /* translation bookkeeping is on */
+     int64_t t2_held_since;      /* T2 due but held since (0: not held) */
++
++    /*
++     * RetroBoot (t2_one_shot, q800 VIA1 and VIA2): timer 2 interrupts once
++     * per load, as the real 6522's one-shot timer 2.  See get_next_irq_time()
++     * in hw/misc/mos6522.c.
++     */
++    bool t2_one_shot;
++    bool t2_fired;              /* t2_one_shot: T2 fired since its last load */
+ };
+ 
+ #define TYPE_MOS6522 "mos6522"

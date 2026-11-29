@@ -1,0 +1,14 @@
+[Unit]
+Description=Ensure unique RetroBoot machine-id
+DefaultDependencies=no
+After=systemd-remount-fs.service local-fs.target
+Before=systemd-machine-id-commit.service NetworkManager.service avahi-daemon.service dbus.service
+ConditionPathIsReadWrite=/etc
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/retroboot/image/rb-machine-id
+
+[Install]
+WantedBy=sysinit.target

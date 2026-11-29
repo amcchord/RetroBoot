@@ -52,7 +52,7 @@
   "retroboot_patches": [
     {
       "path": "emulator/patches/retroboot-display.patch",
-      "sha256": "ee5e86de25b212a5b08be2bcf97b5591178596a412a0e3215bf7470f1d2d03ae",
+      "sha256": "7f20297d94b8b29ce1218f1391fc9561ea5a9049702fe9e401c11a0a071b29bb",
       "purpose": "QEMU UI backend -display retroboot,socket=PATH (docs/ARCHITECTURE.md section 3)",
       "files": [
         "meson.build",
@@ -457,7 +457,7 @@
     },
     {
       "path": "emulator/patches/retroboot-relative-pointer.patch",
-      "sha256": "f3bfdbc2283a9048c7fc5a3f8804b94c0322dadfcb4a5eeb2d116e7b86ffe660",
+      "sha256": "14fc877980b0c4a7ad3757ed579670f3623e5da9dbe8002184c9f8ac897a2ba1",
       "purpose": "Signed relative pointer messages and active mouse-mode capability; retain absolute tablet coordinates for touch/web and older backends",
       "files": [
         "ui/retroboot.c"
@@ -540,6 +540,120 @@
         "include/hw/nvram/mac_nvram.h",
         "hw/ppc/mac_newworld.c"
       ]
+    },
+    {
+      "path": "emulator/patches/classicmac-texture-swap.patch",
+      "sha256": "e93f00cc1fcc720e1cd54fba2ceb3b8182ae51b73d811871408e6d045feb2b11",
+      "purpose": "ClassicMac 4.8.1 ati/classicmac-texture-swap.patch: swap 16/32-bit ATI 3D textures by texel element size regardless of desktop depth",
+      "files": [
+        "hw/display/ati_3d.c"
+      ]
+    },
+    {
+      "path": "emulator/pippin/qemu-pippin-build.patch",
+      "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
+      "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
+      "files": [
+        "hw/display/Kconfig",
+        "hw/display/meson.build",
+        "hw/input/meson.build",
+        "hw/misc/macio/Kconfig",
+        "hw/misc/macio/meson.build",
+        "hw/ppc/Kconfig",
+        "hw/ppc/meson.build",
+        "hw/scsi/Kconfig",
+        "hw/scsi/meson.build"
+      ]
+    },
+    {
+      "path": "emulator/pippin/qemu-pippin-cuda.patch",
+      "sha256": "f68dc73417761759b01c2f63b9476be365c7ae921fa2db834aee81528852be47",
+      "purpose": "ClassicMac Apple/Bandai Pippin CUDA extensions: warm start, 6805 address peek/poke, TIP termination and autopoll unblock",
+      "files": [
+        "hw/misc/macio/cuda.c",
+        "include/hw/misc/macio/cuda.h"
+      ]
+    },
+    {
+      "path": "emulator/pippin/qemu-pippin-ppc603-rfi.patch",
+      "sha256": "c3079b35905d7eb60ddf6f49d58b541c07ea6dcc5b7d9c6e8705bca01c4b1cc9",
+      "purpose": "ClassicMac Apple/Bandai Pippin PPC603 RFI fix",
+      "files": [
+        "target/ppc/tcg-excp_helper.c"
+      ]
+    },
+    {
+      "path": "emulator/pippin/qemu-pippin-scsi-cd.patch",
+      "sha256": "e7aeb336e418154e3940faba4aa97edf9e7468b1cd993ede1355df29644cb38b",
+      "purpose": "ClassicMac Apple/Bandai Pippin SCSI CD-ROM quirks: Apple Features page 0x31, READ_TOC format, TYPE_ROM MODE_SELECT, SET_CD_SPEED",
+      "files": [
+        "hw/scsi/scsi-disk.c"
+      ]
+    }
+  ],
+  "retroboot_assets": [
+    {
+      "path": "emulator/pippin/hw_display_pippin_taos.c",
+      "destination": "hw/display/pippin_taos.c",
+      "sha256": "25f5f09b2d32810d32ef4226e489787240318d630909cbb201316c056f694c56",
+      "bytes": 19989,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/include_hw_display_pippin_taos.h",
+      "destination": "include/hw/display/pippin_taos.h",
+      "sha256": "f48148306c7d108c803417d6111d1df801e143e29398c38d375a059f394a55eb",
+      "bytes": 2051,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/hw_input_adb-applejack.c",
+      "destination": "hw/input/adb-applejack.c",
+      "sha256": "753bd996c04679b5116ad4a5a6fdfbbec4af7313098768eb4cf076eed800e5ea",
+      "bytes": 10225,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/hw_misc_macio_grandcentral.c",
+      "destination": "hw/misc/macio/grandcentral.c",
+      "sha256": "07ef7690de33408ff1fc2e51fe3982becf02d71cdf78d631065d4072c6328c09",
+      "bytes": 13764,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/include_hw_misc_macio_grandcentral.h",
+      "destination": "include/hw/misc/macio/grandcentral.h",
+      "sha256": "f65549fc257c0af7cb7195960af26e18226ba80b2b5dc85163773dbb469de80a",
+      "bytes": 2468,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/hw_ppc_mac_pippin.c",
+      "destination": "hw/ppc/mac_pippin.c",
+      "sha256": "98dac829a67ec0117d95c79f81269556eee73c5c5e98e97577d5f1a9f8fae5e4",
+      "bytes": 25213,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/include_hw_ppc_mac_pippin.h",
+      "destination": "include/hw/ppc/mac_pippin.h",
+      "sha256": "cdcdd8156c43d8b543cbecd0c1b0877d66bf04b7155094f34ceb4b39af8850ba",
+      "bytes": 1974,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/hw_scsi_mac_mesh.c",
+      "destination": "hw/scsi/mac_mesh.c",
+      "sha256": "817ca93a74bf92a4fe45d53e6929d454fe6499de7dbac4a65f4004950ad62854",
+      "bytes": 26719,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/pippin/include_hw_scsi_mac_mesh.h",
+      "destination": "include/hw/scsi/mac_mesh.h",
+      "sha256": "1198518387878e75e80ebf7a598427d659494ac3c8c9f576196bad6a820d5e36",
+      "bytes": 1708,
+      "binary_private_input": false
     }
   ],
   "assets": [

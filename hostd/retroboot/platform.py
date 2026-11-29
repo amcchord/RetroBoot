@@ -132,6 +132,14 @@ GEMINI_PROFILE = {
     "lid_evdev": True,
 }
 
+# Raspberry Pi Zero 2 W (BCM2837, quad Cortex-A53 @ 1000 MHz, 512 MB RAM).
+# Isolate QEMU's single TCG thread on cpu3, QEMU's main/I/O loop on cpu2,
+# and host services / unbound workqueues on cpu0-cpu1. Use the board's
+# frequency policy so the cluster can slow down at an idle Finder.
+ZERO2W_PROFILE = {
+    "cpu": {"vcpu": "3", "emulator": "2", "host": "0,1", "workqueue": "0,1"},
+}
+
 # hostd Config fields that are startup/shutdown deadlines (seconds).  Scaled by
 # timeout_scale only while they still have their built-in default, so a value
 # set in hostd.json (or by a test) always wins.
@@ -163,12 +171,22 @@ class Platform:
 
     @property
     def machine_families(self) -> frozenset[str]:
-        """512 MB Zero images run only the 68040 Mac, including when moved to another board."""
-        return frozenset(("quadra800",)) if self.is_zero2w else frozenset(("powermac", "quadra800"))
+        """512 MB Zero images run only the 68040 Mac; ARM64 Pi 4/5/Gemini run PowerPC/68k/Pippin;
+        x86_64 PCs additionally support Power Mac G5."""
+        if self.is_zero2w:
+            return frozenset(("quadra800",))
+        if self.is_raspberry_pi or self.is_gemini or self.machine in ("aarch64", "arm64"):
+            return frozenset(("powermac", "quadra800", "pippin"))
+        return frozenset(("powermac", "quadra800", "powermac-g5", "pippin"))
 
     def machine_unavailable(self, family: str) -> str | None:
         if family not in self.machine_families:
-            return "The Raspberry Pi Zero 2 W image runs 68040 Macs (Mac OS 7.5.5 and 8.1). Use the Pi 4/5 image for PowerPC Macs."
+            if self.is_zero2w:
+                return ("The Raspberry Pi Zero 2 W image runs 68040 Macs (Mac OS 7.5.5 and 8.1). "
+                        "Use the Pi 4/5 image for PowerPC Macs and Apple Pippin.")
+            if family == "powermac-g5":
+                return "Power Mac G5 emulation requires an x86_64 PC RetroBoot system."
+            return f"{family} is not supported on this hardware."
         return None
 
     @property
@@ -204,9 +222,13 @@ class Platform:
 
     @property
     def profile(self) -> dict:
-        """Board-specific knobs (GEMINI_PROFILE on a Gemini PDA); {} elsewhere, so every
-        consumer keeps its PC behaviour."""
-        return GEMINI_PROFILE if self.is_gemini else {}
+        """Board-specific knobs (GEMINI_PROFILE on a Gemini PDA, ZERO2W_PROFILE on a
+        Raspberry Pi Zero 2 W); {} elsewhere, so every consumer keeps its PC behaviour."""
+        if self.is_gemini:
+            return GEMINI_PROFILE
+        if self.board == "zero2w":
+            return ZERO2W_PROFILE
+        return {}
 
     @property
     def setting_defaults(self) -> dict:
@@ -218,10 +240,16 @@ class Platform:
     def tcg_tb_size_mb(self) -> int:
         """QEMU's TCG translation buffer (``-accel tcg,tb-size=``).  Its pages are committed
         as code is translated, so a long session can grow toward the whole buffer beside the
-        guest's RAM: 64 MB on the 68040-only Zero 2 W image, 256 MB on a Raspberry Pi
-        with 2 GB or less, 128 MB with 1 GB or less; 512 MB elsewhere (PCs unchanged)."""
+        guest's RAM: 32 MB on the 68040-only Zero 2 W image, 256 MB on a Raspberry Pi
+        with 2 GB or less, 128 MB with 1 GB or less; 512 MB elsewhere (PCs unchanged).
+        The Quadra launcher falls back to 64 MB on a Zero if the installed emulator lacks
+        the m68k package's code-region eviction
+        (retroboot-m68k-tb-evict.patch, package r7): a full buffer reuses its oldest
+        8 MB instead of discarding every translation.  Against 64 MB it left the Zero
+        60-72 MB available instead of 33-44 MB, with the same cold start and launches
+        ~5 % slower (emulator/reports/zero2w-performance-2026-11-28.md)."""
         if self.is_zero2w:
-            return 64
+            return 32
         if not self.is_raspberry_pi or not self.ram_mb:
             return 512
         if self.ram_mb <= 1024:

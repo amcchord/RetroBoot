@@ -1,0 +1,75 @@
+#!/bin/sh
+# Ensure a unique non-zero 32-hex /etc/machine-id on the root filesystem before
+# switch_root (first boot of raw x86/RPi images), without touching valid IDs.
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+prereqs)
+    prereqs
+    exit 0
+    ;;
+esac
+
+case " $(cat "${RB_CMDLINE_FILE:-/proc/cmdline}" 2>/dev/null) " in
+*" boot=retroboot-live "*) exit 0 ;;
+esac
+
+root="${rootmnt:-/root}"
+[ -d "$root/etc" ] || exit 0
+mid_file="$root/etc/machine-id"
+
+valid_machine_id() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    lines=$(wc -l < "$1" 2>/dev/null | tr -d ' ')
+    [ "${lines:-0}" -le 1 ] || return 1
+    val=$(tr -d '\n' < "$1" 2>/dev/null) || return 1
+    case "$val" in
+        00000000000000000000000000000000) return 1 ;;
+    esac
+    printf '%s' "$val" | grep -Eq '^[0-9a-f]{32}$'
+}
+
+gen_machine_id() {
+    id=$(tr -d ' \r\n-' < "${RB_UUID_FILE:-/proc/sys/kernel/random/uuid}" 2>/dev/null || true)
+    if ! printf '%s' "$id" | grep -Eq '^[0-9a-f]{32}$' || [ "$id" = "00000000000000000000000000000000" ]; then
+        id=$(od -An -tx1 -N16 "${RB_URANDOM_FILE:-/dev/urandom}" 2>/dev/null | tr -d ' \n' || true)
+    fi
+    printf '%s' "$id" | grep -Eq '^[0-9a-f]{32}$' || return 1
+    [ "$id" != "00000000000000000000000000000000" ] || return 1
+    printf '%s\n' "$id"
+}
+
+if valid_machine_id "$mid_file"; then
+    exit 0
+fi
+
+new_id=$(gen_machine_id) || exit 0
+
+mount_target="${root%/}"
+[ -n "$mount_target" ] || mount_target="/"
+was_ro=0
+opts=$(awk -v m="$mount_target" '$2 == m { o=$4 } END { print o }' "${RB_MOUNTS_FILE:-/proc/mounts}" 2>/dev/null || true)
+case ",$opts," in
+*,ro,*) was_ro=1 ;;
+esac
+
+if [ "$was_ro" = 1 ]; then
+    mount -o remount,rw "$root" 2>/dev/null || exit 0
+fi
+
+tmp="$mid_file.rb-tmp.$$"
+if printf '%s\n' "$new_id" > "$tmp" 2>/dev/null; then
+    chmod 0644 "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$mid_file" 2>/dev/null || rm -f "$tmp"
+    rm -f "$root/var/lib/dbus/machine-id" \
+          "$root/var/lib/NetworkManager/secret_key" \
+          "$root/var/lib/NetworkManager/"*.lease 2>/dev/null || true
+    sync
+else
+    rm -f "$tmp" 2>/dev/null || true
+fi
+
+if [ "$was_ro" = 1 ]; then
+    mount -o remount,ro "$root" 2>/dev/null || true
+fi
+exit 0

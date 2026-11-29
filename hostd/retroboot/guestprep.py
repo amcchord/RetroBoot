@@ -116,6 +116,11 @@ class GuestPrep:
         except (TypeError, ValueError):
             return 1
 
+    def idle_available_68k(self) -> bool:
+        ok, _ = self.available_68k()
+        tree = getattr(self._mod68k, "idle_tree", None)
+        return ok and tree is not None and tree() is not None
+
     async def repair_68k(self, image: Path) -> dict:
         ok, why = self.available_68k()
         if not ok:
@@ -138,7 +143,8 @@ class GuestPrep:
     def for_family(self, family: str) -> dict:
         """The preparation calls for a Mac of ``family`` (machines.FAMILIES)."""
         if family == "quadra800":
-            return {"apply": self.apply_68k, "repair": self.repair_68k, "version": self.version_68k}
+            return {"apply": self.apply_68k, "repair": self.repair_68k, "version": self.version_68k,
+                    "idle_available": self.idle_available_68k}
         return {"apply": self.apply, "repair": self.repair, "version": self.version}
 
     async def repair(self, image: Path) -> dict:

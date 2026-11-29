@@ -82,6 +82,55 @@ int rbd_parse(const uint8_t *buf, size_t n, struct rbd_msg *m, char *err, size_t
         m->u.event.json = (const char *)p;
         m->u.event.len = len;
         return 0;
+    case RBD_CURSOR: {
+        if (len < RBD_CURSOR_HDR_LEN) {
+            snprintf(err, errlen, "CURSOR length %u", len);
+            return -1;
+        }
+        uint32_t w = rd32(p), h = rd32(p + 4), hx = rd32(p + 8), hy = rd32(p + 12), fmt = rd32(p + 16);
+        m->u.cursor.width = w;
+        m->u.cursor.height = h;
+        m->u.cursor.hot_x = hx;
+        m->u.cursor.hot_y = hy;
+        m->u.cursor.format = fmt;
+        if (w == 0 || h == 0) {
+            if (len != RBD_CURSOR_HDR_LEN) {
+                snprintf(err, errlen, "empty CURSOR length %u != %d", len, RBD_CURSOR_HDR_LEN);
+                return -1;
+            }
+            m->u.cursor.width = 0;
+            m->u.cursor.height = 0;
+            m->u.cursor.pixels = NULL;
+            return 0;
+        }
+        if (w > RBD_CURSOR_MAX || h > RBD_CURSOR_MAX) {
+            snprintf(err, errlen, "CURSOR size %ux%u > %d", w, h, RBD_CURSOR_MAX);
+            return -1;
+        }
+        if (fmt != DRM_FORMAT_ARGB8888) {
+            snprintf(err, errlen, "CURSOR format 0x%08x is not ARGB8888", fmt);
+            return -1;
+        }
+        if (hx > w || hy > h) {
+            snprintf(err, errlen, "CURSOR hotspot %u,%u out of %ux%u", hx, hy, w, h);
+            return -1;
+        }
+        if ((size_t)len != RBD_CURSOR_HDR_LEN + (size_t)w * h * 4) {
+            snprintf(err, errlen, "CURSOR length %u != %zu", len, RBD_CURSOR_HDR_LEN + (size_t)w * h * 4);
+            return -1;
+        }
+        m->u.cursor.pixels = p + RBD_CURSOR_HDR_LEN;
+        return 0;
+    }
+    case RBD_MOUSE:
+        if (len != RBD_MOUSE_LEN) {
+            snprintf(err, errlen, "MOUSE length %u", len);
+            return -1;
+        }
+        m->u.mouse.x = (int32_t)rd32(p);
+        m->u.mouse.y = (int32_t)rd32(p + 4);
+        m->u.mouse.visible = rd32(p + 8);
+        return 0;
     default:
         snprintf(err, errlen, "unknown message type %u", m->type);
         return -1;
@@ -137,6 +186,14 @@ size_t rbd_encode(uint8_t out[16], uint32_t type, uint32_t a, uint32_t b, int na
 
 /* --- connection handling --- */
 
+static void reset_cursor(struct rb_guest *g)
+{
+    g->cursor_defined = false;
+    g->cursor_w = g->cursor_h = g->cursor_hot_x = g->cursor_hot_y = 0;
+    g->mouse_x = g->mouse_y = 0;
+    g->mouse_visible = false;
+}
+
 static void unmap_surface(struct rb_guest *g)
 {
     if (g->map)
@@ -159,6 +216,7 @@ void rb_guest_disconnect(struct rb_guest *g, const char *reason)
     close(g->fd);
     g->fd = -1;
     unmap_surface(g);
+    reset_cursor(g);
     g->hello = false;
     g->qcount = g->qhead = 0;
     g->want_out = false;
@@ -343,6 +401,30 @@ static void guest_ready(void *data, int fd, uint32_t events)
                 if (g->cb.event)
                     g->cb.event(g->cbdata, m.u.event.json, m.u.event.len);
                 break;
+            case RBD_CURSOR:
+                close_fds(&mh);
+                if (m.u.cursor.width == 0 || m.u.cursor.height == 0) {
+                    g->cursor_defined = false;
+                    g->cursor_w = g->cursor_h = g->cursor_hot_x = g->cursor_hot_y = 0;
+                } else {
+                    g->cursor_defined = true;
+                    g->cursor_w = m.u.cursor.width;
+                    g->cursor_h = m.u.cursor.height;
+                    g->cursor_hot_x = m.u.cursor.hot_x;
+                    g->cursor_hot_y = m.u.cursor.hot_y;
+                    memcpy(g->cursor_px, m.u.cursor.pixels, (size_t)g->cursor_w * g->cursor_h * 4);
+                }
+                if (g->cb.cursor)
+                    g->cb.cursor(g->cbdata);
+                break;
+            case RBD_MOUSE:
+                close_fds(&mh);
+                g->mouse_x = m.u.mouse.x;
+                g->mouse_y = m.u.mouse.y;
+                g->mouse_visible = m.u.mouse.visible != 0;
+                if (g->cb.mouse)
+                    g->cb.mouse(g->cbdata);
+                break;
             }
         }
     }
@@ -376,6 +458,7 @@ static void accept_ready(void *data, int fd, uint32_t events)
     g->connections++;
     g->qcount = g->qhead = 0;
     g->want_out = false;
+    reset_cursor(g);
 }
 
 int rb_guest_listen(struct rb_guest *g, struct rb_loop *loop, const char *path, const char *group,
@@ -480,12 +563,12 @@ static void enqueue(struct rb_guest *g, uint32_t type, uint32_t a, uint32_t b, i
             return;
         }
     }
-    /* Coalesce consecutive pointer positions while blocked. */
-    if ((type == RBD_POINTER_ABS || type == RBD_POINTER_REL) && g->qcount > 0) {
+    /* Coalesce consecutive pointer or gamepad states while blocked. */
+    if ((type == RBD_POINTER_ABS || type == RBD_POINTER_REL || type == RBD_GAMEPAD) && g->qcount > 0) {
         int last = (g->qhead + g->qcount - 1) % RB_GUEST_QUEUE;
         uint32_t lt;
         memcpy(&lt, g->q[last], 4);
-        if (lt == type && type == RBD_POINTER_ABS) {
+        if (lt == type && (type == RBD_POINTER_ABS || type == RBD_GAMEPAD)) {
             memcpy(g->q[last], msg, len);
             return;
         }
@@ -523,3 +606,61 @@ void rb_guest_send_button(struct rb_guest *g, uint32_t b, bool down) { enqueue(g
 void rb_guest_send_resize(struct rb_guest *g, uint32_t w, uint32_t h) { enqueue(g, RBD_RESIZE, w, h, 2); }
 void rb_guest_send_release_all(struct rb_guest *g) { enqueue(g, RBD_RELEASE_ALL, 0, 0, 0); }
 void rb_guest_send_refresh(struct rb_guest *g, uint32_t ms) { enqueue(g, RBD_REFRESH_RATE, ms, 0, 1); }
+void rb_guest_send_gamepad(struct rb_guest *g, uint32_t mask) { enqueue(g, RBD_GAMEPAD, mask & 0x3FF07u, 0, 1); }
+
+static inline uint32_t blend_argb_over_xrgb(uint32_t src, uint32_t dst)
+{
+    unsigned a = src >> 24;
+    if (a == 0)
+        return dst;
+    if (a == 255)
+        return src & 0x00ffffffu;
+    uint32_t out = 0;
+    for (int sh = 0; sh <= 16; sh += 8) {
+        unsigned s = (src >> sh) & 255u;
+        unsigned d = (dst >> sh) & 255u;
+        out |= ((s * a + d * (255u - a) + 127u) / 255u) << sh;
+    }
+    return out;
+}
+
+rb_rect rb_cursor_guest_rect(const struct rb_guest *g)
+{
+    if (!g || !g->cursor_defined || !g->mouse_visible || !g->cursor_w || !g->cursor_h)
+        return (rb_rect){0, 0, 0, 0};
+    return (rb_rect){g->mouse_x - (int)g->cursor_hot_x, g->mouse_y - (int)g->cursor_hot_y,
+                     (int)g->cursor_w, (int)g->cursor_h};
+}
+
+void rb_cursor_compose(const rb_layout *l, uint32_t *dst, int dst_stride, const struct rb_guest *g, rb_rect area)
+{
+    if (!l || !dst || !g || !g->cursor_defined || !g->mouse_visible || !g->cursor_w || !g->cursor_h)
+        return;
+    if (l->dst.w <= 0 || l->dst.h <= 0 || l->src_w <= 0 || l->src_h <= 0)
+        return;
+    rb_rect gr = rb_cursor_guest_rect(g);
+    rb_rect cr = rb_layout_map_damage(l, gr);
+    rb_rect r;
+    if (!rb_rect_intersect(area, cr, &r) || !rb_rect_intersect(r, l->dst, &r))
+        return;
+    bool int_mode = l->mode == RB_SCALING_INTEGER && l->k >= 1;
+    int gx0 = gr.x, gy0 = gr.y;
+    int cw = (int)g->cursor_w, ch = (int)g->cursor_h;
+    for (int y = r.y; y < r.y + r.h; y++) {
+        int gy = int_mode ? (y - l->dst.y) / l->k : (int)(((long)(y - l->dst.y) * l->src_h) / l->dst.h);
+        int cy = gy - gy0;
+        if (cy < 0 || cy >= ch)
+            continue;
+        const uint32_t *crow = g->cursor_px + (size_t)cy * (size_t)cw;
+        uint32_t *d = dst + (size_t)y * dst_stride;
+        for (int x = r.x; x < r.x + r.w; x++) {
+            int gx = int_mode ? (x - l->dst.x) / l->k : (int)(((long)(x - l->dst.x) * l->src_w) / l->dst.w);
+            int cx = gx - gx0;
+            if (cx < 0 || cx >= cw)
+                continue;
+            uint32_t src = crow[cx];
+            if (src >> 24)
+                d[x] = blend_argb_over_xrgb(src, d[x]);
+        }
+    }
+}

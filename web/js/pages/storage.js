@@ -6,6 +6,7 @@ import { store, subscribe, refreshSettings, refreshStatus } from '../store.js';
 import { settingsPanels, setDraft, currentValue, goToSetting } from '../settings.js';
 import { track, activeJobs, doneMessage } from '../jobs.js';
 import { lifecycle } from '../actions.js';
+import { openRomModal, openG5ImportModal, isG5CompatibleOsx, isX86Host } from '../roms.js';
 
 export const meta = { title: 'Storage & Media', icon: 'storage' };
 
@@ -20,8 +21,13 @@ const systemName = (s) => {
   if (/^10\.[234](\.\d+)*$/.test(v)) return `Mac OS X ${v}`;
   return /^\d+(\.\d+)*$/.test(v) ? `Mac OS ${v}` : s;
 };
-/** A 68k Mac (Quadra 800) says so: "Mac OS 8.1 · 68k". Power Macs read as before. */
-const withFamily = (text, family) => (family === 'quadra800' ? [text, '68k'].filter(Boolean).join(' · ') : text);
+/** A machine family suffix where distinct from a classic Power Mac. */
+const withFamily = (text, family) => {
+  if (family === 'quadra800') return [text, '68k'].filter(Boolean).join(' · ');
+  if (family === 'powermac-g5') return [text, 'Power Mac G5'].filter(Boolean).join(' · ');
+  if (family === 'pippin') return [text, 'Apple Pippin'].filter(Boolean).join(' · ');
+  return text;
+};
 
 export function render() {
   const scope = new Scope();
@@ -60,15 +66,35 @@ export function render() {
   });
   const romWin = win({ title: '68k Macs', icon: 'mac' }, romEl, romInput);
 
+  // Apple Pippin Console & Games
+  let pippinData = null;
+  let pippinError = null;
+  let pippinSearch = '';
+  let pippinRegion = 'all';
+  const pippinEl = h('div', null, loading());
+  const pippinRomInput = h('input', { type: 'file', class: 'visually-hidden', 'aria-label': 'Pippin Kinka ROM file', 'data-pippin-rom-file': '' });
+  pippinRomInput.addEventListener('change', () => {
+    const file = pippinRomInput.files && pippinRomInput.files[0];
+    pippinRomInput.value = '';
+    if (file) addPippinRom(file);
+  });
+  const pippinDiscInput = h('input', { type: 'file', accept: '.iso,.bin,.cue,.zip', class: 'visually-hidden', 'aria-label': 'Pippin game disc image', 'data-pippin-disc-file': '' });
+  pippinDiscInput.addEventListener('change', () => {
+    const file = pippinDiscInput.files && pippinDiscInput.files[0];
+    pippinDiscInput.value = '';
+    if (file) uploadPippinDisc(file);
+  });
+  const pippinWin = win({ title: 'Apple Pippin Console & Games', icon: 'pippin' }, pippinEl, pippinRomInput, pippinDiscInput);
+
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('storage', 'Storage & Media', 'Mac OS machines and their disks, checkpoints, and the shared volume.'),
+    pageHeader('storage', 'Storage & Media', 'Mac OS machines, Apple Pippin consoles and games, checkpoints, and the shared volume.'),
     h(
       'div',
       { class: 'two-col' },
       h('div', { class: 'col' }, win({ title: 'Machines', icon: 'storage' }, machinesEl), win({ title: 'Checkpoints', icon: 'storage' }, cpEl)),
-      h('div', { class: 'col' }, win({ title: 'Import from Catalog', icon: 'network' }, catalogEl), fileWin, romWin, shared.el),
+      h('div', { class: 'col' }, win({ title: 'Import from Catalog', icon: 'network' }, catalogEl), fileWin, pippinWin, romWin, shared.el),
     ),
   );
 
@@ -86,6 +112,7 @@ export function render() {
     renderFileImport();
     if (data && data.catalog_state === 'loading' && !catalogError) waitForCatalog();
     loadRoms();
+    loadPippin();
     await loadCheckpoints();
   }
 
@@ -126,6 +153,265 @@ export function render() {
       toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
     }
     await load();
+  }
+
+  async function loadPippin() {
+    try {
+      pippinData = await get('/api/v1/pippin/games');
+      pippinError = null;
+    } catch (err) {
+      pippinError = err;
+    }
+    renderPippin();
+  }
+
+  async function addPippinRom(file) {
+    if (file.size > 8 * 1024 * 1024) {
+      toast('That file is too large to be a Pippin Kinka ROM.', { level: 'error' });
+      return;
+    }
+    try {
+      const res = await uploadFile('/api/v1/roms?kind=pippin', file, 'application/octet-stream');
+      const r = res && res.rom;
+      toast(`${(r && r.label) || 'Pippin Kinka ROM'} added.`, { level: 'ok', timeout: 8000 });
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    }
+    await load();
+  }
+
+  async function uploadPippinDisc(file) {
+    try {
+      const job = asJob(await uploadFile(`/api/v1/pippin/games/upload?filename=${encodeURIComponent(file.name)}`, file, 'application/octet-stream'));
+      if (job) {
+        const final = await track(job, { label: `Adding ${file.name}` });
+        if (final.state === 'succeeded') toast(doneMessage(final, `${file.name} added to Pippin library.`), { level: 'ok', timeout: 8000 });
+      }
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    }
+    await loadPippin();
+  }
+
+  async function createPippinConsole() {
+    try {
+      const res = await post('/api/v1/machines/create-pippin', { ram_mb: 13, video_out: 'ntsc', boot_mode: 'chooser', activate: true });
+      const name = (res && res.machine && res.machine.name) || 'Apple Pippin';
+      toast(`${name} created and set as the startup system.`, { level: 'ok', timeout: 8000 });
+      await Promise.all([load(), refreshSettings(), refreshStatus()]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    }
+  }
+
+  async function playPippinGame(game) {
+    try {
+      const job = asJob(await post(`/api/v1/pippin/games/${encodeURIComponent(game.id)}/play`, {}));
+      if (job) {
+        const final = await track(job, { label: `Launching ${game.title || game.id}` });
+        if (final.state === 'succeeded') toast(doneMessage(final, `Playing ${game.title || game.id}.`), { level: 'ok', timeout: 7000 });
+      }
+      await Promise.all([load(), refreshStatus()]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    }
+  }
+
+  async function deletePippinGame(game) {
+    const ok = await confirm({
+      title: `Remove “${game.title || game.id}”?`,
+      icon: 'stop',
+      danger: true,
+      message: [`Removes the Pippin disc image ${game.file_name || game.id} from this computer.`],
+      confirmLabel: 'Remove Game',
+    });
+    if (!ok) return;
+    try {
+      await del(`/api/v1/pippin/games/${encodeURIComponent(game.id)}`);
+      toast(`Removed ${game.title || game.id}.`, { level: 'ok', timeout: 6000 });
+      await loadPippin();
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    }
+  }
+
+  async function downloadPippinGame(game) {
+    let accepted = false;
+    const chkId = uid('pippin-copy');
+    const chk = h('input', { type: 'checkbox', id: chkId });
+    const content = h(
+      'div',
+      { class: 'stack' },
+      h('p', null, `Download “${game.display_name || game.title}” (${game.region_label || game.region || 'Pippin'}${game.archive_bytes ? `, ${formatBytes(game.archive_bytes)}` : ''}) from Archive.org and verify its SHA-1 checksum before adding it to your Pippin library.`),
+      h(
+        'div',
+        { class: 'notice notice-info' },
+        h('div', { class: 'notice-title' }, 'Copyright & Software License Notice'),
+        h('p', { class: 'small' }, 'Bandai / Apple Pippin disc images are archived by third parties. Confirm you are authorized under applicable law or own the original media before downloading.'),
+      ),
+      h('label', { class: 'check', for: chkId }, chk, h('span', null, 'I confirm I am authorized to download and use this Pippin software.')),
+    );
+    let modal;
+    chk.addEventListener('change', () => {
+      accepted = !!chk.checked;
+      const dlBtn = modal && modal.querySelector('[data-dl-confirm]');
+      if (dlBtn) dlBtn.disabled = !accepted;
+    });
+    const choice = await dialog({
+      title: `Download ${game.display_name || game.title}`,
+      icon: 'pippin',
+      content,
+      buttons: [
+        { label: 'Cancel', value: 'cancel' },
+        { label: 'Download Game', value: 'download', variant: 'default', primary: true, disabled: true, attrs: { 'data-dl-confirm': '' } },
+      ],
+      onOpen: (dlg) => {
+        modal = dlg;
+      },
+    });
+    if (choice !== 'download' || !accepted) return;
+    try {
+      const job = asJob(await post('/api/v1/pippin/games/download', { ids: [game.id], copyright_accepted: true }));
+      if (job) {
+        const final = await track(job, { label: `Downloading ${game.display_name || game.title}` });
+        if (final.state === 'succeeded') toast(doneMessage(final, `${game.display_name || game.title} is ready to play.`), { level: 'ok', timeout: 8000 });
+      }
+      await loadPippin();
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    }
+  }
+
+  function renderPippin() {
+    if (pippinError && !pippinData) return swap(pippinEl, errorState(pippinError, loadPippin));
+    if (!pippinData) return swap(pippinEl, loading());
+    const haveConsole = !!(data && (data.machines || []).some((m) => m.family === 'pippin'));
+    const romOk = !!(pippinData.rom && pippinData.rom.present);
+    const installed = pippinData.installed || [];
+    const catalog = [...(pippinData.catalog || [])];
+    catalog.sort((a, b) => {
+      const fa = a.featured ? (a.featured_rank ?? 0) : 9999;
+      const fb = b.featured ? (b.featured_rank ?? 0) : 9999;
+      if (fa !== fb) return fa - fb;
+      return String(a.display_name || a.title || '').localeCompare(String(b.display_name || b.title || ''));
+    });
+    const q = pippinSearch.trim().toLowerCase();
+    const filtered = catalog.filter((g) => {
+      if (pippinRegion !== 'all' && String(g.region || 'other').toLowerCase() !== pippinRegion) return false;
+      if (!q) return true;
+      return `${g.display_name || ''} ${g.title || ''} ${g.source_label || ''}`.toLowerCase().includes(q);
+    });
+
+    const installedEl = installed.length
+      ? h(
+          'div',
+          { class: 'pippin-game-list' },
+          ...installed.map((g) =>
+            h(
+              'div',
+              { class: 'pippin-game-row' },
+              h(
+                'div',
+                { class: 'pippin-game-meta' },
+                h('div', { class: 'tag-row' }, h('strong', null, g.title || g.file_name || g.id), g.active ? badge('Loaded', 'ok') : null),
+                g.size_bytes ? h('span', { class: 'muted small' }, formatBytes(g.size_bytes)) : null,
+              ),
+              h(
+                'div',
+                { class: 'row-actions' },
+                button('Play', { className: 'btn-small', onClick: () => playPippinGame(g) }),
+                button('Remove', { className: 'btn-small', onClick: () => deletePippinGame(g) }),
+              ),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted small' }, 'No Pippin games installed yet. Download one from Archive.org below or upload an .iso/.bin/.cue/.zip disc.');
+
+    const searchInput = h('input', {
+      type: 'search',
+      value: pippinSearch,
+      placeholder: 'Search Archive.org Pippin library…',
+      'aria-label': 'Search Pippin games',
+      oninput: (e) => {
+        pippinSearch = e.target.value;
+        renderPippin();
+      },
+    });
+    const regionSelect = h(
+      'select',
+      {
+        'aria-label': 'Filter Pippin games by region',
+        onchange: (e) => {
+          pippinRegion = e.target.value;
+          renderPippin();
+        },
+      },
+      ...[
+        ['all', 'All Regions'],
+        ['usa', 'USA'],
+        ['japan', 'Japan'],
+        ['europe', 'Europe'],
+        ['other', 'Other'],
+      ].map(([v, label]) => h('option', { value: v, selected: pippinRegion === v }, label)),
+    );
+
+    const browserEl = filtered.length
+      ? h(
+          'div',
+          { class: 'pippin-game-list' },
+          ...filtered.slice(0, 40).map((g) =>
+            h(
+              'div',
+              { class: 'pippin-game-row' },
+              h(
+                'div',
+                { class: 'pippin-game-meta' },
+                h(
+                  'div',
+                  { class: 'tag-row' },
+                  h('strong', null, g.display_name || g.title),
+                  g.featured ? badge('Featured', 'ok') : null,
+                  g.region_label ? badge(g.region_label, 'neutral') : null,
+                ),
+                h('span', { class: 'muted small' }, [g.source_label, g.archive_bytes ? formatBytes(g.archive_bytes) : null].filter(Boolean).join(' · ')),
+              ),
+              h(
+                'div',
+                { class: 'row-actions' },
+                g.installed
+                  ? badge('Installed', 'ok')
+                  : button('Download…', { className: 'btn-small', onClick: () => downloadPippinGame(g) }),
+              ),
+            ),
+          ),
+        )
+      : h('p', { class: 'muted small' }, pippinData.catalog_error ? `Archive.org catalog unavailable: ${pippinData.catalog_error}` : 'No Pippin titles match your filter.');
+
+    swap(
+      pippinEl,
+      h('p', { class: 'win-intro' }, 'Emulate an Apple / Bandai Pippin console powered by Taos PowerPC. Requires the Kinka 1.3 Boot ROM and Pippin CD-ROM disc images.'),
+      kv([
+        ['Pippin emulator', pippinData.emulator_pippin ? 'Installed' : 'Not available on this host'],
+        ['Kinka 1.3 Boot ROM', romOk ? 'Installed' : 'Required — download or upload'],
+        ['Installed games', String(installed.length)],
+      ]),
+      h(
+        'div',
+        { class: 'row-actions' },
+        button(romOk ? 'Replace Kinka ROM…' : 'Download Kinka 1.3 ROM…', {
+          className: 'btn-small',
+          onClick: () => openRomModal({ kind: 'pippin', status: roms, onDone: () => { loadRoms(); loadPippin(); } }),
+        }),
+        button('Upload ROM File…', { className: 'btn-small', onClick: () => pippinRomInput.click() }),
+        button('Upload Disc (.iso/.bin/.cue/.zip)…', { className: 'btn-small', onClick: () => pippinDiscInput.click() }),
+        !haveConsole ? button('Create Pippin Console', { className: 'btn-small', onClick: createPippinConsole }) : null,
+      ),
+      h('h3', { class: 'subhead' }, 'Installed Games'),
+      installedEl,
+      h('h3', { class: 'subhead' }, 'Archive.org Pippin Game Library'),
+      h('div', { class: 'pippin-filters' }, searchInput, h('div', { class: 'select-wrap' }, regionSelect), button('Refresh', { className: 'btn-small', onClick: async () => { pippinData = await get('/api/v1/pippin/games?refresh=1'); renderPippin(); } })),
+      browserEl,
+    );
   }
 
   /** GET /machines/catalog waits for the download (or reports why it failed); then reload the list. */
@@ -175,10 +461,11 @@ export function render() {
     const cap = pct != null ? progressBar(pct, `${m.name} disk usage`) : null;
     if (cap) cap.classList.add('capacity');
     const canChoose = m.id !== activeDesired && store.settings && store.settings.defs.has('machine.active');
+    const machineIcon = m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'storage';
     return h(
       'li',
       { class: 'machine' },
-      h('span', { class: 'machine-icon', html: pixelIcon('storage', 32) }),
+      h('span', { class: 'machine-icon', html: pixelIcon(machineIcon, 32) }),
       h(
         'div',
         { class: 'machine-main' },
@@ -415,19 +702,27 @@ export function render() {
   async function startImport(c) {
     const resuming = !c.imported && c.partial_bytes > 0 && !c.partial_complete;
     const rem = resuming && c.download_bytes ? Math.max(0, c.download_bytes - c.partial_bytes) : c.download_bytes;
-    const ok = await confirm({
-      title: `${resuming ? 'Resume downloading' : 'Import'} ${c.name}?`,
-      icon: 'note',
-      message: [
-        resuming
-          ? `RetroBoot continues the paused download (${formatBytes(rem)} remaining), checks the SHA-256 checksum, and adds ${c.name}. Your current machine isn't changed.`
-          : `RetroBoot downloads ${formatBytes(c.download_bytes)}, verifies it, and adds it as a new machine. Your current machine isn't changed.`,
-      ],
-      confirmLabel: resuming ? 'Resume' : 'Import',
-    });
-    if (!ok) return;
+    const payload = c.catalog ? { catalog_id: c.id, catalog: c.catalog } : { catalog_id: c.id };
+    if (!resuming && isG5CompatibleOsx(c) && isX86Host()) {
+      const g5Choice = await openG5ImportModal(c, { status: store.status });
+      if (!g5Choice) return;
+      payload.family = g5Choice.family;
+      if (g5Choice.settings) payload.settings = g5Choice.settings;
+    } else {
+      const ok = await confirm({
+        title: `${resuming ? 'Resume downloading' : 'Import'} ${c.name}?`,
+        icon: 'note',
+        message: [
+          resuming
+            ? `RetroBoot continues the paused download (${formatBytes(rem)} remaining), checks the SHA-256 checksum, and adds ${c.name}. Your current machine isn't changed.`
+            : `RetroBoot downloads ${formatBytes(c.download_bytes)}, verifies it, and adds it as a new machine. Your current machine isn't changed.`,
+        ],
+        confirmLabel: resuming ? 'Resume' : 'Import',
+      });
+      if (!ok) return;
+    }
     try {
-      const job = asJob(await post('/api/v1/machines/import', c.catalog ? { catalog_id: c.id, catalog: c.catalog } : { catalog_id: c.id }));
+      const job = asJob(await post('/api/v1/machines/import', payload));
       if (!job) return;
       importJobs.set(entryKey(c), job.id);
       renderCatalog();

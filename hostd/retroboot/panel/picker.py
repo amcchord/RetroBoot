@@ -623,8 +623,11 @@ class ChooseMacs(Screen):
                                  "small"))
         for note in self.notes():
             items.append(ui.text(note, "small"))
+        from .oobe import pippin_supported
+        pip_ok, _ = pippin_supported(self.app)
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
-                                ui.btn("host-only", "Install RetroBoot Only…")))
+                                ui.btn("host-only", "Install RetroBoot Only…"),
+                                ui.btn("pippin-oobe", "Set Up Mac or Pippin…") if pip_ok else None))
         sel_c = ps.get(sel)
         buttons = []
         if show_lib and sel_c is not None:
@@ -704,6 +707,15 @@ class ChooseMacs(Screen):
             ps._fix_startup()
             self.st.plan = []
             self.st.host_only = True
+            self.st.oobe_after_install = True
+            await p.show(DisplayCheck(p))
+        elif id == "pippin-oobe":
+            ps.checked.clear()
+            ps.touched = True
+            ps._fix_startup()
+            self.st.plan = []
+            self.st.host_only = True
+            self.st.oobe_after_install = True
             await p.show(DisplayCheck(p))
         elif id == "signin":
             await p.show(SignIn(p))
@@ -715,11 +727,45 @@ class ChooseMacs(Screen):
                 await p.refresh()
                 return
             self.st.host_only = False
+            self.st.oobe_after_install = False
             self.st.plan = plan_install(ps, self.app)
             self.app.lifecycle.event("installer_macs_chosen", count=len(chosen),
                                      sources=sorted({c.source for c in chosen}),
                                      startup=next((m["id"] for m in self.st.plan if m["startup"]), None),
                                      needed_bytes=ps.needed(), room_bytes=room_for_macs(self.st.target))
+            from .g5_oobe import G5HardwareGraphicsScreen, g5_wizard_eligible
+            osx_item = next(
+                (m for m in self.st.plan if g5_wizard_eligible(
+                    self.app,
+                    entry_id=m["choice"].machine_id,
+                    name=m["name"],
+                    os_version=m["choice"].os_version,
+                    guest_os=(m["choice"].entry or {}).get("guestOS") if isinstance(m["choice"].entry, dict) else None,
+                )),
+                None,
+            )
+            if osx_item is not None:
+                async def on_g5_selected(fam: str, g5_settings: dict) -> None:
+                    for item in self.st.plan:
+                        if g5_wizard_eligible(
+                            self.app,
+                            entry_id=item["choice"].machine_id,
+                            name=item["name"],
+                            os_version=item["choice"].os_version,
+                            guest_os=(item["choice"].entry or {}).get("guestOS") if isinstance(item["choice"].entry, dict) else None,
+                        ):
+                            item["family"] = fam
+                            item["settings"] = dict(g5_settings)
+                    await p.show(DisplayCheck(p))
+
+                await p.show(G5HardwareGraphicsScreen(
+                    p,
+                    osx_item["name"],
+                    back=lambda: p.show(self),
+                    on_selected=on_g5_selected,
+                    os_version=osx_item["choice"].os_version,
+                ))
+                return
             await p.show(DisplayCheck(p))
 
 

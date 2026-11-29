@@ -62,6 +62,7 @@ from .audio import qemu_audiodev
 from .display import guest_geometry, guest_limits
 from .machines import QUADRA800, MachineError, MachineUnavailable, safe_path
 from .schema import QUADRA_RAM_CHOICES, QUADRA_RAM_DEFAULT
+from .util import read_json
 
 if TYPE_CHECKING:
     from .config import Paths
@@ -576,8 +577,17 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         raise MachineError("Invalid classic volume name")
     name = re.sub(r"[^A-Za-z0-9 ._-]", "", machine.name)[:40] or machine.id
     tb = options.tb_size_mb
-    if type(tb) is not int or tb not in (64, 128, 256, 512):
+    if type(tb) is not int or tb not in (32, 64, 128, 256, 512):
         raise MachineError("Unsupported translation buffer size")
+    if tb == 32:
+        # Older packages discard all translations when the cache fills.
+        try:
+            manifest = read_json(root / "manifest.json", 16 * 1024 * 1024)
+        except (OSError, ValueError):
+            manifest = {}
+        features = manifest.get("features") if isinstance(manifest, dict) else None
+        if not isinstance(features, list) or "tcg-tb-evict" not in features:
+            tb = 64
     args = [qemu, "-accel", f"tcg,tb-size={tb}", "-M", "q800,fb=none,audiodev=snd0", "-m", str(ram),
             "-bios", rom, "-L", str(share),
             "-drive", f"file={pram},format=raw,if=mtd",

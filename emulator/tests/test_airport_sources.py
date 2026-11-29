@@ -36,9 +36,11 @@ class AirPortSources(unittest.TestCase):
                                                      'retroboot-screamer-', 'retroboot-vga-',
                                                      'retroboot-hid-', 'retroboot-ati-', 'retroboot-ide-srst-',
                                                      'retroboot-via-', 'retroboot-relative-', 'retroboot-tcg-'))
+                            or Path(p).name.startswith('qemu-pippin-')
                             or p in ('emulator/patches/retroboot-macosx-nvram.patch',
                                      'emulator/patches/retroboot-macosx-agp.patch',
-                                     'emulator/patches/retroboot-macosx-flash.patch')
+                                     'emulator/patches/retroboot-macosx-flash.patch',
+                                     'emulator/patches/classicmac-texture-swap.patch')
                             for p in paths[card + 1:]), paths[card + 1:])
         for e in entries:
             self.assertEqual(sha(ROOT / e['path']), e['sha256'], e['path'])

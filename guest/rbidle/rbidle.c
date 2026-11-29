@@ -53,6 +53,13 @@
  * (the Process Manager's idle loop, many thousand calls a second).  See
  * guest/reports/quadra-guest-2026-10-24.md for the measurements.
  *
+ * Mac OS 8.1's foreground Launcher can spend most of a slow host's tick
+ * dispatching null events through Finder. After three quiet ticks with the
+ * Launcher control panel frontmost, the same idle handler can wait on its
+ * first call. Any queued event, held key or button, mouse movement, or
+ * foreground change clears or restarts the grace period. The ordinary
+ * threshold continues to serve games and other applications.
+ *
  * When it does nothing.  On anything but a 68040 (Gestalt 'proc'), on a
  * PowerPC Mac ('cput'), before System 7.5, with virtual memory on (Mac OS
  * may then run tasks in user mode, where STOP and moving from SR trap), when
@@ -72,6 +79,8 @@
  */
 #include <Gestalt.h>
 #include <MacMemory.h>
+#include <MacWindows.h>
+#include <stddef.h>
 #include <OSUtils.h>
 #include <LowMem.h>
 #include "Retro68Runtime.h"
@@ -81,7 +90,9 @@
 #endif
 #define RBIDLE_MAX_SITES 4
 #define RBIDLE_SEARCH_BACK 0x80          /* bytes before 7003 A09F */
-#define RBIDLE_VERSION 0x0100            /* 1.0, as in 'vers' */
+#define RBIDLE_VERSION 0x0110            /* 1.1, as in 'vers' */
+#define RBIDLE_MAC_OS_81 0x0810
+#define RBIDLE_LAUNCHER_QUIET_TICKS 3
 #define kRBidSelector 'RBid'
 
 /* Info block offsets (keep in sync with the assembly and rbidle_check.py) */
@@ -95,6 +106,12 @@
 #define STR(x) #x
 #define XSTR(x) STR(x)
 
+/* The Launcher check runs inside the existing masked 68k idle handler. */
+_Static_assert(offsetof(WindowRecord, windowKind) == 108, "WindowRecord kind");
+_Static_assert(offsetof(WindowRecord, visible) == 110, "WindowRecord visibility");
+_Static_assert(offsetof(WindowRecord, hilited) == 111, "WindowRecord activation");
+_Static_assert(offsetof(WindowRecord, titleHandle) == 134, "WindowRecord title");
+
 /*
  * The block copied into the system heap.  Only PC-relative references, so it
  * runs wherever it is copied.  Offsets: 0 magic "RBidIdle", 8 u16 layout
@@ -106,6 +123,7 @@ __asm__(
 "    .section .text.rbidle_block,\"ax\",@progbits\n"
 "    .globl rbidle_block\n"
 "    .globl rbidle_block_end\n"
+"    .globl rbidle_launcher_enabled\n"
 "    .even\n"
 "rbidle_block:\n"
 "    .ascii \"RBidIdle\"\n"
@@ -136,20 +154,99 @@ __asm__(
 "3:  addq.w  #1,24(%a0)\n"
 "    move.w  24(%a0),%d0\n"
 "    cmp.w   26(%a0),%d0\n"
-"    bcs.s   2f\n"                      /* not idle long enough yet */
+"    bcs.s   rbidle_launcher\n"          /* Launcher may wait earlier */
+"rbidle_stop:\n"
 "    addq.l  #1,16(%a0)\n"
 "    stop    #0x2000\n"                 /* sleep until the next interrupt */
 "    bra.s   2f\n"
 "1:  clr.w   24(%a0)\n"                 /* busy: start a new run */
-"2:  move.l  (%sp)+,%d0\n"
+"    move.l  %a1,-(%sp)\n"
+"    lea     launcher_state(%pc),%a1\n"
+"    clr.l   8(%a1)\n"                  /* restart the quiet period */
+"    move.l  (%sp)+,%a1\n"
+"2:\n"
+"rbidle_done:\n"
+"    move.l  (%sp)+,%d0\n"
 "    move.w  (%sp)+,%sr\n"
 "    movea.l (0x02B6).w,%a0\n"          /* what the replaced instructions did; */
 "    adda.w  #0x80,%a0\n"               /* adda, not lea: no copy of the signature */
 "    rts\n"
+"rbidle_launcher:\n"
+"    move.l %a1,-(%sp)\n"
+"    lea launcher_state(%pc),%a1\n"
+"    tst.b 24(%a1)\n" /* verified Mac OS version */
+"    beq.w launcher_continue\n"
+"    cmpi.l #0x0646696e,(0x0910).w\n" /* CurApName = "Finder" */
+"    bne.w launcher_busy\n"
+"    cmpi.w #0x6465,(0x0914).w\n"
+"    bne.w launcher_busy\n"
+"    cmpi.b #0x72,(0x0916).w\n"
+"    bne.w launcher_busy\n"
+"    tst.b (0x0172).w\n" /* MBState, released */
+"    bpl.w launcher_busy\n"
+"    move.l (0x0174).w,%d0\n" /* KeyMap */
+"    or.l (0x0178).w,%d0\n"
+"    or.l (0x017c).w,%d0\n"
+"    or.l (0x0180).w,%d0\n"
+"    bne.w launcher_busy\n"
+"    movea.l (0x09d6).w,%a1\n" /* WindowList */
+"    cmpa.w #0,%a1\n"
+"    beq.w launcher_busy\n"
+"    cmpi.w #20,108(%a1)\n" /* Control panel's window kind */
+"    bne.w launcher_busy\n"
+"    tst.b 110(%a1)\n" /* visible */
+"    beq.w launcher_busy\n"
+"    tst.b 111(%a1)\n" /* hilited */
+"    beq.s launcher_busy\n"
+"    movea.l 134(%a1),%a1\n" /* titleHandle */
+"    cmpa.w #0,%a1\n"
+"    beq.s launcher_busy\n"
+"    movea.l (%a1),%a1\n"
+"    cmpa.w #0,%a1\n"
+"    beq.s launcher_busy\n"
+"    cmpi.b #8,(%a1)\n"
+"    bne.s launcher_busy\n"
+"    cmpi.l #0x4c61756e,1(%a1)\n" /* Launcher */
+"    bne.s launcher_busy\n"
+"    cmpi.l #0x63686572,5(%a1)\n"
+"    bne.s launcher_busy\n"
+"    lea launcher_state(%pc),%a1\n"
+"    move.l (0x082c).w,%d0\n"
+"    cmp.l (0x0830).w,%d0\n"
+"    bne.s launcher_busy\n"
+"    cmp.l 12(%a1),%d0\n"
+"    bne.s launcher_record\n"
+"    move.l (0x09d6).w,%d0\n"
+"    cmp.l 8(%a1),%d0\n"
+"    bne.s launcher_record\n"
+"    move.l (0x016a).w,%d0\n"
+"    sub.l 16(%a1),%d0\n"
+"    cmpi.l #" XSTR(RBIDLE_LAUNCHER_QUIET_TICKS) ",%d0\n"
+"    bcs.s launcher_continue\n"
+"    addq.l #1,20(%a1)\n"
+"    move.l (%sp)+,%a1\n"
+"    bra.w rbidle_stop\n"
+"launcher_record:\n"
+"    move.l (0x09d6).w,8(%a1)\n"
+"    move.l (0x082c).w,12(%a1)\n"
+"    move.l (0x016a).w,16(%a1)\n"
+"    bra.s launcher_continue\n"
+"launcher_busy:\n"
+"    lea launcher_state(%pc),%a1\n"
+"    clr.l 8(%a1)\n"
+"launcher_continue:\n"
+"    move.l (%sp)+,%a1\n"
+"    bra.w rbidle_done\n"
+"launcher_state:\n"
+"    .ascii \"RBidLnch\"\n"
+"    .long 0,0,0,0\n" /* window, mouse, quiet tick, early STOPs */
+"rbidle_launcher_enabled:\n"
+"    .byte 0\n"
+"    .even\n"
 "rbidle_block_end:\n"
 "    .text\n");
 
-extern const char rbidle_block[], rbidle_handler[], rbidle_block_end[];
+extern const char rbidle_block[], rbidle_block_end[], rbidle_launcher_enabled[];
 
 static int is_site(const volatile UInt16 *q)
 {
@@ -182,21 +279,23 @@ static short find_sites(const volatile UInt16 *start, const volatile UInt16 *end
     return n;
 }
 
-static int machine_ok(void)
+static UInt16 supported_system_version(void)
 {
     long r;
+    UInt16 system;
 
     if (Gestalt(kRBidSelector, &r) == noErr)
         return 0;                           /* already active */
     if (Gestalt(gestaltSystemVersion, &r) != noErr || (r & 0xFFFF) < 0x0750)
         return 0;
+    system = (UInt16)r;
     if (Gestalt(gestaltProcessorType, &r) != noErr || r != gestalt68040)
         return 0;
     if (Gestalt(gestaltNativeCPUtype, &r) == noErr && r >= 0x0100)
         return 0;                           /* PowerPC */
     if (Gestalt(gestaltVMAttr, &r) == noErr && (r & (1L << gestaltVMPresent)))
         return 0;
-    return 1;
+    return system;
 }
 
 static void run(void)
@@ -206,10 +305,12 @@ static void run(void)
     unsigned long size = (unsigned long)(rbidle_block_end - rbidle_block);
     unsigned long handler;
     unsigned short sr;
+    UInt16 system;
     char *block;
     short n, i;
 
-    if (!machine_ok())
+    system = supported_system_version();
+    if (!system)
         return;
     n = find_sites((const volatile UInt16 *)sys, (const volatile UInt16 *)sys->bkLim, sites);
     if (n <= 0)
@@ -221,6 +322,7 @@ static void run(void)
     handler = (unsigned long)block + OFF_HANDLER;
     *(UInt16 *)(block + OFF_SITES) = n;
     *(UInt32 *)(block + OFF_VERSION) = RBIDLE_VERSION;
+    block[rbidle_launcher_enabled - rbidle_block] = system == RBIDLE_MAC_OS_81;
     for (i = 0; i < n; i++)
         *(UInt32 *)(block + OFF_SITE + 4 * i) = (UInt32)sites[i];
 

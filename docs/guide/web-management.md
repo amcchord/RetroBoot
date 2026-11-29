@@ -4,7 +4,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 3.5.1 in RetroBoot's MIT Platinum theme.</sub>
+<sub>Rendered from RetroBoot 4.0.0 in RetroBoot's MIT Platinum theme.</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 
@@ -24,7 +24,7 @@ The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the
 
 A code works once and expires after 5 minutes. After too many wrong codes it's retired, and **New Code** makes another. Paired browsers are listed under **Paired Devices**, where you can sign them out one by one:
 
-<img src="../images/manual/web-devices.png" width="760" alt="Paired Devices: each browser with the date it was paired and when it was last active, with Remove and Sign Out buttons">
+<img src="../images/manual/web-devices.png" width="760" alt="Devices and Controllers: connected Bluetooth and USB game controllers plus paired browsers with Remove and Sign Out buttons">
 
  Unticking **Allow web management** turns the web page off entirely; the panel on the computer always keeps working.
 
@@ -39,16 +39,16 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **Overview** | Whether Mac OS is running, its startup timeline, a live picture, the address and version |
 | **[Screen](screen.md)** | Seeing, hearing, and controlling Mac OS from a browser |
 | **[Files](files.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
-| **Machine & Startup** | Default Mac, per-Mac memory & graphics defaults, processor, time zone, battery display, automatic start and startup indicator |
-| **Display & Input** | Display scaling, pixel size, graphics card (3D acceleration), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `Off`), natural scrolling and mouse DPI |
+| **Machine & Startup** | Default Mac or Pippin console, per-Mac memory & G4/G5 hardware switch (`PowerMac7,3` + Radeon ROMs), processor, time zone, battery display, automatic start and startup indicator |
+| **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration & GL modes), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
 | **Printers** | Configure physical/network/USB **CUPS** printers, switch Mac output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
-| **Storage & Media** | Your Macs, automatic **Fresh Install** & manual checkpoints, 13-Mac catalog imports, USB drive sharing, and CD-ROM disc |
+| **Storage & Media** | Your Macs, automatic **Fresh Install** & manual checkpoints, 14-Mac catalog imports, **Apple Pippin Console & Archive.org Game Library**, USB drive sharing, and CD-ROM disc |
 | **Network** | Quick-jump sections, **Modern Web Helper** with **Sites not to help (whitelist)** passthrough, Wi-Fi, Mac OS AirPort networking, and the remote screen |
 | **Diagnostics** | Versions, screenshots, the startup timeline, logs and evidence bundles |
 | **Recovery** | Clean and forced restarts and shutdowns, and the last settings that worked |
 | **[Software Update](software-update.md)** | Installing a newer RetroBoot, or going back |
-| **Paired Devices** | The browsers that can manage this RetroBoot |
+| **Devices & Controllers** | Connected USB & Bluetooth game controllers (`AppleJack` link) and the browsers paired to manage this RetroBoot |
 
 The menu bar works like Mac OS's. The **Mac OS** menu has Start, Restart, Shut Down and the force actions. The RetroBoot menu (the little Mac at the left) has **About RetroBoot**, **Software Update…**, **Restart RetroBoot…** and **Turn Off RetroBoot…**. **View ▸ Browser Pixel Size** chooses how many screen pixels each Mac pixel gets in this browser. Automatic matches your screen, and only sizes your screen can draw exactly are offered.
 
@@ -121,4 +121,4 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 - Wi-Fi passwords go to the computer's network manager and are never shown, logged or given to Mac OS.
 - Mac OS itself can't reach this page or any other service on the computer.
 
-<sub>Screenshots on this page are rendered from RetroBoot 3.4.2's MIT Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>
+<sub>Screenshots on this page are rendered from RetroBoot 4.0.0's MIT Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>

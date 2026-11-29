@@ -1,0 +1,50 @@
+RetroBoot: publish each 68k virtio input report with one used-ring update.
+
+The NuBus tablet typically queues X, Y and SYN in one report. Fill all
+its buffers and publish their used entries together with the existing
+virtqueue batch API. The guest still receives one notification per
+report, and the split ring needs one publish barrier instead of three.
+Free the element metadata when a short queue makes us rewind a report.
+
+diff --git a/hw/input/virtio-input.c b/hw/input/virtio-input.c
+index 6494cfb..32237cb 100644
+--- a/hw/input/virtio-input.c
++++ b/hw/input/virtio-input.c
+@@ -8,6 +8,7 @@
+ #include "qapi/error.h"
+ #include "qemu/iov.h"
+ #include "qemu/module.h"
++#include "qemu/rcu.h"
+ #include "trace.h"
+
+ #include "hw/virtio/virtio.h"
+@@ -48,7 +49,9 @@ void virtio_input_send(VirtIOInput *vinput, virtio_input_event *event)
+         elem = virtqueue_pop(vinput->evt, sizeof(VirtQueueElement));
+         if (!elem) {
+             while (--i >= 0) {
+-                virtqueue_unpop(vinput->evt, vinput->queue[i].elem, 0);
++                elem = vinput->queue[i].elem;
++                virtqueue_unpop(vinput->evt, elem, 0);
++                g_free(elem);
+             }
+             vinput->qindex = 0;
+             trace_virtio_input_queue_full();
+@@ -57,14 +60,16 @@ void virtio_input_send(VirtIOInput *vinput, virtio_input_event *event)
+         vinput->queue[i].elem = elem;
+     }
+
+-    /* ... and finally pass them to the guest */
++    /* Publish a complete input report with one used-ring update. */
++    RCU_READ_LOCK_GUARD();
+     for (i = 0; i < vinput->qindex; i++) {
+         elem = vinput->queue[i].elem;
+         len = iov_from_buf(elem->in_sg, elem->in_num,
+                            0, &vinput->queue[i].event, sizeof(virtio_input_event));
+-        virtqueue_push(vinput->evt, elem, len);
++        virtqueue_fill(vinput->evt, elem, len, i);
+         g_free(elem);
+     }
++    virtqueue_flush(vinput->evt, vinput->qindex);
+     virtio_notify(VIRTIO_DEVICE(vinput), vinput->evt);
+     vinput->qindex = 0;
+ }

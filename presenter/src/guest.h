@@ -8,12 +8,15 @@
 
 #include "loop.h"
 #include "region.h"
+#include "scale.h"
 
 enum {
     RBD_HELLO = 1,
     RBD_SURFACE = 2,
     RBD_DAMAGE = 3,
     RBD_GUEST_EVENT = 4,
+    RBD_CURSOR = 5,
+    RBD_MOUSE = 6,
     RBD_KEY = 16,
     RBD_POINTER_ABS = 17,
     RBD_BUTTON = 18,
@@ -21,6 +24,7 @@ enum {
     RBD_RELEASE_ALL = 20,
     RBD_REFRESH_RATE = 21,
     RBD_POINTER_REL = 22,
+    RBD_GAMEPAD = 23,
 };
 
 #define RBD_VERSION 1
@@ -28,6 +32,9 @@ enum {
 #define RBD_MAX_DIM 8192
 #define RBD_HELLO_LEN 48
 #define RBD_SURFACE_LEN 24
+#define RBD_CURSOR_MAX 64
+#define RBD_CURSOR_HDR_LEN 20
+#define RBD_MOUSE_LEN 12
 
 struct rbd_msg {
     uint32_t type;
@@ -48,6 +55,14 @@ struct rbd_msg {
             const char *json;
             size_t len;
         } event;
+        struct {
+            uint32_t width, height, hot_x, hot_y, format;
+            const uint8_t *pixels;
+        } cursor;
+        struct {
+            int32_t x, y;
+            uint32_t visible;
+        } mouse;
     } u;
 };
 
@@ -66,6 +81,8 @@ struct rb_guest_cb {
     void (*surface)(void *data);
     void (*damage)(void *data, const rb_rect *rects, int n);
     void (*event)(void *data, const char *json, size_t len);
+    void (*cursor)(void *data);
+    void (*mouse)(void *data);
 };
 
 #define RB_GUEST_QUEUE 512
@@ -98,6 +115,12 @@ struct rb_guest {
     /* stats */
     uint64_t damage_msgs, surfaces, dropped_out, connections;
     uint32_t last_seq;
+    /* hardware cursor (ARGB8888) */
+    bool cursor_defined;
+    uint32_t cursor_w, cursor_h, cursor_hot_x, cursor_hot_y;
+    uint32_t cursor_px[RBD_CURSOR_MAX * RBD_CURSOR_MAX];
+    int32_t mouse_x, mouse_y;
+    bool mouse_visible;
 };
 
 int rb_guest_listen(struct rb_guest *g, struct rb_loop *loop, const char *path, const char *group,
@@ -113,3 +136,9 @@ void rb_guest_send_button(struct rb_guest *g, uint32_t button, bool down);
 void rb_guest_send_resize(struct rb_guest *g, uint32_t w, uint32_t h);
 void rb_guest_send_release_all(struct rb_guest *g);
 void rb_guest_send_refresh(struct rb_guest *g, uint32_t interval_ms);
+void rb_guest_send_gamepad(struct rb_guest *g, uint32_t mask);
+
+/* Hardware cursor guest-space bounding box and alpha-blended compositing onto
+ * the scaled guest viewport (shadow XRGB8888 buffer). */
+rb_rect rb_cursor_guest_rect(const struct rb_guest *g);
+void rb_cursor_compose(const rb_layout *l, uint32_t *dst, int dst_stride, const struct rb_guest *g, rb_rect area);

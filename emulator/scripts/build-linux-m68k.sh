@@ -22,6 +22,7 @@ PORT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOCK="$PORT_ROOT/emulator/manifests/m68k.lock.json"
 PORT_WORK="${PORT_WORK:-$PORT_ROOT/build/linux-m68k}"
 PORT_PACKAGE="${PORT_PACKAGE:-$PORT_ROOT/output/linux-m68k}"
+PORT_OPT_CFLAGS_GIVEN="${PORT_OPT_CFLAGS:-}"
 PORT_OPT_CFLAGS="${PORT_OPT_CFLAGS:--O2}"
 PORT_ARCH="${PORT_ARCH:-x86_64}"
 : "${PORT_M68K_FIRMWARE:?PORT_M68K_FIRMWARE must name the directory with mac_qfb.rom, classicvirtio-68k.rom and q800-pram-seed.img}"
@@ -38,6 +39,16 @@ case "$PORT_ARCH" in
       echo 'PORT_ARCH=arm64 needs aarch64-linux-gnu-gcc and -pkg-config (run inside the cross chroot).' >&2; exit 1;
     }
     PORT_CONFIGURE_ARCH=(--cross-prefix=aarch64-linux-gnu-)
+    # Speed on the slowest arm64 target, the Raspberry Pi Zero 2 W (in-order
+    # Cortex-A53): a Mac OS cold start runs QEMU's own C code more than half
+    # the time (translation, softmmu, devices), and -O3 with link-time
+    # optimization and A53 scheduling reached the 8.1 desktop in 31 s against
+    # 35 s at -O2 (emulator/reports/zero2w-performance-2026-11-28.md).  QOM
+    # cast checks off as well.  PORT_OPT_CFLAGS, when given, still wins.
+    if [ -z "$PORT_OPT_CFLAGS_GIVEN" ]; then
+      PORT_OPT_CFLAGS='-O3 -mtune=cortex-a53'
+      PORT_CONFIGURE_ARCH+=(--enable-lto --disable-qom-cast-debug)
+    fi
     # No fused multiply-add where x86-64 has none (build-linux.sh explains).
     case " $PORT_OPT_CFLAGS " in
       *' -ffp-contract=off '*) ;;
@@ -52,13 +63,17 @@ PORT_BUILD="$PORT_WORK/build"
 mkdir -p "$PORT_BUILD" "$PORT_WORK/logs"
 # The presenter owns the screen (-display retroboot); VNC stays for headless
 # diagnostics. No SDL/GTK window frontends. ALSA, slirp (dp83932 user
-# networking) and virtfs (virtio-9p shared folder).
+# networking) and virtfs (virtio-9p shared folder). The other audio backends
+# are off explicitly: QEMU links libpulse/libsndio whenever their dev packages
+# are in the build root (the cross chroot gained them), and the appliance
+# images have neither library, so such a binary would not start.
 if [ ! -f "$PORT_BUILD/build.ninja" ]; then
   (
     cd "$PORT_BUILD"
     "$PORT_SOURCE/configure" "${PORT_CONFIGURE_ARCH[@]}" --target-list=m68k-softmmu --enable-tcg \
       --enable-slirp --enable-vnc --enable-virtfs --disable-sdl --disable-gtk \
-      --audio-drv-list=alsa --disable-docs --disable-guest-agent \
+      --audio-drv-list=alsa --disable-pa --disable-sndio --disable-jack --disable-pipewire --disable-oss \
+      --disable-docs --disable-guest-agent \
       --disable-cocoa --enable-werror \
       --extra-cflags="$PORT_OPT_CFLAGS" --extra-cxxflags="$PORT_OPT_CFLAGS"
   ) 2>&1 | tee "$PORT_WORK/logs/configure.log"

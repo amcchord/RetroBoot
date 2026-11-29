@@ -8,10 +8,10 @@ All **14 ready-to-run Macs** are built into RetroBoot's catalog—no extra setup
 
 ## Quick 3-step overview
 
-1. **Download:** Pick your installer from the [RetroBoot 3.5.1 downloads portal](https://mcchord.net/retroboot-downloads/):
-   - **x86-64 PC or Intel Mac:** download `retroboot-installer-3.5.1-product.iso` (USB/DVD) or `retroboot-installer-3.5.1-universal-product.img.xz` (universal USB/SD image for 64-bit/32-bit UEFI and BIOS x86 PCs/Macs plus Raspberry Pi 4/5).
-   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-3.5.1-rpi-product.img.xz` directly).
-   - **Raspberry Pi Zero 2 W:** download `retroboot-3.5.1-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5 and Mac OS 8.1; requires a USB OTG adapter/hub for keyboard & mouse).
+1. **Download:** Pick your installer from the [RetroBoot 4.0.0 downloads portal](https://mcchord.net/retroboot-downloads/):
+   - **x86-64 PC or Intel Mac:** download `retroboot-installer-4.0.0-product.iso` (USB/DVD) or `retroboot-installer-4.0.0-universal-product.img.xz` (universal USB/SD image for 64-bit/32-bit UEFI and BIOS x86 PCs/Macs plus Raspberry Pi 4/5).
+   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-4.0.0-rpi-product.img.xz` directly).
+   - **Raspberry Pi Zero 2 W:** download `retroboot-4.0.0-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5, Mac OS 8.1, and RetroBoot Idle 1.1; requires a USB OTG adapter/hub for keyboard & mouse).
 2. **Flash to USB or SD:** Use **balenaEtcher**, **Raspberry Pi Imager**, `dd` ([terminal examples](../dev/testing-other-hardware.md#write-the-stick)), or **Rufus in DD Image mode**.
    - **Windows Rufus tip:** When Rufus prompts for image mode, always select **Write in DD Image mode** (ISO mode breaks dual UEFI/BIOS boot and the `RBINSTEFI` setup folder).
    - **macOS popup warning:** Right after flashing finishes, macOS may say *"The disk you inserted was not readable by this computer."* Always click **Ignore** (or **Eject**) — **never click Initialize**, or it will erase the card/USB stick.
@@ -67,7 +67,7 @@ On erase confirmation, **Cancel** is always the default safe button:
 
 <img src="../images/manual/installer-macs.png" width="586" alt="Choose Macs to Install lists available Macs, Image Servers and Install RetroBoot Only">
 
-If you want to set up the computer first and download Macs later, choose **Install RetroBoot Only…** (RetroBoot Setup runs on first boot).
+If you want to set up the computer first and choose between **Classic Mac & Mac OS X** or **Apple / Bandai Pippin** on first boot, choose **Install RetroBoot Only…** (RetroBoot **4.0 OOBE** runs at startup). Selecting **Mac OS X 10.4 Tiger** in the installer recommends **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800** with a guided Copyright & ROM download walkthrough (**10.3.9 Panther** runs on Power Mac G4).
 
 ### 5. Display & Time Zone
 
@@ -100,7 +100,7 @@ When installation completes, pull the USB stick out and click **Restart** to boo
 Verified on VirtualBox 6.0 and 7.1 (`x86_64` host):
 
 1. Create a **64-bit Linux** VM (for example **Debian (64-bit)** or **Other Linux (64-bit)**) with at least **1024 MiB RAM** (**2048 MiB+** recommended), **I/O APIC enabled**, **VMSVGA** or **VBoxVGA** graphics, and at least an **8 GiB** target disk. Do not pick 32-bit or **Mac OS X (32-bit)** guest profiles (`x86_64` CPU required).
-2. **Preferred boot media:** Attach `retroboot-installer-3.5.1-product.iso` to the IDE/SATA optical drive, or convert the extracted `.img` to a raw VMDK (`VBoxManage internalcommands createrawvmdk`) on SATA/IDE — both boot in UEFI and BIOS modes.
+2. **Preferred boot media:** Attach `retroboot-installer-4.0.0-product.iso` to the IDE/SATA optical drive, or convert the extracted `.img` to a raw VMDK (`VBoxManage internalcommands createrawvmdk`) on SATA/IDE — both boot in UEFI and BIOS modes.
 3. **If booting the Universal `.img` over VirtualBox USB:** VirtualBox's UEFI firmware loads EHCI (USB 2.0) and xHCI (USB 3.0) drivers, **not** USB 1.1 OHCI. Leaving USB 1.1 (OHCI) active prevents VirtualBox UEFI from seeing the USB stick (`No bootable option` / `No mapping found` in the EFI shell). Either enable **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** *and* disable OHCI, or boot from the `.iso` / SATA raw VMDK instead.
 
 ## Installing on Raspberry Pi

@@ -2,19 +2,23 @@
 
 On most installs, power-on plays your startup chime (when staged) and boots straight through the checkerboard to the Mac Finder using the Mac, display scale, and time zone you chose in the installer. This page covers setting up a fresh install with no Mac yet, how RetroBoot prepares disks, and changing controls later.
 
-## Getting a Mac OS system
+## Unified 4.0 OOBE: Choosing Mac or Apple Pippin
 
-If you chose **Install RetroBoot Only…**, first start opens **RetroBoot Setup**:
+If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot **4.0.0**'s unified onboarding (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`):
 
-<img src="../images/manual/pi45-first-setup.png" width="508" alt="RetroBoot Setup welcome window">
+<img src="../images/manual/oobe-choose-system.png" width="540" alt="RetroBoot 4.0 Set Up Mac or Pippin screen">
 
-1. Choose **The Internet** (built-in 13-Mac library—free, HTTPS SHA-256 verified) or **A USB disk** (to import `.tar.gz` Mac archives).
-   - **Quick tip:** Use **Network…** first if you need Wi-Fi, then set your **Time Zone**.
-2. In **Download a Mac**, pick right from the featured choices at the top:
-   - **Kids & Family: Mac OS 9.2.2 Mega Deluxe v4** (*Kid Pix Studio Deluxe*, *Zoombinis*, and 111 classic titles).
-   - **Standard: Mac OS 9.2.2 (v5)** (clean, fast Mac OS 9.2.2 ready for your own software).
-   - Or browse all 13 editions (68k System 7.5.5 / 8.1, Deluxe, SuperDeluxe, and Mac OS X Jaguar/Panther/Tiger on PCs).
-3. RetroBoot downloads, verifies SHA-256, prepares the disk, creates an automatic **"Fresh Install"** checkpoint, and offers **Start Mac OS**.
+1. Configure **Wi-Fi / Network…**, **Bluetooth…** (including wireless game controllers), and your **Command key**, then confirm your auto-detected **Time Zone**.
+2. On **Set Up Mac or Pippin**, choose **Classic Mac & Mac OS X** or **Apple / Bandai Pippin**:
+   - **Apple / Bandai Pippin:** Launches the 6-step Pippin wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump games). See [Chapter 13](../manual/13-apple-bandai-pippin.md).
+   - **Classic Mac & Mac OS X:** Choose **The Internet** (built-in **14-Mac library**—free, HTTPS SHA-256 verified) or **A USB disk** (to import `.tar.gz` archives).
+3. In **Download a Mac**, pick right from the featured choices at the top:
+   - **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (*Kid Pix Studio Deluxe*, *Zoombinis*, Color *The Oregon Trail* v1.2, and 126 curated titles).
+   - **Clean Mac OS 9.2.2** (fast, clean Mac OS 9.2.2 ready for your own software).
+   - Or browse all **14 editions** (68k System 7.5.5 / 8.1 including **8.1 Mega Deluxe**, Deluxe, SuperDeluxe, and Mac OS X Jaguar/Panther on Power Mac G4 plus **10.4 Tiger** on PCs—recommending **Power Mac G5 `PowerMac7,3` + ATI Radeon 9800** with a guided Copyright & ROM walkthrough for Tiger).
+4. RetroBoot downloads, verifies SHA-256, prepares the disk, creates an automatic **"Fresh Install"** checkpoint, and offers **Start Mac OS**.
+
+<img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac G5 and ATI Radeon 9800 recommendation for Mac OS X 10.4 Tiger">
 
 <img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone selector with region popup and city search">
 
@@ -34,12 +38,12 @@ Whenever a Mac disk is imported, RetroBoot prepares it safely offline and saves 
 
 Everything you chose in the installer or in RetroBoot Setup can be changed later in the **RetroBoot** window. Press **Ctrl+Alt+Delete** at any time—even while Mac OS is running—to open it over the dimmed screen:
 
-<img src="../images/retroboot-panel.png" width="720" alt="The RetroBoot window over the dimmed Finder">
+<img src="../images/manual/panel-main-341.png" width="720" alt="The RetroBoot window over the dimmed Finder">
 
 | Icon | What it controls |
 | --- | --- |
-| **Startup Disk** | Pick the default Mac, manage [checkpoints](recovery.md#checkpoints-and-the-startup-disk) (including **Fresh Install**), create blank disks, or boot from a CD/ISO |
-| **Download a Mac** | Download any of the 13 Macs, add custom [image servers](image-servers.md), or import from USB |
+| **Startup Disk** | Pick the default Mac or Pippin console, manage [checkpoints](recovery.md#checkpoints-and-the-startup-disk) (including **Fresh Install**), configure G5 / Pippin **Options…**, create blank disks, or boot from a CD/ISO |
+| **Download a Mac** | Download any of the 14 Macs, add custom [image servers](image-servers.md), or import from USB |
 | **Software Update** | Check for signed over-the-air updates (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W) or install `.rbu` bundles from USB |
 | **Network & Web Access** | Wi-Fi, QR code & pairing code, certificate SHA-256 fingerprint, AirPort adapter, Modern Web Helper |
 | **Display & Sound** | Pixel size, resolution, scaling, rotation, **Startup Chime**, **Test Sound**, **Audio Output**, **Gamepad mode**, mouse DPI & key swaps |

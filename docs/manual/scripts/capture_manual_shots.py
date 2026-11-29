@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Generate and verify all 41 user-manual screenshots under docs/images/manual/.
+"""Generate and verify all 45 user-manual screenshots under docs/images/manual/.
 
 Sources:
   - Group A (20 images): live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh 3.4.1 Web Management UI screenshots against an
+  - Group C (15 images): fresh 4.0.0 Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (MIT Platinum theme;
     RBUI_ASSETS / RB_PLATINUM_BUNDLE / --platinum never used), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (6 images): fresh 3.4.1 local Platinum panel renders generated from
+  - Group D (10 images): fresh 4.0.0 local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (MIT Platinum, 960x540, checkerboard,
     --no-cursor) cropped to window bounds + 32 px checkerboard padding.
@@ -391,12 +391,27 @@ def build_manual_mock():
             "id": "osx-tiger",
             "name": "Mac OS X 10.4.11 Tiger",
             "system": "Mac OS X 10.4.11",
-            "cpu_label": "PowerPC G4 (7400)",
+            "cpu_label": "PowerPC 970FX (G5)",
             "disk_bytes": 32 * 1024 ** 3,
             "disk_used_bytes": int(5.6 * 1024 ** 3),
             "created_at": mock_server.iso(now - 86400 * 3),
             "source": "catalog:osx-tiger-deluxe",
             "guest_os": "macosx-10.4",
+            "family": "powermac-g5",
+            "family_label": "Power Mac G5",
+        },
+        "pippin0": {
+            "id": "pippin0",
+            "name": "Apple Pippin",
+            "system": "Pippin System 7.5.2 (Taos)",
+            "cpu_label": "PowerPC 603 (66 MHz)",
+            "disk_bytes": 512 * 1024 ** 2,
+            "disk_used_bytes": 64 * 1024 ** 2,
+            "created_at": mock_server.iso(now - 3600 * 5),
+            "source": "pippin-wizard",
+            "guest_os": "pippin",
+            "family": "pippin",
+            "family_label": "Apple Pippin",
         },
     }
     m.desired["machine.active"] = "os922-mega-deluxe-v7"
@@ -417,6 +432,9 @@ def build_manual_mock():
         ],
         "osx-tiger": [
             {"id": "cp-20261122-1100", "label": "Fresh Install", "kind": "fresh", "created_at": mock_server.iso(now - 86400 * 3), "size_bytes": int(5.5 * 1024 ** 3), "clean": True},
+        ],
+        "pippin0": [
+            {"id": "cp-20261128-2100", "label": "Initial Pippin Setup", "kind": "fresh", "created_at": mock_server.iso(now - 3600 * 5), "size_bytes": 64 * 1024 ** 2, "clean": True},
         ],
     }
 
@@ -482,16 +500,22 @@ def build_manual_mock():
     ]
 
     m.caps["bluetooth"] = True
-    m.roms = [{"sha256": "0" * 64, "family": "quadra800", "label": "Quadra 800 ROM",
-               "models": "Quadra 610, 650 and 800", "bytes": 1 << 20}]
+    m.roms = [
+        {"sha256": "0" * 64, "kind": "quadra800", "family": "quadra800", "label": "Quadra 800 ROM",
+         "models": "Quadra 610, 650 and 800", "bytes": 1 << 20},
+        {"sha256": "1" * 64, "kind": "ati-radeon-9800", "family": "powermac-g5", "label": "ATI Radeon 9800 Mac FCode ROM",
+         "models": "Power Mac G5 (AGP / QEMU)", "bytes": 128 << 10},
+        {"sha256": "e" * 64, "kind": "pippin", "family": "pippin", "label": "Apple Pippin Kinka 1.3 ROM",
+         "models": "Apple / Bandai Pippin Atmark & @WORLD", "bytes": 1 << 20},
+    ]
 
     # Scrub 0.2.0-dev from seeded logs
     for src_name, lines in m.logs.items():
         m.logs[src_name] = [
-            line.replace("0.2.0-dev", "3.5.1")
-            .replace("0.2.0", "3.5.1")
+            line.replace("0.2.0-dev", "4.0.0")
+            .replace("0.2.0", "4.0.0")
             .replace("os921", "os922-mega-deluxe-v7")
-            .replace("9.2.0-rb3", "9.2.0-rb18")
+            .replace("9.2.0-rb3", "9.2.0-rb22")
             for line in lines
         ]
 
@@ -577,18 +601,18 @@ def build_manual_mock():
         "available": True,
         "reason": None,
         "current": {
-            "version": "3.5.1",
-            "build_id": "3.5.1-20261128T153555Z-04c24bcd",
+            "version": "4.0.0",
+            "build_id": "4.0.0-20261129T000000Z-e55e9110",
             "flavor": "product",
-            "label": "3.5.1 (build 2026-11-28 15:35)",
+            "label": "4.0.0 (build 2026-11-29 00:00)",
             "slot": "a",
         },
         "boot": {"kind": "normal", "committed": True},
         "staged": None,
         "previous": {
-            "version": "3.5.0",
-            "build_id": "3.5.0-20261127T184111Z-110d6924",
-            "label": "3.5.0 (build 2026-11-27 18:41)",
+            "version": "3.5.1",
+            "build_id": "3.5.1-20261128T153555Z-04c24bcd",
+            "label": "3.5.1 (build 2026-11-28 15:35)",
             "newer": False,
             "update_capable": True,
             "slot": "b",
@@ -596,36 +620,36 @@ def build_manual_mock():
         "last_result": {
             "kind": "update",
             "result": "installed",
-            "version": "3.5.1",
-            "at": "2026-11-28T00:10:00Z",
-            "message": "RetroBoot was updated to 3.5.1.",
+            "version": "4.0.0",
+            "at": "2026-11-29T00:00:00Z",
+            "message": "RetroBoot was updated to 4.0.0.",
         },
         "history": [
             {
                 "kind": "update",
                 "result": "installed",
-                "version": "3.5.1",
-                "at": "2026-11-28T00:10:00Z",
-                "message": "RetroBoot was updated to 3.5.1.",
+                "version": "4.0.0",
+                "at": "2026-11-29T00:00:00Z",
+                "message": "RetroBoot was updated to 4.0.0.",
             },
             {
                 "kind": "update",
                 "result": "installed",
-                "version": "3.5.0",
-                "at": "2026-11-27T18:50:00Z",
-                "message": "RetroBoot was updated to 3.5.0.",
+                "version": "3.5.1",
+                "at": "2026-11-28T15:35:00Z",
+                "message": "RetroBoot was updated to 3.5.1.",
             },
         ],
         "usb": [],
         "check": {
-            "at": "2026-11-28T00:15:00Z",
+            "at": "2026-11-29T00:05:00Z",
             "url": "https://mcchord.net/retroboot-downloads/feed.json",
             "found": None,
             "latest": {
-                "version": "3.5.1",
-                "build_id": "3.5.1-20261128T153555Z-04c24bcd",
-                "label": "3.5.1 (build 2026-11-28 15:35)",
-                "bytes": 602_460_160,
+                "version": "4.0.0",
+                "build_id": "4.0.0-20261129T000000Z-e55e9110",
+                "label": "4.0.0 (build 2026-11-29 00:00)",
+                "bytes": 648_000_000,
                 "notes": None,
             },
         },
@@ -637,16 +661,26 @@ def build_manual_mock():
 
     def patched_status_json() -> dict:
         d = orig_status_json()
-        d["host"]["version"] = "3.5.1"
+        d["host"]["version"] = "4.0.0"
+        active_id = m.applied.get("machine.active")
+        active_m = m.machines.get(active_id) or {}
+        if active_m:
+            d["guest"]["machine"] = active_id
+            d["guest"]["machine_name"] = active_m.get("name", active_id)
+            d["guest"]["system"] = active_m.get("system", d["guest"].get("system"))
+            d["guest"]["family"] = active_m.get("family", "powermac")
+            d["guest"]["cpu"] = active_m.get("cpu_label")
+            d["graphics"]["family"] = active_m.get("family", "powermac")
         d["versions"] = {
-            "RetroBoot": "3.5.1",
-            "RetroBoot service": "3.5.1",
-            "Display service": "3.5.1",
+            "RetroBoot": "4.0.0",
+            "RetroBoot service": "4.0.0",
+            "Display service": "4.0.0",
             "Emulator": "QEMU 9.2.0 + ClassicMac patches",
+            "G5 emulator": "QEMU 9.2.0 (PowerMac7,3)",
             "68k emulator": "QEMU 9.2.0 (Quadra 800)",
             "Host kernel": "6.12.48-amd64",
-            "Image": "retroboot-3.5.1-20261128T153555Z-04c24bcd",
-            "Previous slot": "3.5.0-20261127T184111Z-110d6924",
+            "Image": "retroboot-4.0.0-20261129T000000Z-e55e9110",
+            "Previous slot": "3.5.1-20261128T153555Z-04c24bcd",
             "Package manifest": "sha256:7d1e9c0b4a…31f0",
             "Settings schema": str(m.schema_version),
         }
@@ -808,10 +842,10 @@ def capture_web(chrome: str, url: str, out: Path, size: tuple[int, int], scale: 
 
 
 def build_group_c() -> None:
-    print("=== Group C: 3.5.0 Web Management UI Screenshots ===")
+    print("=== Group C: 4.0.0 Web Management UI Screenshots ===")
     chrome = find_chrome()
     print(f"  Using browser: {chrome}")
-    mock_server, _m, handler_cls = build_manual_mock()
+    mock_server, m, handler_cls = build_manual_mock()
     port = free_port()
 
     with tempfile.TemporaryDirectory(prefix="rb-manual-tls-") as td:
@@ -834,6 +868,10 @@ def build_group_c() -> None:
                     time.sleep(0.1)
 
             for out_name, route, size, scale, paired in GROUP_C_SHOTS:
+                # Highlight Power Mac G5 + ATI Radeon 9800 on Machine & Display captures
+                active_for_shot = "osx-tiger" if out_name in ("web-machine.png", "web-display.png") else "os922-mega-deluxe-v7"
+                m.desired["machine.active"] = active_for_shot
+                m.applied["machine.active"] = active_for_shot
                 url = (
                     f"{base}/__mock/login?next={urllib.parse.quote(route, safe='')}"
                     if paired
@@ -849,7 +887,7 @@ def build_group_c() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Group D — 6 Fresh 3.4.1 Local Platinum Panel Renders (rbui-render, MIT Platinum)
+# Group D — 10 Fresh 4.0.0 Local Platinum Panel Renders (rbui-render, MIT Platinum)
 # ---------------------------------------------------------------------------
 
 def _pure_qr_matrix(text: str) -> list[str]:
@@ -1057,7 +1095,14 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
     import helpers  # noqa: E402
     from retroboot import __version__, bluetooth as bt_mod, schema, security as sec_mod  # noqa: E402
     from retroboot.hostd import Hostd  # noqa: E402
-    from retroboot.panel import bluetooth as bt_panel, controller as c, update as upd_panel  # noqa: E402
+    from retroboot.panel import (  # noqa: E402
+        bluetooth as bt_panel,
+        controller as c,
+        g5_oobe,
+        oobe,
+        pippin_oobe,
+        update as upd_panel,
+    )
 
     # Ensure QR code renders even without python3-qrcode installed
     if sec_mod.qr_matrix("https://192.168.1.50/") is None:
@@ -1199,23 +1244,23 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         ds = c.DisplaySound(p, page="monitor")
         ds_doc = ds.doc()
 
-        # 39. Software Update (3.5.0 installed, 3.4.2 previous, Clean Update)
+        # 39. Software Update (4.0.0 installed, 3.5.1 previous, Clean Update)
         app.updates.public = lambda: {
             "available": True,
             "reason": None,
             "current": {
                 "version": __version__,
-                "build_id": "3.5.0-20261127T184111Z-110d6924",
+                "build_id": "4.0.0-20261129T000000Z-e55e9110",
                 "flavor": "product",
-                "label": "3.5.0 (build 2026-11-27 18:41)",
+                "label": "4.0.0 (build 2026-11-29 00:00)",
                 "slot": "a",
             },
             "boot": {"kind": "normal", "committed": True},
             "staged": None,
             "previous": {
-                "version": "3.4.2",
-                "build_id": "3.4.2-20261125T224558Z-43e6d5b7",
-                "label": "3.4.2 (build 2026-11-25 22:45)",
+                "version": "3.5.1",
+                "build_id": "3.5.1-20261128T153555Z-04c24bcd",
+                "label": "3.5.1 (build 2026-11-28 15:35)",
                 "newer": False,
                 "update_capable": True,
                 "slot": "b",
@@ -1224,14 +1269,14 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             "history": [],
             "usb": [],
             "check": {
-                "at": "2026-11-27T19:00:00Z",
+                "at": "2026-11-29T00:05:00Z",
                 "url": "https://mcchord.net/retroboot-downloads/feed.json",
                 "found": None,
                 "latest": {
-                    "version": "3.5.0",
-                    "build_id": "3.5.0-20261127T184111Z-110d6924",
-                    "label": "3.5.0 (build 2026-11-27 18:41)",
-                    "bytes": 602_173_440,
+                    "version": "4.0.0",
+                    "build_id": "4.0.0-20261129T000000Z-e55e9110",
+                    "label": "4.0.0 (build 2026-11-29 00:00)",
+                    "bytes": 648_000_000,
                     "notes": None,
                 },
             },
@@ -1257,11 +1302,98 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         bt_scr = bt_panel.BluetoothDevices(p)
         bt_doc = bt_scr.doc()
 
-        # 41. Diagnostics (3.5.0 and 192.168.1.50)
+        # 41. Diagnostics (4.0.0 and 192.168.1.50)
         diag = c.Diagnostics(p)
         await asyncio.sleep(0.2)
         diag.addresses = ["192.168.1.50"]
         diag_doc = diag.doc()
+
+        # 42. Unified 4.0 OOBE: Choose Mac or Apple Pippin
+        choose_sys = oobe.ChooseSystemScreen(p, selected="mac")
+        choose_doc = choose_sys.doc()
+
+        # 43. G5 Hardware & Graphics screen for Mac OS X 10.4 Tiger + Radeon 9800
+        class _StubG5Graphics:
+            @staticmethod
+            def hardware_ready() -> bool:
+                return True
+
+            @staticmethod
+            def status() -> dict:
+                return {
+                    "ok": True,
+                    "renderer": "AMD Radeon 890M (radeonsi, gfx1150)",
+                    "render_node": "/dev/dri/renderD128",
+                }
+
+        class _StubRoms:
+            def __init__(self, present: set[str]):
+                self._present = present
+
+            def available(self, kind: str) -> bool:
+                return kind in self._present
+
+        app.g5_graphics = _StubG5Graphics()
+        app.roms = _StubRoms(set())  # Show "Next step lets you download or copy ROM"
+
+        async def _noop_g5_sel(_fam: str, _opts: dict) -> None:
+            return None
+
+        g5_scr = g5_oobe.G5HardwareGraphicsScreen(
+            p,
+            "Mac OS X 10.4.11 Tiger",
+            back=lambda: None,
+            on_selected=_noop_g5_sel,
+            initial_family="powermac-g5",
+            initial_graphics="ati-radeon9800",
+            initial_cpus=2,
+            initial_ram_mb=2048,
+            os_version="10.4.11",
+        )
+        g5_doc = g5_scr.doc()
+
+        # 44. Apple / Bandai Pippin 6-step OOBE Wizard (Step 1)
+        pip_wiz_scr = pippin_oobe.PippinWelcomeScreen(p, back=lambda: None)
+        pip_wiz_doc = pip_wiz_scr.doc()
+
+        # 45. Controller-navigable Pippin Game Chooser
+        class _StubPippinCatalog:
+            @staticmethod
+            def list_installed() -> list[dict]:
+                return [
+                    {
+                        "id": "racing-days",
+                        "title": "Racing Days",
+                        "file_name": "Racing_Days.iso",
+                        "region_label": "USA",
+                        "size_bytes": 412 * 1024 * 1024,
+                        "active": True,
+                    },
+                    {
+                        "id": "super-marathon",
+                        "title": "Super Marathon",
+                        "file_name": "Super_Marathon.iso",
+                        "region_label": "USA",
+                        "size_bytes": 380 * 1024 * 1024,
+                        "active": False,
+                    },
+                    {
+                        "id": "gundam-tactics",
+                        "title": "Gundam Tactics Mobility Fleet 0079",
+                        "file_name": "Gundam_Tactics.iso",
+                        "region_label": "Japan",
+                        "size_bytes": 520 * 1024 * 1024,
+                        "active": False,
+                    },
+                ]
+
+        app.pippin_catalog = _StubPippinCatalog()
+        app.roms = _StubRoms({"pippin"})
+        app.presenter.gamepads = [
+            {"name": "Xbox Wireless Controller", "bus": "bluetooth", "battery": 84},
+        ]
+        pip_chooser_scr = pippin_oobe.PippinGameChooser(p, back=lambda: None, selected="racing-days")
+        pip_chooser_doc = pip_chooser_scr.doc()
 
         docs = [
             ("panel-network-web-access.png", net_doc),
@@ -1270,6 +1402,10 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-software-update.png", su_doc),
             ("panel-bluetooth.png", bt_doc),
             ("panel-diagnostics.png", diag_doc),
+            ("oobe-choose-system.png", choose_doc),
+            ("oobe-g5-tiger.png", g5_doc),
+            ("oobe-pippin-wizard.png", pip_wiz_doc),
+            ("pippin-game-chooser.png", pip_chooser_doc),
         ]
         pairs = []
         for png_name, doc in docs:
@@ -1282,7 +1418,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
 
 
 def build_group_d() -> None:
-    print("=== Group D: 3.5.0 Local Platinum Panel Renders (MIT Platinum) ===")
+    print("=== Group D: 4.0.0 Local Platinum Panel Renders (MIT Platinum) ===")
     if not RBUI_RENDER.exists():
         raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
 
@@ -1330,9 +1466,13 @@ def verify_all() -> None:
             "panel-software-update.png",
             "panel-bluetooth.png",
             "panel-diagnostics.png",
+            "oobe-choose-system.png",
+            "oobe-g5-tiger.png",
+            "oobe-pippin-wizard.png",
+            "pippin-game-chooser.png",
         ]
     )
-    assert len(expected) == 41, f"Expected 41 outputs, got {len(expected)}"
+    assert len(expected) == 45, f"Expected 45 outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name
         if not p.is_file():

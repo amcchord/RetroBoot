@@ -23,8 +23,74 @@ const ICON_MAP = {
   mac: 'overview', overview: 'overview', machine: 'machine', display: 'display', sound: 'sound', storage: 'storage',
   network: 'network', wifi: 'network', web: 'network', diagnostics: 'diagnostics', recovery: 'recovery',
   devices: 'devices', note: 'note', caution: 'caution', stop: 'stop', folder: 'folder', disk: 'disk', cd: 'cd',
-  document: 'document', trash: 'trash', printer: 'printer',
+  document: 'document', trash: 'trash', printer: 'printer', pippin: 'pippin', powermac_g5: 'powermac_g5',
 };
+
+// MIT-licensed original 16x16 pixel art icons for RetroBoot 4.0 hardware (Pippin & Power Mac G5).
+const BUILTIN_PALETTE = { '#': 'ink', g: 'mid', l: 'light', w: 'white', b: 'blue', d: 'navy', y: 'yellow', r: 'red', G: 'green' };
+export const BUILTIN_ICONS = {
+  pippin: [
+    '................',
+    '...##########...',
+    '..#wwwwwwwwww#..',
+    '..#wl######lg#..',
+    '..#wllllllllg#..',
+    '..#gggggggggg#..',
+    '.##############.',
+    '#dddddddddddddd#',
+    '#dd##dddddd##dd#',
+    '#d#ll######ll#d#',
+    '#d#l##l##b##l#d#',
+    '#d#llll#y#G#l#d#',
+    '#d#l##l##r##l#d#',
+    '#d#ll#....#ll#d#',
+    '.#dddd#..#dddd#.',
+    '..####....####..',
+  ],
+  powermac_g5: [
+    '...##########...',
+    '..#wwl####lgg#..',
+    '..#wl#wwww#lg#..',
+    '..#wllllllllg#..',
+    '..#wl######lg#..',
+    '..#wllllllllg#..',
+    '..#wlg#g#g#lg#..',
+    '..#wllg#g#glg#..',
+    '..#wlg#g#g#lg#..',
+    '..#wllg#g#glg#..',
+    '..#wlg#g#g#lg#..',
+    '..#wllllllGlg#..',
+    '..#wllllllllg#..',
+    '..#wl######lg#..',
+    '..#gg#....#gg#..',
+    '...##......##...',
+  ],
+};
+
+export function builtinIconSvg(name, size = 32, label = '') {
+  const rows = BUILTIN_ICONS[name];
+  if (!rows) return '';
+  const groups = new Map();
+  rows.forEach((row, y) => {
+    let x = 0;
+    while (x < row.length) {
+      const c = row[x];
+      if (c === '.') { x += 1; continue; }
+      let n = 1;
+      while (x + n < row.length && row[x + n] === c) n += 1;
+      const key = BUILTIN_PALETTE[c] || 'ink';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(`M${x} ${y}h${n}v1h-${n}z`);
+      x += n;
+    }
+  });
+  const w = rows[0].length;
+  const hgt = rows.length;
+  const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"';
+  let out = `<svg class="px" viewBox="0 0 ${w} ${hgt}" width="${size}" height="${Math.round((size * hgt) / w)}" shape-rendering="crispEdges" ${a11y}>`;
+  for (const [key, d] of groups) out += `<path class="px-${key}" d="${d.join('')}"/>`;
+  return out + '</svg>';
+}
 
 function url(rel) {
   return `${BASE}${rel}?v=${encodeURIComponent(pt.version)}`;

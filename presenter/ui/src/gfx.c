@@ -335,6 +335,7 @@ static const char *const kIconNames[] = {
     "chip",                                            /* its processor meter */
     "monitor_page", "sound_page", "keyboard",          /* Display & Sound's bevel buttons */
     "speaker_low", "speaker_high",                     /* its volume slider (feedback art) */
+    "pippin", "powermac_g5",                           /* Apple/Bandai Pippin & Power Mac G5 */
     NULL
 };
 

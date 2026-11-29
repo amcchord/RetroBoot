@@ -100,7 +100,8 @@ class SchemaAndApplyTests(unittest.TestCase):
         self.assertEqual(by_key["audio.output"]["default"], "auto")
         self.assertEqual(by_key["audio.output"]["apply"], "guest_restart")
         self.assertEqual(schema.BY_KEY["input.gamepad_mode"].group, "input")
-        self.assertEqual([c["value"] for c in by_key["input.gamepad_mode"]["choices"]], ["arrows", "wasd", "off"])
+        self.assertEqual([c["value"] for c in by_key["input.gamepad_mode"]["choices"]],
+                         ["arrows", "wasd", "pippin", "off"])
         self.assertEqual(by_key["input.gamepad_mode"]["apply"], "live")
         self.assertEqual(by_key["input.natural_scroll"]["default"], False)
         self.assertEqual(by_key["input.natural_scroll"]["apply"], "live")
@@ -114,7 +115,7 @@ class SchemaAndApplyTests(unittest.TestCase):
         self.assertEqual(by_key["usb_share.enabled"]["apply"], "live")
         # User explicitly opted out of Kid Lock / PIN / SafeSearch / Allowlist.
         for k in by_key:
-            low = k.lower()
+            low = k.lower().replace("pippin", "")
             self.assertNotIn("kid", low)
             self.assertNotIn("pin", low)
             self.assertNotIn("safesearch", low)

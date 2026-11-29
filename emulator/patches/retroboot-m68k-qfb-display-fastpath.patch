@@ -1,0 +1,438 @@
+diff --git a/hw/display/mac_qfb.c b/hw/display/mac_qfb.c
+index 1644a87..70ccc2d 100644
+--- a/hw/display/mac_qfb.c
++++ b/hw/display/mac_qfb.c
+@@ -83,6 +83,36 @@ typedef void qfb_draw_line_func(QfbState *s, uint8_t *d, uint32_t addr,
+ 
+ static void qfb_try_patch_decl_rom(MemoryRegion *rom, QfbState *ms);
+ 
++static void qfb_update_palette_entry(QfbState *s, int i)
++{
++    uint8_t r = s->gamma_red[s->palette_red[i]];
++    uint8_t g = s->gamma_green[s->palette_green[i]];
++    uint8_t b = s->gamma_blue[s->palette_blue[i]];
++    s->palette_xrgb[i] = rgb_to_pixel32(r, g, b);
++}
++
++static void qfb_rebuild_palette(QfbState *s)
++{
++    for (int i = 0; i < 256; i++) {
++        qfb_update_palette_entry(s, i);
++    }
++}
++
++static void qfb_rebuild_gamma(QfbState *s)
++{
++    for (int i = 0; i < 32; i++) {
++        uint8_t c5 = (i << 3) | (i >> 2);
++        s->gamma_r5_xrgb[i] = rgb_to_pixel32(s->gamma_red[c5], 0, 0);
++        s->gamma_g5_xrgb[i] = rgb_to_pixel32(0, s->gamma_green[c5], 0);
++        s->gamma_b5_xrgb[i] = rgb_to_pixel32(0, 0, s->gamma_blue[c5]);
++    }
++    for (int i = 0; i < 256; i++) {
++        s->gamma_r8_xrgb[i] = rgb_to_pixel32(s->gamma_red[i], 0, 0);
++        s->gamma_g8_xrgb[i] = rgb_to_pixel32(0, s->gamma_green[i], 0);
++        s->gamma_b8_xrgb[i] = rgb_to_pixel32(0, 0, s->gamma_blue[i]);
++    }
++}
++
+ static inline uint8_t qfb_read_byte(QfbState *s, uint32_t addr)
+ {
+     return s->vram[addr % QFB_VRAM_SIZE];
+@@ -92,22 +122,39 @@ static inline uint8_t qfb_read_byte(QfbState *s, uint32_t addr)
+ static void qfb_draw_line1(QfbState *s, uint8_t *d, uint32_t addr,
+                            int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
++    const uint32_t c0 = s->palette_xrgb[0];
++    const uint32_t c1 = s->palette_xrgb[1];
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
+ 
+-    for (x = 0; x < width; x++) {
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)((width + 7) >> 3) <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 8 <= width; x += 8) {
++            uint8_t b = *src++;
++            out[x + 0] = (b & 0x80) ? c1 : c0;
++            out[x + 1] = (b & 0x40) ? c1 : c0;
++            out[x + 2] = (b & 0x20) ? c1 : c0;
++            out[x + 3] = (b & 0x10) ? c1 : c0;
++            out[x + 4] = (b & 0x08) ? c1 : c0;
++            out[x + 5] = (b & 0x04) ? c1 : c0;
++            out[x + 6] = (b & 0x02) ? c1 : c0;
++            out[x + 7] = (b & 0x01) ? c1 : c0;
++        }
++        if (x < width) {
++            uint8_t b = *src;
++            for (; x < width; x++) {
++                out[x] = (b & (0x80u >> (x & 7))) ? c1 : c0;
++            }
++        }
++        return;
++    }
++
++    for (; x < width; x++) {
+         int bit = x & 7;
+         int idx = (qfb_read_byte(s, addr) >> (7 - bit)) & 1;
+-        r = s->palette_red[idx];
+-        g = s->palette_green[idx];
+-        b = s->palette_blue[idx];
+         addr += (bit == 7);
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
+-
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++        out[x] = s->palette_xrgb[idx];
+     }
+ }
+ 
+@@ -115,22 +162,34 @@ static void qfb_draw_line1(QfbState *s, uint8_t *d, uint32_t addr,
+ static void qfb_draw_line2(QfbState *s, uint8_t *d, uint32_t addr,
+                            int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
++    const uint32_t *pal = s->palette_xrgb;
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
++
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)((width + 3) >> 2) <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 4 <= width; x += 4) {
++            uint8_t b = *src++;
++            out[x + 0] = pal[(b >> 6) & 3];
++            out[x + 1] = pal[(b >> 4) & 3];
++            out[x + 2] = pal[(b >> 2) & 3];
++            out[x + 3] = pal[b & 3];
++        }
++        if (x < width) {
++            uint8_t b = *src;
++            for (; x < width; x++) {
++                out[x] = pal[(b >> ((3 - (x & 3)) << 1)) & 3];
++            }
++        }
++        return;
++    }
+ 
+-    for (x = 0; x < width; x++) {
++    for (; x < width; x++) {
+         int bit = (x & 3);
+         int idx = (qfb_read_byte(s, addr) >> ((3 - bit) << 1)) & 3;
+-        r = s->palette_red[idx];
+-        g = s->palette_green[idx];
+-        b = s->palette_blue[idx];
+         addr += (bit == 3);
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
+-
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++        out[x] = pal[idx];
+     }
+ }
+ 
+@@ -138,22 +197,29 @@ static void qfb_draw_line2(QfbState *s, uint8_t *d, uint32_t addr,
+ static void qfb_draw_line4(QfbState *s, uint8_t *d, uint32_t addr,
+                            int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
++    const uint32_t *pal = s->palette_xrgb;
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
+ 
+-    for (x = 0; x < width; x++) {
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)((width + 1) >> 1) <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 2 <= width; x += 2) {
++            uint8_t b = *src++;
++            out[x + 0] = pal[b >> 4];
++            out[x + 1] = pal[b & 15];
++        }
++        if (x < width) {
++            out[x] = pal[*src >> 4];
++        }
++        return;
++    }
++
++    for (; x < width; x++) {
+         int bit = x & 1;
+         int idx = (qfb_read_byte(s, addr) >> ((1 - bit) << 2)) & 15;
+-        r = s->palette_red[idx];
+-        g = s->palette_green[idx];
+-        b = s->palette_blue[idx];
+         addr += (bit == 1);
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
+-
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++        out[x] = pal[idx];
+     }
+ }
+ 
+@@ -161,21 +227,27 @@ static void qfb_draw_line4(QfbState *s, uint8_t *d, uint32_t addr,
+ static void qfb_draw_line8(QfbState *s, uint8_t *d, uint32_t addr,
+                            int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
+-
+-    for (x = 0; x < width; x++) {
+-        int idx = qfb_read_byte(s, addr);
+-        r = s->palette_red[idx];
+-        g = s->palette_green[idx];
+-        b = s->palette_blue[idx];
+-        addr++;
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
+-
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++    const uint32_t *pal = s->palette_xrgb;
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
++
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)width <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 4 <= width; x += 4) {
++            out[x]     = pal[src[x]];
++            out[x + 1] = pal[src[x + 1]];
++            out[x + 2] = pal[src[x + 2]];
++            out[x + 3] = pal[src[x + 3]];
++        }
++        for (; x < width; x++) {
++            out[x] = pal[src[x]];
++        }
++        return;
++    }
++
++    for (; x < width; x++) {
++        out[x] = pal[qfb_read_byte(s, addr + x)];
+     }
+ }
+ 
+@@ -183,25 +255,36 @@ static void qfb_draw_line8(QfbState *s, uint8_t *d, uint32_t addr,
+ static void qfb_draw_line16(QfbState *s, uint8_t *d, uint32_t addr,
+                             int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
+-
+-    for (x = 0; x < width; x++) {
+-        uint16_t pixel;
+-        pixel = (qfb_read_byte(s, addr) << 8) | qfb_read_byte(s, addr + 1);
+-        r = ((pixel >> 10) & 0x1f) << 3;
+-        r = r | (r >> 5);
+-        g = ((pixel >> 5) & 0x1f) << 3;
+-        g = g | (g >> 5);
+-        b = (pixel & 0x1f) << 3;
+-        b = b | (b >> 5);
+-        addr += 2;
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
++    const uint32_t *gr = s->gamma_r5_xrgb;
++    const uint32_t *gg = s->gamma_g5_xrgb;
++    const uint32_t *gb = s->gamma_b5_xrgb;
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
++
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)width * 2 <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 4 <= width; x += 4, src += 8) {
++            uint16_t p0 = lduw_be_p(src);
++            uint16_t p1 = lduw_be_p(src + 2);
++            uint16_t p2 = lduw_be_p(src + 4);
++            uint16_t p3 = lduw_be_p(src + 6);
++            out[x + 0] = gr[(p0 >> 10) & 0x1f] | gg[(p0 >> 5) & 0x1f] | gb[p0 & 0x1f];
++            out[x + 1] = gr[(p1 >> 10) & 0x1f] | gg[(p1 >> 5) & 0x1f] | gb[p1 & 0x1f];
++            out[x + 2] = gr[(p2 >> 10) & 0x1f] | gg[(p2 >> 5) & 0x1f] | gb[p2 & 0x1f];
++            out[x + 3] = gr[(p3 >> 10) & 0x1f] | gg[(p3 >> 5) & 0x1f] | gb[p3 & 0x1f];
++        }
++        for (; x < width; x++, src += 2) {
++            uint16_t px = lduw_be_p(src);
++            out[x] = gr[(px >> 10) & 0x1f] | gg[(px >> 5) & 0x1f] | gb[px & 0x1f];
++        }
++        return;
++    }
+ 
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++    for (; x < width; x++) {
++        uint16_t pixel = (qfb_read_byte(s, addr) << 8) | qfb_read_byte(s, addr + 1);
++        addr += 2;
++        out[x] = gr[(pixel >> 10) & 0x1f] | gg[(pixel >> 5) & 0x1f] | gb[pixel & 0x1f];
+     }
+ }
+ 
+@@ -209,20 +292,32 @@ static void qfb_draw_line16(QfbState *s, uint8_t *d, uint32_t addr,
+ static void qfb_draw_line24(QfbState *s, uint8_t *d, uint32_t addr,
+                             int width)
+ {
+-    uint8_t r, g, b;
+-    int x;
++    const uint32_t *gr = s->gamma_r8_xrgb;
++    const uint32_t *gg = s->gamma_g8_xrgb;
++    const uint32_t *gb = s->gamma_b8_xrgb;
++    uint32_t *out = (uint32_t *)d;
++    int x = 0;
+ 
+-    for (x = 0; x < width; x++) {
+-        r = qfb_read_byte(s, addr + 1);
+-        g = qfb_read_byte(s, addr + 2);
+-        b = qfb_read_byte(s, addr + 3);
+-        addr += 4;
+-        r = s->gamma_red[r];
+-        g = s->gamma_green[g];
+-        b = s->gamma_blue[b];
++    addr %= QFB_VRAM_SIZE;
++    if (likely(addr + (uint32_t)width * 4 <= QFB_VRAM_SIZE)) {
++        const uint8_t *src = s->vram + addr;
++        for (; x + 4 <= width; x += 4, src += 16) {
++            out[x + 0] = gr[src[1]]  | gg[src[2]]  | gb[src[3]];
++            out[x + 1] = gr[src[5]]  | gg[src[6]]  | gb[src[7]];
++            out[x + 2] = gr[src[9]]  | gg[src[10]] | gb[src[11]];
++            out[x + 3] = gr[src[13]] | gg[src[14]] | gb[src[15]];
++        }
++        for (; x < width; x++, src += 4) {
++            out[x] = gr[src[1]] | gg[src[2]] | gb[src[3]];
++        }
++        return;
++    }
+ 
+-        *(uint32_t *)d = rgb_to_pixel32(r, g, b);
+-        d += 4;
++    for (; x < width; x++) {
++        out[x] = gr[qfb_read_byte(s, addr + 1)] |
++                 gg[qfb_read_byte(s, addr + 2)] |
++                 gb[qfb_read_byte(s, addr + 3)];
++        addr += 4;
+     }
+ }
+ 
+@@ -318,6 +413,9 @@ static void qfb_draw_graphic(QfbState *s)
+         ram_addr_t off;
+         bool dirty = false;
+ 
++        if (len == 0) {
++            return;
++        }
+         if (first + len > QFB_VRAM_SIZE) {
+             first = 0;              /* the screen wraps: the whole VRAM */
+             len = QFB_VRAM_SIZE;    /* (qfb_check_dirty wraps each line) */
+@@ -332,6 +430,11 @@ static void qfb_draw_graphic(QfbState *s)
+         if (!dirty) {
+             return;
+         }
++        /*
++         * The precheck can skip an idle refresh. Once any page is dirty,
++         * snapshot the entire visible range: the vCPU can write elsewhere
++         * before the snapshot atomically clears the dirty bitmap words.
++         */
+         snap = memory_region_snapshot_and_clear_dirty(&s->mem_vram, first, len,
+                                                       DIRTY_MEMORY_VGA);
+     }
+@@ -478,6 +581,8 @@ static void qfb_reset(QfbState *s)
+         s->gamma_green[i] = i;
+         s->gamma_blue[i] = i;
+     }
++    qfb_rebuild_palette(s);
++    qfb_rebuild_gamma(s);
+     memset(s->vram, 0, QFB_VRAM_SIZE);
+     s->width = s->regs[QFB_CUSTOM_WIDTH >> 2];
+     s->height = s->regs[QFB_CUSTOM_HEIGHT >> 2];
+@@ -576,6 +681,7 @@ static void qfb_ctrl_write(void *opaque,
+         s->palette_red[s->palette_current] = (val >> 16) & 255;
+         s->palette_green[s->palette_current] = (val >> 8) & 255;
+         s->palette_blue[s->palette_current] = val & 255;
++        qfb_update_palette_entry(s, s->palette_current);
+         qfb_invalidate_display(s);
+         break;
+     case QFB_LUT_INDEX:
+@@ -586,6 +692,8 @@ static void qfb_ctrl_write(void *opaque,
+         s->gamma_red[s->gamma_current] = (val >> 16) & 255;
+         s->gamma_green[s->gamma_current] = (val >> 8) & 255;
+         s->gamma_blue[s->gamma_current] = val & 255;
++        qfb_rebuild_palette(s);
++        qfb_rebuild_gamma(s);
+         qfb_invalidate_display(s);
+         break;
+     case QFB_IRQ_MASK:
+@@ -630,6 +738,8 @@ static const MemoryRegionOps qfb_ctrl_ops = {
+ 
+ static int qfb_post_load(void *opaque, int version_id)
+ {
++    qfb_rebuild_palette(opaque);
++    qfb_rebuild_gamma(opaque);
+     qfb_update_mode(opaque);
+     return 0;
+ }
+diff --git a/include/hw/display/mac_qfb.h b/include/hw/display/mac_qfb.h
+index 8d05bf4..c7a384f 100644
+--- a/include/hw/display/mac_qfb.h
++++ b/include/hw/display/mac_qfb.h
+@@ -43,6 +43,13 @@ typedef struct QfbState {
+     uint8_t gamma_red[256];
+     uint8_t gamma_green[256];
+     uint8_t gamma_blue[256];
++    uint32_t palette_xrgb[256];
++    uint32_t gamma_r5_xrgb[32];
++    uint32_t gamma_g5_xrgb[32];
++    uint32_t gamma_b5_xrgb[32];
++    uint32_t gamma_r8_xrgb[256];
++    uint32_t gamma_g8_xrgb[256];
++    uint32_t gamma_b8_xrgb[256];
+     uint32_t width, height; /* in pixels */
+     uint32_t stride; /* in bytes */
+     uint8_t depth;
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+index cf203db..f286609 100644
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -388,6 +388,33 @@ static bool rbd_buffer_ensure(RetroBootDisplay *rbd)
+ 
+ static void rbd_copy_rect(RetroBootDisplay *rbd, int x, int y, int w, int h)
+ {
++    if (likely(surface_format(rbd->surface) == PIXMAN_x8r8g8b8 &&
++               x >= 0 && y >= 0 && w > 0 && h > 0 &&
++               (uint32_t)(x + w) <= rbd->mem_width &&
++               (uint32_t)(y + h) <= rbd->mem_height &&
++               (uint32_t)(x + w) <= surface_width(rbd->surface) &&
++               (uint32_t)(y + h) <= surface_height(rbd->surface))) {
++        uint32_t src_stride = surface_stride(rbd->surface);
++        const uint8_t *src = surface_data(rbd->surface);
++        uint8_t *dst = (uint8_t *)rbd->mem;
++
++        if (x == 0 && (uint32_t)w == rbd->mem_width &&
++            src_stride == rbd->mem_stride) {
++            memcpy(dst + (size_t)y * rbd->mem_stride,
++                   src + (size_t)y * src_stride,
++                   (size_t)h * rbd->mem_stride);
++        } else {
++            size_t row_bytes = (size_t)w * 4;
++            src += (size_t)y * src_stride + (size_t)x * 4;
++            dst += (size_t)y * rbd->mem_stride + (size_t)x * 4;
++            for (int row = 0; row < h; row++) {
++                memcpy(dst, src, row_bytes);
++                src += src_stride;
++                dst += rbd->mem_stride;
++            }
++        }
++        return;
++    }
+     pixman_image_composite32(PIXMAN_OP_SRC, rbd->surface->image, NULL,
+                              rbd->mem_image, x, y, 0, 0, x, y, w, h);
+ }

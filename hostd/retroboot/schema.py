@@ -34,8 +34,32 @@ RECOVERY_CHORDS = ("ctrl+alt+delete", "ctrl+alt+backspace", "ctrl+alt+escape")
 CHIME_CHOICES = ("auto", "os9", "quadra", "powermac", "macii", "se", "off")
 CHIME_LABELS = {"auto": "Automatic (by Mac model)", "os9": "Mac OS 9", "quadra": "Quadra",
                 "powermac": "Power Mac", "macii": "Mac II", "se": "Macintosh SE", "off": "Off"}
-GAMEPAD_MODES = ("arrows", "wasd", "off")
-GAMEPAD_MODE_LABELS = {"arrows": "Arrow keys", "wasd": "WASD", "off": "Off"}
+GAMEPAD_MODES = ("arrows", "wasd", "pippin", "off")
+GAMEPAD_MODE_LABELS = {
+    "arrows": "Arrow keys",
+    "wasd": "WASD",
+    "pippin": "Apple Pippin (AppleJack)",
+    "off": "Off",
+}
+PIPPIN_STICK_MODES = ("bothTrackball", "leftTrackball", "rightTrackball", "leftDpadRightTrackball", "disabled")
+PIPPIN_STICK_MODE_LABELS = {
+    "bothTrackball": "Both sticks as trackball",
+    "leftTrackball": "Left stick as trackball",
+    "rightTrackball": "Right stick as trackball",
+    "leftDpadRightTrackball": "Left stick D-Pad, Right stick trackball",
+    "disabled": "Disabled",
+}
+PIPPIN_EVDEV_BUTTONS = (
+    "dpad_up", "dpad_down", "dpad_left", "dpad_right",
+    "south", "east", "west", "north",
+    "tl", "tr", "tl2", "tr2",
+    "select", "start", "mode", "thumbl", "thumbr",
+)
+PIPPIN_APPLEJACK_BUTTONS = (
+    "dpad_up", "dpad_down", "dpad_left", "dpad_right",
+    "red", "green", "yellow", "blue",
+    "ltrigger", "rtrigger", "square", "circle", "triangle", "none",
+)
 AUDIO_OUTPUT_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}\Z")
 AUDIO_OUTPUT_LABELS = {"auto": "Automatic", "speakers": "Speakers", "analog": "Analog",
                        "hdmi": "HDMI", "usb": "USB Audio", "bluetooth": "Bluetooth"}
@@ -62,6 +86,8 @@ QUADRA_RAM_DEFAULT = 128
 # show them for the startup Mac's family; the values stay for the other family's Macs.
 POWERMAC_ONLY = ("powermac",)
 QUADRA_ONLY = ("quadra800",)
+G5_ONLY = ("powermac-g5",)
+PIPPIN_ONLY = ("pippin",)
 
 _TZ_CACHE: set[str] | None = None
 
@@ -175,7 +201,8 @@ class Setting:
         """Wire form for GET /api/v1/settings (dynamic kinds are presented as enums)."""
         wire_type = {"machine": "enum", "host_mode": "enum", "timezone": "enum", "media": "enum",
                      "audio_output": "enum", "float": "number", "pixel_scale": "enum",
-                     "redirects": "list", "bypass_hosts": "list", "catalog_urls": "list"}.get(self.type, self.type)
+                     "redirects": "list", "bypass_hosts": "list", "catalog_urls": "list",
+                     "gamepad_map": "object"}.get(self.type, self.type)
         d: dict[str, Any] = {
             "key": self.key, "type": wire_type, "kind": self.type, "default": self.default,
             "apply": self.apply, "capability": self.capability,
@@ -216,6 +243,7 @@ class Setting:
             d["pattern"] = self.pattern
             if self.type == "string":
                 d["min_length"], d["max_length"] = {"share.volume_name": (1, 27),
+                                                    "pippin.active_disc": (1, 160),
                                                     "update.url": (0, 2048),
                                                     "printer.target": (3, 53)}.get(self.key, (1, 63))
         if ctx is not None and self.capability:
@@ -365,7 +393,22 @@ class Setting:
             if not isinstance(value, str) or not AUDIO_OUTPUT_RE.fullmatch(value):
                 raise ValueError("Choose a valid sound output.")
             return value
+        if t == "gamepad_map":
+            return validate_gamepad_map(value)
         raise ValueError("Unsupported setting type.")
+
+
+def validate_gamepad_map(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise ValueError("Controller mapping must be a JSON object.")
+    out: dict[str, str] = {}
+    for k, v in value.items():
+        if k not in PIPPIN_EVDEV_BUTTONS:
+            raise ValueError(f"Unknown controller button {k!r}.")
+        if v not in PIPPIN_APPLEJACK_BUTTONS:
+            raise ValueError(f"Unknown Pippin AppleJack button {v!r}.")
+        out[k] = v
+    return out
 
 
 def validate_catalog_urls(value: Any) -> list[str]:
@@ -449,14 +492,18 @@ def validate_bypass_hosts(value: Any) -> list[str]:
 GROUP_TITLES = {"machine": "Machine", "system": "Date & Time", "startup": "Startup", "display": "Display",
                 "input": "Keyboard & Mouse", "bluetooth": "Bluetooth", "audio": "Sound", "network": "Network",
                 "share": "Sharing", "storage": "Storage", "management": "Web Management", "media": "CD-ROM",
-                "remote": "Remote Screen", "update": "Software Update", "power": "Battery"}
+                "remote": "Remote Screen", "update": "Software Update", "power": "Battery",
+                "pippin": "Apple Pippin"}
+WARNING_DEFAULT = None
 WARNINGS = {
     "management.web": {"off": "Turning web management off ends this session. Only the RetroBoot panel on the "
                               "computer itself can turn it back on."},
     "management.hostname": {"*": "After the name changes, reconnect using the new address."},
     "machine.active": {"*": "Mac OS restarts with the other machine when you apply this."},
 }
-UNITS = {"machine.ram_mb": "MB", "machine.osx_ram_mb": "MB", "machine.quadra_ram_mb": "MB", "audio.volume": "%", "input.pointer_speed": "×"}
+UNITS = {"machine.ram_mb": "MB", "machine.osx_ram_mb": "MB", "machine.quadra_ram_mb": "MB",
+         "machine.g5_ram_mb": "MB", "pippin.ram_mb": "MB",
+         "audio.volume": "%", "input.pointer_speed": "×"}
 
 
 def choice_label(kind: str, value) -> str:
@@ -651,6 +698,45 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="machine.quadra_ram_mb", type="enum", default=QUADRA_RAM_DEFAULT, choices=QUADRA_RAM_CHOICES,
        apply=GUEST_RESTART, group="machine", label="Memory", families=QUADRA_ONLY,
        help="Memory available to Mac OS on a 68k Mac, in megabytes."),
+    # Power Mac G5 (g5.py)
+    _s(key="machine.g5_cpus", type="int", default=2, range=(1, 16),
+       apply=GUEST_RESTART, group="machine", label="G5 processors", families=G5_ONLY,
+       help="Number of virtual PowerPC 970FX processors (Mac OS X 10.3 uses at most 2)."),
+    _s(key="machine.g5_ram_mb", type="enum", default=2048,
+       choices=(512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384),
+       choice_labels={v: f"{v} MB" if v < 1024 else f"{v // 1024} GB" if v % 1024 == 0 else f"{v} MB"
+                      for v in (512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384)},
+       apply=GUEST_RESTART, group="machine", label="G5 memory", families=G5_ONLY,
+       help="Memory available to the Power Mac G5, in megabytes."),
+    _s(key="display.g5_graphics", type="enum", default="ati-radeon9800",
+       choices=("ati-radeon9800", "ati-radeon7000", "standard"),
+       choice_labels={"ati-radeon9800": "ATI Radeon 9800 (3D acceleration)",
+                      "ati-radeon7000": "ATI Radeon 7000",
+                      "standard": "Standard VGA"},
+       apply=GUEST_RESTART, group="display", label="G5 graphics card", families=G5_ONLY,
+       help="Video card emulated for Power Mac G5. Radeon 9800 and 7000 require a verified Mac FCode ROM."),
+    _s(key="display.g5_gl_mode", type="enum", default="fast",
+       choices=("fast", "on", "off"),
+       choice_labels={"fast": "Fast (recommended)", "on": "Full", "off": "Software (off)"},
+       apply=GUEST_RESTART, group="display", label="G5 3D acceleration", families=G5_ONLY,
+       help="Host OpenGL 3.3 Core acceleration mode for ATI Radeon 9800."),
+    # Apple / Bandai Pippin (pippin.py)
+    _s(key="pippin.video_out", type="enum", default="ntsc", choices=("ntsc", "pal", "vga"),
+       choice_labels={"ntsc": "NTSC (640 × 480)", "pal": "PAL (640 × 512)", "vga": "VGA (640 × 480)"},
+       apply=GUEST_RESTART, group="pippin", label="Pippin video output", families=PIPPIN_ONLY,
+       help="Composite/monitor video standard for Apple Pippin."),
+    _s(key="pippin.ram_mb", type="enum", default=13, choices=(5, 6, 8, 13, 16),
+       choice_labels={v: f"{v} MB" for v in (5, 6, 8, 13, 16)},
+       apply=GUEST_RESTART, group="pippin", label="Pippin memory", families=PIPPIN_ONLY,
+       help="Memory available to Apple Pippin (13 MB recommended)."),
+    _s(key="pippin.boot_mode", type="enum", default="chooser", choices=("chooser", "direct"),
+       choice_labels={"chooser": "Show Pippin Game Chooser", "direct": "Boot straight into game"},
+       apply=LIVE, group="pippin", label="Pippin startup mode", families=PIPPIN_ONLY,
+       help="Choose whether Pippin shows the Game Chooser at startup or boots directly into the active disc."),
+    _s(key="pippin.active_disc", type="string", default="none",
+       pattern=r"^(none|(?!.*\.\.)[^./\\\x00-\x1f\x7f][^/\\\x00-\x1f\x7f]{0,159})\Z",
+       apply=GUEST_RESTART, group="pippin", label="Active Pippin disc", families=PIPPIN_ONLY,
+       help="Installed Pippin disc inserted in the CD-ROM drive, or none."),
     _s(key="machine.cpu", type="enum", default="7400", choices=("7400", "g3"),
        choice_labels={"7400": "PowerPC G4 (7400)", "g3": "PowerPC G3"},
        apply=GUEST_RESTART, group="machine", label="Processor", families=POWERMAC_ONLY,
@@ -733,7 +819,16 @@ SETTINGS: tuple[Setting, ...] = (
             "contextual menu, and drag two fingers to scroll. Off: a touch is a plain mouse button."),
     _s(key="input.gamepad_mode", type="enum", default="arrows", choices=GAMEPAD_MODES,
        choice_labels=GAMEPAD_MODE_LABELS, apply=LIVE, group="input", label="Game controller",
-       help="Map USB and Bluetooth game controllers to Mac OS Arrow keys or WASD, or turn mapping off."),
+       help="Map USB and Bluetooth game controllers to Mac OS Arrow keys, WASD, Apple Pippin AppleJack, or turn mapping off."),
+    _s(key="input.pippin_stick_mode", type="enum", default="bothTrackball", choices=PIPPIN_STICK_MODES,
+       choice_labels=PIPPIN_STICK_MODE_LABELS, apply=LIVE, group="input", label="Pippin analog stick mode",
+       help="How analog thumbsticks map to the AppleJack trackball and D-Pad."),
+    _s(key="input.pippin_keyboard_mode", type="bool", default=True, apply=LIVE, group="input",
+       label="Pippin keyboard controller mapping",
+       help="Map keyboard keys (Arrows, Z/X/C/V, Q/E, 1/2/3) to AppleJack buttons alongside physical gamepads."),
+    _s(key="input.pippin_gamepad_map", type="gamepad_map", default={}, apply=LIVE, group="input",
+       label="Pippin controller button map",
+       help="Custom mapping from controller buttons to AppleJack buttons."),
     _s(key="input.natural_scroll", type="bool", default=False, apply=LIVE, group="input",
        label="Natural scrolling",
        help="Move content in the same direction your fingers drag on a trackpad or scroll wheel."),

@@ -128,6 +128,29 @@ def valid_osx_egl_selection(spec: dict) -> bool:
     return True
 
 
+def valid_g5_egl_selection(spec: dict) -> bool:
+    """Recheck Power Mac G5 Radeon 9800 EGL render-node selection at the launcher boundary."""
+    from . import g5, g5_graphics
+    from .graphics import package_features
+
+    if spec.get("family") != "powermac-g5":
+        return False
+    package = Path(spec["package"]["root"])
+    features = package_features(package)
+    if not g5_graphics.node_path(spec.get("egl_render_node")) or not g5.package_capable(package):
+        return False
+    if g5_graphics.FEATURE not in features:
+        return False
+    argv = spec["argv"]
+    if [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == "-boot"] != ["c"]:
+        return False
+    devices = [value.split(",") for value in argv if value.startswith("ati-radeon9800,")]
+    if len(devices) != 1:
+        return False
+    options = devices[0][1:]
+    return any(x in ("gl=fast", "gl=on") for x in options)
+
+
 class Launcher:
     def __init__(self, spec: dict, lifecycle: LifecycleLog, verify: bool = True):
         self.spec = spec
@@ -200,8 +223,11 @@ class Launcher:
         try:
             path = Path(value)
             cwd = Path(self.spec["cwd"])
-            expected = cwd.parent.parent / "cache" / "mesa-osx"
-            if not cwd.is_absolute() or cwd.parent.name != "machines" or path != expected:
+            expected = (
+                cwd.parent.parent / "cache" / "mesa-osx",
+                cwd.parent.parent / "cache" / "mesa-g5",
+            )
+            if not cwd.is_absolute() or cwd.parent.name != "machines" or path not in expected:
                 raise ValueError("Unexpected graphics cache location")
             path.parent.mkdir(parents=True, mode=0o755, exist_ok=True)
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
@@ -293,7 +319,12 @@ class Launcher:
                "HOME": "/nonexistent" if user else os.environ.get("HOME", "/"), "LANG": "C.UTF-8"}
         node = self.spec.get("egl_render_node")
         if node is not None:
-            if not valid_osx_egl_selection(self.spec):
+            egl_ok = (
+                valid_g5_egl_selection(self.spec)
+                if self.spec.get("family") == "powermac-g5"
+                else valid_osx_egl_selection(self.spec)
+            )
+            if not egl_ok:
                 err.close()
                 self.write_status("exited", exit={"code": 1, "reason": "crash", "mono": mono(),
                                                   "detail": "Invalid Mac OS X graphics device selection."})

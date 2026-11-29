@@ -137,7 +137,12 @@ if [ -d "$staged/web-ui/web" ]; then
   mkdir -p "$out/web"; cp -a "$staged/web-ui/web" "$out/web/"
   cp "$staged/web-ui/component.json" "$out/web/component.json"
 fi
-qpkg=${RB_QEMU_PACKAGE:-$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-ppc-r[0-9]* 2>/dev/null | sort -V | tail -n1 || true)}
+if [ -n "${RB_BUILD_CHROOT:-}" ]; then
+  qdefault=$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-ppc-r[0-9]*-arm64 2>/dev/null | sort -V | tail -n1 || true)
+else
+  qdefault=$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-ppc-r[0-9]* 2>/dev/null | grep -v -- '-arm64$' | sort -V | tail -n1 || true)
+fi
+qpkg=${RB_QEMU_PACKAGE:-$qdefault}
 qpkg=${qpkg:-linux-ppc}
 qdir=$artifacts/qemu/$qpkg
 if [ -d "$qdir/bin" ]; then
@@ -189,6 +194,41 @@ PY
   log "separate OS X emulator package: $opkg"
 elif [ "${RB_REQUIRE_OSX:-0}" = 1 ]; then
   die "RB_REQUIRE_OSX=1 needs an explicit RB_QEMU_OSX_PACKAGE"
+fi
+# Power Mac G5 emulator package (x86_64 only: linux-ppc64-g5-rN -> /usr/lib/retroboot/qemu-g5).
+if [ -z "${RB_BUILD_CHROOT:-}" ]; then
+  g5default=$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-ppc64-g5-r[0-9]* 2>/dev/null | sort -V | tail -n1 || true)
+  g5pkg=${RB_QEMU_G5_PACKAGE:-$g5default}
+  [ "$g5pkg" = none ] && g5pkg=
+  g5dir=$artifacts/qemu/$g5pkg
+  if [ -n "$g5pkg" ] && [ -f "$g5dir/bin/qemu-system-ppc64" ] && [ -f "$g5dir/manifest.json" ]; then
+    PYTHONPATH="$staged/hostd/hostd" python3 - "$g5dir" <<'PY' || die "G5 emulator package $g5pkg is invalid"
+import json, pathlib, sys
+from retroboot import g5
+from retroboot.machines import verify_package
+root = pathlib.Path(sys.argv[1])
+data = json.loads((root / 'manifest.json').read_text())
+if not g5.package_capable(root):
+    sys.exit('G5 runtime features are missing in manifest.json')
+verify_package(root, g5.PACKAGE_FILES)
+PY
+    mkdir -p "$out/qemu-g5"; cp -a "$g5dir/." "$out/qemu-g5/"
+    python3 - "$g5dir/manifest.json" "$g5dir" > "$out/qemu-g5/component.json" <<'PY'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+print(json.dumps({'name': 'qemu-g5', 'kind': 'artifact', 'path': sys.argv[2],
+                  'manifest_sha256': hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest(),
+                  'features': m.get('features'), 'sources': m.get('sources'),
+                  'install': '/usr/lib/retroboot/qemu-g5 (hostd g5.py: Power Mac G5)'}, indent=2))
+PY
+    log "G5 emulator package: $g5pkg"
+  elif [ -n "${RB_QEMU_G5_PACKAGE:-}" ] && [ "$RB_QEMU_G5_PACKAGE" != none ]; then
+    die "G5 emulator package $RB_QEMU_G5_PACKAGE missing in $artifacts/qemu"
+  elif [ "${RB_REQUIRE_G5:-0}" = 1 ]; then
+    die "no G5 emulator package (linux-ppc64-g5-rN) in $artifacts/qemu"
+  else
+    log "WARNING: no G5 emulator package: Power Mac G5 Macs cannot start on this image"
+  fi
 fi
 # The 68k emulator package (linux-m68k-rN, D044): qemu-system-m68k for the 68k Macs
 # (Quadra 800), installed beside the PowerPC package at /usr/lib/retroboot/qemu-m68k.

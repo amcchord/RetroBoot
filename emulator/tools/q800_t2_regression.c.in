@@ -9,15 +9,18 @@
 #define SCALE_US 1000
 #define T2_INT 0x20
 #define QEMU_CLOCK_VIRTUAL 1
+#define NANOSECONDS_PER_SECOND 1000000000
 typedef struct QEMUTimer { int64_t deadline; } QEMUTimer;
 typedef struct MOS6522Timer {
     int index;
     int64_t load_time, next_irq_time;
     unsigned counter_value;
+    unsigned latch, frequency;
     QEMUTimer *timer;
 } MOS6522Timer;
 typedef struct MOS6522State {
     bool t2_hold, t2_watch;
+    bool t2_one_shot, t2_fired;
     unsigned t2_hold_max_us, t2_hold_quiet_us, ier, ifr;
     int64_t t2_held_since;
     MOS6522Timer timers[2];
@@ -28,8 +31,17 @@ static bool watch = true;
 static int64_t cpu_translation_quiet_ns(int64_t t) { assert(t == now); return quiet; }
 static int64_t qemu_clock_get_ns(int clock) { assert(clock == QEMU_CLOCK_VIRTUAL); return now; }
 static void timer_mod(QEMUTimer *timer, int64_t deadline) { timer->deadline = deadline; }
+#if HAS_T2_ONE_SHOT
+static bool timer_pending(QEMUTimer *timer) { return timer->deadline != INT64_MAX; }
+static void timer_del(QEMUTimer *timer) { timer->deadline = INT64_MAX; }
+static uint64_t timer_expire_time_ns(QEMUTimer *timer) { return timer->deadline; }
+static uint64_t muldiv64(uint64_t a, uint32_t b, uint32_t c) { return a * b / c; }
+static void trace_mos6522_get_next_irq_time(unsigned latch, int64_t elapsed, int64_t delay)
+{ (void)latch; (void)elapsed; (void)delay; }
+#else
 static void mos6522_timer2_update(MOS6522State *s, MOS6522Timer *timer, int64_t t)
 { (void)s; (void)timer; (void)t; updates++; }
+#endif
 static void mos6522_timer1_update(MOS6522State *s, MOS6522Timer *timer, int64_t t)
 { (void)s; (void)timer; (void)t; }
 static void mos6522_update_irq(MOS6522State *s)
@@ -79,7 +91,10 @@ int main(int argc, char **argv)
     mos6522_timer2(&s); assert(deliveries == 1);
     puts("off-switch: pass");
     s = fresh(&timer); s.ier = 0;
-    mos6522_timer2(&s); assert(deliveries == 0 && updates == 1);
+    mos6522_timer2(&s); assert(deliveries == 0);
+#if !HAS_T2_ONE_SHOT
+    assert(updates == 1);
+#endif
     puts("masked: no hold, pass");
     s = fresh(&timer); mos6522_timer2(&s); assert(s.t2_held_since != 0);
     now += 1000 * SCALE_US;
@@ -90,5 +105,29 @@ int main(int argc, char **argv)
     set_counter(&s, &s.timers[1], 780);
     assert(!s.t2_hold && !s.t2_watch);
     puts("unsupported-watch-disables-hold: pass");
+#if HAS_T2_ONE_SHOT
+    s = fresh(&timer);
+    MOS6522Timer *t2 = &s.timers[1];
+    s.t2_one_shot = true;
+    s.t2_hold = false;
+    s.ier = 0;
+    t2->frequency = 1000000;
+    set_counter(&s, t2, 7);
+    const int64_t deadline = now + 9 * SCALE_US;
+    assert(t2->next_irq_time == deadline && !timer_pending(&timer));
+    t2->latch = 2;             /* T2C-L changes the next load only. */
+    now += 100 * SCALE_US;
+    s.ier = T2_INT;
+    mos6522_timer2_update(&s, t2, now);
+    assert(timer.deadline == deadline);
+    mos6522_timer2(&s);
+    assert(deliveries == 1 && s.t2_fired && !timer_pending(&timer));
+    s.ifr = 0;                /* Acknowledging the IRQ does not reload T2. */
+    mos6522_timer2_update(&s, t2, now);
+    assert(!timer_pending(&timer));
+    set_counter(&s, t2, 2);
+    assert(!s.t2_fired && timer.deadline == now + 4 * SCALE_US);
+    puts("one-shot deadline, late IER, latch write, and reload: pass");
+#endif
     return 0;
 }

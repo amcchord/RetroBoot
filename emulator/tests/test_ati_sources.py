@@ -47,7 +47,9 @@ class ATISources(unittest.TestCase):
         ati_files = set(series[i]['files'])
         self.assertFalse([e['path'] for e in series[i + 1:]
                           if ati_files & set(e['files']) and
-                          e['path'] != 'emulator/patches/retroboot-macosx-agp.patch'])
+                          e['path'] not in ('emulator/patches/retroboot-macosx-agp.patch',
+                                            'emulator/patches/classicmac-texture-swap.patch',
+                                            'emulator/pippin/qemu-pippin-build.patch')])
         self.assertEqual(series[i]['sha256'], sha(ROOT / QEMU_PATCH))
         self.assertEqual(sorted(series[i]['files']), sorted(touched(QEMU_PATCH)))
         ob = LOCK['firmware_build']['openbios']['retroboot']['patches']

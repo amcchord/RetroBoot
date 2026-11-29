@@ -188,6 +188,7 @@ struct presenter {
     bool guest_input;
     uint32_t sent_refresh;
     bool hold;                  /* keep the last guest frame (VIEW_HOLD) */
+    rb_rect hw_cursor_rect;     /* current/last composited hardware cursor screen rect */
     /* guest size: target_w/h is the size in effect (configured or auto);
      * RESIZE goes out at every guest connection and when the target changes;
      * enforce_size adds the Wave 2 re-requests after content. */
@@ -237,6 +238,13 @@ struct presenter {
     double wheel_acc, wheel_h_acc;
     bool natural_scroll;
     int gamepad_mode;
+    int guest_family;
+    int pippin_stick_mode;
+    uint32_t pippin_gamepad_map[RB_GP_BTN_COUNT];
+    bool pippin_keyboard_mode;
+    uint8_t pippin_fwd[KEYBITS];
+    uint32_t pippin_kbd_mask, pippin_pad_mask, pippin_sent_mask;
+    struct rb_timer *stick_timer;
     bool crt_bezel;
     bool osx_desktop, osx_fading;
     uint64_t osx_fade_start;
@@ -328,6 +336,7 @@ struct presenter {
     /* The green light blinks (1 Hz) from blink_t0; lit_shown is what is drawn. */
     uint64_t blink_t0;
     bool lit_shown;
+    struct rb_pippin_reveal pippin_reveal;
     /* Mac OS's own Happy Mac: where hostd wants the exact copy saved (the
      * first startup screen that shows it), once per presenter run. */
     char capture_path[256];
@@ -638,9 +647,17 @@ static void mark_all(struct presenter *p) { mark_dirty(p, (rb_rect){0, 0, p->W, 
 #define OVERLAY_MAX_MS 8000  /* longest wait for a late Happy Mac (happy_mac "late") */
 #define FADE_POLL_MS 16
 
+static int effective_startup_style(const struct presenter *p)
+{
+    if (p->guest_family == RB_FAMILY_PIPPIN && p->startup_style != RB_STARTUP_OSX)
+        return RB_STARTUP_PIPPIN;
+    return p->startup_style;
+}
+
 static bool ind_visible(struct presenter *p)
 {
-    return p->startup_style != RB_STARTUP_OSX && p->view == VIEW_CHECKER && p->ind_on && p->ind_cur.valid && p->shadow;
+    return effective_startup_style(p) == RB_STARTUP_CLASSIC && p->view == VIEW_CHECKER && p->ind_on &&
+           p->ind_cur.valid && p->shadow;
 }
 
 static double ind_value(struct presenter *p, uint64_t now_boot)
@@ -728,7 +745,7 @@ static void apply_anchor(struct presenter *p)
         return;
     rbui_set_checker_phase(rb_checker_unit_phase(p->s));
     if (p->panel_chk)
-        rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s, p->startup_style);
+        rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s, effective_startup_style(p));
     update_borders(p);
     if (p->shadow)
         mark_all(p);
@@ -972,6 +989,7 @@ static void compose_guest(struct presenter *p, rb_rect r)
     }
     rb_layout_render(&p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
     compose_crt_bezel(p, r, d);
+    rb_cursor_compose(&p->layout, p->shadow, p->W, &p->guest, r);
 }
 
 /* The cut-over fade: inside the icon's screen, the completed bar over Mac
@@ -1033,7 +1051,7 @@ static void compose_rect(struct presenter *p, rb_rect r)
     default:
         /* The startup scene, as the splash and GRUB's background draw it. */
         rb_startup_scene_style(p->shadow, p->W, p->W, p->H, r, p->cs, &p->ind_cur, &p->art, ind_visible(p), p->fill_shown,
-                               p->lit_shown, p->startup_style);
+                               p->lit_shown, effective_startup_style(p));
         rb_isplash_run_scene(&p->isplash, p->shadow, p->W, p->W, p->H, r, p->s, p->pixel_req, p->guest_w_cfg,
                              p->guest_h_cfg);
         break;
@@ -1069,8 +1087,8 @@ static void panel_update(struct presenter *p)
         rb_remote_damage(&p->remote, RB_REMOTE_FRAME, &(rb_rect){0, 0, p->lw, p->lh}, 1);
         return;
     }
-    if (rbui_damage(p->ui, &x, &y, &w, &h)) {
-        rbui_render(p->ui, p->panel, p->lw, rbui_bg(p), rbui_bg_img(p), p->lw, 1);
+    if (rbui_render_damage(p->ui, p->panel, p->lw, rbui_bg(p), rbui_bg_img(p), p->lw, 1,
+                           &x, &y, &w, &h)) {
         mark_dirty(p, (rb_rect){x * p->s, y * p->s, w * p->s, h * p->s});
         rb_remote_damage(&p->remote, RB_REMOTE_FRAME, &(rb_rect){x, y, w, h}, 1);
     }
@@ -1677,6 +1695,28 @@ static bool update_target(struct presenter *p, const char *why)
 /* Guest layout on the shared grid: with a numeric pixel scale every Mac
  * pixel is an s x s block when that fits, else the largest fitting factor;
  * auto keeps the largest fitting factor (4.5). */
+static rb_rect hw_cursor_screen_rect(const struct presenter *p)
+{
+    if (!p->layout_ok)
+        return (rb_rect){0, 0, 0, 0};
+    rb_rect gr = rb_cursor_guest_rect(&p->guest);
+    if (rb_rect_empty(gr))
+        return (rb_rect){0, 0, 0, 0};
+    return rb_layout_map_damage(&p->layout, gr);
+}
+
+static void update_hw_cursor_damage(struct presenter *p)
+{
+    rb_rect next = hw_cursor_screen_rect(p);
+    if (p->view == VIEW_GUEST && !p->switch_hold) {
+        if (!rb_rect_empty(p->hw_cursor_rect))
+            mark_dirty(p, p->hw_cursor_rect);
+        if (!rb_rect_empty(next))
+            mark_dirty(p, next);
+    }
+    p->hw_cursor_rect = next;
+}
+
 static void relayout(struct presenter *p)
 {
     p->layout_ok = false;
@@ -1689,6 +1729,7 @@ static void relayout(struct presenter *p)
                                             p->pixel_req ? p->s : 0, p->s) == 0;
     else
         rb_layout_free(&p->layout);
+    p->hw_cursor_rect = hw_cursor_screen_rect(p);
 }
 
 static void render_dimmed_bg(struct presenter *p)
@@ -1696,7 +1737,7 @@ static void render_dimmed_bg(struct presenter *p)
     if (!p->panel_bg_img)
         return;
     if (!guest_visible_ok(p)) {
-        rb_startup_panel_background(p->panel_bg_img, p->lw, p->lw, p->lh, p->cm, p->s, p->startup_style);
+        rb_startup_panel_background(p->panel_bg_img, p->lw, p->lw, p->lh, p->cm, p->s, effective_startup_style(p));
         return;
     }
     rb_layout l;
@@ -2393,6 +2434,19 @@ static void udev_ready(void *data, int fd, uint32_t events)
 /* ------------------------------------------------------------------ */
 /* guest                                                               */
 
+static void sync_pippin_mask(struct presenter *p)
+{
+    uint32_t next = 0;
+    if (p->scene == RB_SCENE_GUEST && p->guest_input && rb_guest_connected(&p->guest) && p->view == VIEW_GUEST &&
+        !p->diag.visible)
+        next = (p->pippin_kbd_mask | p->pippin_pad_mask) & RB_AJ_VALID_MASK;
+    if (next == p->pippin_sent_mask)
+        return;
+    p->pippin_sent_mask = next;
+    if (rb_guest_connected(&p->guest))
+        rb_guest_send_gamepad(&p->guest, next);
+}
+
 static void clear_forwarded(struct presenter *p)
 {
     memset(p->fwd, 0, sizeof p->fwd);
@@ -2401,6 +2455,9 @@ static void clear_forwarded(struct presenter *p)
     memset(p->rfwd, 0, sizeof p->rfwd);
     p->rbuttons = 0;
     memset(p->qhold, 0, sizeof p->qhold);
+    memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
+    p->pippin_kbd_mask = 0;
+    p->pippin_pad_mask = 0;
 }
 
 /* One press for the guest while any source (local keyboard, remote viewer)
@@ -2422,11 +2479,15 @@ static void guest_key(struct presenter *p, int q, bool down)
 
 static void release_guest_input(struct presenter *p, const char *why)
 {
-    bool any = p->guest_buttons != 0 || p->rbuttons != 0;
+    bool any = p->guest_buttons != 0 || p->rbuttons != 0 || p->pippin_sent_mask != 0;
     for (size_t i = 0; i < sizeof p->fwd && !any; i++)
-        any = p->fwd[i] != 0 || p->rfwd[i] != 0;
-    if (rb_guest_connected(&p->guest))
+        any = p->fwd[i] != 0 || p->rfwd[i] != 0 || p->pippin_fwd[i] != 0;
+    if (rb_guest_connected(&p->guest)) {
         rb_guest_send_release_all(&p->guest);
+        if (p->pippin_sent_mask != 0)
+            rb_guest_send_gamepad(&p->guest, 0);
+    }
+    p->pippin_sent_mask = 0;
     clear_forwarded(p);
     if (any)
         rb_log("input: released held guest keys/buttons (%s)", why);
@@ -2835,6 +2896,15 @@ static void inspect_content(struct presenter *p)
 {
     if (p->content.detected || !p->guest.px)
         return;
+    if (p->guest_family == RB_FAMILY_PIPPIN) {
+        if (rb_startup_pippin_inspect(&p->pippin_reveal, p->guest.px, p->guest.width, p->guest.height,
+                                      p->guest.stride_px, rb_mono_ms())) {
+            p->content.detected = true;
+            p->content.last_nonblack_pct = p->pippin_reveal.last_nonblack_pct;
+            content_found(p, RB_CONTENT_NONBLACK);
+        }
+        return;
+    }
     int rule = rb_content_inspect(&p->content, p->guest.px, p->guest.width, p->guest.height, p->guest.stride_px,
                                   rb_mono_ms());
     if (rule)
@@ -2853,6 +2923,9 @@ static void guest_connected(void *data)
 {
     struct presenter *p = data;
     rb_content_reset(&p->content);
+    memset(&p->pippin_reveal, 0, sizeof p->pippin_reveal);
+    p->hw_cursor_rect = (rb_rect){0, 0, 0, 0};
+    p->pippin_sent_mask = 0;
     p->revealed = false;
     p->reveal = RB_REVEAL_FIRST_CONTENT;
     p->sent_refresh = 0;
@@ -2924,7 +2997,10 @@ static void guest_disconnected(void *data, const char *reason)
     p->retarget_pending = false;
     end_switch_hold(p, "guest disconnected");
     rb_layout_free(&p->layout);
+    p->hw_cursor_rect = (rb_rect){0, 0, 0, 0};
+    p->pippin_sent_mask = 0;
     rb_content_reset(&p->content);
+    memset(&p->pippin_reveal, 0, sizeof p->pippin_reveal);
     update_view(p);
     if (turn)
         rotation_now(p, "guest disconnected");
@@ -3098,6 +3174,9 @@ static void guest_event(void *data, const char *json, size_t len)
     add_times(ev);
     emit(p, ev);
 }
+
+static void guest_cursor(void *data) { update_hw_cursor_damage(data); }
+static void guest_mouse(void *data) { update_hw_cursor_damage(data); }
 
 static void panel_tick(struct presenter *p);
 
@@ -3477,8 +3556,21 @@ static bool guest_routing(struct presenter *p)
 
 static void sync_gamepad_active(struct presenter *p)
 {
-    if (p && p->input)
-        rb_input_set_gamepad_active(p->input, guest_routing(p) && p->view == VIEW_GUEST && !p->diag.visible);
+    if (!p)
+        return;
+    bool guest_active = guest_routing(p) && p->view == VIEW_GUEST && !p->diag.visible;
+    bool panel_active = p->scene == RB_SCENE_PANEL && !p->diag.visible && p->gamepad_mode != RB_GAMEPAD_OFF;
+    if (p->input) {
+        rb_input_set_gamepad_active(p->input, guest_active);
+        rb_input_set_gamepad_panel_active(p->input, panel_active);
+        if (guest_active && p->gamepad_mode == RB_GAMEPAD_PIPPIN && rb_input_gamepad_sticks_active(p->input)) {
+            if (!rb_timer_armed(p->stick_timer))
+                rb_timer_arm(p->stick_timer, 16);
+        } else if (p->stick_timer) {
+            rb_timer_arm(p->stick_timer, 0);
+        }
+    }
+    sync_pippin_mask(p);
 }
 
 static void on_gamepad_key(void *data, int qcode, bool down)
@@ -3493,6 +3585,67 @@ static void on_gamepad_key(void *data, int qcode, bool down)
         return;
     touch_input(p);
     guest_key(p, qcode, true);
+}
+
+static void on_gamepad_applejack(void *data, uint32_t mask)
+{
+    struct presenter *p = data;
+    p->pippin_pad_mask = mask & RB_AJ_VALID_MASK;
+    if (p->pippin_pad_mask)
+        touch_input(p);
+    sync_pippin_mask(p);
+}
+
+static void panel_key(struct presenter *p, int rbkey, const char *utf8, bool down, unsigned mods);
+
+static void on_gamepad_chord(void *data)
+{
+    struct presenter *p = data;
+    touch_input(p);
+    if (p->diag.visible) {
+        diag_show(p, false, "gamepad chord");
+        return;
+    }
+    if (p->scene == RB_SCENE_PANEL) {
+        panel_key(p, RBUI_KEY_ESCAPE, "", true, 0);
+        panel_key(p, RBUI_KEY_ESCAPE, "", false, 0);
+        return;
+    }
+    release_guest_input(p, "gamepad chord");
+    on_chord(p);
+}
+
+static void on_gamepad_panel_key(void *data, int rbkey, unsigned mods, bool down)
+{
+    struct presenter *p = data;
+    if (p->scene != RB_SCENE_PANEL || p->diag.visible || !p->ui)
+        return;
+    if (down)
+        touch_input(p);
+    panel_key(p, rbkey, "", down, mods);
+}
+
+static void stick_timer_fn(void *data)
+{
+    struct presenter *p = data;
+    if (!p->input || p->gamepad_mode != RB_GAMEPAD_PIPPIN || !guest_routing(p) || p->view != VIEW_GUEST ||
+        p->diag.visible)
+        return;
+    int32_t dx = 0, dy = 0;
+    if (rb_input_gamepad_tick(p->input, &dx, &dy)) {
+        touch_input(p);
+        rb_guest_send_relative(&p->guest, dx, dy);
+    }
+    if (rb_input_gamepad_sticks_active(p->input))
+        rb_timer_arm(p->stick_timer, 16);
+}
+
+static void on_gamepad_stick_wake(void *data)
+{
+    struct presenter *p = data;
+    if (p->stick_timer && !rb_timer_armed(p->stick_timer) && p->gamepad_mode == RB_GAMEPAD_PIPPIN &&
+        guest_routing(p) && p->view == VIEW_GUEST && !p->diag.visible)
+        rb_timer_arm(p->stick_timer, 16);
 }
 
 static void panel_key(struct presenter *p, int rbkey, const char *utf8, bool down, unsigned mods)
@@ -3649,6 +3802,25 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
     }
     if (!guest_routing(p))
         return;
+    if (p->pippin_keyboard_mode && (p->gamepad_mode == RB_GAMEPAD_PIPPIN || p->guest_family == RB_FAMILY_PIPPIN)) {
+        uint32_t aj_bit = rb_pippin_keyboard_bit(code);
+        if (aj_bit) {
+            static const uint32_t kbd_codes[] = {
+                KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT,
+                KEY_Z, KEY_X, KEY_C, KEY_V,
+                KEY_Q, KEY_E, KEY_1, KEY_2, KEY_3,
+            };
+            bit_set(p->pippin_fwd, code, down);
+            uint32_t kmask = 0;
+            for (size_t i = 0; i < sizeof kbd_codes / sizeof kbd_codes[0]; i++) {
+                if (bit_get(p->pippin_fwd, kbd_codes[i]))
+                    kmask |= rb_pippin_keyboard_bit(kbd_codes[i]);
+            }
+            p->pippin_kbd_mask = kmask;
+            sync_pippin_mask(p);
+            return;
+        }
+    }
     int q = rb_evdev_to_qcode(code);
     if (!q)
         return;
@@ -4157,7 +4329,21 @@ static cJSON *input_json(struct presenter *p)
     cJSON_AddStringToObject(in, "gesture", rb_gesture_state_name(p->gesture.st));
     cJSON_AddNumberToObject(in, "touch_events", (double)p->touch_events);
     cJSON_AddStringToObject(in, "gamepad_mode", rb_gamepad_mode_name((enum rb_gamepad_mode)p->gamepad_mode));
+    cJSON_AddStringToObject(in, "pippin_stick_mode",
+                            rb_pippin_stick_mode_name((enum rb_pippin_stick_mode)p->pippin_stick_mode));
+    cJSON_AddBoolToObject(in, "pippin_keyboard_mode", p->pippin_keyboard_mode);
+    cJSON_AddStringToObject(in, "guest_family", rb_guest_family_name((enum rb_guest_family)p->guest_family));
     cJSON_AddBoolToObject(in, "natural_scroll", p->natural_scroll);
+    struct rb_gamepad_dev_info gp_devs[RB_GP_MAX_DEVS];
+    int ngp = rb_input_gamepads(p->input, gp_devs, RB_GP_MAX_DEVS);
+    cJSON *gpa = cJSON_AddArrayToObject(in, "gamepads");
+    for (int i = 0; i < ngp; i++) {
+        cJSON *o = cJSON_CreateObject();
+        cJSON_AddStringToObject(o, "name", gp_devs[i].name);
+        cJSON_AddStringToObject(o, "devnode", gp_devs[i].devnode);
+        cJSON_AddStringToObject(o, "bus", gp_devs[i].bus);
+        cJSON_AddItemToArray(gpa, o);
+    }
     return in;
 }
 
@@ -4794,7 +4980,11 @@ static cJSON *status_json(struct presenter *p, const cJSON *id)
     cJSON_AddNumberToObject(cfg, "mouse_dpi", p->mouse_dpi);
     cJSON_AddBoolToObject(cfg, "guest_input", p->guest_input);
     cJSON_AddItemToObject(r, "remote", remote_json(p));
-    cJSON_AddItemToObject(r, "input", input_json(p));
+    cJSON *in = input_json(p);
+    cJSON_AddItemToObject(r, "input", in);
+    const cJSON *gpa = cJSON_GetObjectItemCaseSensitive(in, "gamepads");
+    if (gpa)
+        cJSON_AddItemToObject(r, "gamepads", cJSON_Duplicate(gpa, 1));
     if (p->handoff_used) {
         cJSON *h = cJSON_AddObjectToObject(r, "handoff");
         cJSON_AddStringToObject(h, "device", p->handoff.devnode);
@@ -4830,6 +5020,7 @@ static void apply_common_config(struct presenter *p, bool has_gm, int gm, bool h
     if (has_gm && gm != p->gamepad_mode) {
         p->gamepad_mode = gm;
         rb_input_set_gamepad_mode(p->input, gm);
+        sync_gamepad_active(p);
         tl_add(p, "config", "gamepad_mode %s", rb_gamepad_mode_name((enum rb_gamepad_mode)gm));
     }
     if (has_ns && ns != p->natural_scroll) {
@@ -4843,6 +5034,51 @@ static void apply_common_config(struct presenter *p, bool has_gm, int gm, bool h
         if (p->view == VIEW_GUEST)
             mark_all(p);
         tl_add(p, "config", "crt_bezel %s", bezel ? "on" : "off");
+    }
+}
+
+static void apply_pippin_config(struct presenter *p, const struct rb_set_config_req *cfg)
+{
+    if (cfg->has_pippin_stick_mode && cfg->pippin_stick_mode != p->pippin_stick_mode) {
+        p->pippin_stick_mode = cfg->pippin_stick_mode;
+        rb_input_set_pippin_stick_mode(p->input, p->pippin_stick_mode);
+        sync_gamepad_active(p);
+        tl_add(p, "config", "pippin_stick_mode %s",
+               rb_pippin_stick_mode_name((enum rb_pippin_stick_mode)p->pippin_stick_mode));
+    }
+    if (cfg->has_pippin_gamepad_map) {
+        memcpy(p->pippin_gamepad_map, cfg->pippin_gamepad_map, sizeof p->pippin_gamepad_map);
+        rb_input_set_pippin_gamepad_map(p->input, p->pippin_gamepad_map);
+        tl_add(p, "config", "pippin_gamepad_map updated");
+    }
+    if (cfg->has_pippin_keyboard_mode && cfg->pippin_keyboard_mode != p->pippin_keyboard_mode) {
+        p->pippin_keyboard_mode = cfg->pippin_keyboard_mode;
+        if (!p->pippin_keyboard_mode) {
+            memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
+            p->pippin_kbd_mask = 0;
+            sync_pippin_mask(p);
+        }
+        tl_add(p, "config", "pippin_keyboard_mode %s", p->pippin_keyboard_mode ? "on" : "off");
+    }
+    if (cfg->has_guest_family && cfg->guest_family != p->guest_family) {
+        int prev_style = effective_startup_style(p);
+        p->guest_family = cfg->guest_family;
+        if (p->gamepad_mode != RB_GAMEPAD_PIPPIN && p->guest_family != RB_FAMILY_PIPPIN && p->pippin_kbd_mask) {
+            memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
+            p->pippin_kbd_mask = 0;
+            sync_pippin_mask(p);
+        }
+        int next_style = effective_startup_style(p);
+        if (next_style != prev_style) {
+            if (p->panel_chk)
+                rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s, next_style);
+            if (p->panel_bg == RB_PANEL_BG_GUEST_DIMMED)
+                render_dimmed_bg(p);
+            p->panel_force = true;
+            mark_all(p);
+            update_borders(p);
+        }
+        tl_add(p, "config", "guest_family %s", rb_guest_family_name((enum rb_guest_family)p->guest_family));
     }
 }
 
@@ -5077,6 +5313,7 @@ static void on_request(void *data, const cJSON *req)
         }
         apply_common_config(p, cfg.has_gamepad_mode, cfg.gamepad_mode, cfg.has_natural_scroll, cfg.natural_scroll,
                             cfg.has_crt_bezel, cfg.crt_bezel);
+        apply_pippin_config(p, &cfg);
         cJSON *r = reply_new(id, true);
         cJSON_AddItemToObject(r, "input", input_json(p));
         cJSON_AddItemToObject(r, "display", display_json(p));
@@ -5172,7 +5409,8 @@ static void on_request(void *data, const cJSON *req)
                 p->osx_desktop = false;
                 p->osx_fading = false;
                 rb_timer_arm(p->osx_fade_timer, 0);
-                rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s, next);
+                rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s,
+                                            effective_startup_style(p));
                 if (p->panel_bg == RB_PANEL_BG_GUEST_DIMMED)
                     render_dimmed_bg(p);
                 p->panel_force = true;
@@ -5436,6 +5674,9 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->osd_timer = rb_timer_new(p->loop, osd_timer_fn, p);
     p->rot_timer = rb_timer_new(p->loop, rot_timer_fn, p);
     p->touch_timer = rb_timer_new(p->loop, touch_timer_fn, p);
+    p->stick_timer = rb_timer_new(p->loop, stick_timer_fn, p);
+    p->pippin_stick_mode = RB_PIPPIN_STICK_BOTH_TRACKBALL;
+    rb_pippin_default_map(p->pippin_gamepad_map);
     p->touch_gestures = true;
     {
         int tt = rb_touch_transform_parse(getenv("RB_TOUCH_TRANSFORM"));
@@ -5544,7 +5785,8 @@ int rb_presenter_main(const struct rb_opts *opts)
     /* 3. Sockets. */
     mkdir_parent(opts->display_socket);
     mkdir_parent(opts->control_socket);
-    struct rb_guest_cb gcb = {guest_connected, guest_disconnected, guest_surface, guest_damage, guest_event};
+    struct rb_guest_cb gcb = {guest_connected, guest_disconnected, guest_surface, guest_damage, guest_event,
+                              guest_cursor, guest_mouse};
     if (rb_guest_listen(&p->guest, p->loop, opts->display_socket, opts->socket_group, &gcb, p) < 0)
         rb_log("display socket unavailable");
     struct rb_ctl_cb ccb = {ctl_connected, ctl_disconnected, on_request};
@@ -5563,10 +5805,15 @@ int rb_presenter_main(const struct rb_opts *opts)
         struct rb_input_cb icb = {.key = on_key, .motion = on_motion, .motion_abs = on_motion_abs,
                                   .button = on_button, .scroll = on_pointer_scroll, .scroll_h = on_pointer_scroll_h,
                                   .lid = on_lid, .abs_norm = on_abs_norm, .touch = on_touch, .tablet = on_tablet,
-                                  .devices_changed = on_devices_changed, .gamepad_key = on_gamepad_key};
+                                  .devices_changed = on_devices_changed, .gamepad_key = on_gamepad_key,
+                                  .gamepad_applejack = on_gamepad_applejack, .gamepad_chord = on_gamepad_chord,
+                                  .gamepad_panel_key = on_gamepad_panel_key, .gamepad_stick_wake = on_gamepad_stick_wake,
+                                  .gamepads_changed = on_devices_changed};
         p->input = rb_input_new(p->loop, &icb, p);
         rb_input_set_screen(p->input, p->W, p->H);
         rb_input_set_gamepad_mode(p->input, p->gamepad_mode);
+        rb_input_set_pippin_stick_mode(p->input, p->pippin_stick_mode);
+        rb_input_set_pippin_gamepad_map(p->input, p->pippin_gamepad_map);
         sync_gamepad_active(p);
         on_devices_changed(p); /* the touchscreens and pens found at start */
     }

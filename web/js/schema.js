@@ -7,6 +7,7 @@ import { sameValue } from './util.js';
 /** Which page and group each key prefix belongs to. Unknown prefixes land on Machine & Startup. */
 export const GROUPS = {
   machine: { page: 'machine', label: 'Machine' },
+  pippin: { page: 'machine', label: 'Apple Pippin' },
   startup: { page: 'machine', label: 'Startup' },
   system: { page: 'machine', label: 'Date & Time' },
   display: { page: 'display', label: 'Display' },
@@ -168,7 +169,9 @@ export function machineFamily(defs, id) {
 
 export const FAMILY_TEXT = {
   powermac: { short: 'PowerPC', cpu: 'PowerPC G4 or G3', machine: 'Power Mac G4' },
+  'powermac-g5': { short: 'PowerPC G5', cpu: 'PowerPC 970FX (G5)', machine: 'Power Mac G5' },
   quadra800: { short: '68k', cpu: 'Motorola 68040', machine: 'Quadra 800' },
+  pippin: { short: 'Pippin', cpu: 'PowerPC 603', machine: 'Apple / Bandai Pippin' },
 };
 
 function schemaList(raw) {

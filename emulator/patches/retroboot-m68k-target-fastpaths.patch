@@ -1,0 +1,1125 @@
+diff --git a/target/m68k/cpu.c b/target/m68k/cpu.c
+index 9d504ca..e26ffd1 100644
+--- a/target/m68k/cpu.c
++++ b/target/m68k/cpu.c
+@@ -28,6 +28,7 @@
+ #endif
+ 
+ #include "cpu.h"
++#include "exec/tb-slot.h"
+ #include "hw/core/qdev-properties.h"
+ 
+ static void m68k_cpu_set_pc(CPUState *cs, vaddr value)
+@@ -111,6 +112,12 @@ static void m68k_cpu_reset_hold(Object *obj, ResetType type)
+ 
+     memset(env, 0, offsetof(CPUM68KState, end_reset_fields));
+     M68K_CPU(obj)->reset_insns = 0;
++#ifdef CONFIG_TCG
++    for (i = 0; i < M68K_RB_RAS_N; i++) {
++        env->rb_ras[i] = &tcg_tb_slot_none;
++    }
++    env->rb_ras_top = 0;
++#endif
+ #ifdef CONFIG_USER_ONLY
+     cpu_m68k_set_sr(env, 0);
+ #else
+@@ -637,6 +644,9 @@ static const TCGCPUOps m68k_tcg_ops = {
+ #if !defined(CONFIG_USER_ONLY)
+ static const Property m68k_cpu_properties[] = {
+     DEFINE_PROP_BOOL("restart-resets", M68kCPU, restart_resets, false),
++    DEFINE_PROP_BOOL("fast-branch", M68kCPU, fast_branch, false),
++    DEFINE_PROP_UINT32("x-fast-branch-mask", M68kCPU, fast_branch_mask,
++                       M68K_FAST_BRANCH_ALL),
+ };
+ #endif
+ 
+diff --git a/target/m68k/cpu.h b/target/m68k/cpu.h
+index 44480a4..728ec3e 100644
+--- a/target/m68k/cpu.h
++++ b/target/m68k/cpu.h
+@@ -155,6 +155,8 @@ typedef struct CPUArchState {
+ 
+     /* Fields from here on are preserved across CPU reset. */
+     uint64_t features;
++    void *rb_ras[16];
++    uint32_t rb_ras_top;
+ } CPUM68KState;
+ 
+ /*
+@@ -175,9 +177,17 @@ struct ArchCPU {
+      * as the machine's restart.  Off: RESET does nothing (QEMU's behaviour).
+      */
+     bool restart_resets;
++    bool fast_branch;
++    uint32_t fast_branch_mask;
+     uint32_t reset_insns;
+ };
+ 
++#define M68K_FAST_BRANCH_XPAGE 0x1
++#define M68K_FAST_BRANCH_RAS   0x2
++#define M68K_FAST_BRANCH_SITE  0x4
++#define M68K_FAST_BRANCH_ALL   0x7
++#define M68K_RB_RAS_N          16
++
+ /*
+  * M68kCPUClass:
+  * @parent_realize: The parent class' realize handler.
+diff --git a/target/m68k/fpu_helper.c b/target/m68k/fpu_helper.c
+index f49f841..3b94c78 100644
+--- a/target/m68k/fpu_helper.c
++++ b/target/m68k/fpu_helper.c
+@@ -22,8 +22,72 @@
+ #include "cpu.h"
+ #include "exec/helper-proto.h"
+ #include "accel/tcg/cpu-ldst.h"
++#include <math.h>
+ #include "softfloat.h"
+ 
++static inline bool fx80_is_normal_finite(floatx80 v)
++{
++    uint16_t exp = v.high & 0x7fff;
++    return exp >= 1 && exp <= 0x7ffe && (v.low & (1ULL << 63)) != 0;
++}
++
++static inline bool fx80_is_zero_val(floatx80 v)
++{
++    return (v.high & 0x7fff) == 0 && v.low == 0;
++}
++
++static inline bool fx80_to_f64_normal(floatx80 v, double *out)
++{
++    uint32_t exp = v.high & 0x7fff;
++    if (likely(exp >= 0x3c01 && exp <= 0x43fe &&
++               (v.low & (1ULL << 63)) != 0 &&
++               (v.low & 0x7ffULL) == 0)) {
++        uint64_t bits = ((uint64_t)(v.high & 0x8000) << 48) |
++                        ((uint64_t)(exp - 0x3c00) << 52) |
++                        ((v.low >> 11) & 0xfffffffffffffULL);
++        memcpy(out, &bits, sizeof(bits));
++        return true;
++    }
++    return false;
++}
++
++static inline bool fx80_to_f64_exact(floatx80 v, double *out)
++{
++    if (unlikely(fx80_is_zero_val(v))) {
++        uint64_t bits = (uint64_t)(v.high & 0x8000) << 48;
++        memcpy(out, &bits, sizeof(bits));
++        return true;
++    }
++    return fx80_to_f64_normal(v, out);
++}
++
++static inline bool f64_try_normal_to_fx80(double d, floatx80 *out)
++{
++    uint64_t bits;
++    uint32_t exp11;
++    memcpy(&bits, &d, sizeof(bits));
++    exp11 = (bits >> 52) & 0x7ff;
++    if (likely(exp11 >= 2 && exp11 <= 2045)) {
++        *out = make_floatx80(((bits >> 48) & 0x8000) | (uint16_t)(exp11 + 0x3c00),
++                             (1ULL << 63) | ((bits & 0xfffffffffffffULL) << 11));
++        return true;
++    }
++    return false;
++}
++
++static inline bool fpu_fast_d_ready(CPUM68KState *env, bool need_prec_d)
++{
++    if (unlikely((env->fpcr & FPCR_RND_MASK) != FPCR_RND_N)) {
++        return false;
++    }
++    if (need_prec_d && unlikely((env->fpcr & FPCR_PREC_MASK) != FPCR_PREC_D)) {
++        return false;
++    }
++    return likely((get_float_exception_flags(&env->fp_status) &
++                   float_flag_inexact) != 0);
++}
++
++
+ /*
+  * Undefined offsets may be different on various FPU.
+  * On 68040 they return 0.0 (floatx80_zero)
+@@ -76,11 +140,27 @@ void HELPER(extf32)(CPUM68KState *env, FPReg *res, float32 val)
+ 
+ void HELPER(extf64)(CPUM68KState *env, FPReg *res, float64 val)
+ {
++    uint32_t exp11 = (val >> 52) & 0x7ff;
++    if (likely(exp11 >= 1 && exp11 <= 2046)) {
++        res->d = make_floatx80(((val >> 48) & 0x8000) | (uint16_t)(exp11 + 0x3c00),
++                                (1ULL << 63) | ((val & 0xfffffffffffffULL) << 11));
++        return;
++    }
++    if (likely((val & 0x7fffffffffffffffULL) == 0)) {
++        res->d = make_floatx80((val >> 48) & 0x8000, 0);
++        return;
++    }
+     res->d = float64_to_floatx80(val, &env->fp_status);
+ }
+ 
+ float64 HELPER(redf64)(CPUM68KState *env, FPReg *val)
+ {
++    double d;
++    if (likely(fx80_to_f64_exact(val->d, &d))) {
++        uint64_t bits;
++        memcpy(&bits, &d, sizeof(bits));
++        return bits;
++    }
+     return floatx80_to_float64(val->d, &env->fp_status);
+ }
+ 
+@@ -261,6 +341,12 @@ void HELPER(fdround)(CPUM68KState *env, FPReg *res, FPReg *val)
+ 
+ void HELPER(fsqrt)(CPUM68KState *env, FPReg *res, FPReg *val)
+ {
++    double d;
++    if (fpu_fast_d_ready(env, true) && fx80_to_f64_normal(val->d, &d) && d > 0.0) {
++        if (f64_try_normal_to_fx80(sqrt(d), &res->d)) {
++            return;
++        }
++    }
+     res->d = floatx80_sqrt(val->d, &env->fp_status);
+ }
+ 
+@@ -273,6 +359,12 @@ void HELPER(fssqrt)(CPUM68KState *env, FPReg *res, FPReg *val)
+ 
+ void HELPER(fdsqrt)(CPUM68KState *env, FPReg *res, FPReg *val)
+ {
++    double d;
++    if (fpu_fast_d_ready(env, false) && fx80_to_f64_normal(val->d, &d) && d > 0.0) {
++        if (f64_try_normal_to_fx80(sqrt(d), &res->d)) {
++            return;
++        }
++    }
+     PREC_BEGIN(floatx80_precision_d);
+     res->d = floatx80_sqrt(val->d, &env->fp_status);
+     PREC_END();
+@@ -318,6 +410,12 @@ void HELPER(fdneg)(CPUM68KState *env, FPReg *res, FPReg *val)
+ 
+ void HELPER(fadd)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, true) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(a + b, &res->d)) {
++        return;
++    }
+     res->d = floatx80_add(val0->d, val1->d, &env->fp_status);
+ }
+ 
+@@ -330,6 +428,12 @@ void HELPER(fsadd)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fdadd)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, false) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(a + b, &res->d)) {
++        return;
++    }
+     PREC_BEGIN(floatx80_precision_d);
+     res->d = floatx80_add(val0->d, val1->d, &env->fp_status);
+     PREC_END();
+@@ -337,6 +441,12 @@ void HELPER(fdadd)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fsub)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, true) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(b - a, &res->d)) {
++        return;
++    }
+     res->d = floatx80_sub(val1->d, val0->d, &env->fp_status);
+ }
+ 
+@@ -349,6 +459,12 @@ void HELPER(fssub)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fdsub)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, false) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(b - a, &res->d)) {
++        return;
++    }
+     PREC_BEGIN(floatx80_precision_d);
+     res->d = floatx80_sub(val1->d, val0->d, &env->fp_status);
+     PREC_END();
+@@ -356,6 +472,12 @@ void HELPER(fdsub)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fmul)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, true) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(a * b, &res->d)) {
++        return;
++    }
+     res->d = floatx80_mul(val0->d, val1->d, &env->fp_status);
+ }
+ 
+@@ -368,6 +490,12 @@ void HELPER(fsmul)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fdmul)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, false) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(a * b, &res->d)) {
++        return;
++    }
+     PREC_BEGIN(floatx80_precision_d);
+     res->d = floatx80_mul(val0->d, val1->d, &env->fp_status);
+     PREC_END();
+@@ -389,6 +517,12 @@ void HELPER(fsglmul)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fdiv)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, true) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(b / a, &res->d)) {
++        return;
++    }
+     res->d = floatx80_div(val1->d, val0->d, &env->fp_status);
+ }
+ 
+@@ -401,6 +535,12 @@ void HELPER(fsdiv)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ 
+ void HELPER(fddiv)(CPUM68KState *env, FPReg *res, FPReg *val0, FPReg *val1)
+ {
++    double a, b;
++    if (fpu_fast_d_ready(env, false) &&
++        fx80_to_f64_normal(val0->d, &a) && fx80_to_f64_normal(val1->d, &b) &&
++        f64_try_normal_to_fx80(b / a, &res->d)) {
++        return;
++    }
+     PREC_BEGIN(floatx80_precision_d);
+     res->d = floatx80_div(val1->d, val0->d, &env->fp_status);
+     PREC_END();
+@@ -438,14 +578,47 @@ static int float_comp_to_cc(FloatRelation float_compare)
+ 
+ void HELPER(fcmp)(CPUM68KState *env, FPReg *val0, FPReg *val1)
+ {
+-    FloatRelation float_compare;
++    floatx80 a = val1->d, b = val0->d;
++    bool za = fx80_is_zero_val(a), zb = fx80_is_zero_val(b);
++    bool na = fx80_is_normal_finite(a), nb = fx80_is_normal_finite(b);
++
++    if (likely((na || za) && (nb || zb))) {
++        uint32_t cc = 0;
++        if (za && zb) {
++            cc = FPSR_CC_Z;
++        } else {
++            bool sa = !za && (a.high & 0x8000);
++            bool sb = !zb && (b.high & 0x8000);
++            uint16_t ea = a.high & 0x7fff, eb = b.high & 0x7fff;
++            if (sa != sb) {
++                cc = sa ? FPSR_CC_N : 0;
++            } else if (ea == eb && a.low == b.low) {
++                cc = FPSR_CC_Z;
++            } else {
++                bool lt_mag = (ea < eb) || (ea == eb && a.low < b.low);
++                cc = (sa ? !lt_mag : lt_mag) ? FPSR_CC_N : 0;
++            }
++        }
++        env->fpsr = (env->fpsr & ~FPSR_CC_MASK) | cc;
++        return;
++    }
+ 
+-    float_compare = floatx80_compare(val1->d, val0->d, &env->fp_status);
++    FloatRelation float_compare = floatx80_compare(a, b, &env->fp_status);
+     env->fpsr = (env->fpsr & ~FPSR_CC_MASK) | float_comp_to_cc(float_compare);
+ }
+ 
+ void HELPER(ftst)(CPUM68KState *env, FPReg *val)
+ {
++    floatx80 v = val->d;
++    if (likely(fx80_is_normal_finite(v))) {
++        env->fpsr = (env->fpsr & ~FPSR_CC_MASK) | ((v.high & 0x8000) ? FPSR_CC_N : 0);
++        return;
++    }
++    if (likely(fx80_is_zero_val(v))) {
++        env->fpsr = (env->fpsr & ~FPSR_CC_MASK) | FPSR_CC_Z |
++                    ((v.high & 0x8000) ? FPSR_CC_N : 0);
++        return;
++    }
+     uint32_t cc = 0;
+ 
+     if (floatx80_is_neg(val->d)) {
+diff --git a/target/m68k/helper.h b/target/m68k/helper.h
+index 0bda8f8..3a9e505 100644
+--- a/target/m68k/helper.h
++++ b/target/m68k/helper.h
+@@ -19,46 +19,46 @@ DEF_HELPER_4(cas2l_parallel, void, env, i32, i32, i32)
+ #define dh_ctype_fp FPReg *
+ #define dh_typecode_fp dh_typecode_ptr
+ 
+-DEF_HELPER_3(exts32, void, env, fp, s32)
+-DEF_HELPER_3(extf32, void, env, fp, f32)
+-DEF_HELPER_3(extf64, void, env, fp, f64)
+-DEF_HELPER_2(redf32, f32, env, fp)
+-DEF_HELPER_2(redf64, f64, env, fp)
+-DEF_HELPER_2(reds32, s32, env, fp)
++DEF_HELPER_FLAGS_3(exts32, TCG_CALL_NO_RWG, void, env, fp, s32)
++DEF_HELPER_FLAGS_3(extf32, TCG_CALL_NO_RWG, void, env, fp, f32)
++DEF_HELPER_FLAGS_3(extf64, TCG_CALL_NO_RWG, void, env, fp, f64)
++DEF_HELPER_FLAGS_2(redf32, TCG_CALL_NO_RWG, f32, env, fp)
++DEF_HELPER_FLAGS_2(redf64, TCG_CALL_NO_RWG, f64, env, fp)
++DEF_HELPER_FLAGS_2(reds32, TCG_CALL_NO_RWG, s32, env, fp)
+ 
+-DEF_HELPER_3(fsround, void, env, fp, fp)
+-DEF_HELPER_3(fdround, void, env, fp, fp)
+-DEF_HELPER_3(firound, void, env, fp, fp)
+-DEF_HELPER_3(fitrunc, void, env, fp, fp)
+-DEF_HELPER_3(fsqrt, void, env, fp, fp)
+-DEF_HELPER_3(fssqrt, void, env, fp, fp)
+-DEF_HELPER_3(fdsqrt, void, env, fp, fp)
+-DEF_HELPER_3(fabs, void, env, fp, fp)
+-DEF_HELPER_3(fsabs, void, env, fp, fp)
+-DEF_HELPER_3(fdabs, void, env, fp, fp)
+-DEF_HELPER_3(fneg, void, env, fp, fp)
+-DEF_HELPER_3(fsneg, void, env, fp, fp)
+-DEF_HELPER_3(fdneg, void, env, fp, fp)
+-DEF_HELPER_4(fadd, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsadd, void, env, fp, fp, fp)
+-DEF_HELPER_4(fdadd, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsub, void, env, fp, fp, fp)
+-DEF_HELPER_4(fssub, void, env, fp, fp, fp)
+-DEF_HELPER_4(fdsub, void, env, fp, fp, fp)
+-DEF_HELPER_4(fmul, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsmul, void, env, fp, fp, fp)
+-DEF_HELPER_4(fdmul, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsglmul, void, env, fp, fp, fp)
+-DEF_HELPER_4(fdiv, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsdiv, void, env, fp, fp, fp)
+-DEF_HELPER_4(fddiv, void, env, fp, fp, fp)
+-DEF_HELPER_4(fsgldiv, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_3(fsround, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fdround, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(firound, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fitrunc, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fsqrt, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fssqrt, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fdsqrt, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fabs, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fsabs, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fdabs, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fneg, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fsneg, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_3(fdneg, TCG_CALL_NO_RWG, void, env, fp, fp)
++DEF_HELPER_FLAGS_4(fadd, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsadd, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fdadd, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsub, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fssub, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fdsub, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fmul, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsmul, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fdmul, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsglmul, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fdiv, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsdiv, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fddiv, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
++DEF_HELPER_FLAGS_4(fsgldiv, TCG_CALL_NO_RWG, void, env, fp, fp, fp)
+ DEF_HELPER_FLAGS_3(fcmp, TCG_CALL_NO_RWG, void, env, fp, fp)
+-DEF_HELPER_2(set_fpsr, void, env, i32)
+-DEF_HELPER_1(get_fpsr, i32, env)
++DEF_HELPER_FLAGS_2(set_fpsr, TCG_CALL_NO_RWG, void, env, i32)
++DEF_HELPER_FLAGS_1(get_fpsr, TCG_CALL_NO_RWG, i32, env)
+ DEF_HELPER_FLAGS_2(set_fpcr, TCG_CALL_NO_RWG, void, env, i32)
+ DEF_HELPER_FLAGS_2(ftst, TCG_CALL_NO_RWG, void, env, fp)
+-DEF_HELPER_3(fconst, void, env, fp, i32)
++DEF_HELPER_FLAGS_3(fconst, TCG_CALL_NO_RWG, void, env, fp, i32)
+ DEF_HELPER_3(fmovemx_st_predec, i32, env, i32, i32)
+ DEF_HELPER_3(fmovemx_st_postinc, i32, env, i32, i32)
+ DEF_HELPER_3(fmovemx_ld_postinc, i32, env, i32, i32)
+@@ -112,6 +112,8 @@ DEF_HELPER_2(flush_flags, void, env, i32)
+ DEF_HELPER_2(set_ccr, void, env, i32)
+ DEF_HELPER_FLAGS_1(get_ccr, TCG_CALL_NO_WG_SE, i32, env)
+ DEF_HELPER_2(raise_exception, noreturn, env, i32)
++DEF_HELPER_2(m68k_linea_fast, cptr, env, i32)
++DEF_HELPER_2(m68k_rte_fast, cptr, env, i32)
+ 
+ DEF_HELPER_FLAGS_3(bfffo_reg, TCG_CALL_NO_RWG_SE, i32, i32, i32, i32)
+ 
+diff --git a/target/m68k/op_helper.c b/target/m68k/op_helper.c
+index 8148a88..4a20a09 100644
+--- a/target/m68k/op_helper.c
++++ b/target/m68k/op_helper.c
+@@ -557,6 +557,47 @@ void HELPER(raise_exception)(CPUM68KState *env, uint32_t tt)
+     raise_exception(env, tt);
+ }
+ 
++
++const void *HELPER(m68k_linea_fast)(CPUM68KState *env, uint32_t pc_next)
++{
++    uintptr_t ra = GETPC();
++    uint32_t oldsr = env->sr | cpu_m68k_get_ccr(env);
++    uint32_t sp = env->aregs[7];
++    if (!m68k_feature(env, M68K_FEATURE_UNALIGNED_DATA)) {
++        sp &= ~1u;
++    }
++    uint32_t new_sp = sp - 8;
++    uint32_t new_pc = cpu_ldl_be_mmuidx_ra(env, env->vbr + (EXCP_LINEA << 2),
++                                           MMU_KERNEL_IDX, ra);
++    uint64_t frame = ((uint64_t)oldsr << 48) |
++                     ((uint64_t)pc_next << 16) |
++                     (uint64_t)(EXCP_LINEA << 2);
++    cpu_stq_be_mmuidx_ra(env, new_sp, frame, MMU_KERNEL_IDX, ra);
++    env->aregs[7] = new_sp;
++    env->sr &= ~SR_T;
++    env->pc = new_pc;
++    return helper_lookup_tb_ptr(env);
++}
++
++const void *HELPER(m68k_rte_fast)(CPUM68KState *env, uint32_t pc_next)
++{
++    uintptr_t ra = GETPC();
++    uint64_t frame = cpu_ldq_be_mmuidx_ra(env, env->aregs[7],
++                                          MMU_KERNEL_IDX, ra);
++    uint16_t fmt = frame & 0xffff;
++    uint16_t new_sr = (frame >> 48) & 0xffff;
++
++    if (likely((fmt & 0xf000) == 0 &&
++               ((new_sr ^ env->sr) & (SR_S | SR_M | SR_T | SR_I)) == 0)) {
++        env->aregs[7] += 8;
++        cpu_m68k_set_ccr(env, new_sr);
++        env->pc = (uint32_t)(frame >> 16);
++        return helper_lookup_tb_ptr(env);
++    }
++    env->pc = pc_next;
++    raise_exception(env, EXCP_RTE);
++}
++
+ G_NORETURN static void
+ raise_exception_format2(CPUM68KState *env, int tt, int ilen, uintptr_t raddr)
+ {
+diff --git a/target/m68k/translate.c b/target/m68k/translate.c
+index abc1c79..459b3e8 100644
+--- a/target/m68k/translate.c
++++ b/target/m68k/translate.c
+@@ -21,6 +21,7 @@
+ #include "qemu/osdep.h"
+ #include "cpu.h"
+ #include "exec/translation-block.h"
++#include "exec/tb-slot.h"
+ #include "exec/target_page.h"
+ #include "tcg/tcg-op.h"
+ #include "qemu/log.h"
+@@ -110,6 +111,7 @@ typedef struct DisasContext {
+     int writeback_mask;
+     TCGv writeback[8];
+     bool ss_active;
++    uint32_t fast_branch;
+ } DisasContext;
+ 
+ static TCGv get_areg(DisasContext *s, unsigned regno)
+@@ -577,10 +579,14 @@ static void gen_flush_flags(DisasContext *s)
+         tcg_gen_movi_i32(QREG_CC_V, 0);
+         break;
+ 
+-    case CC_OP_DYNAMIC:
++    case CC_OP_DYNAMIC: {
++        TCGLabel *done = gen_new_label();
++        tcg_gen_brcondi_i32(TCG_COND_EQ, QREG_CC_OP, CC_OP_FLAGS, done);
+         gen_helper_flush_flags(tcg_env, QREG_CC_OP);
++        gen_set_label(done);
+         s->cc_op_synced = 1;
+         break;
++    }
+ 
+     default:
+         gen_helper_flush_flags(tcg_env, tcg_constant_i32(s->cc_op));
+@@ -1357,6 +1363,147 @@ static void gen_exit_tb(DisasContext *s)
+     s->base.is_jmp = DISAS_EXIT;
+ }
+ 
++static void gen_slot_gen_ok(TCGv_ptr slot, TCGLabel *stale)
++{
++    TCGv_i32 g = tcg_temp_new_i32();
++    TCGv_i32 cur = tcg_temp_new_i32();
++
++    tcg_gen_ld_i32(g, slot, offsetof(TBSlot, gen));
++    tcg_gen_ld_i32(cur, tcg_constant_ptr(&tcg_tb_gen), 0);
++    tcg_gen_brcond_i32(TCG_COND_NE, g, cur, stale);
++}
++
++static bool gen_goto_slot(DisasContext *s, target_ulong dest)
++{
++    TBSlot *slot;
++    TCGv_ptr sp, code;
++    TCGLabel *stale;
++
++    if (!(s->fast_branch & M68K_FAST_BRANCH_XPAGE) ||
++        !(slot = tcg_tb_slot_new(dest, s->base.tb->flags))) {
++        return false;
++    }
++    sp = tcg_constant_ptr(slot);
++    code = tcg_temp_new_ptr();
++    stale = gen_new_label();
++    gen_slot_gen_ok(sp, stale);
++    tcg_gen_ld_ptr(code, sp, offsetof(TBSlot, code));
++    tcg_gen_goto_ptr(code);
++    gen_set_label(stale);
++    tcg_gen_movi_i32(QREG_PC, dest);
++    tcg_gen_lookup_slot_and_goto_ptr(sp);
++    return true;
++}
++
++static void gen_ras_push(DisasContext *s, target_ulong ret)
++{
++    TBSlot *slot;
++    TCGv_i32 top;
++    TCGv_ptr p;
++
++    if (!(s->fast_branch & M68K_FAST_BRANCH_RAS) ||
++        !(slot = tcg_tb_slot_new(ret, s->base.tb->flags))) {
++        return;
++    }
++    top = tcg_temp_new_i32();
++    p = tcg_temp_new_ptr();
++    tcg_gen_ld_i32(top, tcg_env, offsetof(CPUM68KState, rb_ras_top));
++    tcg_gen_addi_i32(top, top, 1);
++    tcg_gen_andi_i32(top, top, M68K_RB_RAS_N - 1);
++    tcg_gen_st_i32(top, tcg_env, offsetof(CPUM68KState, rb_ras_top));
++    tcg_gen_muli_i32(top, top, sizeof(void *));
++    tcg_gen_ext_i32_ptr(p, top);
++    tcg_gen_add_ptr(p, p, tcg_env);
++    tcg_gen_st_ptr(tcg_constant_ptr(slot), p, offsetof(CPUM68KState, rb_ras));
++}
++
++static void gen_ras_pop_goto(DisasContext *s)
++{
++    TCGv_i32 top, t, sflags;
++    TCGv_i64 spc, pc64;
++    TCGv_ptr p, slot, code;
++    TCGLabel *miss, *stale;
++
++    if (!(s->fast_branch & M68K_FAST_BRANCH_RAS)) {
++        return;
++    }
++    miss = gen_new_label();
++    stale = gen_new_label();
++    top = tcg_temp_new_i32();
++    t = tcg_temp_new_i32();
++    p = tcg_temp_new_ptr();
++    slot = tcg_temp_new_ptr();
++    tcg_gen_ld_i32(top, tcg_env, offsetof(CPUM68KState, rb_ras_top));
++    tcg_gen_subi_i32(t, top, 1);
++    tcg_gen_andi_i32(t, t, M68K_RB_RAS_N - 1);
++    tcg_gen_st_i32(t, tcg_env, offsetof(CPUM68KState, rb_ras_top));
++    tcg_gen_muli_i32(top, top, sizeof(void *));
++    tcg_gen_ext_i32_ptr(p, top);
++    tcg_gen_add_ptr(p, p, tcg_env);
++    tcg_gen_ld_ptr(slot, p, offsetof(CPUM68KState, rb_ras));
++    spc = tcg_temp_new_i64();
++    pc64 = tcg_temp_new_i64();
++    tcg_gen_ld_i64(spc, slot, offsetof(TBSlot, pc));
++    tcg_gen_extu_i32_i64(pc64, QREG_PC);
++    tcg_gen_brcond_i64(TCG_COND_NE, spc, pc64, miss);
++    sflags = tcg_temp_new_i32();
++    tcg_gen_ld_i32(sflags, slot, offsetof(TBSlot, flags));
++    tcg_gen_brcondi_i32(TCG_COND_NE, sflags, s->base.tb->flags, miss);
++    gen_slot_gen_ok(slot, stale);
++    code = tcg_temp_new_ptr();
++    tcg_gen_ld_ptr(code, slot, offsetof(TBSlot, code));
++    tcg_gen_goto_ptr(code);
++    gen_set_label(stale);
++    tcg_gen_lookup_slot_and_goto_ptr(slot);
++    gen_set_label(miss);
++}
++
++static bool gen_site_slot_goto(DisasContext *s)
++{
++    TBSlot *slot;
++    TCGv_ptr sp, code;
++    TCGv_i64 spc, pc64;
++    TCGLabel *fill;
++
++    if (!(s->fast_branch & M68K_FAST_BRANCH_SITE) ||
++        !(slot = tcg_tb_slot_new(UINT64_MAX, s->base.tb->flags))) {
++        return false;
++    }
++    sp = tcg_constant_ptr(slot);
++    fill = gen_new_label();
++    spc = tcg_temp_new_i64();
++    pc64 = tcg_temp_new_i64();
++    tcg_gen_ld_i64(spc, sp, offsetof(TBSlot, pc));
++    tcg_gen_extu_i32_i64(pc64, QREG_PC);
++    tcg_gen_brcond_i64(TCG_COND_NE, spc, pc64, fill);
++    gen_slot_gen_ok(sp, fill);
++    code = tcg_temp_new_ptr();
++    tcg_gen_ld_ptr(code, sp, offsetof(TBSlot, code));
++    tcg_gen_goto_ptr(code);
++    gen_set_label(fill);
++    tcg_gen_extu_i32_i64(pc64, QREG_PC);
++    tcg_gen_lookup_slot_pc_and_goto_ptr(sp, pc64);
++    return true;
++}
++
++static void gen_jmp_cached(DisasContext *s, TCGv dest, bool try_ras)
++{
++    if (!s->ss_active &&
++        (s->fast_branch & (M68K_FAST_BRANCH_RAS | M68K_FAST_BRANCH_SITE))) {
++        update_cc_op(s);
++        tcg_gen_mov_i32(QREG_PC, dest);
++        if (try_ras) {
++            gen_ras_pop_goto(s);
++        }
++        if (!gen_site_slot_goto(s)) {
++            tcg_gen_lookup_and_goto_ptr();
++        }
++        s->base.is_jmp = DISAS_NORETURN;
++        return;
++    }
++    gen_jmp(s, dest);
++}
++
+ #define SRC_EA(env, result, opsize, op_sign, addrp) do {                \
+         result = gen_ea(env, s, insn, opsize, NULL_QREG, addrp,         \
+                         op_sign ? EA_LOADS : EA_LOADU, IS_USER(s));     \
+@@ -1379,6 +1526,7 @@ static void gen_exit_tb(DisasContext *s)
+ static void gen_jmp_tb(DisasContext *s, int n, target_ulong dest,
+                        target_ulong src)
+ {
++    update_cc_op(s);
+     if (unlikely(s->ss_active)) {
+         update_cc_op(s);
+         tcg_gen_movi_i32(QREG_PC, dest);
+@@ -1387,9 +1535,11 @@ static void gen_jmp_tb(DisasContext *s, int n, target_ulong dest,
+         tcg_gen_goto_tb(n);
+         tcg_gen_movi_i32(QREG_PC, dest);
+         tcg_gen_exit_tb(s->base.tb, n);
++    } else if (gen_goto_slot(s, dest)) {
++        /* jumped through XPAGE slot */
+     } else {
+         gen_jmp_im(s, dest);
+-        tcg_gen_exit_tb(NULL, 0);
++        tcg_gen_lookup_and_goto_ptr();
+     }
+     s->base.is_jmp = DISAS_NORETURN;
+ }
+@@ -1469,6 +1619,23 @@ DISAS_INSN(dbcc)
+ 
+ DISAS_INSN(undef_mac)
+ {
++#if !defined(CONFIG_USER_ONLY)
++    if (!IS_USER(s) && !s->ss_active &&
++        m68k_feature(env, M68K_FEATURE_M68K) &&
++        m68k_feature(env, M68K_FEATURE_EXCEPTION_FORMAT_VEC) &&
++        !(tb_cflags(s->base.tb) & (CF_NO_GOTO_PTR | CF_USE_ICOUNT)) &&
++        !s->base.plugin_enabled &&
++        !qemu_loglevel_mask(CPU_LOG_INT)) {
++        TCGv_ptr ptr = tcg_temp_new_ptr();
++        do_writebacks(s);
++        update_cc_op(s);
++        gen_helper_m68k_linea_fast(ptr, tcg_env,
++                                   tcg_constant_i32(s->base.pc_next));
++        tcg_gen_goto_ptr(ptr);
++        s->base.is_jmp = DISAS_NORETURN;
++        return;
++    }
++#endif
+     gen_exception(s, s->base.pc_next, EXCP_LINEA);
+ }
+ 
+@@ -1976,10 +2143,31 @@ DISAS_INSN(movem)
+ 
+     if (is_load) {
+         /* memory to register */
+-        for (i = 0; i < 16; i++) {
+-            if (mask & (1 << i)) {
+-                r[i] = gen_load(s, opsize, addr, 1, IS_USER(s));
+-                tcg_gen_add_i32(addr, addr, incr);
++        if (opsize == OS_LONG) {
++            TCGv_i64 t64 = tcg_temp_new_i64();
++            TCGv incr8 = tcg_constant_i32(8);
++            for (i = 0; i < 16; i++) {
++                if (!(mask & (1 << i))) {
++                    continue;
++                }
++                if (i + 1 < 16 && (mask & (1 << (i + 1)))) {
++                    tcg_gen_qemu_ld_i64(t64, addr, IS_USER(s), MO_TEUQ);
++                    r[i] = tcg_temp_new();
++                    r[i + 1] = tcg_temp_new();
++                    tcg_gen_extr_i64_i32(r[i + 1], r[i], t64);
++                    tcg_gen_add_i32(addr, addr, incr8);
++                    i++;
++                } else {
++                    r[i] = gen_load(s, opsize, addr, 1, IS_USER(s));
++                    tcg_gen_add_i32(addr, addr, incr);
++                }
++            }
++        } else {
++            for (i = 0; i < 16; i++) {
++                if (mask & (1 << i)) {
++                    r[i] = gen_load(s, opsize, addr, 1, IS_USER(s));
++                    tcg_gen_add_i32(addr, addr, incr);
++                }
+             }
+         }
+         for (i = 0; i < 16; i++) {
+@@ -1995,19 +2183,37 @@ DISAS_INSN(movem)
+         /* register to memory */
+         if (mode == 4) {
+             /* pre-decrement: movem X,-(An) */
++            TCGv_i64 t64 = tcg_temp_new_i64();
++            TCGv incr8 = tcg_constant_i32(8);
+             for (i = 15; i >= 0; i--) {
+-                if ((mask << i) & 0x8000) {
++                if (!((mask << i) & 0x8000)) {
++                    continue;
++                }
++                if (opsize == OS_LONG && i > 0 && ((mask << (i - 1)) & 0x8000)) {
++                    TCGv vhi, vlo;
++                    tcg_gen_sub_i32(addr, addr, incr8);
++                    if (reg0 + 8 == i &&
++                        m68k_feature(s->env, M68K_FEATURE_EXT_FULL)) {
++                        vhi = tcg_temp_new();
++                        tcg_gen_sub_i32(vhi, cpu_aregs[reg0], incr);
++                    } else {
++                        vhi = mreg(i);
++                    }
++                    if (reg0 + 8 == i - 1 &&
++                        m68k_feature(s->env, M68K_FEATURE_EXT_FULL)) {
++                        vlo = tcg_temp_new();
++                        tcg_gen_sub_i32(vlo, cpu_aregs[reg0], incr);
++                    } else {
++                        vlo = mreg(i - 1);
++                    }
++                    /* big-endian 64-bit: lower-addr mreg(i-1) in bits 63..32 */
++                    tcg_gen_concat_i32_i64(t64, vhi, vlo);
++                    tcg_gen_qemu_st_i64(t64, addr, IS_USER(s), MO_TEUQ);
++                    i--;
++                } else {
+                     tcg_gen_sub_i32(addr, addr, incr);
+                     if (reg0 + 8 == i &&
+                         m68k_feature(s->env, M68K_FEATURE_EXT_FULL)) {
+-                        /*
+-                         * M68020+: if the addressing register is the
+-                         * register moved to memory, the value written
+-                         * is the initial value decremented by the size of
+-                         * the operation, regardless of how many actual
+-                         * stores have been performed until this point.
+-                         * M68000/M68010: the value is the initial value.
+-                         */
+                         tmp = tcg_temp_new();
+                         tcg_gen_sub_i32(tmp, cpu_aregs[reg0], incr);
+                         gen_store(s, opsize, addr, tmp, IS_USER(s));
+@@ -2017,6 +2223,23 @@ DISAS_INSN(movem)
+                 }
+             }
+             tcg_gen_mov_i32(cpu_aregs[reg0], addr);
++        } else if (opsize == OS_LONG) {
++            TCGv_i64 t64 = tcg_temp_new_i64();
++            TCGv incr8 = tcg_constant_i32(8);
++            for (i = 0; i < 16; i++) {
++                if (!(mask & (1 << i))) {
++                    continue;
++                }
++                if (i + 1 < 16 && (mask & (1 << (i + 1)))) {
++                    tcg_gen_concat_i32_i64(t64, mreg(i + 1), mreg(i));
++                    tcg_gen_qemu_st_i64(t64, addr, IS_USER(s), MO_TEUQ);
++                    tcg_gen_add_i32(addr, addr, incr8);
++                    i++;
++                } else {
++                    gen_store(s, opsize, addr, mreg(i), IS_USER(s));
++                    tcg_gen_add_i32(addr, addr, incr);
++                }
++            }
+         } else {
+             for (i = 0; i < 16; i++) {
+                 if (mask & (1 << i)) {
+@@ -2251,7 +2474,9 @@ DISAS_INSN(arith_im)
+         tcg_gen_or_i32(dest, src1, im);
+         if (with_SR) {
+             gen_set_sr(s, dest, opsize == OS_BYTE);
+-            gen_exit_tb(s);
++            if (opsize != OS_BYTE) {
++                gen_exit_tb(s);
++            }
+         } else {
+             DEST_EA(env, insn, opsize, dest, &addr);
+             gen_logic_cc(s, dest, opsize);
+@@ -2261,7 +2486,9 @@ DISAS_INSN(arith_im)
+         tcg_gen_and_i32(dest, src1, im);
+         if (with_SR) {
+             gen_set_sr(s, dest, opsize == OS_BYTE);
+-            gen_exit_tb(s);
++            if (opsize != OS_BYTE) {
++                gen_exit_tb(s);
++            }
+         } else {
+             DEST_EA(env, insn, opsize, dest, &addr);
+             gen_logic_cc(s, dest, opsize);
+@@ -2285,7 +2512,9 @@ DISAS_INSN(arith_im)
+         tcg_gen_xor_i32(dest, src1, im);
+         if (with_SR) {
+             gen_set_sr(s, dest, opsize == OS_BYTE);
+-            gen_exit_tb(s);
++            if (opsize != OS_BYTE) {
++                gen_exit_tb(s);
++            }
+         } else {
+             DEST_EA(env, insn, opsize, dest, &addr);
+             gen_logic_cc(s, dest, opsize);
+@@ -2867,7 +3096,7 @@ DISAS_INSN(rtd)
+ 
+     tmp = gen_load(s, OS_LONG, QREG_SP, 0, IS_USER(s));
+     tcg_gen_addi_i32(QREG_SP, QREG_SP, offset + 4);
+-    gen_jmp(s, tmp);
++    gen_jmp_cached(s, tmp, true);
+ }
+ 
+ DISAS_INSN(rtr)
+@@ -2893,13 +3122,34 @@ DISAS_INSN(rts)
+ 
+     tmp = gen_load(s, OS_LONG, QREG_SP, 0, IS_USER(s));
+     tcg_gen_addi_i32(QREG_SP, QREG_SP, 4);
+-    gen_jmp(s, tmp);
++    gen_jmp_cached(s, tmp, true);
+ }
+ 
+ DISAS_INSN(jump)
+ {
++    int mode = extract32(insn, 3, 3);
++    int reg0 = REG(insn, 0);
+     TCGv tmp;
+ 
++    if (mode == 7 && reg0 <= 2 && !s->ss_active) {
++        uint32_t dest;
++        if (reg0 == 0) {
++            dest = (int16_t)read_im16(env, s);
++        } else if (reg0 == 1) {
++            dest = read_im32(env, s);
++        } else {
++            dest = s->pc;
++            dest += (int16_t)read_im16(env, s);
++        }
++        if ((insn & 0x40) == 0) {
++            gen_push(s, tcg_constant_i32(s->pc));
++            gen_ras_push(s, s->pc);
++        }
++        update_cc_op(s);
++        gen_jmp_tb(s, 0, dest, s->base.pc_next);
++        return;
++    }
++
+     /*
+      * Load the target address first to ensure correct exception
+      * behavior.
+@@ -2912,8 +3162,9 @@ DISAS_INSN(jump)
+     if ((insn & 0x40) == 0) {
+         /* jsr */
+         gen_push(s, tcg_constant_i32(s->pc));
++        gen_ras_push(s, s->pc);
+     }
+-    gen_jmp(s, tmp);
++    gen_jmp_cached(s, tmp, false);
+ }
+ 
+ DISAS_INSN(addsubq)
+@@ -2981,6 +3232,7 @@ DISAS_INSN(branch)
+     if (op == 1) {
+         /* bsr */
+         gen_push(s, tcg_constant_i32(s->pc));
++        gen_ras_push(s, s->pc);
+     }
+     if (op > 1) {
+         /* Bcc */
+@@ -3985,13 +4237,70 @@ DISAS_INSN(bfext_mem)
+         ofs = tcg_constant_i32(extract32(ext, 6, 5));
+     }
+ 
+-    if (is_sign) {
+-        gen_helper_bfexts_mem(dest, tcg_env, addr, ofs, len);
+-        tcg_gen_mov_i32(QREG_CC_N, dest);
++    if (!(ext & 0x20)) {
++        int real_len = ((extract32(ext, 0, 5) - 1) & 31) + 1;
++        TCGv eff_addr = tcg_temp_new();
++        TCGv aligned = tcg_temp_new();
++        TCGv pg = tcg_temp_new();
++        TCGv t32 = tcg_temp_new();
++        TCGv_i64 t64 = tcg_temp_new_i64();
++        TCGv_i64 sh64 = tcg_temp_new_i64();
++        TCGLabel *slow = gen_new_label();
++        TCGLabel *done = gen_new_label();
++
++        if (ext & 0x800) {
++            TCGv bofs32 = tcg_temp_new();
++            tcg_gen_sari_i32(t32, ofs, 3);
++            tcg_gen_add_i32(eff_addr, addr, t32);
++            tcg_gen_andi_i32(t32, eff_addr, 3);
++            tcg_gen_shli_i32(t32, t32, 3);
++            tcg_gen_andi_i32(bofs32, ofs, 7);
++            tcg_gen_add_i32(bofs32, bofs32, t32);
++            tcg_gen_extu_i32_i64(sh64, bofs32);
++        } else {
++            int iofs = extract32(ext, 6, 5);
++            tcg_gen_addi_i32(eff_addr, addr, iofs >> 3);
++            tcg_gen_andi_i32(t32, eff_addr, 3);
++            tcg_gen_shli_i32(t32, t32, 3);
++            tcg_gen_addi_i32(t32, t32, iofs & 7);
++            tcg_gen_extu_i32_i64(sh64, t32);
++        }
++        tcg_gen_andi_i32(aligned, eff_addr, -4);
++        tcg_gen_andi_i32(pg, aligned, 4095);
++        tcg_gen_brcondi_i32(TCG_COND_EQ, pg, 4092, slow);
++
++        tcg_gen_qemu_ld_i64(t64, aligned, IS_USER(s), MO_TEUQ);
++        tcg_gen_shl_i64(t64, t64, sh64);
++        if (is_sign) {
++            tcg_gen_sari_i64(t64, t64, 64 - real_len);
++            tcg_gen_extrl_i64_i32(dest, t64);
++            tcg_gen_mov_i32(QREG_CC_N, dest);
++        } else {
++            tcg_gen_shri_i64(t64, t64, 64 - real_len);
++            tcg_gen_extrl_i64_i32(dest, t64);
++            tcg_gen_shli_i32(QREG_CC_N, dest, 32 - real_len);
++        }
++        tcg_gen_br(done);
++
++        gen_set_label(slow);
++        if (is_sign) {
++            gen_helper_bfexts_mem(dest, tcg_env, addr, ofs, len);
++            tcg_gen_mov_i32(QREG_CC_N, dest);
++        } else {
++            TCGv_i64 tmp = tcg_temp_new_i64();
++            gen_helper_bfextu_mem(tmp, tcg_env, addr, ofs, len);
++            tcg_gen_extr_i64_i32(dest, QREG_CC_N, tmp);
++        }
++        gen_set_label(done);
+     } else {
+-        TCGv_i64 tmp = tcg_temp_new_i64();
+-        gen_helper_bfextu_mem(tmp, tcg_env, addr, ofs, len);
+-        tcg_gen_extr_i64_i32(dest, QREG_CC_N, tmp);
++        if (is_sign) {
++            gen_helper_bfexts_mem(dest, tcg_env, addr, ofs, len);
++            tcg_gen_mov_i32(QREG_CC_N, dest);
++        } else {
++            TCGv_i64 tmp = tcg_temp_new_i64();
++            gen_helper_bfextu_mem(tmp, tcg_env, addr, ofs, len);
++            tcg_gen_extr_i64_i32(dest, QREG_CC_N, tmp);
++        }
+     }
+     set_cc_op(s, CC_OP_LOGIC);
+ }
+@@ -4531,6 +4840,23 @@ DISAS_INSN(rte)
+         gen_exception(s, s->base.pc_next, EXCP_PRIVILEGE);
+         return;
+     }
++#if !defined(CONFIG_USER_ONLY)
++    if (!s->ss_active &&
++        m68k_feature(env, M68K_FEATURE_M68K) &&
++        m68k_feature(env, M68K_FEATURE_EXCEPTION_FORMAT_VEC) &&
++        !(tb_cflags(s->base.tb) & (CF_NO_GOTO_PTR | CF_USE_ICOUNT)) &&
++        !s->base.plugin_enabled &&
++        !qemu_loglevel_mask(CPU_LOG_INT)) {
++        TCGv_ptr ptr = tcg_temp_new_ptr();
++        do_writebacks(s);
++        update_cc_op(s);
++        gen_helper_m68k_rte_fast(ptr, tcg_env,
++                                 tcg_constant_i32(s->base.pc_next));
++        tcg_gen_goto_ptr(ptr);
++        s->base.is_jmp = DISAS_NORETURN;
++        return;
++    }
++#endif
+     gen_exception(s, s->base.pc_next, EXCP_RTE);
+ }
+ 
+@@ -4575,10 +4901,10 @@ DISAS_INSN(m68k_movec)
+     creg = tcg_constant_i32(ext & 0xfff);
+     if (insn & 1) {
+         gen_helper_m68k_movec_to(tcg_env, creg, reg);
++        gen_exit_tb(s);
+     } else {
+         gen_helper_m68k_movec_from(reg, tcg_env, creg);
+     }
+-    gen_exit_tb(s);
+ }
+ 
+ DISAS_INSN(intouch)
+@@ -4885,6 +5211,64 @@ static void gen_op_fmovem(CPUM68KState *env, DisasContext *s,
+         return;
+     }
+ 
++    if (opsize == OS_EXTENDED && !(mode & 0x1) &&
++        !m68k_feature(s->env, M68K_FEATURE_CF_FPU)) {
++        uint8_t mask = ext & 0xff;
++        TCGv cur = tcg_temp_new();
++        TCGv t32 = tcg_temp_new();
++        TCGv t4 = tcg_temp_new();
++        TCGv_i64 t64 = tcg_temp_new_i64();
++        int i;
++
++        tcg_gen_mov_i32(cur, addr);
++        if (!is_load && (mode & 2) == 0) {
++            for (i = 7; i >= 0; i--, mask <<= 1) {
++                if (mask & 0x80) {
++                    tcg_gen_ld16u_i32(t32, tcg_env,
++                                      offsetof(CPUM68KState, fregs[i].l.upper));
++                    tcg_gen_shli_i32(t32, t32, 16);
++                    tcg_gen_qemu_st_i32(t32, cur, IS_USER(s), MO_TEUL);
++                    tcg_gen_addi_i32(t4, cur, 4);
++                    tcg_gen_ld_i64(t64, tcg_env,
++                                   offsetof(CPUM68KState, fregs[i].l.lower));
++                    tcg_gen_qemu_st_i64(t64, t4, IS_USER(s), MO_TEUQ);
++                    if ((mask & 0xff) != 0x80) {
++                        tcg_gen_subi_i32(cur, cur, 12);
++                    }
++                }
++            }
++        } else {
++            for (i = 0; i < 8; i++, mask <<= 1) {
++                if (mask & 0x80) {
++                    if (is_load) {
++                        tcg_gen_qemu_ld_i32(t32, cur, IS_USER(s), MO_TEUL);
++                        tcg_gen_shri_i32(t32, t32, 16);
++                        tcg_gen_st16_i32(t32, tcg_env,
++                                         offsetof(CPUM68KState, fregs[i].l.upper));
++                        tcg_gen_addi_i32(t4, cur, 4);
++                        tcg_gen_qemu_ld_i64(t64, t4, IS_USER(s), MO_TEUQ);
++                        tcg_gen_st_i64(t64, tcg_env,
++                                       offsetof(CPUM68KState, fregs[i].l.lower));
++                    } else {
++                        tcg_gen_ld16u_i32(t32, tcg_env,
++                                          offsetof(CPUM68KState, fregs[i].l.upper));
++                        tcg_gen_shli_i32(t32, t32, 16);
++                        tcg_gen_qemu_st_i32(t32, cur, IS_USER(s), MO_TEUL);
++                        tcg_gen_addi_i32(t4, cur, 4);
++                        tcg_gen_ld_i64(t64, tcg_env,
++                                       offsetof(CPUM68KState, fregs[i].l.lower));
++                        tcg_gen_qemu_st_i64(t64, t4, IS_USER(s), MO_TEUQ);
++                    }
++                    tcg_gen_addi_i32(cur, cur, 12);
++                }
++            }
++        }
++        if ((insn & 070) == 030 || (insn & 070) == 040) {
++            tcg_gen_mov_i32(AREG(insn, 0), cur);
++        }
++        return;
++    }
++
+     tmp = tcg_temp_new();
+     if (mode & 0x1) {
+         /* Dynamic register list */
+@@ -6032,6 +6416,14 @@ static void m68k_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
+     if (dc->ss_active) {
+         dc->base.max_insns = 1;
+     }
++    dc->fast_branch = M68K_CPU(cpu)->fast_branch ?
++                      M68K_CPU(cpu)->fast_branch_mask : 0;
++    if (dc->ss_active || CPU_NEXT(first_cpu) || cpu->singlestep_enabled ||
++        (dc->base.tb->cflags & (CF_COUNT_MASK | CF_NO_GOTO_TB |
++                                CF_NO_GOTO_PTR | CF_SINGLE_STEP |
++                                CF_USE_ICOUNT | CF_NOIRQ | CF_BP_PAGE))) {
++        dc->fast_branch = 0;
++    }
+ }
+ 
+ static void m68k_tr_tb_start(DisasContextBase *dcbase, CPUState *cpu)

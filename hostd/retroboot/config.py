@@ -36,6 +36,7 @@ class Paths:
     classicvirtio_override: Path | None = None
     apps_override: Path | None = None
     qemu_osx_package_override: Path | None = None
+    qemu_g5_package_override: Path | None = None
 
     def _r(self, rel: str) -> Path:
         return self.root / rel.lstrip("/")
@@ -53,6 +54,11 @@ class Paths:
     def qemu_osx_package(self) -> Path:
         """Pinned native OS X runtime; never falls back to the classic emulator."""
         return self.qemu_osx_package_override or self.lib / "qemu-osx"
+
+    @property
+    def qemu_g5_package(self) -> Path:
+        """Power Mac G5 emulator package (``linux-ppc64-g5-rN``: qemu-system-ppc64)."""
+        return self.qemu_g5_package_override or self.lib / "qemu-g5"
 
     @property
     def qemu_m68k_package(self) -> Path:
@@ -144,10 +150,19 @@ class Paths:
 
     @property
     def rom_store(self) -> Path:
-        """Verified Mac ROMs kept by hash (quadra.RomStore: the Quadra 800 ROM of an imported
-        68k Mac or one added on the web page), copied into new 68k Macs.  Apple code: on
-        RBDATA only, never in the image or an update."""
+        """Verified Mac ROMs kept by hash (quadra.RomStore / roms.RomManager: Quadra 800,
+        Power Mac G5 ATI FCode, and Pippin Kinka ROMs).  On RBDATA only, never in the image."""
         return self.data / "roms"
+
+    @property
+    def roms_dir(self) -> Path:
+        """Alias for ``rom_store`` (``/var/lib/retroboot/roms/``)."""
+        return self.rom_store
+
+    @property
+    def pippin_games_dir(self) -> Path:
+        """Installed 2048-byte Pippin ISO discs (``/var/lib/retroboot/pippin-games/``)."""
+        return self.data / "pippin-games"
 
     @property
     def media_library(self) -> Path:
@@ -274,6 +289,7 @@ class Paths:
             self.settings.parent, self.machines, self.share, self.checkpoints,
             self.state, self.downloads, self.logs, self.evidence, self.bundles,
             self.run, self.guest_dir, self.screens, self.media, self.media_library,
+            self.pippin_games_dir,
         ):
             p.mkdir(parents=True, exist_ok=True)
         for p in (self.state, self.nm_connections.parent, self.nm_connections):
@@ -399,6 +415,7 @@ class Config:
     python: str = sys.executable
     qemu_package: str | None = None
     qemu_osx_package: str | None = None
+    qemu_g5_package: str | None = None
     qemu_m68k_package: str | None = None     # 68k emulator package (default <lib>/qemu-m68k)
     web_static: str | None = None
     installer_dir: str | None = None
@@ -593,6 +610,8 @@ class Config:
             p.qemu_package_override = Path(self.qemu_package)
         if self.qemu_osx_package:
             p.qemu_osx_package_override = Path(self.qemu_osx_package)
+        if self.qemu_g5_package:
+            p.qemu_g5_package_override = Path(self.qemu_g5_package)
         if self.qemu_m68k_package:
             p.qemu_m68k_package_override = Path(self.qemu_m68k_package)
         if self.web_static:

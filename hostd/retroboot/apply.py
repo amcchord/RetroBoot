@@ -32,8 +32,10 @@ DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.scaling", 
 # What GRUB's background (rb-bootdisplay) depends on: the grid, the orientation and the startup indicator.
 BOOT_DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.rotation", "startup.progress_indicator")
 INPUT_KEYS = ("input.swap_command_option", "input.recovery_chord", "input.pointer_speed",
-              "input.mouse_dpi", "input.touch_gestures", "input.gamepad_mode", "input.natural_scroll")
-SET_CONFIG_KEYS = ("input.gamepad_mode", "input.natural_scroll")
+              "input.mouse_dpi", "input.touch_gestures", "input.gamepad_mode", "input.natural_scroll",
+              "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map")
+SET_CONFIG_KEYS = ("input.gamepad_mode", "input.natural_scroll",
+                   "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map")
 
 
 class ApplyEngine:
@@ -84,8 +86,18 @@ class ApplyEngine:
 
     def set_config_payload(self) -> dict:
         a = self.settings.applied
+        active_id = a.get("machine.active")
+        machines = getattr(self.app, "machines", None)
+        m = machines.get(active_id) if (machines is not None and active_id) else None
+        guest_family = m.family if m is not None else "powermac"
+        raw_mode = a.get("input.gamepad_mode", "arrows")
+        gamepad_mode = "off" if raw_mode == "off" else ("pippin" if guest_family == "pippin" else raw_mode)
         return {
-            "gamepad_mode": a.get("input.gamepad_mode", "arrows"),
+            "gamepad_mode": gamepad_mode,
+            "pippin_stick_mode": a.get("input.pippin_stick_mode", "bothTrackball"),
+            "pippin_gamepad_map": dict(a.get("input.pippin_gamepad_map") or {}),
+            "pippin_keyboard_mode": bool(a.get("input.pippin_keyboard_mode", True)),
+            "guest_family": guest_family,
             "natural_scroll": bool(a.get("input.natural_scroll", False)),
         }
 
@@ -202,6 +214,7 @@ class ApplyEngine:
             await self.push_input()
         if "machine.active" in keys:
             await self.app.startup.push_config()
+            await self.push_set_config()
             await self.update_boot_display(why="startup Mac")
         if "system.timezone" in keys:
             await self.apply_timezone()

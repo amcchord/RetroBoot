@@ -1,7 +1,7 @@
 // Original pixel-art icons and the RetroBoot wordmark, drawn for this project.
 // Each icon is a 16×16 grid; characters map to theme colors (see .px-* in CSS).
 
-import { bundleIcon, onPlatinum } from './platinum.js';
+import { bundleIcon, onPlatinum, BUILTIN_ICONS } from './platinum.js';
 
 const PALETTE = {
   '#': 'ink',
@@ -16,6 +16,7 @@ const PALETTE = {
 };
 
 const PIXELS = {
+  ...BUILTIN_ICONS,
   bluetooth: [
     '......####......',
     '....##bbbb##....',

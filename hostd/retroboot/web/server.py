@@ -130,8 +130,11 @@ class WebServer:
         r.add_post("/api/v1/machines/import", self.machines_import)
         r.add_delete("/api/v1/machines/{id}", self.machines_delete)
         r.add_post("/api/v1/machines/blank", self.machines_blank)
+        r.add_post("/api/v1/machines/create-pippin", self.machines_create_pippin)
+        r.add_post("/api/v1/machines/{id}/family", self.machines_family)
         r.add_get("/api/v1/roms", self.roms_list)
         r.add_post("/api/v1/roms", self.roms_add)
+        r.add_post("/api/v1/roms/download", self.roms_download)
         r.add_post("/api/v1/machines/{id}/start-cd", self.machines_start_cd)
         r.add_get("/api/v1/machines/{id}/settings", self.machines_settings_get)
         r.add_patch("/api/v1/machines/{id}/settings", self.machines_settings_patch)
@@ -164,6 +167,8 @@ class WebServer:
         register_pi_display(self, r)
         from .printer_api import register as register_printer
         register_printer(self, r)
+        from .pippin_api import register as register_pippin
+        register_pippin(self, r)
         r.add_route("*", "/api/{tail:.*}", self.api_not_found)
         r.add_get("/assets/platinum/{path:.+}", self.platinum_file)
         r.add_get("/", self.static_index)
@@ -679,6 +684,15 @@ class WebServer:
                            {"source": "Use catalog or archive with an id, or upload application/gzip."})
         if isinstance(data.get("name"), str):
             spec["name"] = data["name"][:100]
+        if data.get("family") is not None:
+            if data["family"] not in ("powermac", "powermac-g5"):
+                raise ApiError(422, "invalid", "Choose a valid hardware family.",
+                               {"family": "powermac or powermac-g5."})
+            spec["family"] = data["family"]
+        if data.get("settings") is not None:
+            if not isinstance(data["settings"], dict):
+                raise ApiError(422, "invalid", "Machine settings must be an object.")
+            spec["settings"] = data["settings"]
         return self.jobres(self.begin(lambda: self.hostd.import_job(spec, origin="web")))
 
     async def _upload(self, request):
@@ -742,28 +756,72 @@ class WebServer:
             raise ApiError(422, "invalid", str(exc))
         return web.json_response({"machine": m}, status=201)
 
+    async def machines_create_pippin(self, request):
+        """Create a diskless Apple Pippin console machine -> 201 {machine}."""
+        data = await self.body(request, required=False)
+        unknown = set(data) - {"name", "ram_mb", "video_out", "boot_mode", "active_disc", "activate"}
+        if unknown:
+            raise ApiError(422, "invalid", "Unknown fields.", {k: "Unknown field." for k in sorted(unknown)})
+        if self.hostd.mode != "normal":
+            raise ApiError(409, "installer", "Machines can't be added while the installer is running.")
+        try:
+            m = await self.hostd.create_pippin_machine(
+                name=data.get("name") or "Apple Pippin",
+                ram_mb=data.get("ram_mb", 13),
+                video_out=data.get("video_out", "ntsc"),
+                boot_mode=data.get("boot_mode", "chooser"),
+                active_disc=data.get("active_disc", "none"),
+                activate=bool(data.get("activate", True)),
+                origin="web",
+            )
+        except MachineError as exc:
+            raise ApiError(422, "invalid", str(exc))
+        return web.json_response({"machine": m}, status=201)
+
+    async def machines_family(self, request):
+        """Switch an OS X machine between Power Mac G4 and Power Mac G5."""
+        m = self._machine(request)
+        data = await self.body(request, required=True)
+        unknown = set(data) - {"family"}
+        if unknown:
+            raise ApiError(422, "invalid", "Unknown fields.", {k: "Unknown field." for k in sorted(unknown)})
+        family = data.get("family")
+        if not isinstance(family, str):
+            raise ApiError(422, "invalid", "Choose a hardware family.", {"family": "powermac or powermac-g5."})
+        try:
+            res = await self.hostd.set_machine_family(m.id, family, origin="web")
+        except MachineError as exc:
+            raise ApiError(422, "invalid", str(exc))
+        return web.json_response(res)
+
     async def roms_list(self, request):
-        """The Mac ROMs on this computer (hashes and names only, never their bytes) and whether a
-        68k Mac can be made here."""
+        """The Mac ROMs on this computer (hashes and names only, never their bytes) and slot catalog."""
         h = self.hostd
-        from .. import quadra
-        return web.json_response({"roms": h.roms.list(), "emulator_68k": quadra.package_present(h.paths),
-                                  "accepted": [{"label": i["label"], "models": i["models"]}
-                                               for i in quadra.ROMS.values()]})
+        from .. import g5, pippin, quadra
+        return web.json_response({
+            "roms": h.roms.list(),
+            "kinds": h.roms.catalog_status(),
+            "emulator_68k": quadra.package_present(h.paths),
+            "emulator_g5": g5.package_capable(h.paths.qemu_g5_package),
+            "emulator_pippin": pippin.package_capable(h.paths.qemu_package),
+            "accepted": [{"label": i["label"], "models": i["models"]}
+                         for i in quadra.ROMS.values()],
+        })
 
     async def roms_add(self, request):
-        """Add a Mac ROM file (the raw file, application/octet-stream, at most 4 MB): kept when
-        its SHA-256 is one RetroBoot accepts (the Quadra 800 ROM), refused otherwise.  201
-        {rom}; 200 when this computer already had it."""
-        from .. import quadra
+        """Add a Mac, G5 ATI, or Pippin ROM file (application/octet-stream, at most 4 MB)."""
+        from .. import quadra, roms
         if self.hostd.mode != "normal":
             raise ApiError(409, "installer", "ROMs can't be added while the installer is running.")
         if request.content_type not in ("application/octet-stream", "application/macbinary", ""):
             raise ApiError(415, "unsupported_media_type", "Upload the ROM file itself (application/octet-stream).")
+        kind = request.query.get("kind") or None
+        if kind is not None and kind not in (roms.QUADRA_KIND, *roms.ROM_SPECS):
+            raise ApiError(422, "invalid", f"Unknown ROM kind: {kind}")
         length = request.content_length
         if length is None:
             raise ApiError(411, "bad_length", "Send the file with a Content-Length.")
-        if not 1 <= length <= quadra.ROM_MAX_BYTES:
+        if not 1 <= length <= roms.ROM_MAX_BYTES:
             raise ApiError(413, "too_large", "That file is too large to be a Mac ROM.")
         data = bytearray()
         async for chunk in request.content.iter_chunked(256 * 1024):
@@ -774,14 +832,32 @@ class WebServer:
             raise ApiError(400, "incomplete", "The upload did not complete.")
         try:
             # Written only inside the ROM store (root 0700, the file 0600), never elsewhere.
-            info = self.hostd.add_rom_bytes(bytes(data), origin="web")
-        except quadra.RomError as exc:
+            info = self.hostd.add_rom_bytes(bytes(data), origin="web", kind=kind)
+        except (quadra.RomError, roms.RomError) as exc:
             raise ApiError(422, "unsupported_rom", str(exc))
         except OSError as exc:
             log.warning("ROM upload not kept: %s", exc)
             raise ApiError(507, "no_space", "The ROM couldn't be saved on this computer. There may not be "
                                             "enough free space; delete a Mac you don't use, then try again.")
         return web.json_response({"rom": info}, status=201 if info["added"] else 200)
+
+    async def roms_download(self, request):
+        """Download a G5 ATI or Pippin ROM with copyright acceptance -> 202 Job."""
+        from .. import roms
+        if self.hostd.mode != "normal":
+            raise ApiError(409, "installer", "ROMs can't be downloaded while the installer is running.")
+        data = await self.body(request, required=True)
+        kind = data.get("kind")
+        if not isinstance(kind, str) or kind not in roms.ROM_SPECS:
+            raise ApiError(422, "invalid", "Choose a valid ROM to download.",
+                           {"kind": ", ".join(sorted(roms.ROM_SPECS))})
+        copyright_accepted = bool(data.get("copyright_accepted"))
+        if not copyright_accepted:
+            raise ApiError(422, "copyright_required",
+                           "Confirm copyright and ownership acceptance before downloading this ROM.")
+        return self.jobres(self.begin(
+            lambda: self.hostd.roms_download_job(kind, copyright_accepted=True, origin="web")
+        ))
 
     async def machines_start_cd(self, request):
         """Start Up from CD: {source?} (a CD id from GET /api/v1/machines ``cds``; default: the
@@ -863,10 +939,12 @@ class WebServer:
         return self.jobres(self.begin(lambda: self.hostd.restore_job(m.id, cp["id"], origin="web")))
 
     async def machines_settings_get(self, request):
+        from .. import g5_graphics
         m = self._machine(request)
+        gl_avail = g5_graphics.hardware_ready() if m.g5 else self.hostd.graphics.capable()
         return web.json_response({"machine": m.id, "family": m.family, "guest_os": m.guest_os,
                                   "settings": self.hostd.machine_settings(m.id),
-                                  "gl_available": self.hostd.graphics.capable()})
+                                  "gl_available": gl_avail})
 
     async def machines_settings_patch(self, request):
         m = self._machine(request)

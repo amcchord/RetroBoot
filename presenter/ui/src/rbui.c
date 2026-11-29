@@ -579,28 +579,46 @@ void rbui_draw_checkerboard(uint32_t *xrgb, int stride, int x, int y, int w, int
     }
 }
 
+static void render_area(rbui *ui, uint32_t *xrgb, int stride, int background, const uint32_t *bg,
+                        int bg_stride, int show_cursor, rb_rect r)
+{
+    rb_gfx g = {xrgb, stride, ui->cw, ui->ch, r, 0, 0};
+    if (background == RBUI_BG_IMAGE && bg) {
+        for (int y = r.y; y < r.y + r.h; ++y)
+            memcpy(xrgb + (size_t)y * stride + r.x, bg + (size_t)y * bg_stride + r.x,
+                   (size_t)r.w * sizeof(*xrgb));
+    } else if (background == RBUI_BG_IMAGE_DIMMED && bg) {
+        for (int y = r.y; y < r.y + r.h; ++y) {
+            const uint32_t *s = bg + (size_t)y * bg_stride + r.x;
+            uint32_t *d = xrgb + (size_t)y * stride + r.x;
+            for (int x = 0; x < r.w; ++x) d[x] = (s[x] >> 1) & 0x7F7F7Fu;
+        }
+    } else if (background == RBUI_BG_BLACK || background == RBUI_BG_IMAGE_DIMMED) {
+        g_fillr(&g, r, C_BLACK);
+    } else {
+        rbui_draw_checkerboard(xrgb, stride, r.x, r.y, r.w, r.h);
+    }
+    if (!r_empty(r_and(r, window_area(ui))))
+        render_doc(ui, &g);
+    if (show_cursor && !r_empty(r_and(r, cursor_bounds(ui->px, ui->py))))
+        cursor_draw(&g, ui->px, ui->py, NULL);
+    ui->dmg = 0;
+    ui->damage = rr(0, 0, 0, 0);
+}
+
 void rbui_render(rbui *ui, uint32_t *xrgb, int stride, int background, const uint32_t *bg, int bg_stride, int show_cursor)
 {
     if (!ui || !xrgb) return;
-    rb_gfx g = {xrgb, stride, ui->cw, ui->ch, rr(0, 0, ui->cw, ui->ch), 0, 0};
-    if (background == RBUI_BG_IMAGE && bg) {
-        for (int y = 0; y < ui->ch; ++y)
-            memcpy(xrgb + (size_t)y * (size_t)stride, bg + (size_t)y * (size_t)bg_stride, (size_t)ui->cw * 4);
-    } else if (background == RBUI_BG_IMAGE_DIMMED && bg) {
-        for (int y = 0; y < ui->ch; ++y) {
-            const uint32_t *s = bg + (size_t)y * (size_t)bg_stride;
-            uint32_t *d = xrgb + (size_t)y * (size_t)stride;
-            for (int x = 0; x < ui->cw; ++x) d[x] = (s[x] >> 1) & 0x7F7F7Fu;
-        }
-    } else if (background == RBUI_BG_BLACK || background == RBUI_BG_IMAGE_DIMMED) {
-        g_fill(&g, 0, 0, ui->cw, ui->ch, C_BLACK);
-    } else {
-        rbui_draw_checkerboard(xrgb, stride, 0, 0, ui->cw, ui->ch);
-    }
-    render_doc(ui, &g);
-    if (show_cursor) cursor_draw(&g, ui->px, ui->py, NULL);
-    ui->dmg = 0;
-    ui->damage = rr(0, 0, 0, 0);
+    render_area(ui, xrgb, stride, background, bg, bg_stride, show_cursor, rr(0, 0, ui->cw, ui->ch));
+}
+
+int rbui_render_damage(rbui *ui, uint32_t *xrgb, int stride, int background, const uint32_t *bg, int bg_stride,
+                       int show_cursor, int *x, int *y, int *w, int *h)
+{
+    if (!xrgb || !rbui_damage(ui, x, y, w, h))
+        return 0;
+    render_area(ui, xrgb, stride, background, bg, bg_stride, show_cursor, ui->damage);
+    return 1;
 }
 
 int rbui_damage(rbui *ui, int *x, int *y, int *w, int *h)

@@ -1,0 +1,463 @@
+RetroBoot: no memory barriers around every guest access in single-threaded TCG (m68k series).
+
+QEMU declares the 68k strongly ordered (guest_default_memory_order =
+TCG_MO_ALL), and in system emulation tcg_gen_mb() always emits the barrier
+the guest's model asks for, even with one vCPU: "even with a single cpu we
+have i/o threads running in parallel, and lack of memory order can result in
+e.g. virtio queue entries being read incorrectly".  On a weakly ordered host
+that is a full barrier before every guest load and store: dmb ish on arm64,
+and on x86 a locked instruction before every load.  On a Raspberry Pi Zero 2 W
+(in-order Cortex-A53) the barriers were a third of the time of Speedometer
+4.02's CPU loop (a bubble sort: cmpm.w / bls / move.w x3 / dbf).
+
+A thread always sees its own accesses in program order, so with one thread
+running every vCPU the barriers only matter to the device threads that share
+guest RAM with it.  This patch moves that cost to them, the asymmetric-barrier
+pattern of user-space RCU:
+
+ - util/guest-order.c, include/qemu/guest-order.h: guest_order_relax()
+   registers membarrier(2) MEMBARRIER_CMD_PRIVATE_EXPEDITED and sets
+   guest_order_relaxed; guest_order_mb()/rmb()/wmb() are then a process-wide
+   barrier (every running thread of QEMU, the vCPU thread included, executes a
+   full barrier before the call returns), otherwise smp_mb()/rmb()/wmb().
+ - accel/tcg/tcg-all.c: single-threaded TCG (MTTCG off, which is always the
+   case for m68k) calls guest_order_relax() at accelerator init, before
+   anything is translated, unless -accel tcg,strict-order=on.
+ - accel/tcg/translate-all.c: TBs without CF_PARALLEL are translated with
+   guest_mo = 0 while ordering is relaxed, so tcg_gen_req_mo() emits nothing.
+   Explicit guest barrier instructions (tcg_gen_mb) are unchanged.
+ - hw/virtio/virtio.c: all twelve ring barriers use guest_order_*().
+ - hw/net/dp8393x.c: the SONIC's receive path (main loop thread) orders the
+   packet and status words before it clears in_use, and the guest's
+   descriptor writes before the link it follows.
+ - accel/tcg/tcg-stats.c: "info jit" reports "guest-order: relaxed" or
+   "strict".
+
+Everything else in the Quadra 800 that touches guest RAM does it from the
+vCPU thread (MMIO handlers, the glue, ESP PDMA) or hands over through the BQL
+or an interrupt, which already order both sides.  If the kernel lacks
+private expedited membarrier, nothing changes.  Zero 2 W, Mac OS 8.1,
+Speedometer 4.02 (Quadra 605 = 1): CPU 4.25 -> 5.70, Graphics 2.8-3.0 ->
+3.65, Math 58-62 -> 68-77; ~1 membarrier a second at an idle Finder
+(emulator/reports/zero2w-performance-2026-11-28.md).
+
+diff --git a/include/qemu/guest-order.h b/include/qemu/guest-order.h
+new file mode 100644
+--- /dev/null
++++ b/include/qemu/guest-order.h
+@@ -0,0 +1,71 @@
++/*
++ * Ordering between device threads and a guest CPU whose generated code
++ * leaves out memory barriers
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#ifndef QEMU_GUEST_ORDER_H
++#define QEMU_GUEST_ORDER_H
++
++#include "qemu/atomic.h"
++
++/*
++ * When one host thread runs every vCPU (single-threaded TCG), the guest's
++ * loads and stores need no barriers among themselves: a thread always sees
++ * its own accesses in program order.  Only other threads that share guest
++ * RAM with the vCPU thread can observe a weakly ordered host reordering
++ * them, and in QEMU those are device models that pass data to or from the
++ * guest through guest RAM (virtio rings, network descriptors) without the
++ * BQL or an interrupt in between.
++ *
++ * guest_order_relax() lets the TCG accelerator generate guest accesses
++ * without barriers.  Device code then uses the guest_order_*() barriers
++ * below at its ordering points instead of smp_*mb().  While ordering is
++ * relaxed they are process-wide barriers (membarrier(2) with
++ * MEMBARRIER_CMD_PRIVATE_EXPEDITED): when one returns, every other thread of
++ * the process, the vCPU thread included, has executed a full barrier, so
++ * guest accesses before that point are ordered before the device thread's
++ * accesses after it and vice versa (the asymmetric-barrier pattern of
++ * user-space RCU).  Otherwise they are the usual smp_*mb().
++ */
++
++extern bool guest_order_relaxed;
++
++/* Switch to relaxed ordering; returns false and changes nothing if the
++ * host can't provide process-wide barriers. */
++bool guest_order_relax(void);
++
++/* A full barrier on every running thread of this process. */
++void guest_order_mb_global(void);
++
++static inline void guest_order_mb(void)
++{
++    if (unlikely(guest_order_relaxed)) {
++        guest_order_mb_global();
++    } else {
++        smp_mb();
++    }
++}
++
++static inline void guest_order_rmb(void)
++{
++    if (unlikely(guest_order_relaxed)) {
++        guest_order_mb_global();
++    } else {
++        smp_rmb();
++    }
++}
++
++static inline void guest_order_wmb(void)
++{
++    if (unlikely(guest_order_relaxed)) {
++        guest_order_mb_global();
++    } else {
++        smp_wmb();
++    }
++}
++
++#endif
+diff --git a/util/guest-order.c b/util/guest-order.c
+new file mode 100644
+--- /dev/null
++++ b/util/guest-order.c
+@@ -0,0 +1,56 @@
++/*
++ * Ordering between device threads and a guest CPU whose generated code
++ * leaves out memory barriers
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/guest-order.h"
++#include "qemu/error-report.h"
++
++#ifdef CONFIG_LINUX
++#include <linux/membarrier.h>
++#include <sys/syscall.h>
++#endif
++
++bool guest_order_relaxed;
++
++#if defined(CONFIG_LINUX) && defined(__NR_membarrier)
++#define HAVE_GUEST_ORDER_MEMBARRIER 1
++
++static long guest_order_membarrier(int cmd)
++{
++    return syscall(__NR_membarrier, cmd, 0);
++}
++#endif
++
++bool guest_order_relax(void)
++{
++#ifdef HAVE_GUEST_ORDER_MEMBARRIER
++    long cmds = guest_order_membarrier(MEMBARRIER_CMD_QUERY);
++
++    if (cmds < 0 || !(cmds & MEMBARRIER_CMD_PRIVATE_EXPEDITED) ||
++        guest_order_membarrier(MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED) < 0) {
++        return false;
++    }
++    guest_order_relaxed = true;
++    return true;
++#else
++    return false;
++#endif
++}
++
++void guest_order_mb_global(void)
++{
++    smp_mb();
++#ifdef HAVE_GUEST_ORDER_MEMBARRIER
++    if (guest_order_membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED) < 0) {
++        error_report_once("guest-order: membarrier failed: %s",
++                          strerror(errno));
++    }
++#endif
++    smp_mb();
++}
+diff --git a/util/meson.build b/util/meson.build
+--- a/util/meson.build
++++ b/util/meson.build
+@@ -48,6 +48,7 @@
+ util_ss.add(files('uuid.c'))
+ util_ss.add(files('getauxval.c'))
+ util_ss.add(files('rcu.c'))
++util_ss.add(files('guest-order.c'))
+ if have_membarrier
+   util_ss.add(files('sys_membarrier.c'))
+ endif
+diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
+--- a/accel/tcg/tcg-all.c
++++ b/accel/tcg/tcg-all.c
+@@ -45,6 +45,7 @@
+ #include "accel/accel-cpu-ops.h"
+ #include "accel/tcg/cpu-ops.h"
+ #include "internal-common.h"
++#include "qemu/guest-order.h"
+ 
+ 
+ struct TCGState {
+@@ -52,6 +53,7 @@
+ 
+     OnOffAuto mttcg_enabled;
+     bool one_insn_per_tb;
++    bool strict_order;
+     int splitwx_enabled;
+     unsigned long tb_size;
+ };
+@@ -146,6 +148,15 @@
+     }
+ 
+     qemu_add_vm_change_state_handler(tcg_vm_change_state, NULL);
++
++    /*
++     * RetroBoot: one thread runs every vCPU, so the guest's accesses need
++     * no barriers among themselves.  Device threads that share guest RAM
++     * order theirs with process-wide barriers instead (qemu/guest-order.h).
++     */
++    if (s->mttcg_enabled == ON_OFF_AUTO_OFF && !s->strict_order) {
++        guest_order_relax();
++    }
+ #endif
+ 
+     tcg_allowed = true;
+@@ -243,6 +254,20 @@
+     qatomic_set(&one_insn_per_tb, value);
+ }
+ 
++static bool tcg_get_strict_order(Object *obj, Error **errp)
++{
++    TCGState *s = TCG_STATE(obj);
++
++    return s->strict_order;
++}
++
++static void tcg_set_strict_order(Object *obj, bool value, Error **errp)
++{
++    TCGState *s = TCG_STATE(obj);
++
++    s->strict_order = value;
++}
++
+ static void tcg_get_hot_data_writes(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+@@ -315,6 +340,14 @@
+     object_class_property_set_description(oc, "one-insn-per-tb",
+         "Only put one guest insn in each translation block");
+ 
++    object_class_property_add_bool(oc, "strict-order",
++                                   tcg_get_strict_order,
++                                   tcg_set_strict_order);
++    object_class_property_set_description(oc, "strict-order",
++        "Keep the barriers the guest's memory model asks for around every "
++        "load and store in single-threaded TCG (off: leave them out when "
++        "device threads can use process-wide barriers instead)");
++
+     object_class_property_add(oc, "x-hot-data-writes", "int",
+         tcg_get_hot_data_writes, tcg_set_hot_data_writes,
+         NULL, NULL);
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -15,6 +15,7 @@
+ #include "hw/core/cpu.h"
+ #include "tcg/tcg.h"
+ #include "internal-common.h"
++#include "qemu/guest-order.h"
+ #include "tb-context.h"
+ #include <math.h>
+ 
+@@ -46,8 +47,10 @@
+     g_string_append_printf(buf, "Accelerator settings:\n");
+     g_string_append_printf(buf, "one-insn-per-tb: %s\n",
+                            one_insn_per_tb ? "on" : "off");
+-    g_string_append_printf(buf, "hot-data-writes: %u\n\n",
++    g_string_append_printf(buf, "hot-data-writes: %u\n",
+                            qatomic_read(&tcg_hot_data_writes));
++    g_string_append_printf(buf, "guest-order: %s\n\n",
++                           guest_order_relaxed ? "relaxed" : "strict");
+ }
+ 
+ static void print_qht_statistics(struct qht_stats hst, GString *buf)
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/guest-order.h"
+ 
+ #include "exec/tb-slot.h"
+ #include "trace.h"
+@@ -342,7 +343,14 @@
+ 
+     tcg_ctx->gen_tb = tb;
+     tcg_ctx->addr_type = target_long_bits() == 32 ? TCG_TYPE_I32 : TCG_TYPE_I64;
+-    tcg_ctx->guest_mo = cpu->cc->tcg_ops->guest_default_memory_order;
++    /*
++     * RetroBoot: without CF_PARALLEL one thread runs every vCPU.  With
++     * relaxed guest ordering, device threads use process-wide barriers
++     * (qemu/guest-order.h) and guest accesses need none in the generated
++     * code.  Explicit guest barrier instructions still emit theirs.
++     */
++    tcg_ctx->guest_mo = (guest_order_relaxed && !(s.cflags & CF_PARALLEL))
++                        ? 0 : cpu->cc->tcg_ops->guest_default_memory_order;
+ 
+  restart_translate:
+     trace_translate_block(tb, s.pc, tb->tc.ptr);
+diff --git a/hw/virtio/virtio.c b/hw/virtio/virtio.c
+--- a/hw/virtio/virtio.c
++++ b/hw/virtio/virtio.c
+@@ -12,6 +12,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/guest-order.h"
+ #include "qapi/error.h"
+ #include "qapi/qapi-commands-virtio.h"
+ #include "trace.h"
+@@ -370,7 +371,7 @@
+ 
+     e->flags = virtio_lduw_phys_cached(vdev, cache, off_flags);
+     /* Make sure flags is seen before off_wrap */
+-    smp_rmb();
++    guest_order_rmb();
+     e->off_wrap = virtio_lduw_phys_cached(vdev, cache, off_off);
+ }
+ 
+@@ -568,7 +569,7 @@
+     }
+     if (enable) {
+         /* Expose avail event/used flags before caller checks the avail idx. */
+-        smp_mb();
++        guest_order_mb();
+     }
+ }
+ 
+@@ -592,7 +593,7 @@
+         off_wrap = vq->shadow_avail_idx | vq->shadow_avail_wrap_counter << 15;
+         vring_packed_off_wrap_write(vq->vdev, &caches->used, off_wrap);
+         /* Make sure off_wrap is wrote before flags */
+-        smp_wmb();
++        guest_order_wmb();
+         e.flags = VRING_PACKED_EVENT_FLAG_DESC;
+     } else {
+         e.flags = VRING_PACKED_EVENT_FLAG_ENABLE;
+@@ -601,7 +602,7 @@
+     vring_packed_flags_write(vq->vdev, &caches->used, e.flags);
+     if (enable) {
+         /* Expose avail event/used flags before caller checks the avail idx. */
+-        smp_mb();
++        guest_order_mb();
+     }
+ }
+ 
+@@ -651,7 +652,7 @@
+ 
+     if (strict_order) {
+         /* Make sure flags is read before the rest fields. */
+-        smp_rmb();
++        guest_order_rmb();
+     }
+ 
+     address_space_read_cached(cache, off + offsetof(VRingPackedDesc, addr),
+@@ -702,7 +703,7 @@
+     vring_packed_desc_write_data(vdev, desc, cache, i);
+     if (strict_order) {
+         /* Make sure data is wrote before flags. */
+-        smp_wmb();
++        guest_order_wmb();
+     }
+     vring_packed_desc_write_flags(vdev, desc, cache, i);
+ }
+@@ -1094,7 +1095,7 @@
+     }
+ 
+     /* Make sure buffer is written before we update index. */
+-    smp_wmb();
++    guest_order_wmb();
+     trace_virtqueue_flush(vq, count);
+     old = vq->used_idx;
+     new = old + count;
+@@ -1192,7 +1193,7 @@
+         }
+     } else {
+         /* Make sure buffer is written before we update index. */
+-        smp_wmb();
++        guest_order_wmb();
+         new = old + ndescs;
+         vring_used_idx_set(vq, new);
+         if (unlikely((int16_t)(new - vq->signalled_used) <
+@@ -1253,7 +1254,7 @@
+      * memory read not accompanied by a barrier.
+      */
+     if (num_heads) {
+-        smp_rmb();
++        guest_order_rmb();
+     }
+ 
+     return num_heads;
+@@ -1753,7 +1754,7 @@
+     }
+     /* Needed after virtio_queue_empty(), see comment in
+      * virtqueue_num_heads(). */
+-    smp_rmb();
++    guest_order_rmb();
+ 
+     /* When we start there are none of either input nor output. */
+     out_num = in_num = elem_entries = 0;
+@@ -2103,7 +2104,7 @@
+     while (!virtio_queue_empty(vq) && vq->inuse < vq->vring.num) {
+         /* works similar to virtqueue_pop but does not map buffers
+         * and does not allocate any memory */
+-        smp_rmb();
++        guest_order_rmb();
+         if (!virtqueue_get_head(vq, vq->last_avail_idx, &elem.index)) {
+             break;
+         }
+@@ -2614,7 +2615,7 @@
+     uint16_t old, new;
+     bool v;
+     /* We need to expose used array entries before checking used event. */
+-    smp_mb();
++    guest_order_mb();
+     /* Always notify when queue is empty (when feature acknowledge) */
+     if (virtio_vdev_has_feature(vdev, VIRTIO_F_NOTIFY_ON_EMPTY) &&
+         !vq->inuse && virtio_queue_empty(vq)) {
+diff --git a/hw/net/dp8393x.c b/hw/net/dp8393x.c
+--- a/hw/net/dp8393x.c
++++ b/hw/net/dp8393x.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "qemu/guest-order.h"
+ #include "hw/core/irq.h"
+ #include "hw/core/qdev-properties.h"
+ #include "hw/net/dp8393x.h"
+@@ -765,6 +766,8 @@
+             return -1;
+         }
+         /* Link has been updated by host */
++        /* RetroBoot: the guest's descriptor writes before the link it set */
++        guest_order_mb();
+ 
+         /* Clear in_use */
+         dp8393x_put(s, dp8393x_crda(s), 6, 0x0000);
+@@ -829,6 +832,11 @@
+ 
+     /* Check link field */
+     s->regs[SONIC_LLFA] = dp8393x_get(s, dp8393x_crda(s), 5);
++    /*
++     * RetroBoot: the packet and status words before in_use, which the guest
++     * may poll; the guest's next descriptor before the link it set.
++     */
++    guest_order_mb();
+     if (s->regs[SONIC_LLFA] & SONIC_DESC_EOL) {
+         /* EOL detected */
+         s->regs[SONIC_ISR] |= SONIC_ISR_RDE;

@@ -38,10 +38,10 @@ from .guestrun import make_runner
 from .jobs import Job, JobFailed, JobManager
 from .laptop import Laptop
 from .lifecycle import LifecycleLog
-from .machines import (FAMILIES, FAMILY_CHOICES, POWERMAC, QUADRA800, QUADRA_BLANK_DEFAULT_GB,
+from .machines import (FAMILIES, FAMILY_CHOICES, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, QUADRA_BLANK_DEFAULT_GB,
                        QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache, blank_sizes_gb,
                        default_machine_settings, validate_machine_settings)
-from . import quadra
+from . import g5, g5_graphics, pippin, pippin_catalog, quadra, roms
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
 from .optical import OpticalDrives
@@ -128,9 +128,12 @@ class Hostd:
         self.package = PackageCache(self.paths.qemu_package, self.paths.ndrv_dir, self.paths.classicvirtio_dir)
         from .osx import PACKAGE_FILES as OSX_PACKAGE_FILES
         self.package_osx = PackageCache(self.paths.qemu_osx_package, files=OSX_PACKAGE_FILES)
+        self.package_g5 = PackageCache(self.paths.qemu_g5_package, files=g5.PACKAGE_FILES)
         # 68k Macs (quadra.py): their own emulator package and the ROMs kept on RBDATA.
         self.package_m68k = PackageCache(self.paths.qemu_m68k_package, files=quadra.PACKAGE_FILES)
-        self.roms = quadra.RomStore(self.paths.rom_store)
+        self.roms = roms.RomManager(self.paths.rom_store)
+        self.pippin_catalog = pippin_catalog.PippinCatalog(self.paths.pippin_games_dir, self.paths.downloads / "pippin")
+        self._g5_gl_task: asyncio.Task | None = None
         self.jobs = JobManager()
         self.presenter = PresenterClient(self.paths.presenter_sock)
         self.network = NetworkAdapter(enabled=cfg.allow_network_tools, hostname_cmd=cfg.hostname_cmd,
@@ -671,6 +674,8 @@ class Hostd:
                 "wifi": bool(self._wifi_available), "guest_prep": self.guestprep.available()[0],
                 "emulator": (self.paths.qemu_package / "bin/qemu-system-ppc").exists(),
                 "emulator_68k": quadra.package_present(self.paths),
+                "emulator_g5": g5.package_capable(self.paths.qemu_g5_package),
+                "emulator_pippin": pippin.package_capable(self.paths.qemu_package),
                 "web": True, "checkpoints": True, "airport": self.airport.capable(),
                 "ati_radeon": self.graphics.capable(),
                 "battery": self.battery.capable(),
@@ -778,6 +783,50 @@ class Hostd:
                 rows["Power and temperature"] = t
         return rows
 
+    def _merged_gamepads(self) -> list[dict]:
+        """Merge presenter, BlueZ, and sysfs input gamepad lists without duplicate entries."""
+        sources: list = [((self.presenter.input or {}).get("gamepads") or ())]
+        bt_conn = getattr(self.bluetooth, "connected_gamepads", None)
+        if callable(bt_conn):
+            sources.append(bt_conn() or ())
+        bt_inputs = getattr(getattr(self.bluetooth, "inputs", None), "gamepads", None)
+        if callable(bt_inputs):
+            sources.append(bt_inputs() or ())
+        merged: list[dict] = []
+        by_devnode: dict[str, dict] = {}
+        by_name: dict[str, dict] = {}
+        for src in sources:
+            for item in src:
+                if not isinstance(item, dict):
+                    continue
+                name = str(item.get("name") or "").strip()
+                if not name:
+                    continue
+                devnode = item.get("devnode")
+                dev_key = str(devnode).strip() if devnode else ""
+                name_key = name.lower()
+                existing = (by_devnode.get(dev_key) if dev_key else None) or by_name.get(name_key)
+                if existing is not None:
+                    if not existing.get("devnode") and dev_key:
+                        existing["devnode"] = dev_key
+                        by_devnode[dev_key] = existing
+                    if not existing.get("bus") and item.get("bus"):
+                        existing["bus"] = item["bus"]
+                    if existing.get("battery") is None and item.get("battery") is not None:
+                        existing["battery"] = item["battery"]
+                    continue
+                entry = {
+                    "name": name,
+                    "devnode": dev_key or None,
+                    "bus": item.get("bus"),
+                    "battery": item.get("battery"),
+                }
+                merged.append(entry)
+                if dev_key:
+                    by_devnode[dev_key] = entry
+                by_name.setdefault(name_key, entry)
+        return merged
+
     async def status(self) -> dict:
         from . import display as dpolicy
         sup = self.supervisor
@@ -808,7 +857,9 @@ class Hostd:
             # With the ATI Radeon Mac OS picks one of ATI's sizes (graphics.py): report the
             # screen Mac OS actually shows while it runs.
             surface = getattr(sup, "guest_surface", None)
-            if sup.active and self.graphics.running == "ati-radeon" and surface:
+            if m is not None and getattr(m, "pippin", False):
+                disp["guest_size"] = list(pippin.display_geometry(m, applied))
+            elif sup.active and self.graphics.running == "ati-radeon" and surface:
                 disp["guest_size"] = list(surface)
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
             disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h)
@@ -819,6 +870,7 @@ class Hostd:
         pkg = self.package.summary()
         qhash = ((pkg.get("files") or {}).get("bin/qemu-system-ppc") or "")
         m68k = self.package_m68k.summary() if quadra.package_present(self.paths) else {"present": False}
+        g5_pkg = self.package_g5.summary() if g5.package_present(self.paths) else {"present": False}
         caps = self.capabilities()
         return {
             "guest": guest,
@@ -846,11 +898,13 @@ class Hostd:
                          "Emulator": f"QEMU {pkg.get('qemu') or 'not installed'}",
                          "Package manifest": f"sha256:{qhash[:16]}" if qhash else "missing",
                          **({"68k emulator": f"QEMU {m68k.get('qemu') or 'unknown'}"} if m68k.get("present") else {}),
+                         **({"G5 emulator": f"QEMU {g5_pkg.get('qemu') or 'unknown'}"} if g5_pkg.get("present") else {}),
                          "Settings schema": str(schema.SCHEMA_VERSION),
                          **self.computer_rows()},
             "machines": {"count": len(self.machines.list()), "active": self.settings.applied.get("machine.active")},
             "emulator": {k: v for k, v in pkg.items() if k != "files"},
             "emulator_68k": {k: v for k, v in m68k.items() if k not in ("files", "ndrv", "classicvirtio")},
+            "emulator_g5": {k: v for k, v in g5_pkg.items() if k != "files"},
             "settings": {"revision": self.settings.revision, "pending": self.settings.pending_keys(),
                          "pending_confirm": self.settings.pending_confirm_public()},
             "pending": self.settings.pending_keys(),
@@ -873,8 +927,11 @@ class Hostd:
             "printed_pdf": self.last_printed_pdf,
             "corrupt_disk_recovery": getattr(self.supervisor, "corrupt_disk_recovery", None) or self.corrupt_disk_recovery,
             **({"pi_display": self.rpi_display.public()} if self.rpi_display.enabled else {}),
-            "input": {k: v for k, v in (self.presenter.input or {}).items()
-                      if k in ("touchscreens", "pens", "touch_devices", "touch_gestures")},
+            "input": {
+                **{k: v for k, v in (self.presenter.input or {}).items()
+                   if k in ("touchscreens", "pens", "touch_devices", "touch_gestures")},
+                "gamepads": self._merged_gamepads(),
+            },
         }
 
     async def panel_paired(self, name: str) -> None:
@@ -946,9 +1003,13 @@ class Hostd:
         """New Blank Disk's kinds of Mac (panel and web): each with its disk sizes and whether
         it can be made here (a 68k Mac needs the 68k emulator and a Quadra 800 ROM)."""
         out = []
-        from .machines import GUEST_OS_CHOICES
+        from .machines import G5_OS_CHOICES, GUEST_OS_CHOICES
         from .osx import package_capable as osx_capable
         for family in FAMILIES:
+            if family == PIPPIN:
+                continue
+            if family == POWERMAC_G5 and not g5.package_capable(self.paths.qemu_g5_package):
+                continue
             board_why = self.platform.machine_unavailable(family)
             why = board_why
             if why is None and family == QUADRA800:
@@ -957,14 +1018,19 @@ class Hostd:
                 elif not self.roms.available(QUADRA800):
                     why = ("A 68k Mac needs a Quadra 800 ROM. Add the ROM on the web page (Storage & Media), "
                            "or install a 68k Mac that comes with its ROM.")
+            elif why is None and family == POWERMAC_G5:
+                if not g5.package_capable(self.paths.qemu_g5_package):
+                    why = g5.NO_PACKAGE
             sizes = list(blank_sizes_gb(family))
             out.append({"family": family, "label": FAMILY_CHOICES[family], "available": why is None, "reason": why,
                         "supported": board_why is None,
-                        "sizes_gb": sizes, "default_gb": QUADRA_BLANK_DEFAULT_GB if family == QUADRA800 else 8,
+                        "sizes_gb": sizes, "default_gb": QUADRA_BLANK_DEFAULT_GB if family == QUADRA800 else (16 if family == POWERMAC_G5 else 8),
                         "note": QUADRA_BLANK_NOTE if family == QUADRA800 else None})
             if family == POWERMAC and osx_capable(self.paths.qemu_osx_package):
                 out[-1]["label"] = "PowerPC Mac"
                 out[-1]["guest_os_choices"] = [{"value": k, "label": v} for k, v in GUEST_OS_CHOICES.items()]
+            elif family == POWERMAC_G5:
+                out[-1]["guest_os_choices"] = [{"value": k, "label": v} for k, v in G5_OS_CHOICES.items()]
         return out
 
     def create_blank_machine(self, name: str, size_gb: int, origin: str = "panel", family: str = POWERMAC,
@@ -972,18 +1038,27 @@ class Hostd:
         """New Blank Disk: a Mac with an empty disk, for Mac OS installed from a CD.  Quick
         (a sparse file), so no job.  Raises MachineError with a sentence for the user.  A 68k
         Mac (``family`` quadra800) gets a copy of the ROM store's Quadra 800 ROM."""
-        if family not in FAMILIES:
+        if family not in FAMILIES or family == PIPPIN:
             raise MachineError("Choose the kind of Mac.")
-        from .machines import CLASSIC, OSX_PROFILES, OSX_TEMPLATE_FAMILY, guest_os_of_template
+        from .machines import CLASSIC, G5_OS_CHOICES, OSX_PROFILES, OSX_TEMPLATE_FAMILY, guest_os_of_template
         from . import osx
-        tag = OSX_TEMPLATE_FAMILY if isinstance(guest_os, str) and guest_os in OSX_PROFILES else \
-            "powerMacG4" if family == POWERMAC else family
-        if family != POWERMAC and guest_os != CLASSIC:
-            raise MachineError("Mac OS X needs a PowerPC Mac.")
-        profile = guest_os_of_template({"machineFamily": tag,
-                                        "guestOS": guest_os})
-        if profile != CLASSIC and not osx.package_capable(self.paths.qemu_osx_package):
-            raise MachineError(osx.NO_PACKAGE)
+        if family == POWERMAC_G5:
+            if guest_os == CLASSIC:
+                guest_os = "macosx-10.4"
+            if guest_os not in G5_OS_CHOICES:
+                raise MachineError("Power Mac G5 requires Mac OS X 10.4 or 10.5.")
+            profile = guest_os
+            if not g5.package_capable(self.paths.qemu_g5_package):
+                raise MachineError(g5.NO_PACKAGE)
+        else:
+            tag = OSX_TEMPLATE_FAMILY if isinstance(guest_os, str) and guest_os in OSX_PROFILES else \
+                "powerMacG4" if family == POWERMAC else family
+            if family != POWERMAC and guest_os != CLASSIC:
+                raise MachineError("Mac OS X needs a PowerPC Mac.")
+            profile = guest_os_of_template({"machineFamily": tag,
+                                            "guestOS": guest_os})
+            if profile != CLASSIC and not osx.package_capable(self.paths.qemu_osx_package):
+                raise MachineError(osx.NO_PACKAGE)
         kind = next(k for k in self.blank_kinds() if k["family"] == family)
         if not kind["available"]:
             raise MachineError(kind["reason"])
@@ -995,21 +1070,279 @@ class Hostd:
                                "Delete a Mac you don't use, then try again.")
         rom = self.roms.find(QUADRA800) if family == QUADRA800 else None
         m = self.machines.create_blank(name, size_gb * 1024 ** 3, family=family, rom=rom, guest_os=profile)
-        if family == QUADRA800:
+        if family != POWERMAC:
             self.lifecycle.event("machine_created", machine=m.id, kind="blank", size_gb=size_gb, origin=origin,
                                  family=family)
         else:
             self.lifecycle.event("machine_created", machine=m.id, kind="blank", size_gb=size_gb, origin=origin)
         return m.public()
 
-    def add_rom_bytes(self, data: bytes, origin: str = "web") -> dict:
-        """Keep a Quadra 800 ROM (web upload) in the ROM store, checked by its SHA-256 (never
-        its bytes in a log).  Raises quadra.RomError with a sentence for the user, OSError when
-        it can't be written."""
-        info = self.roms.add_bytes(data)
-        self.lifecycle.event("rom_added", sha256=info["sha256"][:16], family=info["family"], added=info["added"],
-                             origin=origin)
+    def add_rom_bytes(self, data: bytes, origin: str = "web", kind: str | None = None) -> dict:
+        """Keep a Quadra, G5 ATI, or Pippin ROM (web upload) in the ROM store."""
+        info = self.roms.add_bytes(data, kind=kind)
+        self.lifecycle.event("rom_added", sha256=info["sha256"][:16], family=info["family"],
+                             kind=info.get("kind"), added=info["added"], origin=origin)
         return info
+
+    def roms_import_file(self, path: str | Path, kind: str | None = None, origin: str = "panel") -> dict:
+        """Import and verify a local or USB ROM file into the ROM store."""
+        info = self.roms.import_file(Path(path), kind=kind)
+        self.lifecycle.event("rom_added", sha256=info["sha256"][:16], family=info["family"],
+                             kind=info.get("kind"), added=info["added"], origin=origin)
+        return info
+
+    def roms_download_job(self, kind: str, copyright_accepted: bool = True, origin: str = "panel") -> Job:
+        """Download and verify a G5 ATI or Pippin ROM with copyright acceptance."""
+        async def body(job: Job):
+            if kind not in roms.ROM_SPECS:
+                raise JobFailed(f"Unknown ROM kind: {kind}", None, "invalid")
+            if not copyright_accepted:
+                raise JobFailed("Please confirm that you own the rights or a copy before downloading this ROM.",
+                                None, "copyright_required")
+            job.update(0.0, f"Downloading {roms.ROM_SPECS[kind]['label']} ROM…")
+
+            def _progress(frac, msg):
+                job.update(frac, msg)
+
+            try:
+                info = await self.roms.download(
+                    kind,
+                    copyright_accepted=copyright_accepted,
+                    progress=_progress,
+                    ca_file=self.cfg.catalog_ca_file,
+                )
+            except (roms.RomError, MachineError) as exc:
+                raise JobFailed(str(exc), None, "rom_download_failed") from exc
+            self.lifecycle.event("rom_added", sha256=info["sha256"][:16], family=info["family"],
+                                 kind=info.get("kind"), added=info["added"], origin=origin)
+            job.outcome = f"{info['label']} ROM is ready."
+            return info
+
+        return self.jobs.start("roms.download", body, resources=("roms",), params={"kind": kind}, dedupe=False)
+
+    async def set_machine_family(self, machine_id: str, family: str, origin: str = "web") -> dict:
+        """Switch an OS X machine between Power Mac G4 and Power Mac G5."""
+        m = self.machines.get(machine_id)
+        if m is None:
+            raise MachineError("That machine is not installed.")
+        if family not in (POWERMAC, POWERMAC_G5):
+            raise MachineError("Family can only be switched between Power Mac G4 and Power Mac G5.")
+        if m.family not in (POWERMAC, POWERMAC_G5) or not m.osx:
+            raise MachineError("Only Mac OS X machines can switch between Power Mac G4 and Power Mac G5.")
+        if family == POWERMAC and m.guest_os == "macosx-10.5":
+            raise MachineError("Mac OS X 10.5 Leopard requires Power Mac G5.")
+        board_why = self.platform.machine_unavailable(family)
+        if board_why:
+            raise MachineError(board_why)
+        if family == POWERMAC_G5 and not g5.package_capable(self.paths.qemu_g5_package):
+            raise MachineError(g5.NO_PACKAGE)
+        sup = self.supervisor
+        if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == machine_id:
+            raise MachineError("Shut down this Mac before changing its hardware family.")
+        from .machines import OSX_TEMPLATE_FAMILY
+        template = dict(m.meta.get("template") or {})
+        template["machineFamily"] = "powerMacG5" if family == POWERMAC_G5 else OSX_TEMPLATE_FAMILY
+        m.meta["family"] = family
+        m.meta["template"] = template
+        if family == POWERMAC:
+            m.meta["schema_version"] = 3
+        m._write_meta()
+        refreshed = self.machines.get(machine_id)
+        assert refreshed is not None
+        gl_avail = g5_graphics.hardware_ready() if family == POWERMAC_G5 else bool(self.graphics.capable())
+        defaults = default_machine_settings(
+            refreshed, host_ram_mb=self.platform.ram_mb, gl_available=gl_avail, g5_gl_available=gl_avail
+        )
+        merged_settings = {**defaults, **{k: v for k, v in refreshed.settings().items() if k in defaults}}
+        validated = validate_machine_settings(refreshed, merged_settings, host_ram_mb=self.platform.ram_mb,
+                                              gl_available=gl_avail)
+        refreshed.update_meta(settings=validated)
+        if self.settings.desired.get("machine.active") == machine_id:
+            self.settings.set_desired_and_applied({"machine.active": machine_id}, self.validation_context())
+        self.lifecycle.event("machine_family_changed", machine=machine_id, family=family, origin=origin)
+        return {"machine": refreshed.public(), "settings": self.machine_settings(machine_id)}
+
+    async def create_pippin_machine(self, *, name: str = "Apple Pippin", ram_mb: int = 13,
+                                    video_out: str = "ntsc", boot_mode: str = "chooser",
+                                    active_disc: str = "none", activate: bool = True,
+                                    origin: str = "panel") -> dict:
+        """Create a diskless Apple Pippin console machine."""
+        board_why = self.platform.machine_unavailable(PIPPIN)
+        if board_why:
+            raise MachineError(board_why)
+        if not pippin.package_capable(self.paths.qemu_package):
+            raise MachineError(pippin.NO_PACKAGE)
+        m = self.machines.create_pippin(
+            name=name,
+            settings={
+                "ram_mb": ram_mb,
+                "video_out": video_out,
+                "boot_mode": boot_mode,
+                "active_disc": active_disc,
+            },
+        )
+        self.lifecycle.event("machine_created", machine=m.id, kind="pippin", family=PIPPIN, origin=origin)
+        if activate:
+            patch = {
+                "machine.active": m.id,
+                "pippin.video_out": video_out,
+                "pippin.ram_mb": ram_mb,
+                "pippin.boot_mode": boot_mode,
+                "pippin.active_disc": active_disc,
+            }
+            ctx = self.validation_context()
+            if not self.supervisor.active:
+                self.settings.set_desired_and_applied(patch, ctx)
+                await self.apply_engine.apply_restart_keys(list(patch))
+            else:
+                rev = self.settings.patch(self.settings.revision, patch, ctx)
+                await self.apply_engine.apply(rev, False, None, origin)
+        return m.public()
+
+    def pippin_download_job(self, ids: list[str], copyright_accepted: bool = True, origin: str = "panel") -> Job:
+        """Download and convert one or more Archive.org Pippin games to 2048-byte ISOs."""
+        clean_ids = [str(i).strip() for i in (ids or ()) if str(i).strip()]
+
+        async def body(job: Job):
+            if not clean_ids:
+                raise JobFailed("Choose at least one Pippin game to download.", None, "invalid")
+            if not copyright_accepted:
+                raise JobFailed("Confirm copyright/ownership acceptance before downloading Pippin games.",
+                                None, "copyright_required")
+            installed: list[dict] = []
+            total = len(clean_ids)
+            for idx, gid in enumerate(clean_ids):
+                def _progress(frac, msg, i=idx):
+                    overall = (i + (frac if frac is not None else 0.0)) / total
+                    job.update(overall, msg)
+                try:
+                    entry = await self.pippin_catalog.download_and_extract(
+                        gid, copyright_accepted=True, progress=_progress
+                    )
+                except Exception as exc:
+                    raise JobFailed(str(exc), None, "pippin_download_failed") from exc
+                installed.append(entry)
+                self.lifecycle.event("pippin_game_installed", game_id=entry["id"], title=entry["title"],
+                                     origin=origin)
+            job.outcome = f"Installed {len(installed)} Pippin game{'s' if len(installed) != 1 else ''}."
+            return {"installed": installed}
+
+        return self.jobs.start("pippin.download", body, resources=("pippin",),
+                               params={"ids": clean_ids}, dedupe=False)
+
+    def _pippin_usb_drives(self) -> list[dict]:
+        drives = list(self.usbshare.list_drives()) if getattr(self, "usbshare", None) else []
+        if self.paths.media.is_dir():
+            drives.append({"path": str(self.paths.media), "label": "Media"})
+        return drives
+
+    def pippin_import_usb_job(self, source: str | Path, origin: str = "panel") -> Job:
+        """Import a local or USB Pippin disc (.iso/.zip/.bin/.cue) into pippin-games."""
+        async def body(job: Job):
+            src_str = str(source).strip()
+            resolved: Path | None = None
+            title: str | None = None
+            if not src_str:
+                raise JobFailed("Choose a disc file to import.", None, "invalid")
+            cand = Path(src_str)
+            if cand.is_file():
+                resolved = cand
+            else:
+                drives = self._pippin_usb_drives()
+                for item in await asyncio.to_thread(self.pippin_catalog.scan_usb_discs, drives):
+                    if item["id"] == src_str or item["path"] == src_str:
+                        resolved = Path(item["path"])
+                        title = item.get("label") or item.get("name")
+                        break
+            if resolved is None or not resolved.is_file():
+                raise JobFailed("That Pippin disc file could not be found.", None, "not_found")
+
+            def _progress(frac, msg):
+                job.update(frac, msg)
+
+            try:
+                entry = await self.pippin_catalog.import_local_disc(
+                    resolved, name_hint=title, progress=_progress
+                )
+            except Exception as exc:
+                raise JobFailed(str(exc), None, "pippin_import_failed") from exc
+            self.lifecycle.event("pippin_game_installed", game_id=entry["id"], title=entry["title"], origin=origin)
+            job.outcome = f"Imported {entry['title']}."
+            return entry
+
+        return self.jobs.start("pippin.import_usb", body, resources=("pippin",),
+                               params={"source": str(source)}, dedupe=False)
+
+    def pippin_upload_job(self, path: Path, filename: str, origin: str = "web") -> Job:
+        """Import an uploaded Pippin disc image or archive."""
+        async def body(job: Job):
+            def _progress(frac, msg):
+                job.update(frac, msg)
+
+            try:
+                entry = await self.pippin_catalog.import_local_disc(
+                    Path(path), name_hint=Path(filename or "Pippin Disc").stem, progress=_progress
+                )
+            except Exception as exc:
+                raise JobFailed(str(exc), None, "pippin_upload_failed") from exc
+            finally:
+                Path(path).unlink(missing_ok=True)
+            self.lifecycle.event("pippin_game_installed", game_id=entry["id"], title=entry["title"], origin=origin)
+            job.outcome = f"Uploaded {entry['title']}."
+            return entry
+
+        return self.jobs.start("pippin.upload", body, resources=("pippin",),
+                               params={"filename": filename}, dedupe=False)
+
+    def launch_pippin_game(self, disc_id_or_path: str | None = None, machine_id: str | None = None,
+                           origin: str = "panel") -> Job:
+        """Select a Pippin disc (or drive/none) and start or restart Apple Pippin."""
+        async def body(job: Job):
+            m = self.machines.get(machine_id) if machine_id else None
+            if m is None:
+                active = self.supervisor.active_machine()
+                if active is not None and getattr(active, "pippin", False):
+                    m = active
+                else:
+                    m = next((item for item in self.machines.list() if getattr(item, "pippin", False)), None)
+            if m is None or not getattr(m, "pippin", False):
+                raise JobFailed("No Apple Pippin machine is configured.", None, "not_found")
+            if pippin.resolve_rom(m, self.paths) is None:
+                raise JobFailed(pippin.NO_ROM, None, "rom_missing")
+
+            sup = self.supervisor
+            patch: dict = {}
+            if self.settings.desired.get("machine.active") != m.id:
+                patch["machine.active"] = m.id
+            if disc_id_or_path is None or disc_id_or_path == "none":
+                sup._pippin_once_disc = None
+                patch["pippin.active_disc"] = "none"
+            elif Path(str(disc_id_or_path)).is_file():
+                sup._pippin_once_disc = str(disc_id_or_path)
+            else:
+                found = self.pippin_catalog.resolve_disc(str(disc_id_or_path))
+                if found is None:
+                    raise JobFailed("That Pippin game is not installed.", None, "not_found")
+                sup._pippin_once_disc = None
+                patch["pippin.active_disc"] = found["id"]
+
+            if patch:
+                ctx = self.validation_context()
+                if not sup.active:
+                    self.settings.set_desired_and_applied(patch, ctx)
+                    await self.apply_engine.apply_restart_keys(list(patch))
+                else:
+                    self.settings.patch(self.settings.revision, patch, ctx)
+            sup._pippin_direct_once = True
+            self.lifecycle.event("pippin_launch", machine=m.id, disc=disc_id_or_path or "none", origin=origin)
+            if sup.active:
+                res = await sup.job_clean(job, "restart", poweroff=False)
+            else:
+                res = await sup.job_start(job)
+            return {"machine": m.id, "disc": disc_id_or_path or "none", "result": res}
+
+        return self.jobs.start("pippin.play", body, resources=("guest", "settings"),
+                               params={"disc": disc_id_or_path, "machine": machine_id}, dedupe=False)
 
     def cd_start_job(self, machine_id: str, source: str | None = None, origin: str = "panel") -> Job:
         """Start Up from CD: ``machine_id`` becomes the startup Mac (if it isn't) and Mac OS
@@ -1113,7 +1446,8 @@ class Hostd:
                                             expected_family=entry_family(entry) if spec["source"] == "catalog"
                                             else None,
                                             expected_guest_os=entry.get("guestOS") if spec["source"] == "catalog" else None,
-                                            os_build=entry.get("osBuild") if spec["source"] == "catalog" else None)
+                                            os_build=entry.get("osBuild") if spec["source"] == "catalog" else None,
+                                            family_override=spec.get("family"))
                 job.update(0.96, "Preparing Mac OS…")
                 m = self.machines.get(mid)
                 if m is None:
@@ -1129,20 +1463,32 @@ class Hostd:
                     or ((m.meta.get("template") or {}).get("recommendedSettings")
                         if isinstance(m.meta.get("template"), dict) else None)
                 )
-                try:
-                    ui_gfx = self.graphics.ui_context() or {}
-                    gl_avail = bool((ui_gfx.get("by_machine") or {}).get(m.id, ui_gfx).get("available"))
-                except Exception:
-                    gl_avail = bool(self.graphics.capable())
+                if m.g5:
+                    gl_avail = g5_graphics.hardware_ready()
+                else:
+                    try:
+                        ui_gfx = self.graphics.ui_context() or {}
+                        gl_avail = bool((ui_gfx.get("by_machine") or {}).get(m.id, ui_gfx).get("available"))
+                    except Exception:
+                        gl_avail = bool(self.graphics.capable())
                 seeded = default_machine_settings(
                     m, recommended_settings=rec_settings, host_ram_mb=self.platform.ram_mb,
                     gl_available=gl_avail,
+                    g5_gl_available=gl_avail,
                     quadra_max_mb=128 if self.platform.is_zero2w else None)
                 if seeded or rec_settings:
                     m.update_meta(
                         **({"settings": seeded} if seeded else {}),
                         **({"recommended_settings": dict(rec_settings)} if rec_settings else {}))
-                if m.osx and not os.path.lexists(m.nvram):
+                if isinstance(spec.get("settings"), dict) and spec["settings"]:
+                    await self.update_machine_settings(mid, spec["settings"], origin=origin)
+                    seeded = self.machines.get(mid).settings()
+                if m.g5 and not os.path.lexists(m.nvram):
+                    try:
+                        await asyncio.to_thread(g5.prepare, m)
+                    except Exception as exc:
+                        log.debug("deferring G5 NVRAM seed before Fresh Install checkpoint: %s", exc)
+                elif m.osx and not os.path.lexists(m.nvram):
                     try:
                         from . import osx as osx_mod
                         await asyncio.to_thread(osx_mod.prepare, m, self.paths.qemu_osx_package)
@@ -1165,14 +1511,24 @@ class Hostd:
                 if not self.settings.applied.get("machine.active") or \
                         self.machines.get(self.settings.applied.get("machine.active")) is None:
                     first_patch: dict = {"machine.active": mid}
-                    if seeded.get("osx_ram_mb") is not None:
-                        first_patch["machine.osx_ram_mb"] = seeded["osx_ram_mb"]
-                    elif seeded.get("ram_mb") is not None:
-                        first_patch["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = seeded["ram_mb"]
-                    if seeded.get("graphics") == "ati-radeon" and gl_avail:
-                        first_patch["display.graphics"] = "ati-radeon"
-                    elif seeded.get("graphics") in ("vga", "standard"):
-                        first_patch["display.graphics"] = "standard"
+                    if m.g5:
+                        if seeded.get("g5_ram_mb") is not None:
+                            first_patch["machine.g5_ram_mb"] = seeded["g5_ram_mb"]
+                        if seeded.get("g5_cpus") is not None:
+                            first_patch["machine.g5_cpus"] = seeded["g5_cpus"]
+                        if seeded.get("g5_graphics") in ("ati-radeon9800", "ati-radeon7000", "standard"):
+                            first_patch["display.g5_graphics"] = seeded["g5_graphics"]
+                        if seeded.get("g5_gl_mode") in ("fast", "on", "off"):
+                            first_patch["display.g5_gl_mode"] = seeded["g5_gl_mode"]
+                    else:
+                        if seeded.get("osx_ram_mb") is not None:
+                            first_patch["machine.osx_ram_mb"] = seeded["osx_ram_mb"]
+                        elif seeded.get("ram_mb") is not None:
+                            first_patch["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = seeded["ram_mb"]
+                        if seeded.get("graphics") == "ati-radeon" and gl_avail:
+                            first_patch["display.graphics"] = "ati-radeon"
+                        elif seeded.get("graphics") in ("vga", "standard"):
+                            first_patch["display.graphics"] = "standard"
                     self.settings.set_desired_and_applied(first_patch, self.validation_context())
                     await self.apply_engine.apply_restart_keys(list(first_patch))
                 self.lifecycle.event("machine_imported", machine=mid, kind=source.get("type"), origin=origin)
@@ -1380,19 +1736,39 @@ class Hostd:
         m = self.machines.get(machine_id)
         if m is None:
             raise MachineError("That machine is not installed.")
+        gl_avail = g5_graphics.hardware_ready() if m.g5 else self.graphics.capable()
         base = default_machine_settings(
-            m, host_ram_mb=self.platform.ram_mb, gl_available=self.graphics.capable(),
+            m, host_ram_mb=self.platform.ram_mb, gl_available=gl_avail,
+            g5_gl_available=gl_avail,
             quadra_max_mb=128 if self.platform.is_zero2w else None)
         merged = {**base, **m.settings()}
         if self.settings.desired.get("machine.active") == m.id and not m.settings():
             a = self.settings.desired
-            if m.osx and isinstance(a.get("machine.osx_ram_mb"), int):
+            if m.pippin:
+                if a.get("pippin.video_out") in ("ntsc", "pal", "vga"):
+                    merged["video_out"] = a["pippin.video_out"]
+                if isinstance(a.get("pippin.ram_mb"), int):
+                    merged["ram_mb"] = a["pippin.ram_mb"]
+                if a.get("pippin.boot_mode") in ("chooser", "direct"):
+                    merged["boot_mode"] = a["pippin.boot_mode"]
+                if isinstance(a.get("pippin.active_disc"), str):
+                    merged["active_disc"] = a["pippin.active_disc"]
+            elif m.g5:
+                if isinstance(a.get("machine.g5_ram_mb"), int):
+                    merged["g5_ram_mb"] = a["machine.g5_ram_mb"]
+                if isinstance(a.get("machine.g5_cpus"), int):
+                    merged["g5_cpus"] = a["machine.g5_cpus"]
+                if a.get("display.g5_graphics") in ("ati-radeon9800", "ati-radeon7000", "standard"):
+                    merged["g5_graphics"] = a["display.g5_graphics"]
+                if a.get("display.g5_gl_mode") in ("fast", "on", "off"):
+                    merged["g5_gl_mode"] = a["display.g5_gl_mode"]
+            elif m.osx and isinstance(a.get("machine.osx_ram_mb"), int):
                 merged["osx_ram_mb"] = a["machine.osx_ram_mb"]
             elif not m.osx:
                 k = "machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"
                 if isinstance(a.get(k), int):
                     merged["ram_mb"] = a[k]
-            if a.get("display.graphics") in ("vga", "ati-radeon"):
+            if not m.pippin and not m.g5 and a.get("display.graphics") in ("vga", "ati-radeon"):
                 merged["graphics"] = a["display.graphics"]
         return merged
 
@@ -1400,24 +1776,45 @@ class Hostd:
         m = self.machines.get(machine_id)
         if m is None:
             raise MachineError("That machine is not installed.")
+        gl_avail = g5_graphics.hardware_ready() if m.g5 else self.graphics.capable()
         updated = validate_machine_settings(
             m, changes, host_ram_mb=self.platform.ram_mb,
             quadra_max_mb=128 if self.platform.is_zero2w else None,
-            gl_available=self.graphics.capable())
+            gl_available=gl_avail,
+            g5_gl_available=gl_avail)
         m.update_meta(settings=updated)
         self.lifecycle.event("machine_settings_updated", machine=machine_id, settings=updated, origin=origin)
         if self.settings.desired.get("machine.active") == m.id:
             sync: dict = {}
-            if "osx_ram_mb" in changes or (m.osx and "ram_mb" in changes):
-                sync["machine.osx_ram_mb"] = updated["osx_ram_mb"]
-            elif "ram_mb" in changes:
-                sync["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = updated["ram_mb"]
-            if "graphics" in changes:
-                sync["display.graphics"] = "standard" if updated["graphics"] == "vga" else updated["graphics"]
-            if "guest_adapter" in changes and not m.osx and not m.quadra:
-                sync["network.guest_adapter"] = updated["guest_adapter"]
-            if "cpu" in changes and not m.osx and not m.quadra:
-                sync["machine.cpu"] = updated["cpu"]
+            if m.pippin:
+                if "video_out" in changes:
+                    sync["pippin.video_out"] = updated["video_out"]
+                if "ram_mb" in changes:
+                    sync["pippin.ram_mb"] = updated["ram_mb"]
+                if "boot_mode" in changes:
+                    sync["pippin.boot_mode"] = updated["boot_mode"]
+                if "active_disc" in changes:
+                    sync["pippin.active_disc"] = updated["active_disc"]
+            elif m.g5:
+                if "g5_ram_mb" in changes or "ram_mb" in changes:
+                    sync["machine.g5_ram_mb"] = updated["g5_ram_mb"]
+                if "g5_cpus" in changes:
+                    sync["machine.g5_cpus"] = updated["g5_cpus"]
+                if "g5_graphics" in changes:
+                    sync["display.g5_graphics"] = updated["g5_graphics"]
+                if "g5_gl_mode" in changes:
+                    sync["display.g5_gl_mode"] = updated["g5_gl_mode"]
+            else:
+                if "osx_ram_mb" in changes or (m.osx and "ram_mb" in changes):
+                    sync["machine.osx_ram_mb"] = updated["osx_ram_mb"]
+                elif "ram_mb" in changes:
+                    sync["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = updated["ram_mb"]
+                if "graphics" in changes:
+                    sync["display.graphics"] = "standard" if updated["graphics"] == "vga" else updated["graphics"]
+                if "guest_adapter" in changes and not m.osx and not m.quadra:
+                    sync["network.guest_adapter"] = updated["guest_adapter"]
+                if "cpu" in changes and not m.osx and not m.quadra:
+                    sync["machine.cpu"] = updated["cpu"]
             if sync:
                 ctx = self.validation_context()
                 if not self.supervisor.active:
@@ -1619,6 +2016,11 @@ class Hostd:
         # sound card still being set up early in the boot is waited for first.
         audio_out = self.loop.create_task(self.choose_audio_output_when_ready())
         self.graphics.begin()                # host GL probe for the ATI Radeon card (graphics.py)
+        if g5.package_present(self.paths):
+            self._g5_gl_task = self.loop.create_task(
+                asyncio.to_thread(g5_graphics.probe_host_gl, run_as=self.cfg.run_as_user),
+                name="g5-graphics-probe",
+            )
         try:
             await self.updates.start()
         except Exception:   # never keep Mac OS from starting over Software Update
@@ -1669,11 +2071,17 @@ class Hostd:
             m = self.supervisor.active_machine()
             if m is not None and m.quadra and quadra.package_present(self.paths):
                 self.package_m68k.verify()
+            elif m is not None and m.g5 and g5.package_present(self.paths):
+                self.package_g5.verify()
         except Exception:
             pass
 
     def package_for(self, machine) -> PackageCache:
         """The emulator package a Mac starts with."""
+        if getattr(machine, "pippin", False):
+            return self.package
+        if getattr(machine, "g5", False):
+            return self.package_g5
         if getattr(machine, "osx", False):
             return self.package_osx
         return self.package_m68k if getattr(machine, "quadra", False) else self.package

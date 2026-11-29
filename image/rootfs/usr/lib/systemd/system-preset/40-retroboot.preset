@@ -3,6 +3,7 @@ enable retroboot-presenter.service
 enable retroboot-bootdiag.service
 enable retroboot-hostd.service
 enable retroboot-data-layout.service
+enable retroboot-machine-id.service
 enable var-log-journal.mount
 enable var-lib-bluetooth.mount
 enable bluetooth.service

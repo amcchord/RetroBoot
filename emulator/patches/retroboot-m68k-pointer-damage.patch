@@ -1,0 +1,96 @@
+RetroBoot: keep QFB cursor-only refreshes from copying entire scanlines.
+
+For a short, full-width XRGB band, compare against the shared frame and
+send only the changed rectangle. Also check moderately taller bands from
+the System 7 cursor when their pixel count is small. If the changed area
+spans most of the width, keep the original band and stop comparing rows.
+Keep initial frames, large updates,
+format conversion and dropped-message recovery on their existing path.
+
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+index f286609..62da0c5 100644
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -449,9 +449,58 @@ static int rbd_send_damage(RetroBootDisplay *rbd, const pixman_box32_t *boxes,
+                     offsetof(RBDDamage, rects) + count * sizeof(RBDRect), -1);
+ }
+
++/*
++ * QFB redraws dirty scanlines across the full width, even for a 16-pixel
++ * cursor. The shared frame is the previous picture. Compare a short band
++ * in 16-pixel blocks so the presenter copies only the area that changed.
++ * A full update bypasses this work.
++ */
++static bool rbd_trim_row_band(RetroBootDisplay *rbd, pixman_box32_t *box)
++{
++    const uint8_t *src = surface_data(rbd->surface);
++    const uint8_t *dst = rbd->mem;
++    const int src_stride = surface_stride(rbd->surface);
++    const int pixels = box->x2;
++    const int block = 16;
++    int left = pixels, right = 0;
++    int top = box->y2, bottom = box->y1;
++
++    for (int y = box->y1; y < box->y2; y++) {
++        const uint8_t *s = src + (size_t)y * src_stride;
++        const uint8_t *d = dst + (size_t)y * rbd->mem_stride;
++        if (!memcmp(s, d, pixels * 4)) {
++            continue;
++        }
++        top = MIN(top, y);
++        bottom = y + 1;
++        if (left > 0 && memcmp(s, d, left * 4)) {
++            int x = 0;
++            while (x + block < left && !memcmp(s + x * 4, d + x * 4, block * 4)) {
++                x += block;
++            }
++            left = x;
++        }
++        if (right < pixels && memcmp(s + right * 4, d + right * 4,
++                                     (pixels - right) * 4)) {
++            int x = pixels;
++            while (x - block > right &&
++                   !memcmp(s + (x - block) * 4, d + (x - block) * 4, block * 4)) {
++                x -= block;
++            }
++            right = x;
++        }
++        if (right - left >= pixels * 3 / 4) {
++            /* Preserve the original band when little can be trimmed. */
++            return true;
++        }
++    }
++    *box = (pixman_box32_t){left, top, right, bottom};
++    return top < bottom;
++}
++
+ static void rbd_flush(RetroBootDisplay *rbd)
+ {
+-    pixman_box32_t full;
++    pixman_box32_t full, narrow;
+     const pixman_box32_t *boxes;
+     int count, i, ret;
+
+@@ -494,6 +543,22 @@ static void rbd_flush(RetroBootDisplay *rbd)
+                                    rbd->mem_width, rbd->mem_height);
+     boxes = pixman_region32_rectangles(&rbd->damage, &count);
+     if (!surface_is_placeholder(rbd->surface)) {
++        if (!rbd->full_damage_pending && count == 1 &&
++            boxes[0].x1 == 0 && boxes[0].x2 == (int)rbd->mem_width &&
++            rbd->mem_width >= 128 &&
++            (boxes[0].y2 - boxes[0].y1 <= 64 ||
++             (boxes[0].y2 - boxes[0].y1 <= 128 &&
++              (boxes[0].y2 - boxes[0].y1) * rbd->mem_width <= 128 * 1024)) &&
++            surface_width(rbd->surface) == (int)rbd->mem_width &&
++            surface_height(rbd->surface) == (int)rbd->mem_height &&
++            surface_format(rbd->surface) == PIXMAN_x8r8g8b8) {
++            narrow = boxes[0];
++            if (!rbd_trim_row_band(rbd, &narrow)) {
++                pixman_region32_clear(&rbd->damage);
++                return;
++            }
++            boxes = &narrow;
++        }
+         for (i = 0; i < count; i++) {
+             rbd_copy_rect(rbd, boxes[i].x1, boxes[i].y1,
+                           boxes[i].x2 - boxes[i].x1,

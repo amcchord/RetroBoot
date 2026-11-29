@@ -1,0 +1,6 @@
+# RetroBoot: grant input group read/write access to USB and Bluetooth game controllers
+# and HID transports so rb-presenter and controller utilities can read/rumble cleanly.
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", GROUP="input", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="js*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", KERNEL=="hidraw*", GROUP="input", MODE="0660"
+KERNEL=="uhid", GROUP="input", MODE="0660"

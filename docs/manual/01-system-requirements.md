@@ -2,7 +2,7 @@
 
 # Chapter 1: System Requirements & Supported Platforms
 
-RetroBoot turns bare-metal PCs, Intel Macs, single-board computers, handhelds, and virtual machines into dedicated classic Macintosh appliances. Rather than running an emulator inside a general-purpose desktop window, RetroBoot boots directly into a silent Linux appliance layer (`rb-presenter` + `hostd`) that owns the display, audio, input, and storage, then launches isolated QEMU runtimes for Motorola 68040, PowerPC Classic, or PowerPC Mac OS X guests.
+RetroBoot turns bare-metal PCs, Intel Macs, single-board computers, handhelds, and virtual machines into dedicated classic Macintosh and **Apple / Bandai Pippin** appliances. Rather than running an emulator inside a general-purpose desktop window, RetroBoot boots directly into a silent Linux appliance layer (`rb-presenter` + `hostd`) that owns the display, audio, input, and storage, then launches isolated QEMU runtimes for Motorola 68040, PowerPC Classic, PowerPC Mac OS X (Power Mac G4 / G5), or Apple Pippin guests.
 
 Because QEMU translates 68040 and PowerPC instructions in software using its Tiny Code Generator (TCG), **single-core CPU speed** determines how quickly Mac OS boots and how responsive applications feel, while additional cores handle display composition, audio mixing, browser screen streaming, and Print-to-PDF without stalling the Mac.
 
@@ -12,13 +12,13 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
 
 | Platform | CPU Architecture | Boot Loader & Partitioning | Supported Mac Runtimes | Software Update | Notes |
 | --- | --- | --- | --- | --- | --- |
-| **x86-64 PC** | `x86_64` | Hybrid GRUB (64-bit & 32-bit UEFI + Legacy BIOS), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2), PowerPC Mac OS X (10.2.8–10.4.11) | Signed A/B `.rbu` OTA & USB | Primary platform; supports ATI Radeon 3D on hardware OpenGL ES 3.0 GPUs |
-| **Intel Mac** | `x86_64` | Hybrid GRUB (64-bit & 32-bit UEFI via Option/Alt boot), GPT | 68040, PowerPC Classic, PowerPC Mac OS X | Signed A/B `.rbu` OTA & USB | Supports 64-bit & 32-bit EFI Macs (`BOOTX64.EFI` + `BOOTIA32.EFI` + `efi_uga` for 2006–2007 Core 2 Duo Macs; Core Duo 32-bit CPUs unsupported) |
-| **Raspberry Pi 4 / 400 / CM4 / CM4S** | `aarch64` (BCM2711, Cortex-A72) | Pi EEPROM + `kernel8.img` (4 KiB pages), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2) | A/B `tryboot` `.rbu` or card migration | Pi 4 requires EEPROM `>= 2020-09-03` for GPT SD/USB boot; 3.5 mm jack on Pi 4B |
-| **Raspberry Pi 5 / 500 / CM5** | `aarch64` (BCM2712, Cortex-A76) | Pi EEPROM + `kernel8.img` (4 KiB pages), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2) | A/B `tryboot` `.rbu` or card migration | Uses 4 KiB-page `kernel8.img` (not `kernel_2712.img`); hardware power button & RTC |
-| **Raspberry Pi Zero 2 W** | `aarch64` (BCM2837, Cortex-A53, 512 MB) | Pi firmware (`dwc_otg` USB) + `kernel8.img`, 4-partition MBR | **68040 Quadra 800 only** (7.5.5, 8.1) | A/B `tryboot` `.rbu` (or 3-part card migration) | Excludes PowerPC runtimes; no DSI port; requires USB OTG adapter/hub |
-| **Planet Computers Gemini PDA** | `aarch64` (MT6797X / Helio X27) | MediaTek LK `boot.img` (`boot` p22), `/retroboot` in `linux` p29 | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2) | `gemini-install.sh --keep-data --activate` | Dual-boot alongside Gemian; lid sleep, Hall sensor, speaker/headphone switch |
-| **Proxmox / KVM / QEMU / VirtualBox VMs** | `x86_64` (`q35` / `Debian_64`) or `aarch64` (`virt`) | OVMF (`x64`/`ia32`), VirtualBox EFI/BIOS, or SeaBIOS | All 3 runtimes (`x86_64`); 68k/PPC (`aarch64`) | Signed A/B `.rbu` (`x86_64` VMs) | Software-path validation; VirtualBox USB boot requires EHCI/xHCI (OHCI off); does not qualify physical display, Wi-Fi, audio, or speed |
+| **x86-64 PC** | `x86_64` | Hybrid GRUB (64-bit & 32-bit UEFI + Legacy BIOS), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2), PowerPC Mac OS X G4/G5 (10.2.8–10.4.11), **Apple Pippin** | Signed A/B `.rbu` OTA & USB | Primary platform; supports G4 ATI R100 (GLES 3.0) and **G5 ATI Radeon 9800 (OpenGL 3.3 Core)** |
+| **Intel Mac** | `x86_64` | Hybrid GRUB (64-bit & 32-bit UEFI via Option/Alt boot), GPT | 68040, PowerPC Classic, PowerPC Mac OS X G4/G5, **Apple Pippin** | Signed A/B `.rbu` OTA & USB | Supports 64-bit & 32-bit EFI Macs (`BOOTX64.EFI` + `BOOTIA32.EFI` + `efi_uga` for 2006–2007 Core 2 Duo Macs; Core Duo 32-bit CPUs unsupported) |
+| **Raspberry Pi 4 / 400 / CM4 / CM4S** | `aarch64` (BCM2711, Cortex-A72) | Pi EEPROM + `kernel8.img` (4 KiB pages), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2), **Apple Pippin** | A/B `tryboot` `.rbu` or card migration | Pi 4 requires EEPROM `>= 2020-09-03` for GPT SD/USB boot; 3.5 mm jack on Pi 4B |
+| **Raspberry Pi 5 / 500 / CM5** | `aarch64` (BCM2712, Cortex-A76) | Pi EEPROM + `kernel8.img` (4 KiB pages), GPT | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2), **Apple Pippin** | A/B `tryboot` `.rbu` or card migration | Uses 4 KiB-page `kernel8.img` (not `kernel_2712.img`); hardware power button & RTC |
+| **Raspberry Pi Zero 2 W** | `aarch64` (BCM2837, Cortex-A53, 512 MB) | Pi firmware (`dwc_otg` USB) + `kernel8.img`, 4-partition MBR | **68040 Quadra 800 only** (7.5.5, 8.1) | A/B `tryboot` `.rbu` (or 3-part card migration) | Excludes PowerPC & Pippin runtimes; includes RetroBoot Idle 1.1 Launcher tuning, active pointer refresh & QFB fix |
+| **Planet Computers Gemini PDA** | `aarch64` (MT6797X / Helio X27) | MediaTek LK `boot.img` (`boot` p22), `/retroboot` in `linux` p29 | 68040 (7.5.5–8.1), PowerPC Classic (8.5–9.2.2), **Apple Pippin** | `gemini-install.sh --keep-data --activate` | Dual-boot alongside Gemian; lid sleep, Hall sensor, speaker/headphone switch |
+| **Proxmox / KVM / QEMU / VirtualBox VMs** | `x86_64` (`q35` / `Debian_64`) or `aarch64` (`virt`) | OVMF (`x64`/`ia32`), VirtualBox EFI/BIOS, or SeaBIOS | All 4 runtimes (`x86_64`); 68k/PPC/Pippin (`aarch64`) | Signed A/B `.rbu` (`x86_64` VMs) | Software-path validation; VirtualBox USB boot requires EHCI/xHCI (OHCI off); does not qualify physical display, Wi-Fi, audio, or speed |
 
 > [!NOTE]
 > Physical hardware validation (display wiring, touch, battery gauges, Wi-Fi radios, speakers, and real-time clock/speed) is strictly distinct from Proxmox VM and QEMU emulator tests. Always verify hardware-specific claims against physical device reports rather than VM captures.
@@ -48,7 +48,7 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
   - **8 GiB absolute minimum:** `install-to-disk` and `list-disks` reject any target drive smaller than **8 GiB** because the fixed system partitions (`RBEFI` 256 MiB + `BIOSBOOT` 1 MiB + `RBROOT_A` 3 GiB + `RBROOT_B` 3 GiB) consume ~6.25 GiB before `RBDATA` and its mandatory 1 GiB free margin.
   - **16–32+ GiB (or 64+ GiB) recommended:** Required for **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (`4,254,239,361` B / `3.96 GiB` thin archive inside a 32 GiB sparse disk), **Mac OS X Period & Tiger Deluxe** editions, additional Mac installations, XFS reflink checkpoints, `RetroBoot Share` files, and uploaded CD images in `/var/lib/retroboot/media/`.
 - **Raspberry Pi microSD / USB SSD:** **16 GB minimum** microSD card (Class 10 / A1 / U1 or better) or USB SSD/NVMe; `RBDATA` automatically expands to fill the remaining card space on first boot.
-- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-3.5.1-product.iso` or `retroboot-installer-3.5.1-universal-product.img.xz`.
+- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-4.0.0-product.iso` or `retroboot-installer-4.0.0-universal-product.img.xz`.
 
 ### Firmware Settings
 
@@ -63,7 +63,9 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
 ### Display & GPU
 
 - **2D Classic & OS X Desktop (`standard` VGA):** Works on any PC/VM graphics adapter supported by Linux KMS (`i915`, `xe`, `amdgpu`, `bochs-drm`, `virtio-gpu`, `qxl`), Raspberry Pi `vc4`/`RP1`, or Gemini `geminipda-drm`.
-- **3D Acceleration (`ati-radeon`, ATI Radeon R100):** Requires a host GPU exposing a Linux DRM render node (`/dev/dri/renderD*`) with **hardware-accelerated OpenGL ES 3.0 via EGL surfaceless** (`libEGL.so.1` + `libGLESv2.so.2`, non-software Mesa renderer). At startup, `hostd` probes this under the `rbguest` user; if unavailable, the ATI option is disabled in the UI and Mac OS falls back cleanly to Standard VGA (`qemu_vga.ndrv`).
+- **3D Acceleration (`ati-radeon` on Power Mac G4 & `ati-radeon9800` on Power Mac G5):**
+  - **Power Mac G4 (`ati-radeon` R100):** Requires a host GPU exposing `/dev/dri/renderD*` with **hardware-accelerated OpenGL ES 3.0 via EGL surfaceless** (`libEGL.so.1` + `libGLESv2.so.2`, non-software Mesa renderer).
+  - **Power Mac G5 (`ati-radeon9800` R350):** Requires an `x86_64` host GPU exposing `/dev/dri/renderD*` with **Desktop OpenGL 3.3 Core** via `EGL_EXT_platform_device` (`EGL_OPENGL_API`, `EGL_KHR_surfaceless_context`, rejecting Mesa software rasterizers). Both `ati-radeon9800` and `ati-radeon7000` also require a verified 128 KB Mac FCode ROM (guided download or USB import). If unavailable, G5 falls back cleanly to **Standard VGA** (`VGA.host-resize=on`).
 - **Raspberry Pi Displays:**
   - HDMI up to 1920×1080 (automatically capped at 1080p for software scaling performance unless overridden via `host_mode`).
   - Official Raspberry Pi Touch Display (7-inch 800×480) and Touch Display 2 (5-inch / 7-inch 720×1280) on Pi 4/5 (`CAM/DISP1` for explicit selection on Pi 5; automatic detection works on either port).
@@ -79,18 +81,23 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
 
 ---
 
-## Mac Runtime & Memory Budget Matrix
+## Mac & Console Runtime Memory Budget Matrix
 
-RetroBoot isolates its three Macintosh architectures into separate QEMU packages under `/usr/lib/retroboot/` so fixes or optimizations for one era never destabilize another.
+RetroBoot isolates its four Macintosh and Pippin architectures across dedicated QEMU runtimes under `/usr/lib/retroboot/` so optimizations or hardware profiles for one era never destabilize another.
 
-| Runtime | Package Path | Emulated Hardware | Supported OS Versions | Guest RAM Choices (MiB) | Platform Availability |
+| Runtime | Package Path | Emulated Hardware | Supported OS / Software | Guest RAM Choices (MiB) | Platform Availability |
 | --- | --- | --- | --- | --- | --- |
 | **68040 Quadra 800** | `/usr/lib/retroboot/qemu-m68k` | Motorola 68040 (`q800`), `nubus-qfb`, SONIC Ethernet, Apple Sound Chip, SCSI HD/CD | System 7.5.5 – Mac OS 8.1 (HFS Standard; max 2 GB for 7.5.5, 4 GB for 7.6–8.1) | `64`, `128` (default on PC/Pi 4/5), `256` (max `128` on Zero 2 W; default `64`) | x86-64 PC, Intel Mac, Pi 4/5, Pi Zero 2 W, Gemini PDA, VMs |
 | **PowerPC Classic** | `/usr/lib/retroboot/qemu` | PowerPC `7400` (G4) or `g3`, `mac99` (Cuda or PMU), std-VGA / ATI R100, Sungem or AirPort, USB/ADB | Mac OS 8.5 – 9.2.2 (HFS+) | `256`, `384`, `512` (default), `768`, `896` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
-| **PowerPC Mac OS X** | `/usr/lib/retroboot/qemu-osx` | PowerPC `7400` (G4), `mac99` PMU, `openbios-ppc-osx`, 16 KiB `nvram.img`, std-VGA / ATI R100 AGP, Sungem Ethernet | Mac OS X 10.2.8 Jaguar, 10.3.9 Panther, 10.4.11 Tiger | `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` (min `256` for 10.4; auto `2048` on Tiger Deluxe / ATI with `>= 3.5 GiB` host RAM) | x86-64 PC, Intel Mac, x86-64 VMs |
+| **Apple / Bandai Pippin** | `/usr/lib/retroboot/qemu` | `pippin` (`-M pippin`, PowerPC 603, Taos NTSC/PAL/VGA, AppleJack ADB, MESH SCSI CD, Flash/NVRAM/PRAM) | Pippin CD games (Archive.org Redump/non-Redump, `.iso`/`.bin`/`.cue`/`.zip`) | `5`, `6`, `8`, `13` (default), `16` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
+| **PowerPC G4 Mac OS X** | `/usr/lib/retroboot/qemu-osx` | PowerPC `7400` (G4), `mac99` PMU, `openbios-ppc-osx`, 16 KiB `nvram.img`, std-VGA / ATI R100 AGP, Sungem | Mac OS X 10.2.8 Jaguar, 10.3.9 Panther, 10.4.11 Tiger | `128`–`2048` (`"auto"` supported; min `256` for 10.4) | x86-64 PC, Intel Mac, x86-64 VMs |
+| **Power Mac G5 (`PowerMac7,3`)** | `/usr/lib/retroboot/qemu-g5` | `qemu-system-ppc64`, PowerPC `970fx` (`1`–`16` CPUs; max `2` if 10.3 is attached), `mac99,via=pmu`, `openbios-ppc64-g5`, SATA, ATI Radeon `9800`/`7000` / Std VGA | **Mac OS X 10.4.11 Tiger (Recommended)** & custom G5 OS X disks | `512`, `1024`, `1536`, `2048` (default), `3072`, `4096`, `6144`, `8192`, `12288`, `16384` | x86-64 PC, Intel Mac, x86-64 VMs |
 
 > [!IMPORTANT]
-> **Quadra 800 ROM requirement:** RetroBoot never distributes proprietary Apple ROM binaries. Each 68040 Mac archive carries its own `Quadra800.rom` (or you can upload a verified Quadra 610/650/800 1 MiB ROM in the Web UI), which `hostd` verifies by SHA-256 (`05ad753fb594e656cf078023ec189e09e2a7655a780de993b75b8c51ed6b09ca`) and caches in `/var/lib/retroboot/roms/`.
+> **External ROM requirements (`roms.py`):** RetroBoot never distributes proprietary Apple, ATI, or Bandai firmware binaries. User-supplied ROMs are verified by SHA-256 and stored in `/var/lib/retroboot/roms/`:
+> - **Quadra 800 ROM (`1 MiB`):** Carried by 68k archives or uploaded via Web `#/storage`.
+> - **ATI Radeon 9800 / 7000 Mac FCode ROM (`128 KB`):** Guided copyright-confirmed HTTPS download or USB import for Power Mac G5 3D graphics.
+> - **Pippin Kinka 1.3 ROM (`4 MiB`):** Guided copyright-confirmed Internet Archive download or USB import for Apple Pippin.
 
 ### TCG Translation Cache (`-accel tcg,tb-size=`)
 
@@ -98,7 +105,7 @@ RetroBoot isolates its three Macintosh architectures into separate QEMU packages
 
 | Host Board / Memory Tier | TCG Translation Cache (`tb-size`) |
 | --- | --- |
-| **Raspberry Pi Zero 2 W** (512 MB profile) | `64 MB` |
+| **Raspberry Pi Zero 2 W** (512 MB profile) | `32 MB` with cache eviction, `64 MB` with older emulator packages |
 | **Raspberry Pi 4/5** (`<= 1024 MB` RAM) | `128 MB` |
 | **Raspberry Pi 4/5** (`<= 2048 MB` RAM) | `256 MB` |
 | **Raspberry Pi 4/5** (`> 2048 MB` RAM) | `512 MB` |
@@ -111,7 +118,7 @@ On the 512 MB Raspberry Pi Zero 2 W, `/usr/lib/retroboot/rpi-profile.json` and `
 | Budget Component | Allocation / Limit | Purpose |
 | --- | --- | --- |
 | **Mac OS Guest RAM** (`machine.quadra_ram_mb`) | `64 MB` default (`128 MB` maximum) | 68040 System 7.5.5 / Mac OS 8.1 guest memory |
-| **QEMU TCG Translation Cache** | `64 MB` | JIT block cache for 68040 emulation |
+| **QEMU TCG Translation Cache** | `32 MB` with cache eviction, `64 MB` with older emulator packages | JIT block cache for 68040 emulation |
 | **VideoCore GPU Firmware (`gpu_mem`)** | `16 MB` | Minimal firmware allocation (`[pi02] gpu_mem=16`) |
 | **KMS Contiguous Memory (`dtparam=cma-64`)** | `64 MB` | `vc4` DRM display buffers |
 | **Modern Web Helper (`rbwebproxy`)** | Capped at `64 MB` | Reduced systemd `MemoryMax` (vs `384 MB` on PCs/Pi 4/5) |
@@ -167,6 +174,7 @@ Measured on bare-metal devices running Mac OS 9.2.2 (October 2026 fleet runs wit
 | **Lenovo ThinkPad X1 Carbon (6th Gen)** | Intel Core i5-8350U, UHD 620, 8 GB | `~36.4–37.0 s` (OS 9) | `60.2–60.5` CPU / `32.9` Gfx / `4.79` Disk | `19.7%` / `1.1 W` | `28.6 fps` (OS 9, package r19) |
 | **14-inch Celeron N5105 Laptop** | Intel Celeron N5105, UHD, 16 GB, 2160×1440 | `51.4–52.4 s` (OS 9) | `53.8–53.9` CPU / `27.4` Gfx / `4.85` Disk | `24.3%` / `7.73 W` | `19.1 fps` (OS 9) |
 | **GPD MicroPC** | Intel Celeron N4100, UHD 600, 8 GB, 6" DSI | `66.3–67.0 s` (OS 9) | `35.3–35.4` CPU / `17.1` Gfx / `4.78` Disk | `28.0%` / `2.66 W` | `7.2 fps` (OS 9) |
+| **Raspberry Pi Zero 2 W** (Mac OS 8.1, 68040; lab package `linux-m68k-r7-arm64`, Nov 2026) | BCM2837 (4 × Cortex-A53, 1.0 GHz), VideoCore IV, 512 MB | Mac OS cold start to Finder `20.4–21.5 s`, desktop ready `30.4–31.4 s` | `5.7` CPU / `3.5` Gfx / `83` Math | r6 at idle Finder `~100%` of one core on the guest CPU thread, `7%` on the main thread | — |
 
 ### Proxmox VM & QEMU Emulator Measurements (Simulated Hardware)
 
@@ -194,18 +202,19 @@ flowchart TD
     Arch -->|"Raspberry Pi Zero 2 W (512 MB)"| Zero["Zero 2 W 4-Partition MBR Layout (A/B tryboot)"]
     Arch -->|"Planet Computers Gemini PDA"| Gem["Gemini /retroboot Tree on Gemian p29"]
 
-    PC --> PCRun["All 3 Runtimes Available"]
+    PC --> PCRun["All 4 Runtimes Available"]
     PCRun --> OS9PC["PowerPC Classic (Mac OS 8.5 - 9.2.2)"]
-    PCRun --> OSXPC["PowerPC Mac OS X (10.2.8 - 10.4.11)"]
+    PCRun --> OSXPC["PowerPC Mac OS X (G5 970FX Recommended for Tiger, or G4)"]
     PCRun --> Q800PC["68040 Quadra 800 (System 7.5.5 - 8.1)"]
+    PCRun --> PipPC["Apple / Bandai Pippin (Taos, 13 MB RAM)"]
 
-    OS9PC --> GLCheck{"Host GPU has hardware GLES 3.0 render node?"}
+    OS9PC --> GLCheck{"Host GPU has hardware EGL render node?"}
     OSXPC --> GLCheck
-    GLCheck -->|"Yes"| ATI["Optional ATI Radeon R100 3D Acceleration"]
-    GLCheck -->|"No"| VGA["Standard VGA (qemu_vga.ndrv)"]
+    GLCheck -->|"Yes"| ATI["ATI Radeon 9800 (G5 GL 3.3 Core) or R100 (G4 GLES 3.0)"]
+    GLCheck -->|"No"| VGA["Standard VGA (qemu_vga.ndrv / host-resize)"]
 
-    Pi45 --> PiRun["2 Runtimes Available (68040 and PowerPC Classic)"]
-    Gem --> GemRun["2 Runtimes Available (68040 and PowerPC Classic)"]
+    Pi45 --> PiRun["3 Runtimes Available (68040, PowerPC Classic, Pippin)"]
+    Gem --> GemRun["3 Runtimes Available (68040, PowerPC Classic, Pippin)"]
     Zero --> ZeroRun["68040 Quadra 800 Only (64 MB default / 128 MB max RAM)"]
 ```
 

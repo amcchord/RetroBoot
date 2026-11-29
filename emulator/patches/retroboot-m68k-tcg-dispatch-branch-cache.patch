@@ -1,0 +1,436 @@
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+index a000a6b..3985edb 100644
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -31,6 +31,7 @@
+ #include "exec/page-protection.h"
+ #include "exec/mmap-lock.h"
+ #include "exec/translation-block.h"
++#include "exec/tb-slot.h"
+ #include "tcg/tcg.h"
+ #include "qemu/atomic.h"
+ #include "qemu/rcu.h"
+@@ -242,9 +243,9 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
+     tb = qatomic_read(&jc->array[hash].tb);
+     if (likely(tb &&
+                jc->array[hash].pc == s.pc &&
+-               tb->cs_base == s.cs_base &&
+-               tb->flags == s.flags &&
+-               tb_cflags(tb) == s.cflags)) {
++               jc->array[hash].flags == s.flags &&
++               jc->array[hash].cflags == s.cflags &&
++               tb->cs_base == s.cs_base)) {
+         goto hit;
+     }
+ 
+@@ -254,7 +255,10 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
+     }
+ 
+     jc->array[hash].pc = s.pc;
++    jc->array[hash].flags = s.flags;
++    jc->array[hash].cflags = s.cflags;
+     qatomic_set(&jc->array[hash].tb, tb);
++    qatomic_set(&jc->array[hash].tc_ptr, tb->tc.ptr);
+ 
+ hit:
+     /*
+@@ -378,23 +382,36 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+ {
+     CPUState *cpu = env_cpu(env);
+     TranslationBlock *tb;
++    CPUJumpCache *jc;
++    uint32_t hash;
+ 
+-    /*
+-     * By definition we've just finished a TB, so I/O is OK.
+-     * Avoid the possibility of calling cpu_io_recompile() if
+-     * a page table walk triggered by tb_lookup() calling
+-     * probe_access_internal() happens to touch an MMIO device.
+-     * The next TB, if we chain to it, will clear the flag again.
+-     */
+     cpu->neg.can_do_io = true;
+ 
+     TCGTBCPUState s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
+-    s.cflags = curr_cflags(cpu);
++    uint32_t cf = cpu->tcg_cflags;
++    if (unlikely(cpu->singlestep_enabled || qatomic_read(&one_insn_per_tb) ||
++                 qemu_loglevel_mask(CPU_LOG_TB_NOCHAIN))) {
++        cf = curr_cflags(cpu);
++    }
++    s.cflags = cf;
+ 
+-    if (check_for_breakpoints(cpu, s.pc, &s.cflags)) {
++    if (unlikely(!QTAILQ_EMPTY(&cpu->breakpoints)) &&
++        check_for_breakpoints_slow(cpu, s.pc, &s.cflags)) {
+         cpu_loop_exit(cpu);
+     }
+ 
++    hash = tb_jmp_cache_hash_func(s.pc);
++    jc = cpu->tb_jmp_cache;
++    const void *tc_ptr = qatomic_read(&jc->array[hash].tc_ptr);
++    if (likely(tc_ptr &&
++               jc->array[hash].pc == s.pc &&
++               jc->array[hash].flags == s.flags &&
++               jc->array[hash].cflags == s.cflags &&
++               s.cs_base == 0 &&
++               !qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC))) {
++        return tc_ptr;
++    }
++
+     tb = tb_lookup(cpu, s);
+     if (tb == NULL) {
+         return tcg_code_gen_epilogue;
+@@ -407,6 +424,81 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+     return tb->tc.ptr;
+ }
+ 
++#define TB_SLOT_ARENA (1u << 17)
++
++uint32_t tcg_tb_gen = 1;
++TBSlot tcg_tb_slot_none = { .pc = UINT64_MAX, .gen = 0 };
++static TBSlot *tb_slot_arena;
++static unsigned tb_slot_next;
++
++TBSlot *tcg_tb_slot_new(uint64_t pc, uint32_t flags)
++{
++    unsigned i;
++    TBSlot *s;
++
++    if (unlikely(!tb_slot_arena)) {
++        tb_slot_arena = g_new0(TBSlot, TB_SLOT_ARENA);
++    }
++    i = qatomic_fetch_inc(&tb_slot_next);
++    if (i >= TB_SLOT_ARENA) {
++        return NULL;
++    }
++    s = &tb_slot_arena[i];
++    s->pc = pc;
++    s->flags = flags;
++    s->gen = 0;
++    s->code = NULL;
++    return s;
++}
++
++void tcg_tb_gen_bump(void)
++{
++    qatomic_inc(&tcg_tb_gen);
++}
++
++void tcg_tb_slot_reset(void)
++{
++    tcg_tb_gen_bump();
++    qatomic_set(&tb_slot_next, 0);
++}
++
++const void *HELPER(lookup_tb_slot)(CPUArchState *env, void *p)
++{
++    TBSlot *slot = p;
++    CPUState *cpu = env_cpu(env);
++    TCGTBCPUState s = {
++        .pc = slot->pc,
++        .flags = slot->flags,
++        .cflags = curr_cflags(cpu),
++    };
++    uint32_t gen = qatomic_read(&tcg_tb_gen);
++    TranslationBlock *tb;
++
++    cpu->neg.can_do_io = true;
++
++    if (unlikely(!QTAILQ_EMPTY(&cpu->breakpoints)) ||
++        unlikely(qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC))) {
++        return tcg_code_gen_epilogue;
++    }
++
++    tb = tb_lookup(cpu, s);
++    if (tb == NULL) {
++        return tcg_code_gen_epilogue;
++    }
++    slot->code = tb->tc.ptr;
++    slot->gen = gen;
++    return tb->tc.ptr;
++}
++
++const void *HELPER(lookup_tb_slot_pc)(CPUArchState *env, void *p, uint64_t pc)
++{
++    TBSlot *slot = p;
++
++    slot->gen = 0;
++    slot->pc = pc;
++    return HELPER(lookup_tb_slot)(env, p);
++}
++
+ /* Return the current PC from CPU, which may be cached in TB. */
+ static vaddr log_pc(CPUState *cpu, const TranslationBlock *tb)
+ {
+@@ -982,7 +1074,10 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+                 h = tb_jmp_cache_hash_func(s.pc);
+                 jc = cpu->tb_jmp_cache;
+                 jc->array[h].pc = s.pc;
++                jc->array[h].flags = s.flags;
++                jc->array[h].cflags = s.cflags;
+                 qatomic_set(&jc->array[h].tb, tb);
++                qatomic_set(&jc->array[h].tc_ptr, tb->tc.ptr);
+             }
+ 
+ #ifndef CONFIG_USER_ONLY
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index 84cf201..36f248d 100644
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "exec/tb-slot.h"
+ #include "qemu/main-loop.h"
+ #include "qemu/target-info.h"
+ #include "accel/tcg/cpu-ops.h"
+@@ -154,9 +155,11 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
+     if (unlikely(!jc)) {
+         return;
+     }
++    tcg_tb_gen_bump();
+ 
+     i0 = tb_jmp_cache_hash_page(page_addr);
+     for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
++        qatomic_set(&jc->array[i0 + i].tc_ptr, NULL);
+         qatomic_set(&jc->array[i0 + i].tb, NULL);
+     }
+ }
+diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+index c3a505e..317229d 100644
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -12,21 +12,22 @@
+ #include "qemu/rcu.h"
+ #include "exec/cpu-common.h"
+ 
+-#define TB_JMP_CACHE_BITS 12
++#define TB_JMP_CACHE_BITS 13
+ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+ 
+ /*
+- * Invalidated in parallel; all accesses to 'tb' must be atomic.
+- * A valid entry is read/written by a single CPU, therefore there is
+- * no need for qatomic_rcu_read() and pc is always consistent with a
+- * non-NULL value of 'tb'.  Strictly speaking pc is only needed for
+- * CF_PCREL, but it's used always for simplicity.
++ * Invalidated in parallel; all accesses to 'tb' and 'tc_ptr' must be atomic.
++ * Embedding tc_ptr, flags, and cflags avoids dereferencing TranslationBlock
++ * on every jump-cache hit while keeping the cache at 256 KiB.
+  */
+ typedef struct CPUJumpCache {
+     struct rcu_head rcu;
+     struct {
+         TranslationBlock *tb;
++        const void *tc_ptr;
+         vaddr pc;
++        uint32_t flags;
++        uint32_t cflags;
+     } array[TB_JMP_CACHE_SIZE];
+ } CPUJumpCache;
+ 
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+index 9dbccc3..c8f24c2 100644
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -18,6 +18,7 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "exec/tb-slot.h"
+ #include "qemu/interval-tree.h"
+ #include "qemu/qtree.h"
+ #include "exec/cputlb.h"
+@@ -883,6 +884,7 @@ void tb_flush__exclusive_or_serial(void)
+     CPU_FOREACH(cpu) {
+         tcg_flush_jmp_cache(cpu);
+     }
++    tcg_tb_slot_reset();
+ 
+     qht_reset_size(&tb_ctx.htable, CODE_GEN_HTABLE_SIZE);
+     tb_remove_all();
+@@ -1010,6 +1012,7 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
+             CPUJumpCache *jc = cpu->tb_jmp_cache;
+ 
+             if (qatomic_read(&jc->array[h].tb) == tb) {
++                qatomic_set(&jc->array[h].tc_ptr, NULL);
+                 qatomic_set(&jc->array[h].tb, NULL);
+             }
+         }
+@@ -1047,6 +1050,8 @@ static void do_tb_phys_invalidate(TranslationBlock *tb, bool rm_from_page_list)
+         tb_remove(tb);
+     }
+ 
++    tcg_tb_gen_bump();
++
+     /* remove the TB from the hash list */
+     tb_jmp_cache_inval_tb(tb);
+ 
+diff --git a/accel/tcg/tcg-runtime.h b/accel/tcg/tcg-runtime.h
+index 0b83217..a2ee06b 100644
+--- a/accel/tcg/tcg-runtime.h
++++ b/accel/tcg/tcg-runtime.h
+@@ -21,6 +21,8 @@ DEF_HELPER_FLAGS_1(ctpop_i32, TCG_CALL_NO_RWG_SE, i32, i32)
+ DEF_HELPER_FLAGS_1(ctpop_i64, TCG_CALL_NO_RWG_SE, i64, i64)
+ 
+ DEF_HELPER_FLAGS_1(lookup_tb_ptr, TCG_CALL_NO_WG_SE, cptr, env)
++DEF_HELPER_FLAGS_2(lookup_tb_slot, TCG_CALL_NO_WG, cptr, env, ptr)
++DEF_HELPER_FLAGS_3(lookup_tb_slot_pc, TCG_CALL_NO_WG, cptr, env, ptr, i64)
+ 
+ DEF_HELPER_FLAGS_1(exit_atomic, TCG_CALL_NO_WG, noreturn, env)
+ 
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+index 2bb08fc..18e9cb3 100644
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -19,6 +19,7 @@
+ 
+ #include "qemu/osdep.h"
+ 
++#include "exec/tb-slot.h"
+ #include "trace.h"
+ #include "disas/disas.h"
+ #include "tcg/tcg.h"
+@@ -657,8 +658,10 @@ void tcg_flush_jmp_cache(CPUState *cpu)
+     if (unlikely(jc == NULL)) {
+         return;
+     }
++    tcg_tb_gen_bump();
+ 
+     for (int i = 0; i < TB_JMP_CACHE_SIZE; i++) {
++        qatomic_set(&jc->array[i].tc_ptr, NULL);
+         qatomic_set(&jc->array[i].tb, NULL);
+     }
+ }
+diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
+index f3eddcb..b9c2b88 100644
+--- a/accel/tcg/translator.c
++++ b/accel/tcg/translator.c
+@@ -206,19 +206,22 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
+     gen_tb_end(tb, cflags, icount_start_insn, db->num_insns);
+ 
+     /*
+-     * Manage can_do_io for the translation block: set to false before
+-     * the first insn and set to true before the last insn.
++     * Manage can_do_io for the translation block only when icount needs
++     * deterministic MMIO rewinding; otherwise leave can_do_io=true to avoid
++     * spurious cpu_io_recompile() storms on multi-insn MMIO loops.
+      */
+-    if (db->num_insns == 1) {
+-        tcg_debug_assert(first_insn_start == db->insn_start);
+-    } else {
+-        tcg_debug_assert(first_insn_start != db->insn_start);
+-        tcg_ctx->emit_before_op = first_insn_start;
+-        set_can_do_io(db, false);
++    if (cflags & CF_USE_ICOUNT) {
++        if (db->num_insns == 1) {
++            tcg_debug_assert(first_insn_start == db->insn_start);
++        } else {
++            tcg_debug_assert(first_insn_start != db->insn_start);
++            tcg_ctx->emit_before_op = first_insn_start;
++            set_can_do_io(db, false);
++        }
++        tcg_ctx->emit_before_op = db->insn_start;
++        set_can_do_io(db, true);
++        tcg_ctx->emit_before_op = NULL;
+     }
+-    tcg_ctx->emit_before_op = db->insn_start;
+-    set_can_do_io(db, true);
+-    tcg_ctx->emit_before_op = NULL;
+ 
+     /* May be used by disas_log or plugin callbacks. */
+     tb->size = db->pc_next - db->pc_first;
+diff --git a/include/exec/tb-slot.h b/include/exec/tb-slot.h
+new file mode 100644
+index 0000000..c6abe37
+--- /dev/null
++++ b/include/exec/tb-slot.h
+@@ -0,0 +1,21 @@
++/*
++ * RetroBoot: cached branch destinations for translated code (TB slots).
++ */
++#ifndef EXEC_TB_SLOT_H
++#define EXEC_TB_SLOT_H
++
++typedef struct TBSlot {
++    uint64_t pc;
++    uint32_t flags;
++    uint32_t gen;           /* 0: never valid */
++    const void *code;
++} TBSlot;
++
++extern uint32_t tcg_tb_gen;
++extern TBSlot tcg_tb_slot_none;
++
++TBSlot *tcg_tb_slot_new(uint64_t pc, uint32_t flags);
++void tcg_tb_gen_bump(void);
++void tcg_tb_slot_reset(void);
++
++#endif
+diff --git a/include/tcg/tcg-op-common.h b/include/tcg/tcg-op-common.h
+index e02f209..5e09daa 100644
+--- a/include/tcg/tcg-op-common.h
++++ b/include/tcg/tcg-op-common.h
+@@ -81,7 +81,10 @@ void tcg_gen_goto_tb(unsigned idx);
+  * This operation is optional. If the TCG backend does not implement goto_ptr,
+  * this op is equivalent to calling tcg_gen_exit_tb() with 0 as the argument.
+  */
++void tcg_gen_goto_ptr(TCGv_ptr ptr);
+ void tcg_gen_lookup_and_goto_ptr(void);
++void tcg_gen_lookup_slot_and_goto_ptr(TCGv_ptr slot);
++void tcg_gen_lookup_slot_pc_and_goto_ptr(TCGv_ptr slot, TCGv_i64 pc);
+ 
+ void tcg_gen_plugin_cb(unsigned from);
+ void tcg_gen_plugin_mem_cb(TCGv_i64 addr, unsigned meminfo);
+diff --git a/tcg/tcg-op.c b/tcg/tcg-op.c
+index d8ae57d..7830020 100644
+--- a/tcg/tcg-op.c
++++ b/tcg/tcg-op.c
+@@ -2553,6 +2553,12 @@ void tcg_gen_goto_tb(unsigned idx)
+     tcg_gen_op1i(INDEX_op_goto_tb, 0, idx);
+ }
+ 
++void tcg_gen_goto_ptr(TCGv_ptr ptr)
++{
++    plugin_gen_disable_mem_helpers();
++    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(ptr));
++}
++
+ void tcg_gen_lookup_and_goto_ptr(void)
+ {
+     TCGv_ptr ptr;
+@@ -2568,3 +2574,33 @@ void tcg_gen_lookup_and_goto_ptr(void)
+     tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(ptr));
+     tcg_temp_free_ptr(ptr);
+ }
++
++void tcg_gen_lookup_slot_and_goto_ptr(TCGv_ptr slot)
++{
++    TCGv_ptr ptr;
++
++    if (tcg_ctx->gen_tb->cflags & CF_NO_GOTO_PTR) {
++        tcg_gen_exit_tb(NULL, 0);
++        return;
++    }
++    plugin_gen_disable_mem_helpers();
++    ptr = tcg_temp_ebb_new_ptr();
++    gen_helper_lookup_tb_slot(ptr, tcg_env, slot);
++    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(ptr));
++    tcg_temp_free_ptr(ptr);
++}
++
++void tcg_gen_lookup_slot_pc_and_goto_ptr(TCGv_ptr slot, TCGv_i64 pc)
++{
++    TCGv_ptr ptr;
++
++    if (tcg_ctx->gen_tb->cflags & CF_NO_GOTO_PTR) {
++        tcg_gen_exit_tb(NULL, 0);
++        return;
++    }
++    plugin_gen_disable_mem_helpers();
++    ptr = tcg_temp_ebb_new_ptr();
++    gen_helper_lookup_tb_slot_pc(ptr, tcg_env, slot, pc);
++    tcg_gen_op1i(INDEX_op_goto_ptr, TCG_TYPE_PTR, tcgv_ptr_arg(ptr));
++    tcg_temp_free_ptr(ptr);
++}

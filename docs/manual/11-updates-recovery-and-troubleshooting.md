@@ -19,7 +19,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-3.5.1-product.rbu` (x86-64 PC), `retroboot-update-3.5.1-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-3.5.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-4.0.0-product.rbu` (x86-64 PC), `retroboot-update-4.0.0-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-4.0.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -197,10 +197,15 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 - **GPD MicroPC with HDMI attached at boot:** Powering on a GPD MicroPC with an HDMI cable already plugged in leaves its internal panel dark (hardware firmware behavior); RetroBoot routes output to the HDMI monitor automatically. Unplug HDMI before power-on or restart to use the internal screen.
 - **Laptop low-battery reserve:** Save open documents promptly if Mac OS warns at **15 %** (*reserve battery power*). RetroBoot initiates a clean shutdown at **8 %** (with battery passthrough on) or **4 %** (passthrough off) and forces power-off at **2 %**.
 - **Speedometer Graphics test with 3D acceleration:** With **ATI Radeon** enabled, Speedometer skips its monochrome Graphics test (*"does not support monochrome graphics"*); switch **Graphics card** back to **Standard** in **Display & Input** if comparing monochrome scores.
-- **Raspberry Pi Zero 2 W memory & families:** Runs 68k Quadra 800 Macs only (`64 MB` or `128 MB` RAM; `64 MB` TCG translation cache); PowerPC Classic and Mac OS X are excluded by `/usr/lib/retroboot/rpi-profile.json`.
+- **Raspberry Pi Zero 2 W memory and supported Macs** are listed in [System Requirements & Compatibility](01-system-requirements.md).
 - **Gemini PDA recovery to Gemian:** If RetroBoot fails 3 consecutive boots, the initrd automatically sets `para=boot-recovery` and boots back into Gemian. You can also hold **Esc/On + the silver side button** at power-on to enter Gemian recovery.
 
 ### Frequently Asked Questions
+
+**Why is a Quadra using CPU while Finder is idle?**
+Check that **RetroBoot Idle** is enabled in **Extensions Manager** and **Virtual Memory** is off in the Mac's **Memory** control panel. Restart Mac OS after changing either setting. An active screen saver or a background application can also keep the emulated CPU busy.
+
+RetroBoot Idle 1.1 lets the Quadra wait sooner while the standard Mac OS 8.1 **Launcher** is in front and input has settled (cutting ARM Linux foreground Launcher CPU significantly while preserving full responsiveness during interaction and in other apps). RetroBoot **4.0.0** also fixes the Quadra framebuffer (`QFB`) dirty-page race where a stale scanline could briefly linger before redraw, wakes active display refresh on relative pointer motion, and advances the first ADB poll in a burst. Start Mac OS again after updating to load the new extension.
 
 **Why does the checkerboard remain on screen for several seconds at power-on?**
 RetroBoot starts the Linux kernel, display compositor, audio, and Mac emulator silently underneath so you never see console text or half-painted boot frames. The Happy Mac progress bar scales dynamically to your computer's learned boot time.
@@ -212,7 +217,7 @@ No. Product builds mask `getty@tty1` and hide GRUB (`timeout=0`) so Linux stays 
 Always choose **DD Image mode** when Rufus prompts. ISO mode alters the partition layout and breaks dual UEFI/BIOS boot and the `RBINSTEFI` partition.
 
 **Why does VirtualBox fail to boot the raw `.img` or stop at `UEFI Interactive Shell`?**
-Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-3.5.1-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-4.0.0-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
 
 **How do I reset a Mac OS disk if an extension or System Folder change breaks startup?**
 Shut down Mac OS (or force stop if stuck), open **Ctrl+Alt+Delete → Startup Disk → Checkpoints…**, and restore the automatic **Fresh Install** checkpoint or your latest manual checkpoint.

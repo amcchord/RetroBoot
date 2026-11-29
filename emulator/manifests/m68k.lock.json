@@ -75,7 +75,7 @@
   "retroboot_patches": [
     {
       "path": "emulator/patches/retroboot-display.patch",
-      "sha256": "ee5e86de25b212a5b08be2bcf97b5591178596a412a0e3215bf7470f1d2d03ae",
+      "sha256": "7f20297d94b8b29ce1218f1391fc9561ea5a9049702fe9e401c11a0a071b29bb",
       "shared_with_ppc": true,
       "purpose": "-display retroboot,socket=PATH (docs/ARCHITECTURE.md section 3); RESIZE goes to dpy_set_ui_info, which reaches nubus-qfb's ui_info hook",
       "files": [
@@ -106,7 +106,7 @@
     },
     {
       "path": "emulator/patches/retroboot-relative-pointer.patch",
-      "sha256": "f3bfdbc2283a9048c7fc5a3f8804b94c0322dadfcb4a5eeb2d116e7b86ffe660",
+      "sha256": "14fc877980b0c4a7ad3757ed579670f3623e5da9dbe8002184c9f8ac897a2ba1",
       "shared_with_ppc": true,
       "purpose": "display message 22 (relative deltas, to the ADB mouse) and pointer-mode events",
       "files": [
@@ -200,16 +200,93 @@
       "path": "emulator/patches/retroboot-qfb-snapshot-mode.patch",
       "sha256": "56d3be2b14068fbf5037a3d01f157035fd91886b4cabce8181a101ddce865f02",
       "shared_with_ppc": false,
-      "purpose": "nubus-qfb captures base, stride, width, height, depth and surface identity across its dirty snapshot; if the vCPU changes the mode during dirty TLB synchronization, free the incoherent snapshot, invalidate VRAM and defer rendering. Prevents querying a new mode outside the old snapshot without relaxing physmem bounds checks; preserves the narrow snapshot and idle fast path.",
+      "purpose": "nubus-qfb captures base, stride, width, height, depth and surface identity across its dirty snapshot; if the vCPU changes the mode during dirty TLB synchronization, free the incoherent snapshot, invalidate VRAM and defer rendering. Prevents querying a new mode outside the old snapshot without relaxing physmem bounds checks; preserves the visible-range snapshot and idle fast path.",
       "files": [
         "hw/display/mac_qfb.c"
       ]
     },
     {
-      "path": "emulator/patches/retroboot-q800-adb-idle.patch",
-      "sha256": "8c7fa3d4d6cfc2f7b421442514a84c773dc1b6450d7896ea33efa5837c1982de",
+      "path": "emulator/patches/retroboot-m68k-qfb-display-fastpath.patch",
+      "sha256": "77777ac25c43d07a59d3e75b1df1d3648b7c66369920ffe95039985f20250460",
       "shared_with_ppc": false,
-      "purpose": "mos6522-q800-via1 ADB autopolling: adb-poll-ms (default 11, the Macintosh II ADB Manager rate; QEMU polled every 20 ms, so an ADB mouse moved the pointer at most 50 times a second) while there is input, adb-idle-poll-ms (default 100) once the keyboard and mouse have been idle for adb-idle-after-ms (1000); input polls at once; each empty autopoll was several VIA1 interrupts (about 250 a second at an idle Finder); the settings live in the VIA (qbus_init zeroed the bus's defaults, so idle polling never engaged), the ADB bus reset restores adb-poll-ms (it set 20 ms) and a new autopoll mask waits the idle period too (idle 8.1 Finder: 105 autopolls/s -> 10); adb-idle-poll-ms=0 / adb-poll-ms=0 keep QEMU's behaviour",
+      "purpose": "qfb dirty snapshots cover the visible frame on an active refresh, precomputed scanline LUTs, 1/2/4/16/24-bit fast scanlines, and RetroBoot display buffer copy",
+      "files": [
+        "hw/display/mac_qfb.c",
+        "include/hw/display/mac_qfb.h",
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-asc-via-alsa-idle.patch",
+      "sha256": "71e7333941f1035af077382decc59de7dd8766227a371ea3d30a22b6aec66f7c",
+      "shared_with_ppc": false,
+      "purpose": "ASC idle audio pause/wake, MOS6522 timer deadline cache, and ALSA POLLERR/XRUN recovery to eliminate idle CPU spin",
+      "files": [
+        "audio/alsaaudio.c",
+        "hw/audio/asc.c",
+        "hw/misc/mos6522.c",
+        "include/hw/audio/asc.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-q800-esp-io-fastpath.patch",
+      "sha256": "d838645af98f5ab26c2b23c54d681340cc0821c5ccf2d83be9b973b80c6b2afc",
+      "shared_with_ppc": false,
+      "purpose": "Q800 50f macio alias, unified 4 KiB ESP page MR, and batched 32-bit SCSI ESP PDMA transfers",
+      "files": [
+        "hw/m68k/q800.c",
+        "hw/scsi/esp.c",
+        "include/hw/m68k/q800.h",
+        "include/hw/scsi/esp.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/classicmac-q800-scsi-disk.patch",
+      "sha256": "f770077d81a98e0fb62a171fb7ed620fd499330f655a4c30c8929c8931fc1529",
+      "shared_with_ppc": false,
+      "purpose": "ClassicMac 4.8.1 qfb/classicmac-q800-scsi-disk.patch: report IBM OEM DFMSS4F SCSI disk identity and enable Apple vendor mode page quirk for scsi-hd",
+      "files": [
+        "hw/m68k/q800.c",
+        "hw/scsi/scsi-disk.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-tcg-dispatch-branch-cache.patch",
+      "sha256": "454339f256018a4d00e4716a7c96957d4137b2ba72f8a9b32c963140a399c187",
+      "shared_with_ppc": false,
+      "purpose": "Non-icount can_do_io skip, 8K flat tb_jmp_cache with tc_ptr/flags/cflags, and TBSlot XPAGE/RAS/SITE branch cache",
+      "files": [
+        "accel/tcg/cpu-exec.c",
+        "accel/tcg/cputlb.c",
+        "accel/tcg/tb-jmp-cache.h",
+        "accel/tcg/tb-maint.c",
+        "accel/tcg/tcg-runtime.h",
+        "accel/tcg/translate-all.c",
+        "accel/tcg/translator.c",
+        "include/exec/tb-slot.h",
+        "include/tcg/tcg-op-common.h",
+        "tcg/tcg-op.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-target-fastpaths.patch",
+      "sha256": "d4018ab296af1cee03348b698191d37f63a0adcf787968ed34066d266a1d794c",
+      "shared_with_ppc": false,
+      "purpose": "m68k fast A-line/RTE exception helpers, static MOVEM/FMOVEM.X inline TCG, inline BFEXT, CC_OP fast skip, and 68040 double FPU fast paths",
+      "files": [
+        "target/m68k/cpu.c",
+        "target/m68k/cpu.h",
+        "target/m68k/fpu_helper.c",
+        "target/m68k/helper.h",
+        "target/m68k/op_helper.c",
+        "target/m68k/translate.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-q800-adb-idle.patch",
+      "sha256": "1cc2f8c3bc4c351b47fa2b2b22d2a325597961bc029919a1a6d7782f0bfda285",
+      "shared_with_ppc": false,
+      "purpose": "mos6522-q800-via1 ADB autopolling: adb-poll-ms (default 11, the Macintosh II ADB Manager rate; QEMU polled every 20 ms, so an ADB mouse moved the pointer at most 50 times a second) while there is input, adb-idle-poll-ms (default 100) once the keyboard and mouse have been idle for adb-idle-after-ms (1000); input polls at once after idle and advances a pending poll when a new input burst starts; each empty autopoll was several VIA1 interrupts (about 250 a second at an idle Finder); the settings live in the VIA (qbus_init zeroed the bus's defaults, so idle polling never engaged), the ADB bus reset restores adb-poll-ms (it set 20 ms) and a new autopoll mask waits the idle period too (idle 8.1 Finder: 105 autopolls/s -> 10); adb-idle-poll-ms=0 / adb-poll-ms=0 keep QEMU's behaviour",
       "files": [
         "hw/input/adb-kbd.c",
         "hw/input/adb-mouse.c",
@@ -241,6 +318,68 @@
       "purpose": "q800 VIA1 timer-2 hold hard bound 20 ms instead of 4 ms for slow or nested ARM translation; keeps quiet release at 100 us, new-load cancellation and explicit off switch; fixes known ROM calibration corruption when the first-time window exceeds 4 ms; no PowerPC timer or ROM changes",
       "files": [
         "hw/misc/mac_via.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-q800-via-t2-one-shot.patch",
+      "sha256": "ae2730a1b0c05089afa3c8531d6c48af77af2b50f7243a5f8139da866a1b576d",
+      "shared_with_ppc": false,
+      "purpose": "q800 VIA1/VIA2 timer 2 one-shot as on the real 6522 (mos6522-q800-via1/via2.t2-one-shot, default on): QEMU re-armed timer 2 every latch + 2 ticks while its interrupt was enabled, and Mac OS's Time Manager leaves it enabled after loads of 2 to 7 ticks, so an idle Quadra took ~22,000 timer-2 callbacks a second that pinned QEMU's main loop on the big lock and starved the vCPU and mouse input (Zero 2 W); t2-hold unchanged; the PowerPC package's coherent-timers one-shot half, ported",
+      "files": [
+        "hw/misc/mac_via.c",
+        "hw/misc/mos6522.c",
+        "include/hw/misc/mos6522.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-relaxed-guest-order.patch",
+      "sha256": "8ec7d0ccaf8e493d35a038ea0e5f969cd7a2b65caea06883d957ddf5a33d06e6",
+      "shared_with_ppc": false,
+      "purpose": "single-threaded TCG leaves out the memory barrier QEMU emits before every guest load and store for the strongly ordered 68k (dmb ish on arm64, a locked instruction before every load on x86); device threads that share guest RAM with the vCPU (the virtio ring barriers, the SONIC's receive descriptors) use process-wide membarrier(2) PRIVATE_EXPEDITED barriers instead (util/guest-order.c); -accel tcg,strict-order=on keeps the barriers, and nothing changes without kernel support (Zero 2 W Speedometer CPU +34 %)",
+      "files": [
+        "accel/tcg/tcg-all.c",
+        "accel/tcg/tcg-stats.c",
+        "accel/tcg/translate-all.c",
+        "hw/net/dp8393x.c",
+        "hw/virtio/virtio.c",
+        "include/qemu/guest-order.h",
+        "util/guest-order.c",
+        "util/meson.build"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-tb-evict.patch",
+      "sha256": "452b17313281480edd2244e4b2285c19d1fd66055a2e1510654dd0e34561eedf",
+      "shared_with_ppc": false,
+      "purpose": "single-threaded TCG splits code_gen_buffer into 8 MiB regions and, once all are full, invalidates and reuses the oldest instead of tb_flush() discarding every translation (Mac OS refilled the Zero 2 W's 64 MB every ~7 application launches, each flush adding 1-2.5 s to a launch); branch-cache slots get one arena part per region; -accel tcg,x-tb-evict=off is QEMU's flush; info jit reports evictions",
+      "files": [
+        "accel/tcg/cpu-exec.c",
+        "accel/tcg/tb-context.h",
+        "accel/tcg/tb-maint.c",
+        "accel/tcg/tcg-all.c",
+        "accel/tcg/tcg-stats.c",
+        "accel/tcg/translate-all.c",
+        "include/exec/tb-slot.h",
+        "include/tcg/tcg.h",
+        "tcg/region.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-virtio-input-report.patch",
+      "sha256": "9f9f0b85614d79eae36f36af5ec362ca304a1c5230ae1272cc521b4521797c6d",
+      "shared_with_ppc": false,
+      "purpose": "Publish each virtio tablet report with a single used-ring update",
+      "files": [
+        "hw/input/virtio-input.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-m68k-pointer-damage.patch",
+      "sha256": "f8a4f753386eef0bc37c16e3130457f06b152b127290026793393ea16fe3d032",
+      "shared_with_ppc": false,
+      "purpose": "Trim short full-width QFB damage bands before copying to the presenter",
+      "files": [
+        "ui/retroboot.c"
       ]
     }
   ],
@@ -291,6 +430,10 @@
     "nubus-qfb-millions": "retroboot-qfb-millions.patch",
     "tcg-hot-data-pages": "retroboot-tcg-hot-data-pages.patch",
     "nubus-qfb-snapshot-mode": "retroboot-qfb-snapshot-mode.patch",
-    "q800-t2-hold-slow-host": "retroboot-q800-t2-slow-host.patch"
+    "q800-t2-hold-slow-host": "retroboot-q800-t2-slow-host.patch",
+    "via-t2-one-shot": "retroboot-q800-via-t2-one-shot.patch",
+    "tcg-relaxed-guest-order": "retroboot-m68k-relaxed-guest-order.patch",
+    "tcg-tb-evict": "retroboot-m68k-tb-evict.patch",
+    "q800-scsi-disk-ibm": "classicmac-q800-scsi-disk.patch"
   }
 }

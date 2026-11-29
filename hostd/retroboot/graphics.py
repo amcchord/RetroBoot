@@ -297,6 +297,8 @@ def requested(settings: dict, machine=None) -> str:
 
 def why_not(settings: dict, machine, package_root: Path) -> str | None:
     """Why the requested card is not used (None when it is, or nothing was asked)."""
+    if getattr(machine, "g5", False):
+        return None
     if requested(settings, machine) != ATI:
         return None
     if getattr(machine, "osx", False):
@@ -423,6 +425,7 @@ def machine_settings(settings: dict | None, machine, package_root: Path | None =
         if tpl_gfx in (STANDARD, ATI) and out.get(SETTING, STANDARD) == STANDARD:
             out[SETTING] = tpl_gfx
         elif (getattr(machine, "osx", False)
+              and not getattr(machine, "g5", False)
               and getattr(machine, "guest_os", None) == "macosx-10.4"
               and out.get(SETTING, STANDARD) == STANDARD
               and "deluxe" in f"{getattr(machine, 'id', '')} {getattr(machine, 'name', '')}".lower()):
@@ -583,6 +586,9 @@ class Graphics:
 
     def capable(self) -> bool:
         m = self.app.supervisor.active_machine()
+        if getattr(m, "g5", False):
+            from . import g5, g5_graphics
+            return g5.package_capable(getattr(self.app.paths, "qemu_g5_package", None)) and g5_graphics.hardware_ready()
         if getattr(m, "osx", False):
             from . import osx_graphics
             return osx_graphics.qualified(m, self.app.paths.qemu_osx_package) and osx_graphics.hardware_ready()
@@ -591,15 +597,26 @@ class Graphics:
     def exact(self) -> bool:
         """The package gives the card the exact Mac screen (``edid_modes``)."""
         paths = getattr(self.app, "paths", None)
-        if getattr(self.app.supervisor.active_machine(), "osx", False):
+        active = self.app.supervisor.active_machine()
+        if getattr(active, "g5", False):
+            return False
+        if getattr(active, "osx", False):
             from . import osx_graphics
-            return osx_graphics.qualified(self.app.supervisor.active_machine(), paths.qemu_osx_package)
+            return osx_graphics.qualified(active, paths.qemu_osx_package)
         return edid_modes(getattr(paths, "qemu_package", None))
 
     def availability(self, machine=None) -> dict:
         """Whether 3D acceleration can be offered for the active Mac, and why not."""
         pkg = self.app.paths.qemu_package
         m = machine if machine is not None else self.app.supervisor.active_machine()
+        if getattr(m, "pippin", False):
+            return {"available": False, "reason": "family",
+                    "message": "3D acceleration is not used by Apple Pippin."}
+        if getattr(m, "g5", False):
+            from . import g5_graphics
+            g5_why = g5_graphics.why_not(self.app.paths, getattr(self.app, "roms", None))
+            return {"available": g5_why is None, "reason": g5_why,
+                    "message": g5_graphics.AVAILABILITY.get(g5_why) if g5_why else None}
         if getattr(m, "osx", False):
             from . import osx_graphics
             why = osx_graphics.why_not(m, self.app.paths.qemu_osx_package)
@@ -620,6 +637,8 @@ class Graphics:
         return {"available": why is None, "reason": why, "message": AVAILABILITY.get(why)}
 
     def _pkg_for(self, machine) -> Path:
+        if getattr(machine, "g5", False):
+            return self.app.paths.qemu_g5_package
         if getattr(machine, "osx", False):
             return self.app.paths.qemu_osx_package
         return self.app.paths.qemu_package
@@ -683,7 +702,7 @@ class Graphics:
         m = self.app.supervisor.active_machine()
         pkg = self._pkg_for(m)
         settings = machine_settings(self.app.settings.applied, m, pkg)
-        if requested(settings, m) != ATI:
+        if requested(settings, m) != ATI or getattr(m, "g5", False):
             return STANDARD
         if getattr(m, "osx", False):
             return effective(settings, m, pkg)
@@ -695,8 +714,9 @@ class Graphics:
     def startup_guest_size(self) -> list[int] | None:
         """display_config guest_size override: ATI's startup mode while the card is the
         one Mac OS starts (or runs) with; None keeps the standard target."""
-        if getattr(self.app.supervisor.active_machine(), "osx", False):
-            return None    # Native OS X owns its saved desktop mode; no classic 640×480 handoff.
+        m = self.app.supervisor.active_machine()
+        if getattr(m, "osx", False) or getattr(m, "pippin", False):
+            return None    # Native OS X / Pippin owns its display mode; no classic 640×480 handoff.
         card = self.running if self.app.supervisor.active and self.running else self.next_card()
         return list(STARTUP_SIZE) if card == ATI else None
 
@@ -758,12 +778,14 @@ class Graphics:
             self.app.lifecycle.event("control_strip", machine=machine.id, screen="%dx%d" % tuple(size), **res)
 
     def public(self) -> dict[str, Any]:
+        from . import g5_graphics, osx_graphics
         m = self.app.supervisor.active_machine()
         pkg = self._pkg_for(m)
         settings = machine_settings(self.app.settings.applied, m, pkg)
         gl = host_gl() or {}
-        if getattr(m, "osx", False):
-            from . import osx_graphics
+        if getattr(m, "g5", False):
+            gl = g5_graphics.host_gl() or {}
+        elif getattr(m, "osx", False):
             gl = osx_graphics.host_gl() or {}
         avail = self.availability(m)
         display = self._display()
@@ -774,6 +796,8 @@ class Graphics:
             ati = self._screen_for(m, display, settings)
         start_scr = self.start_screen() if getattr(m, "osx", False) else STARTUP_SIZE
         guest_scale = self._guest_scale(display, cur, settings)
+        checked_gl = (g5_graphics.host_gl() if getattr(m, "g5", False)
+                      else osx_graphics.host_gl() if getattr(m, "osx", False) else host_gl())
         return {"capable": self.capable(), "requested": requested(settings, m),
                 "family": m.family if m is not None else None,
                 "effective": effective(settings, m, pkg), "running": self.running if self.app.supervisor.active
@@ -788,25 +812,26 @@ class Graphics:
                 "host_scale": display.get("scale") if display else None,
                 "auto_floor": list(AUTO_FLOOR),
                 "experimental": bool(getattr(m, "osx", False)),
+                "g5": g5_graphics.ui_status(self.app.paths, getattr(self.app, "roms", None)),
                 "host_gl": {"ok": bool(gl.get("ok")), "reason": gl.get("reason"),
                             "renderer": gl.get("renderer"), "software": gl.get("software"),
                             "render_nodes": len(gl.get("render_nodes") or []),
                             "render_node": gl.get("render_node"),
-                            "checked": (osx_graphics.host_gl() if getattr(m, "osx", False)
-                                        else host_gl()) is not None}}
+                            "checked": checked_gl is not None}}
 
     def notices(self) -> list[dict]:
         """The card was asked for but Mac OS gets the standard one, or Monitors blocks live resize."""
         m = self.app.supervisor.active_machine()
-        pkg = self._pkg_for(m)
-        settings = machine_settings(self.app.settings.applied, m, pkg)
-        why = why_not(settings, m, pkg)
-        from . import osx_graphics
-        gl = osx_graphics.host_gl() if getattr(m, "osx", False) else host_gl()
         out = []
-        if why not in (None, "family") and not (why == "host-gl" and gl is None):
-            out.append({"id": "graphics-fallback", "level": "warning",
-                        "message": f"Mac OS uses the standard graphics card because {REASONS[why]}."})
+        if not getattr(m, "g5", False) and not getattr(m, "pippin", False):
+            pkg = self._pkg_for(m)
+            settings = machine_settings(self.app.settings.applied, m, pkg)
+            why = why_not(settings, m, pkg)
+            from . import osx_graphics
+            gl = osx_graphics.host_gl() if getattr(m, "osx", False) else host_gl()
+            if why not in (None, "family") and not (why == "host-gl" and gl is None):
+                out.append({"id": "graphics-fallback", "level": "warning",
+                            "message": f"Mac OS uses the standard graphics card because {REASONS[why]}."})
         blocked = getattr(self.app.supervisor, "manual_resize_notice", None)
         if blocked:
             out.append({"id": "monitors-resize-override", "level": "info",
@@ -829,7 +854,7 @@ class Graphics:
         disk and remember the answer (also when the card is not requested, so the
         panel and the web know whether to offer it); then make the presenter's and
         GRUB's startup geometry match the card this launch will use."""
-        if machine is None:
+        if machine is None or getattr(machine, "g5", False) or getattr(machine, "pippin", False):
             return
         if requested(machine_settings(self.app.settings.applied, machine, self._pkg_for(machine)), machine) == ATI:
             await self.wait_probe()          # the first launch may come before the probe ends

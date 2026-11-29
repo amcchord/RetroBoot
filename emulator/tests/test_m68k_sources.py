@@ -71,9 +71,19 @@ class M68kLock(unittest.TestCase):
         # hot data pages (PowerPC series, byte-identical) after notdirty-fast: both on the code-page store path
         self.assertEqual(names.index('retroboot-tcg-hot-data-pages.patch'),
                          names.index('retroboot-tcg-notdirty-fast.patch') + 1)
-        # the hold's VIA1 properties sit after the ADB ones in mac_via.c
-        self.assertEqual(names[-3:], ['retroboot-q800-adb-idle.patch', 'retroboot-q800-t2-hold.patch',
-                                     'retroboot-q800-t2-slow-host.patch'])
+        # the hold's VIA1 properties sit after the ADB ones in mac_via.c; the one-shot
+        # timer 2 edits the hold's timer-2 callback and read path, so it follows them
+        self.assertEqual(names[-8:-4], ['retroboot-q800-adb-idle.patch', 'retroboot-q800-t2-hold.patch',
+                                        'retroboot-q800-t2-slow-host.patch',
+                                        'retroboot-q800-via-t2-one-shot.patch'])
+        # relaxed guest ordering edits tcg-all.c after the hot-data-pages property;
+        # code eviction edits tcg-all.c after relaxed ordering
+        self.assertEqual(names[-4:], ['retroboot-m68k-relaxed-guest-order.patch',
+                                      'retroboot-m68k-tb-evict.patch',
+                                      'retroboot-m68k-virtio-input-report.patch',
+                                      'retroboot-m68k-pointer-damage.patch'])
+        self.assertLess(names.index('retroboot-tcg-hot-data-pages.patch'),
+                        names.index('retroboot-m68k-relaxed-guest-order.patch'))
 
     def test_firmware_recipe(self):
         fw = M68K['firmware']

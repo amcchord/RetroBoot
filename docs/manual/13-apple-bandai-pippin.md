@@ -1,0 +1,172 @@
+[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)
+
+# Chapter 13: Apple / Bandai Pippin Console Mode
+
+RetroBoot **4.0.0** adds full **Apple / Bandai Pippin** (`-M pippin`) console emulation alongside Classic Macintosh and Mac OS X. Built on the same isolated PowerPC emulator stack (`qemu-system-ppc`) and unified `rb-presenter` controller pipeline, Pippin mode provides a controller-first console experience with Bluetooth and USB gamepads, AppleJack 18-bit input and analog trackball support, an integrated Archive.org Redump/non-Redump disc browser, streaming ZIP/BIN+CUE-to-ISO conversion, and shared Web UI management.
+
+---
+
+## Hardware Architecture & Platform Support
+
+| Component | Pippin Specification in RetroBoot (`hostd/retroboot/pippin.py`) |
+| --- | --- |
+| **QEMU Machine** | `qemu-system-ppc -M pippin` (`pippin-runtime-1` feature in `/usr/lib/retroboot/qemu/`) |
+| **Processor** | PowerPC 603 (66 MHz class) |
+| **Video (`Taos`)** | `ntsc` (`640 × 480`, default), `pal` (`640 × 512`), or `vga` (`640 × 480`) |
+| **Memory (`pippin.ram_mb`)** | `13 MB` recommended/default; configurable to `5`, `6`, `8`, `13`, or `16 MB` |
+| **Boot Firmware** | User-supplied 4 MB (`4,194,304` B) **Kinka 1.3** boot ROM (`pippin.rom`) |
+| **Optical Drive** | SCSI CD-ROM (`mesh-scsi.0`, ID `3`, `SONY CD-ROM CDU-8003A 1.9a` with Apple vendor quirks) |
+| **Persistence Storage** | `flash.img` (`128 KiB` Save Flash, `pflash`), `nvram.img` (`8 KiB`, `mtd 0`), `pram.img` (`256 B`, `mtd 1`) |
+| **Supported Hosts** | **x86-64 PC**, **Intel Mac**, **Raspberry Pi 4 / 5 / 400 / CM4 / CM5**, and **Gemini PDA** *(not supported on 512 MB Pi Zero 2 W)* |
+
+> [!NOTE]
+> Pippin console state is stored in `/var/lib/retroboot/machines/<id>/` using `schema_version: 4` (`flash.img`, `nvram.img`, `pram.img`), keeping saved game progress safely in `RBDATA` across Software Updates and restarts.
+
+---
+
+## 6-Step Pippin Console Setup Wizard
+
+On a fresh x86-64 PC or Raspberry Pi 4/5 install, RetroBoot **4.0.0** presents the unified onboarding flow (**Welcome** → **Time Zone** → **Set Up Mac or Pippin**). Choosing **Apple / Bandai Pippin**—or selecting **Startup Disk → Set Up Mac or Pippin…** anytime later—launches the 6-step Pippin wizard (`hostd/retroboot/panel/pippin_oobe.py`):
+
+<img src="../images/manual/oobe-pippin-wizard.png" width="560" alt="Apple / Bandai Pippin Setup Wizard rendered in RetroBoot MIT Platinum">
+
+```mermaid
+flowchart LR
+    S1["Step 1: Welcome and Copyright Notice"] --> S2["Step 2: Kinka 1.3 Boot ROM (4 MB)"]
+    S2 --> S3["Step 3: Bluetooth and USB Controllers"]
+    S3 --> S4["Step 4: Archive.org and USB Game Library"]
+    S4 --> S5["Step 5: Console Mode, Video Out, and RAM"]
+    S5 --> S6["Step 6: Verify, Extract ISO, and Launch"]
+    S6 -->|"Chooser mode"| Chooser["Pippin Game Chooser (Controller UI)"]
+    S6 -->|"Direct mode"| Game["Direct Boot into Active Disc"]
+    Chooser -->|"Play Game"| Game
+    Game -->|"Home or Select+Start or Ctrl+Alt+Del"| Overlay["In-Game Pippin Overlay"]
+    Overlay -->|"Switch Game"| Chooser
+```
+
+### Step 1 — Welcome & Copyright Notice (`pippin-welcome`)
+
+Because Apple / Bandai Pippin firmware and commercial CD titles are third-party copyrighted works, RetroBoot never bundles proprietary Pippin ROMs or games inside the OS image. You must review and check the mandatory **Copyright & Software License Notice** confirmation box before continuing.
+
+### Step 2 — Kinka 1.3 Boot ROM (`pippin-rom`)
+
+Pippin requires a 4 MB (`4,194,304` bytes) boot ROM stored in `/var/lib/retroboot/roms/pippin.rom`:
+
+- **Download Kinka 1.3 ROM:** Fetches the verified 4 MB Kinka 1.3 ROM directly over HTTPS from the Internet Archive (`archive.org`, primary & mirror URLs) and verifies its SHA-256 digest (`4e13dbbc5d9cc3e2169e52257a876bc60788fba262b7462347b3e7340b527365`).
+- **Copy from USB Disk…:** Scans attached USB drives for `.rom`, `.bin`, or `.fd` files matching known Pippin 4 MB ROMs (`Kinka 1.3`, `Kinka 1.0`, or `Kinka Dev`) or valid 4 MB images (`validate_pippin_rom_bytes`).
+- You can also upload `pippin.rom` later from a paired browser on **Storage & Media** (`#/storage`).
+
+### Step 3 — Bluetooth & USB Game Controllers (`pippin-controllers`)
+
+Displays all currently connected USB and Bluetooth gamepads along with battery percentages and the **AppleJack** button mapping overview. Click **Pair Bluetooth Controller…** to connect wireless controllers (Xbox, PlayStation DualShock/DualSense, Nintendo Switch Pro, 8BitDo) right inside setup.
+
+### Step 4 — Archive.org & USB Game Library (`pippin-games`)
+
+Browse and queue one or more Pippin titles from two sources:
+
+- **Archive.org Pippin Catalog (`hostd/retroboot/pippin_catalog.py`):** Merges and deduplicates titles from the **Redump** (`bandai-pippin-redump`) and **non-Redump** (`non-redump_apple-bandai_pippin`) collections, preferring Redump releases, pinning featured titles (*Super Marathon*, *Pippin Navigator*, *@WORLD Basics*, *Macintosh on Pippin*, *Mr. Potato Head*, *Power Rangers*, *Tamagotchi*, *Tunin' Glue*, *TV Works*) at the top, and filtering live by **Search** text and **Region** (`All Regions`, `USA`, `Japan`, `Europe`, `Other`).
+- **Add Disc from USB…:** Import `.iso`, `.bin`/`.cue`, `.zip`, `.img`, `.toast`, or `.cdr` disc images from an attached USB flash drive.
+
+### Step 5 — Console Mode & Settings (`pippin-settings`)
+
+Configure your new console:
+
+- **Console name:** Friendly name shown in **Startup Disk** and **Web Storage** (defaults to `Apple Pippin`).
+- **Startup Mode (`pippin.boot_mode`):**
+  - **Show Pippin Game Chooser at startup (`chooser`, default):** Opens the controller-navigable Game Chooser whenever the console starts.
+  - **Boot straight into a game (`direct`):** Boots directly into your chosen **Startup game** (`pippin.active_disc`) like a physical console with a disc inserted.
+- **Video Output (`pippin.video_out`):** Choose **NTSC (`640 × 480`, USA / Japan)**, **PAL (`640 × 512`, Europe)**, or **VGA (`640 × 480`, Monitor)**.
+- **Memory (`pippin.ram_mb`):** Defaults to **13 MB** (matching a retail Pippin with an 8 MB expansion card), or choose `5`, `6`, `8`, or `16 MB`.
+
+### Step 6 — Streaming Verification, ISO Extraction & Launch
+
+RetroBoot downloads selected Archive.org `.zip` archives with live speed/ETA progress, verifies Archive.org **SHA-1** digests when provided, and streams raw `2352`-byte `MODE1/2352` or `MODE2/2352` `.bin` tracks (guided by `.cue` sheets inside `.zip` or standalone `.bin`/`.cue`) directly into clean `2048`-byte `.iso` images stored in `/var/lib/retroboot/pippin/games/`. Once finished, your Pippin console launches into the **Pippin Game Chooser** or straight into your selected game.
+
+---
+
+## Pippin Game Chooser vs. Direct Boot
+
+<img src="../images/manual/pippin-game-chooser.png" width="560" alt="Controller-navigable Pippin Game Chooser rendered in RetroBoot MIT Platinum">
+
+In **Chooser** mode (`pippin.boot_mode = "chooser"`), RetroBoot opens the controller-navigable **Pippin Game Chooser** before launching QEMU:
+
+- **Controller navigation (`presenter/src/gamepad.c`):** Whenever a RetroBoot panel or Game Chooser is visible, **D-Pad / Left Stick** moves through lists and controls, **A (South)** or **Start** activates **Play Game** / focused buttons, **B (East)** triggers **Back / Cancel**, and **LB / RB** (`Shift+Tab` / `Tab`) jump between buttons and lists.
+- **Quick actions:** Launch any installed game, click **Download More Games…** to open the Archive.org library, **Add from USB…**, **Bluetooth Controllers…**, **Pippin Settings…**, or **Shut Down**.
+- **Direct Boot (`pippin.boot_mode = "direct"`):** Skips the Game Chooser at power-on and boots straight into the active disc (`pippin.active_disc`). Press **Home** / **Select+Start** / **Ctrl+Alt+Delete** anytime in-game and select **Switch Game…** to return to the Game Chooser.
+
+---
+
+## Game Controllers, AppleJack Mapping & Trackball Modes
+
+RetroBoot's `rb-presenter` reads up to **8** simultaneous USB and Bluetooth `evdev` game controllers (`presenter/src/gamepad.c`) and pairs BlueZ LE/Classic controllers with `UserspaceHID=true` and `ClassicBondedOnly=false` (`image/rootfs/etc/bluetooth/input.conf`) plus `input`-group permissions (`72-retroboot-gamepad.rules`).
+
+When `input.gamepad_mode` is set to **`pippin`** (selected automatically for Pippin, or selectable in **Controller Mapping…** / Web **Display & Input**), physical controller inputs translate directly to the Pippin **AppleJack** 18-bit ADB gamepad and trackball protocol:
+
+### Default Physical Controller → AppleJack Mapping
+
+| Physical Controller Input | AppleJack Input | 18-Bit Mask / Action |
+| --- | --- | --- |
+| **D-Pad / Hat** | **D-Pad** (Up, Down, Left, Right) | `RB_AJ_DPAD_*` |
+| **A / Cross** (`south`) | **Red** (Bottom button) | `RB_AJ_RED` |
+| **B / Circle** (`east`) | **Green** (Right button) | `RB_AJ_GREEN` |
+| **X / Square** (`west`) | **Yellow** (Left button) | `RB_AJ_YELLOW` |
+| **Y / Triangle** (`north`) | **Blue** (Top button) | `RB_AJ_BLUE` |
+| **LT / L2** (`tl2`) | **Left Trigger** | `RB_AJ_LTRIGGER` |
+| **RT / R2** (`tr2`) | **Right Trigger** | `RB_AJ_RTRIGGER` |
+| **Select / View** (`select`) | **Square** (System Left) | `RB_AJ_SQUARE` |
+| **LB / L1** (`tl`) | **Circle** (System Center) | `RB_AJ_CIRCLE` |
+| **Start / Menu** (`start`) | **Triangle** (System Right) | `RB_AJ_TRIANGLE` |
+| **Home / Guide** or **Select + Start** | **Open In-Game Pippin Overlay** | Triggers RetroBoot recovery panel chord |
+
+> [!TIP]
+> **Custom button remapping:** Open **Display & Input → AppleJack Pippin Controller → Configure Button Mapping…** (`#/display`) in a paired browser to remap any of the 17 physical `evdev` inputs to any AppleJack target (`input.pippin_gamepad_map`).
+
+### Analog Stick Trackball Modes (`input.pippin_stick_mode`)
+
+Real AppleJack controllers feature a built-in trackball alongside the D-Pad. RetroBoot maps analog thumbsticks using a 15% deadzone (`0.15`) and quadratic curve (`input.pippin_stick_mode`, applies live):
+
+| Mode | Behavior |
+| --- | --- |
+| **`bothTrackball`** *(default)* | Both left and right analog sticks steer the AppleJack trackball cursor |
+| **`leftTrackball`** | Left stick steers the trackball |
+| **`rightTrackball`** | Right stick steers the trackball |
+| **`leftDpadRightTrackball`** | Left stick acts as the AppleJack D-Pad (with hysteresis); right stick steers the trackball |
+| **`disabled`** | Analog sticks do not drive the trackball |
+
+### Keyboard Controller Mode (`input.pippin_keyboard_mode`)
+
+Enabled by default (`true`), allowing you to play Pippin titles even without a physical gamepad:
+
+| PC Keyboard Key | AppleJack Input |
+| --- | --- |
+| **Arrow keys** (`↑ ↓ ← →`) | **D-Pad** |
+| **`Z` / `X` / `C` / `V`** | **Red** / **Yellow** / **Green** / **Blue** |
+| **`Q` / `E`** | **Left Trigger** / **Right Trigger** |
+| **`1` / `2` / `3`** | **Square** / **Circle** / **Triangle** |
+
+---
+
+## In-Game Overlay (`Home`, `Select+Start`, or `Ctrl+Alt+Delete`)
+
+Pressing the **Home / Guide** button, **Select + Start** together on any controller, or **Ctrl+Alt+Delete** on a keyboard pauses or overlays the Pippin display with the tailored **Apple Pippin** control panel (`hostd/retroboot/panel/controller.py`):
+
+- **Switch Game…** — Opens the **Pippin Game Chooser** to pick or launch another disc.
+- **Controller Mapping…** — Switch between `AppleJack (Pippin)`, `Arrow keys`, `WASD`, or `Off`, choose analog stick trackball mode, and toggle keyboard controller keys.
+- **Bluetooth Controllers…** — Scan, pair, or inspect battery levels on wireless controllers.
+- **Pippin Settings…** — Adjust `pippin.video_out` (`NTSC` / `PAL` / `VGA`), `pippin.ram_mb`, `pippin.boot_mode`, and analog stick behavior.
+- **Startup Disk**, **Display & Sound**, **Network & Web Access**, **Software Update**, **Date & Time**, **Diagnostics**, **Restart Pippin**, **Force Reboot…**, **Shut Down…**, and **Return to Pippin**.
+
+---
+
+## Managing Pippin from the Web UI (`#/storage`, `#/machine`, `#/display`, `#/devices`)
+
+Every Pippin setting and library tool is available from a paired phone or desktop browser:
+
+- **Storage & Media (`#/storage`):** Dedicated **Apple Pippin Console & Games** card showing Pippin emulator status, Kinka 1.3 ROM status (download over HTTPS or upload `.rom`), **Create Pippin Console** one-click provisioning, **Upload Disc (`.iso`/`.bin`/`.cue`/`.zip`)**, **Installed Games** with **Play** and **Remove** buttons, and the searchable, region-filtered **Archive.org Pippin Game Library** (`GET /api/v1/pippin/games`).
+- **Machine & Startup (`#/machine`):** Shows `Apple Pippin`, `PowerPC 603`, `pippin.ram_mb`, `pippin.video_out`, and `pippin.boot_mode`, with quick links to manage games and AppleJack controls.
+- **Display & Input (`#/display`):** Displays `Pippin Taos Video` (`NTSC`/`PAL`/`VGA`) and the **AppleJack Pippin Controller** window with **Configure Button Mapping…** for full per-button customization.
+- **Devices & Controllers (`#/devices`):** Lists all connected USB and Bluetooth game controllers alongside Bluetooth pairing and paired browser sessions.
+
+---
+
+[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)

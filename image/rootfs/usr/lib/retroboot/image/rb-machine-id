@@ -1,0 +1,60 @@
+#!/bin/sh
+# Safety-net boot helper: if /etc/machine-id is a transient bind mount or missing/empty/
+# uninitialized/invalid, persist a fresh random 32-hex ID before network services start.
+set -eu
+
+root="${RB_ROOT:-}"
+etc_dir="$root/etc"
+mid_file="$etc_dir/machine-id"
+
+[ -d "$etc_dir" ] || exit 0
+
+valid_machine_id() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    lines=$(wc -l < "$1" 2>/dev/null | tr -d ' ')
+    [ "${lines:-0}" -le 1 ] || return 1
+    val=$(tr -d '\n' < "$1" 2>/dev/null) || return 1
+    case "$val" in
+        00000000000000000000000000000000) return 1 ;;
+    esac
+    printf '%s' "$val" | grep -Eq '^[0-9a-f]{32}$'
+}
+
+is_mountpoint() {
+    if [ -z "$root" ] && command -v mountpoint >/dev/null 2>&1; then
+        mountpoint -q "$1" 2>/dev/null && return 0
+    fi
+    awk -v m="$1" '$2 == m { found=1 } END { exit !found }' "${RB_MOUNTS_FILE:-/proc/mounts}" 2>/dev/null
+}
+
+gen_machine_id() {
+    id=$(tr -d ' \r\n-' < "${RB_UUID_FILE:-/proc/sys/kernel/random/uuid}" 2>/dev/null || true)
+    if ! printf '%s' "$id" | grep -Eq '^[0-9a-f]{32}$' || [ "$id" = "00000000000000000000000000000000" ]; then
+        id=$(od -An -tx1 -N16 "${RB_URANDOM_FILE:-/dev/urandom}" 2>/dev/null | tr -d ' \n' || true)
+    fi
+    printf '%s' "$id" | grep -Eq '^[0-9a-f]{32}$' || return 1
+    [ "$id" != "00000000000000000000000000000000" ] || return 1
+    printf '%s\n' "$id"
+}
+
+mounted=0
+if is_mountpoint "$mid_file"; then
+    mounted=1
+elif valid_machine_id "$mid_file"; then
+    exit 0
+fi
+
+new_id=$(gen_machine_id)
+
+if [ "$mounted" = 1 ]; then
+    umount "$mid_file" 2>/dev/null || umount -l "$mid_file" 2>/dev/null || true
+fi
+
+tmp="$etc_dir/.machine-id.rb-tmp.$$"
+printf '%s\n' "$new_id" > "$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" "$mid_file"
+rm -f "$root/var/lib/dbus/machine-id" \
+      "$root/var/lib/NetworkManager/secret_key" \
+      "$root/var/lib/NetworkManager/"*.lease 2>/dev/null || true
+sync

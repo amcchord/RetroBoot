@@ -40,7 +40,11 @@ def main():
     maximum = int(re.search(r'parent_obj.t2_hold_max_us,\s*(\d+)\)', via).group(1))
     quiet = int(re.search(r'parent_obj.t2_hold_quiet_us,\s*(\d+)\)', via).group(1))
     mos = (args.source / 'mos6522.c').read_text()
-    actual = '\n\n'.join(function(mos, f) for f in ('mos6522_t2_hold', 'mos6522_timer2', 'set_counter'))
+    one_shot = 's->t2_one_shot' in mos
+    funcs = ('mos6522_t2_hold', 'mos6522_timer2', 'set_counter')
+    if one_shot:
+        funcs = ('get_next_irq_time', 'mos6522_timer2_update', *funcs)
+    actual = '\n\n'.join(function(mos, name) for name in funcs)
     template = Path(__file__).with_suffix('.c.in').read_text()
     program = template.replace('/* @ACTUAL_VIA@ */', actual).replace('@MAXIMUM@', str(maximum)).replace('@QUIET@', str(quiet))
     temp = tempfile.TemporaryDirectory(prefix='q800-t2-') if args.keep is None else None
@@ -49,6 +53,7 @@ def main():
     c, exe = output / 'q800-t2.c', output / 'q800-t2'
     c.write_text(program)
     subprocess.run([args.cc, '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+                    f'-DHAS_T2_ONE_SHOT={int(one_shot)}',
                     '-fsanitize=address,undefined', '-fno-sanitize-recover=all',
                     '-fno-omit-frame-pointer', str(c), '-o', str(exe)], check=True)
     result = subprocess.run([str(exe), 'old' if args.old else 'fixed'], capture_output=True, text=True)

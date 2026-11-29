@@ -33,7 +33,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 UI_DIR = os.path.dirname(HERE)
 ICON_DIR = os.path.join(UI_DIR, 'assets', 'icons')
 
-REQUIRED = ['mac', 'disk', 'cd', 'folder', 'network', 'wifi', 'web', 'wrench', 'stop', 'caution', 'note']
+REQUIRED = ['mac', 'disk', 'cd', 'folder', 'network', 'wifi', 'web', 'wrench', 'stop', 'caution', 'note',
+            'pippin', 'powermac_g5']
 
 
 def parse_palette_lines(lines, start, pal, errors, path):

@@ -520,6 +520,16 @@ struct rb_input *rb_input_new(struct rb_loop *loop, const struct rb_input_cb *cb
         goto fail;
     input_ready(in, -1, 0);
     in->gamepad = rb_gamepad_new(loop, cb ? cb->gamepad_key : NULL, data);
+    if (in->gamepad && cb) {
+        struct rb_gamepad_pippin_cb gcb = {
+            .applejack = cb->gamepad_applejack,
+            .panel_chord = cb->gamepad_chord,
+            .panel_key = cb->gamepad_panel_key,
+            .stick_wake = cb->gamepad_stick_wake,
+            .devices_changed = cb->gamepads_changed,
+        };
+        rb_gamepad_set_pippin_cb(in->gamepad, &gcb, data);
+    }
     rb_log("input: libinput seat0 with %d devices", in->devices);
     return in;
 fail:
@@ -566,6 +576,39 @@ void rb_input_set_gamepad_active(struct rb_input *in, bool active)
 {
     if (in && in->gamepad)
         rb_gamepad_set_enabled(in->gamepad, active);
+}
+
+void rb_input_set_gamepad_panel_active(struct rb_input *in, bool active)
+{
+    if (in && in->gamepad)
+        rb_gamepad_set_panel_active(in->gamepad, active);
+}
+
+void rb_input_set_pippin_stick_mode(struct rb_input *in, int mode)
+{
+    if (in && in->gamepad)
+        rb_gamepad_set_pippin_stick_mode(in->gamepad, (enum rb_pippin_stick_mode)mode);
+}
+
+void rb_input_set_pippin_gamepad_map(struct rb_input *in, const uint32_t map[RB_GP_BTN_COUNT])
+{
+    if (in && in->gamepad)
+        rb_gamepad_set_pippin_map(in->gamepad, map);
+}
+
+bool rb_input_gamepad_tick(struct rb_input *in, int32_t *dx, int32_t *dy)
+{
+    return in && in->gamepad && rb_gamepad_tick(in->gamepad, dx, dy);
+}
+
+bool rb_input_gamepad_sticks_active(const struct rb_input *in)
+{
+    return in && in->gamepad && rb_gamepad_sticks_active(in->gamepad);
+}
+
+int rb_input_gamepads(const struct rb_input *in, struct rb_gamepad_dev_info *out, int max)
+{
+    return in && in->gamepad ? rb_gamepad_devices(in->gamepad, out, max) : 0;
 }
 
 bool rb_input_has_xkb(const struct rb_input *in) { return in && in->state; }

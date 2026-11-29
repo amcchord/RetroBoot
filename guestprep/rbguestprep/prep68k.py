@@ -67,7 +67,8 @@ from .prep import PrepError as _PrepError
 # version is older).
 #   1  fsck, Shutdown Check removed, warning off, RetroBoot Idle, OT TCP/IP DHCP,
 #      AppleTalk inactive
-PREP_VERSION = 1
+#   2  RetroBoot Idle 1.1 with an earlier wait for the Mac OS 8.1 Launcher
+PREP_VERSION = 2
 
 SHUTDOWN_CHECK = "Shutdown Check"
 SMRT_CHECK_DISK = 0x40
@@ -544,7 +545,9 @@ def apply(image: str, *, idle: bool = True, idle_tree_path: str | None = None, s
         raise PrepError("volume could not be repaired: " + out[-400:])
     with hfs.Volume(image) as vol:
         index = vol.index()
-        report["os_version"] = os_version(vol, index, _system_folder(vol, index))
+        sysf = _system_folder(vol, index)
+        report["os_version"] = os_version(vol, index, sysf)
+        report["virtual_memory"] = virtual_memory(vol, index, sysf)
     report["shutdown_check"] = remove_shutdown_check(image)
     if shutdown_warning_off:
         report["shutdown_warning"] = disable_shutdown_warning(image)

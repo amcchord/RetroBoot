@@ -1,0 +1,75 @@
+"""Pippin runtime, AppleJack gamepad, cursor protocol, and texture-swap lock tests."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+LOCK = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
+
+
+def sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def touched(rel: str) -> list[str]:
+    return re.findall(r'^\+\+\+ b/(\S+)', (ROOT / rel).read_text(), re.M)
+
+
+class PippinSources(unittest.TestCase):
+    def test_retroboot_assets_match_hashes(self):
+        assets = LOCK.get('retroboot_assets', [])
+        self.assertEqual(len(assets), 9)
+        for entry in assets:
+            p = ROOT / entry['path']
+            self.assertTrue(p.is_file(), entry['path'])
+            self.assertEqual(sha(p), entry['sha256'], entry['path'])
+            self.assertEqual(p.stat().st_size, entry['bytes'], entry['path'])
+
+    def test_pippin_and_texture_swap_patches_pinned(self):
+        patches = {e['path']: e for e in LOCK['retroboot_patches']}
+        expected = [
+            'emulator/patches/classicmac-texture-swap.patch',
+            'emulator/pippin/qemu-pippin-build.patch',
+            'emulator/pippin/qemu-pippin-cuda.patch',
+            'emulator/pippin/qemu-pippin-ppc603-rfi.patch',
+            'emulator/pippin/qemu-pippin-scsi-cd.patch',
+        ]
+        for rel in expected:
+            self.assertIn(rel, patches)
+            entry = patches[rel]
+            self.assertEqual(sha(ROOT / rel), entry['sha256'], rel)
+            self.assertEqual(sorted(entry['files']), sorted(set(touched(rel))), rel)
+
+    def test_display_patch_exports_cursor_gamepad_and_bswap32(self):
+        text = (ROOT / 'emulator/patches/retroboot-display.patch').read_text()
+        for sym in (
+            'RBD_MSG_CURSOR',
+            'RBD_MSG_MOUSE',
+            'RBD_MSG_GAMEPAD',
+            'RBDCursor',
+            'RBDMouse',
+            '/machine/applejack',
+            'rbd_cursor_define',
+            'rbd_mouse_set',
+            'rbd_is_bswap32_format',
+            'rbd_copy_full_bswap32',
+        ):
+            self.assertIn(sym, text, sym)
+        rel = (ROOT / 'emulator/patches/retroboot-relative-pointer.patch').read_text()
+        self.assertIn('RBD_MSG_POINTER_REL', rel)
+
+    def test_manifest_and_verify_advertise_pippin_and_cursor(self):
+        pm = (ROOT / 'emulator/scripts/package_manifest.py').read_text()
+        self.assertIn('pippin-runtime-1', pm)
+        self.assertIn('display-cursor-1', pm)
+        vp = (ROOT / 'emulator/scripts/verify_package.py').read_text()
+        self.assertIn("'-M', 'pippin,help'", vp)
+        self.assertIn("'adb-applejack,help'", vp)
+        self.assertIn('pippin-runtime-1', vp)
+        self.assertIn('display-cursor-1', vp)
+
+
+if __name__ == '__main__':
+    unittest.main()

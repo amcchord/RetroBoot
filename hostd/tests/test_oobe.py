@@ -250,6 +250,13 @@ class RaspberryPiOobeTests(unittest.IsolatedAsyncioTestCase):
                 await app3.panel.on_event({"event": "ui_action", "doc": "oobe-welcome", "id": "continue", "values": {}})
                 self.assertEqual(app3.panel.screen.doc_id, "timezone")
                 await app3.panel.on_event({"event": "ui_action", "doc": "timezone", "id": "set", "values": {"zone": "UTC"}})
+                if getattr(app3.panel.screen, "doc_id", None) == "oobe-choose-system":
+                    await app3.panel.on_event({
+                        "event": "ui_action",
+                        "doc": "oobe-choose-system",
+                        "id": "continue",
+                        "values": {"system": "mac"},
+                    })
                 self.assertIsInstance(app3.panel.screen, SetupWelcome)
                 await app3.panel.on_event({"event": "ui_action", "doc": "setup-welcome", "id": "continue",
                                            "values": {"source": "catalog"}})

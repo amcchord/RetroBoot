@@ -358,8 +358,51 @@ void rb_startup_scene_style(uint32_t *px, int stride_px, int W, int H, rb_rect c
         return;
     }
     rb_checker_fill_at(px, stride_px, r.x, r.y, r.w, r.h, cs, rb_startup_anchor(g));
-    if (indicator && g->valid)
+    if (indicator && g->valid && style == RB_STARTUP_CLASSIC)
         rb_startup_draw(px, stride_px, W, H, r, g, a, fill, lit);
+}
+
+bool rb_startup_pippin_inspect(struct rb_pippin_reveal *r, const uint32_t *px, int w, int h,
+                               int stride_px, uint64_t now_ms)
+{
+    if (!r || r->detected || !px || w <= 0 || h <= 0)
+        return false;
+    int gx = w < 80 ? w : 80;
+    int gy = h < 60 ? h : 60;
+    int nonblack = 0, total = 0;
+    for (int j = 0; j < gy; j++) {
+        int y0 = (int)(((long)j * h) / gy), y1 = (int)(((long)(j + 1) * h) / gy);
+        for (int i = 0; i < gx; i++) {
+            int x0 = (int)(((long)i * w) / gx), x1 = (int)(((long)(i + 1) * w) / gx);
+            uint32_t hsh = (uint32_t)i * 0x9e3779b1u ^ (uint32_t)j * 0x85ebca77u;
+            hsh ^= hsh >> 15;
+            hsh *= 0x2c1b3c6du;
+            hsh ^= hsh >> 12;
+            int x = x0 + (int)(hsh % (uint32_t)(x1 > x0 ? x1 - x0 : 1));
+            int y = y0 + (int)((hsh >> 16) % (uint32_t)(y1 > y0 ? y1 - y0 : 1));
+            uint32_t p = px[(size_t)y * stride_px + x];
+            int cr = (int)((p >> 16) & 0xffu), cg = (int)((p >> 8) & 0xffu), cb = (int)(p & 0xffu);
+            int mx = cr > cg ? (cr > cb ? cr : cb) : (cg > cb ? cg : cb);
+            if (mx > 24)
+                nonblack++;
+            total++;
+        }
+    }
+    r->inspections++;
+    r->last_nonblack_pct = total ? (nonblack * 100) / total : 0;
+    if (total > 0 && nonblack * 100 >= total * RB_PIPPIN_NONBLANK_PCT) {
+        if (!r->have_nonblank) {
+            r->have_nonblank = true;
+            r->nonblank_since_ms = now_ms;
+        } else if (now_ms >= r->nonblank_since_ms && now_ms - r->nonblank_since_ms >= RB_PIPPIN_SETTLE_MS) {
+            r->detected = true;
+            return true;
+        }
+    } else {
+        r->have_nonblank = false;
+        r->nonblank_since_ms = 0;
+    }
+    return false;
 }
 
 void rb_startup_panel_background(uint32_t *px, int stride_px, int W, int H, int cm, int scale, int style)

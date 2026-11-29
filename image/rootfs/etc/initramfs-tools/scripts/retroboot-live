@@ -119,6 +119,15 @@ mountroot()
 	mkdir -p "$rb_live_dir/rw/upper" "$rb_live_dir/rw/work"
 	mount -t overlay -o "lowerdir=$lower,upperdir=$rb_live_dir/rw/upper,workdir=$rb_live_dir/rw/work" overlay "${rootmnt}" ||
 		rb_panic "cannot mount overlay root"
+	rb_mid=$(tr -d ' \r\n-' < /proc/sys/kernel/random/uuid 2>/dev/null || true)
+	if ! printf '%s' "$rb_mid" | grep -Eq '^[0-9a-f]{32}$' || [ "$rb_mid" = "00000000000000000000000000000000" ]; then
+		rb_mid=$(od -An -tx1 -N16 /dev/urandom 2>/dev/null | tr -d ' \n' || true)
+	fi
+	if printf '%s' "$rb_mid" | grep -Eq '^[0-9a-f]{32}$' && [ "$rb_mid" != "00000000000000000000000000000000" ]; then
+		printf '%s\n' "$rb_mid" > "${rootmnt}/etc/machine-id" 2>/dev/null || true
+		chmod 0644 "${rootmnt}/etc/machine-id" 2>/dev/null || true
+	fi
+	rm -f "${rootmnt}/var/lib/dbus/machine-id" 2>/dev/null || true
 	rb_note "stage root-mounted"
 	echo "RBMARK live-root-mounted" > /dev/ttyS0 2>/dev/null || true
 }

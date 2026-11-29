@@ -664,6 +664,43 @@ static void test_osx_scene(void)
             CHECK_EQ(px[y * 96 + x], x >= 10 && x < 30 && y >= 12 && y < 35 ? RB_OSX_BOOT_GRAY : 0x123456);
 }
 
+static void test_pippin_reveal(void)
+{
+    uint32_t px[96 * 64];
+    uint32_t classic[96 * 64];
+    struct rb_startup_geom g;
+    rb_startup_geometry(&g, 96, 64, 1, 0, 640, 480);
+    struct rb_icon_art art;
+    rb_icon_art_builtin(&art);
+    rb_startup_scene_style(px, 96, 96, 64, (rb_rect){0, 0, 96, 64}, 1, &g, &art, true, 4, true,
+                           RB_STARTUP_PIPPIN);
+    rb_startup_scene_style(classic, 96, 96, 64, (rb_rect){0, 0, 96, 64}, 1, &g, &art, false, 0, false,
+                           RB_STARTUP_CLASSIC);
+    CHECK_EQ(memcmp(px, classic, sizeof px), 0); /* Pippin preboot draws clean checkerboard, no Happy Mac */
+
+    const int w = 320, h = 240;
+    uint32_t *fr = calloc((size_t)w * h, 4);
+    struct rb_pippin_reveal pr = {0};
+    /* Blank / black Taos frame never reveals */
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 100));
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 200));
+    CHECK(!pr.detected);
+    /* Tiny <1% speck stays unrevealed */
+    fr[0] = 0x00ffffffu;
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 250));
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 350));
+    CHECK(!pr.detected);
+    /* Centered Pippin Taos splash (~6% non-black) reveals cleanly after >= 48 ms */
+    for (int y = 90; y < 150; y++)
+        for (int x = 120; x < 200; x++)
+            fr[y * w + x] = 0x00e0e0e0u;
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 400));
+    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 430));
+    CHECK(rb_startup_pippin_inspect(&pr, fr, w, h, w, 448));
+    CHECK(pr.detected);
+    free(fr);
+}
+
 int main(void)
 {
     test_landing();
@@ -677,5 +714,6 @@ int main(void)
     test_light_and_capture();
     test_cmdline();
     test_osx_scene();
+    test_pippin_reveal();
     TEST_DONE();
 }

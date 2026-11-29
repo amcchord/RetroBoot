@@ -46,13 +46,13 @@ The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's C
 
 ### Settings
 
-4. **Machine & Startup (`#/machine`)** — Startup Mac selector, memory (`ram_mb` / `quadra_ram_mb` / `osx_ram_mb`), processor (`G4` / `G3`), startup speed, time zone (with **Use This Device's Time Zone** and network auto-detection), PowerBook battery indicator, automatic startup, startup progress indicator, and an **In Use Now** summary.
+4. **Machine & Startup (`#/machine`)** — Startup Mac or Pippin selector, memory (`ram_mb` / `quadra_ram_mb` / `osx_ram_mb` / `g5_ram_mb` / `pippin.ram_mb`), processor (`G4` / `G3` / G5 CPUs `1`–`16`), **Switch to Power Mac G5 / Power Mac G4** toggle for 10.4 Tiger & G5-compatible OS X + **Download / Upload Radeon ROM…**, Pippin video output & startup mode, startup speed, time zone (with **Use This Device's Time Zone** and network auto-detection), PowerBook battery indicator, automatic startup, startup progress indicator, and an **In Use Now** summary.
 
-<img src="../images/manual/web-machine.png" width="760" alt="Web Machine and Startup page showing Startup machine, Memory, Processor, Date and Time, Startup options, and In Use Now">
+<img src="../images/manual/web-machine.png" width="760" alt="Web Machine and Startup page showing Startup machine, Memory, Processor, Power Mac G5 / Pippin options, Date and Time, and In Use Now">
 
-5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), Mac screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (**Standard** vs **3D acceleration (ATI Radeon)** plus **Install ATI Software…**), display resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `Off`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, **Current Display**, and **3D Acceleration** status.
+5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), Mac screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (G4 **Standard** / **3D acceleration (ATI Radeon)** + **Install ATI Software…**, or G5 **ATI Radeon 9800 (`gl=fast`/`on`/`off`)**, **ATI Radeon 7000**, **Standard VGA** + **Download / Upload Radeon ROM…**), display resolution, keyboard swaps, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **AppleJack Pippin Controller** stick/keyboard/button remapping (`#/display`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, and **Current Display** status.
 
-<img src="../images/manual/web-display.png" width="760" alt="Web Display and Input page showing scaling, input settings, live Screen preview, Current Display, and 3D Acceleration status">
+<img src="../images/manual/web-display.png" width="760" alt="Web Display and Input page showing scaling, input settings, AppleJack controls, live Screen preview, Current Display, and 3D Acceleration status">
 
 6. **Sound (`#/sound`)** — Master volume (`0–100`), mute toggle, **Startup chime** style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), sound output device selector (supporting both hardware mixers and ALSA `softvol`), and **Test Sound**.
 
@@ -62,9 +62,9 @@ The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's C
 
 <img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Linux Printers, Add a Printer, and Recent Print Jobs">
 
-8. **Storage & Media (`#/storage`)** — Installed **Machines** (select startup Mac, **Remove…**, **New Blank Disk…**, **Start Up from CD…**), **Checkpoints** (automatic **Fresh Install** plus manual snapshots), **Import from Catalog** (with **Show older versions**), **Import from a File** (`.tar.gz`), **68k Macs** (Quadra 800 ROM upload), **CD-ROM drive**, **Shared Volume**, and **USB flash drives in Share**.
+8. **Storage & Media (`#/storage`)** — Installed **Machines** (select startup Mac/Pippin, **Remove…**, **New Blank Disk…** including Power Mac G5, **Start Up from CD…**), **Checkpoints** (automatic **Fresh Install** plus manual snapshots), **Import from Catalog** (with **Show older versions** and Power Mac G5 / Radeon prompt for **10.4 Tiger**), **Import from a File** (`.tar.gz`), **Apple Pippin Console & Games** (Kinka 1.3 ROM download/upload, **Create Pippin Console**, `.iso`/`.bin`/`.cue`/`.zip` upload, **Installed Games** Play/Remove, and searchable region-filtered **Archive.org Pippin Game Library**), **68k Macs** (Quadra 800 ROM upload), **CD-ROM drive**, **Shared Volume**, and **USB flash drives in Share**.
 
-<img src="../images/manual/web-storage.png" width="760" alt="Web Storage and Media page showing Machines, Checkpoints, Import from Catalog, Import from a File, 68k Macs, and Shared Volume settings">
+<img src="../images/manual/web-storage.png" width="760" alt="Web Storage and Media page showing Machines, Checkpoints, Import from Catalog, Apple Pippin Console and Games, 68k Macs, and Shared Volume settings">
 
 9. **Network (`#/network`)** — Quick-jump navigation bar, host **Connection** interfaces and URLs, **Wi-Fi** scanner/join/forget, **Bluetooth** controls, **Modern Web Helper** with **Sites not to help (whitelist)** and **Home page redirects**, **Mac OS Network Status**, **Mac OS Networking** (`Share` / `No network`, `Ethernet` / `AirPort`), **Web Management**, and **Remote Screen** access mode (detailed in [Chapter 7](07-networking-airport-and-web-helper.md)).
 
@@ -84,9 +84,9 @@ The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's C
 
 <img src="../images/manual/web-update.png" width="760" alt="Web Software Update page showing current slot version, update check, manual bundle upload, and rollback controls">
 
-13. **Paired Devices (`#/devices`)** — Lists all browsers currently authorized to manage this RetroBoot with their pairing date, last active timestamp, and user agent. Click **Sign Out…** for your current browser or **Remove…** to immediately revoke any other device.
+13. **Devices & Controllers (`#/devices`)** — Lists connected **Bluetooth & USB Game Controllers** (connection bus, battery percentage, device node, and quick link to **AppleJack Controller Mapping…**), inline Bluetooth pairing & scan controls, and all **Paired Browsers** authorized to manage this RetroBoot (with pairing date, last active timestamp, user agent, **Sign Out…**, and **Remove…**).
 
-<img src="../images/manual/web-devices.png" width="760" alt="Web Paired Devices page showing paired browsers with Sign Out and Remove buttons">
+<img src="../images/manual/web-devices.png" width="760" alt="Web Devices and Controllers page showing connected Bluetooth and USB game controllers plus paired browsers">
 
 ### Mobile Layout
 

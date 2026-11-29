@@ -122,11 +122,11 @@ def arrange(results: list[tuple[str, list[dict]]], known_ids=frozenset(),
 def entry_family(entry: dict) -> str:
     """The capability-filtered catalog kind; OS X is separate so an older emulator
     never downloads a Mac that would receive classic disk preparation."""
-    from .machines import POWERMAC, TEMPLATE_FAMILIES, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY
+    from .machines import PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY
     fam = entry.get("machineFamily") or entry.get("family")
     if fam in (OSX_TEMPLATE_FAMILY, OSX_CATALOG_FAMILY):
         return OSX_CATALOG_FAMILY
-    if fam in (POWERMAC, "quadra800"):
+    if fam in (POWERMAC, QUADRA800, POWERMAC_G5, PIPPIN):
         return fam
     return TEMPLATE_FAMILIES.get(fam, POWERMAC)
 
@@ -282,13 +282,21 @@ def recommended(items):
 
 def runnable_families(paths, platform=None) -> set[str]:
     """The kinds of Mac this computer can start: Power Macs always, 68k Macs with the 68k
-    emulator package (quadra.py; not in every build yet)."""
-    from .machines import POWERMAC, QUADRA800, OSX_CATALOG_FAMILY
+    emulator package, OS X, Power Mac G5, and Apple Pippin when capable."""
+    from . import g5, pippin
+    from .machines import POWERMAC, POWERMAC_G5, PIPPIN, QUADRA800, OSX_CATALOG_FAMILY
     from .osx import package_capable as osx_capable
     from .quadra import package_present
     families = {POWERMAC, QUADRA800} if package_present(paths) else {POWERMAC}
-    if osx_capable(paths.qemu_osx_package):
+    osx_pkg = getattr(paths, "qemu_osx_package", None)
+    g5_pkg = getattr(paths, "qemu_g5_package", None)
+    ppc_pkg = getattr(paths, "qemu_package", None)
+    if osx_pkg is not None and osx_capable(osx_pkg):
         families.add(OSX_CATALOG_FAMILY)
+    if g5_pkg is not None and g5.package_capable(g5_pkg):
+        families.add(POWERMAC_G5)
+    if ppc_pkg is not None and pippin.package_capable(ppc_pkg):
+        families.add(PIPPIN)
     if platform is None:
         return families
     # The catalog separates OS X by package capability; the board policy names

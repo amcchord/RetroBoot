@@ -57,7 +57,7 @@ RetroBoot: preserve local relative mouse motion for InputSprocket games.
  static void rbd_button(RetroBootDisplay *rbd, uint32_t button, bool down)
  {
      uint32_t bit;
-@@ -641,6 +668,16 @@
+@@ -641,6 +668,17 @@
      if (hdr.len != size - sizeof(hdr)) {
          warn_report_once("retroboot: ignoring presenter message with "
                           "inconsistent length");
@@ -70,11 +70,12 @@ RetroBoot: preserve local relative mouse motion for InputSprocket games.
 +            return;
 +        }
 +        memcpy(&pair, payload, sizeof(pair));
++        rbd_active(rbd);
 +        rbd_pointer_rel(rbd, (int32_t)pair.a, (int32_t)pair.b);
          return;
      }
  
-@@ -756,6 +793,7 @@
+@@ -756,6 +794,7 @@
      rbd_flush(rbd);
      if (rbd->fd >= 0) {
          rbd_send_clock_event(rbd);
@@ -82,7 +83,7 @@ RetroBoot: preserve local relative mouse motion for InputSprocket games.
      }
      if (rbd->handoff_event_pending) {
          /* Already reported through the clock event's handoff field. */
-@@ -933,6 +971,8 @@
+@@ -933,6 +972,8 @@
      rbd->dcl.ops = &rbd_dcl_ops;
      rbd->dcl.con = con;
      register_displaychangelistener(&rbd->dcl);

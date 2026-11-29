@@ -86,7 +86,7 @@ Every installed Mac in RetroBoot lives in its own directory under `/var/lib/retr
 
 ### Family-Specific Requirements
 
-RetroBoot supports three machine families in catalogs (`TEMPLATE_FAMILIES` in `hostd/retroboot/machines.py`). Each has specific archive files and metadata requirements:
+RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIES` in `hostd/retroboot/machines.py`). Each has specific archive files and metadata requirements:
 
 #### 1. PowerPC Classic (`powerMacG4`)
 
@@ -415,12 +415,12 @@ sequenceDiagram
     Server-->>Client: 200 OK (JSON <= 1 MiB, schemaVersion 1)
     User->>Client: Import selected Mac
     Client->>Client: Prefer thinArchive if present; check free space (+256 MiB reserve)
-    Client->>Server: GET archiveURL (Range bytes=<have>- if .part exists)
+    Client->>Server: GET archiveURL with a Range request if a partial file exists
     Server-->>Client: 206 Partial Content (Content-Range, Content-Encoding identity)
-    Client->>Client: Stream to <sha256>.part & verify exact archiveBytes + SHA-256
+    Client->>Client: Stream to the hash-named partial file and verify size and SHA-256
     Client->>Disk: extract_archive (single-pass gunzip, validate sparse map, pwrite extents)
     Client->>Disk: Verify config.json + family files, write machine.json & state.json
-    Client->>Disk: Atomic os.rename(staging, /var/lib/retroboot/machines/<id>)
+    Client->>Disk: Atomically move the verified Mac into the library
 ```
 
 ### Strict `CatalogClient` Requirements

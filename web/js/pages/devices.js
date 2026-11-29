@@ -2,15 +2,66 @@ import { get, del, post, friendlyMessage } from '../api.js';
 import { h, swap, Scope, fmtDateTime, relTime, describeUserAgent } from '../util.js';
 import { win, button, badge, pageHeader, loading, errorState, emptyState, confirm, toast } from '../ui.js';
 import { pixelIcon } from '../icons.js';
-import { store } from '../store.js';
+import { store, subscribe } from '../store.js';
+import { bluetoothExtras } from '../bluetooth.js';
 import { hw } from '../words.js';
 
 export const meta = { title: 'Paired Devices', icon: 'devices' };
 
+function connectedControllers(status) {
+  const seen = new Set();
+  const out = [];
+  const push = (item) => {
+    if (!item || typeof item !== 'object') return;
+    const key = String(item.devnode || item.address || item.name || '');
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    out.push(item);
+  };
+  for (const p of (status?.input?.gamepads || status?.gamepads || [])) push(p);
+  for (const p of (status?.bluetooth?.gamepads || [])) push({ ...p, bus: 'bluetooth' });
+  return out;
+}
+
 export function render(ctx) {
   const scope = new Scope();
+  const padsEl = h('div');
   const listEl = h('div', null, loading());
+  const bt = scope.add(bluetoothExtras());
   let devices = null;
+
+  function renderControllers() {
+    const pads = connectedControllers(store.status);
+    swap(
+      padsEl,
+      pads.length
+        ? h(
+            'ul',
+            { class: 'device-list' },
+            ...pads.map((p) => {
+              const isBt = p.bus === 'bluetooth';
+              const parts = [isBt ? 'Bluetooth' : 'USB'];
+              if (p.battery != null) parts.push(`Battery ${p.battery}%`);
+              if (p.devnode) parts.push(p.devnode);
+              return h(
+                'li',
+                { class: 'device' },
+                h('span', { class: 'device-icon', html: pixelIcon(isBt ? 'bluetooth' : 'pippin', 32) }),
+                h(
+                  'div',
+                  { class: 'device-main' },
+                  h('div', { class: 'machine-head' }, h('strong', null, p.name || 'Game Controller'), badge('Connected', 'ok'), badge(isBt ? 'Bluetooth' : 'USB', 'quiet')),
+                  h('p', { class: 'muted small' }, parts.join(' · ')),
+                ),
+              );
+            }),
+          )
+        : emptyState('No game controllers connected right now. Plug in a USB controller or pair a Bluetooth controller below.', 'pippin'),
+      h('div', { class: 'row-actions' },
+        h('a', { class: 'btn btn-small', href: '#/display' }, 'AppleJack Controller Mapping…'),
+      ),
+    );
+  }
 
   async function load() {
     try {
@@ -87,9 +138,12 @@ export function render(ctx) {
   const el = h(
     'div',
     { class: 'page page-narrow' },
-    pageHeader('devices', 'Paired Devices', 'Browsers allowed to manage this RetroBoot. Remove any you no longer use.'),
-    win({ title: 'Paired Devices', icon: 'devices' }, listEl, h('p', { class: 'muted small' }, `To pair another phone or computer, press Ctrl+Alt+Delete and open Network & Web Access on ${hw().the} to show the web pairing code, then open this page’s address on the new device.`)),
+    pageHeader('devices', 'Devices & Controllers', 'Bluetooth and USB game controllers for Apple Pippin & Classic Mac, plus browsers paired to manage RetroBoot.'),
+    win({ title: 'Bluetooth & USB Game Controllers', icon: 'pippin' }, padsEl, bt.top, bt.el),
+    win({ title: 'Paired Browsers', icon: 'devices' }, listEl, h('p', { class: 'muted small' }, `To pair another phone or computer, press Ctrl+Alt+Delete and open Network & Web Access on ${hw().the} to show the web pairing code, then open this page’s address on the new device.`)),
   );
+  renderControllers();
+  scope.add(subscribe('status', renderControllers));
   load();
   return { el, destroy: () => scope.destroy() };
 }

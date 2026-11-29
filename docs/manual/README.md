@@ -1,6 +1,6 @@
-# RetroBoot 3.5.1 User Manual
+# RetroBoot 4.0.0 User Manual
 
-Welcome to the complete **RetroBoot 3.5.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop takes over the screen.
+Welcome to the complete **RetroBoot 4.0.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -23,8 +23,8 @@ Welcome to the complete **RetroBoot 3.5.1** user manual. RetroBoot turns a spare
 flowchart LR
     HW["Hardware (x86-64 PC, Intel Mac, Raspberry Pi 4/5/400/Zero 2 W, Gemini PDA)"]
     HOST["Invisible Host (Debian 13 + A/B Slots + hostd + Presenter)"]
-    MAC["Emulated Macs (System 7.5.5 to Mac OS 9.2.2 + Mac OS X 10.2–10.4)"]
-    PANEL["Local Platinum Panel (Ctrl+Alt+Delete on Screen)"]
+    MAC["Emulated Systems (68k Mac, PowerPC G4/G5 Mac OS 8.5-10.4.11, Apple Pippin)"]
+    PANEL["Local Platinum Panel (Ctrl+Alt+Delete or Controller Home)"]
     WEB["Browser Web Management (HTTPS + QR Pairing on LAN)"]
 
     HW --> HOST
@@ -39,18 +39,19 @@ flowchart LR
 
 | Chapter | Title | What It Covers |
 | --- | --- | --- |
-| 1 | [System Requirements & Supported Hardware](01-system-requirements.md) | Supported PCs, Intel Macs, Raspberry Pi 4/5/400/Zero 2 W, Gemini PDA, storage, RAM, and runtime compatibility |
-| 2 | [Architecture & How RetroBoot Works](02-architecture-how-it-works.md) | Invisible Debian 13 host, A/B root slots, `RBDATA` XFS reflink checkpoints, presenter, QEMU, and `hostd` |
-| 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, `network.conf`, and disk setup |
-| 4 | [First Start & The 13-Mac Library](04-first-start-and-mac-library.md) | **Mega Deluxe v7** (126 apps, Color Oregon Trail, 8-tab 4-row Launcher, clean ACTION Menus™, GoMac Battery Monitor, on-demand Virtual CDs), clean OS 9, 68k, and Mac OS X |
-| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, game controllers (`Arrows`/`WASD`), Bluetooth, laptop battery, lid, and rotation |
-| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer pixel scaling (`1×`–`4×`), smooth fill, per-Mac resolutions, Pi DSI/DPI presets, and ATI Radeon 3D acceleration |
+| 1 | [System Requirements & Supported Hardware](01-system-requirements.md) | Supported PCs, Intel Macs, Raspberry Pi 4/5/400/Zero 2 W, Gemini PDA, 4 runtimes (68k, G4, G5, Pippin), and hardware compatibility |
+| 2 | [Architecture & How RetroBoot Works](02-architecture-how-it-works.md) | Invisible Debian 13 host, 4-engine QEMU architecture (`qemu`, `qemu-osx`, `qemu-m68k`, `qemu-g5`), hardware cursor compositing, EGL GL 3.3 Core, A/B slots, and `RBDATA` |
+| 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, unified 4.0 OOBE (`OobeWelcome` → `TimeZone` → `Mac vs Pippin`), and G5 Tiger ROM setup |
+| 4 | [First Start & The 14-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
+| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, AppleJack, panel navigation), Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
+| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`), G5 ATI Radeon 9800 (`gl=fast`/`on`/`off`) & 7000, Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
 | 7 | [Networking, AirPort & Modern Web Helper](07-networking-airport-and-web-helper.md) | Wi-Fi, NAT Ethernet, native Apple AirPort emulation, HTTPS translation, search redirects, and whitelist passthrough |
 | 8 | [File Sharing, USB Drives & Printing](08-files-usb-and-printing.md) | `RetroBoot Share`, Web Files (`PICT`/PDF/ZIP/Move), USB thumb drives, Print-to-PDF, and CUPS LaserWriter printing |
-| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit browser pairing, live Overview, per-Mac settings, Apply & Restart, and live browser Screen KVM with audio |
-| 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/OS X metadata |
-| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, and evidence bundles |
-| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` with types, defaults, apply policies, and capability gates |
+| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, and live Screen KVM |
+| 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin metadata |
+| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, and Pi Zero 2 W QFB race fix |
+| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`66/66` keys) with types, defaults, apply policies, and capability gates |
+| 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
@@ -60,10 +61,11 @@ flowchart LR
 
 | Your Goal | Jump Straight To |
 | --- | --- |
-| **Brand New User** | [Chapter 3: Installation & First Boot](03-installation.md) → [Chapter 4: First Start & The 13-Mac Library](04-first-start-and-mac-library.md) |
+| **Brand New User** | [Chapter 3: Installation & First Boot](03-installation.md) → [Chapter 4: First Start & The 14-Mac Library](04-first-start-and-mac-library.md) |
+| **Apple / Bandai Pippin** | [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) · [Chapter 5: Game Controllers](05-everyday-use-and-peripherals.md#game-controllers-arrow-keys-wasd-applejack-or-off) |
 | **Families & Kids** | [Families & Kids Guide](../guide/families-and-kids.md) · [Chapter 4: Mega Deluxe v7](04-first-start-and-mac-library.md) · [Chapter 8: Print-to-PDF & USB](08-files-usb-and-printing.md) |
 | **Raspberry Pi / Zero 2 W** | [Chapter 1: Hardware Support](01-system-requirements.md) · [Chapter 3: Pi Imager & Zero 2 W](03-installation.md) · [Chapter 6: Pi Displays](06-display-and-3d-graphics.md) |
-| **3D Gaming / Mac OS X** | [Chapter 4: Tiger Deluxe & Period Editions](04-first-start-and-mac-library.md) · [Chapter 6: 3D Acceleration (ATI Radeon)](06-display-and-3d-graphics.md) |
+| **3D Gaming / Mac OS X G5** | [Chapter 4: Power Mac G5 & Tiger Deluxe](04-first-start-and-mac-library.md) · [Chapter 6: 3D Acceleration (G4 & G5 ATI Radeon)](06-display-and-3d-graphics.md) |
 | **Printing & Files** | [Chapter 8: File Sharing, USB Drives & Printing](08-files-usb-and-printing.md) · [Chapter 9: Web Files & Overview](09-web-management-and-remote-screen.md) |
 | **Hosting Your Own Mac Images** | [Chapter 10: Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) · [Image Servers Guide](../guide/image-servers.md) |
 | **Troubleshooting & Recovery** | [Chapter 11: Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) · [Chapter 12: Settings Reference](12-settings-reference.md) |
@@ -80,7 +82,7 @@ Manual instructions use PC key labels unless noted otherwise:
 | --- | --- | --- |
 | **Windows** (or Super) | **Command** (`⌘`) | Swappable with **Alt** via `input.swap_command_option` |
 | **Alt** | **Option** (`⌥`) | Swappable with **Windows** in **Display & Sound** or **Web Display & Input** |
-| **Ctrl+Alt+Delete** | Opens **RetroBoot** panel | Configurable via `input.recovery_chord` (Gemini PDA defaults to **Ctrl+Alt+Backspace**) |
+| **Ctrl+Alt+Delete** *(or Controller **Home** / **Select+Start**)* | Opens **RetroBoot** panel | Configurable via `input.recovery_chord` (Gemini PDA defaults to **Ctrl+Alt+Backspace**) |
 | **Escape** (on checkerboard) | Startup options | Pauses automatic boot to choose a Mac, checkpoint, or CD |
 
 ### Screenshot Provenance & Privacy Rules

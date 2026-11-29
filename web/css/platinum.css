@@ -3109,3 +3109,87 @@ html:not(.pt) details.disclosure[open] > summary::before {
 .printer-dlg-grid select {
   width: 100%;
 }
+
+/* RetroBoot 4.0: Power Mac G5 switcher, AppleJack mapping, Pippin Console & Games */
+.g5-switch-box {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #888;
+  background: #eee;
+  display: grid;
+  gap: 6px;
+}
+
+.aj-map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 6px 10px;
+}
+
+.aj-map-cell {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.aj-map-cell .select-wrap,
+.aj-map-cell select {
+  width: 100%;
+  min-width: 0;
+}
+
+.pippin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.pippin-filters input[type="search"] {
+  flex: 1 1 150px;
+  min-width: 0;
+}
+
+.pippin-game-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
+.pippin-game-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #fff;
+  border: 1px solid #bbb;
+}
+
+.pippin-game-meta {
+  min-width: 0;
+  flex: 1 1 160px;
+  display: grid;
+  gap: 2px;
+}
+
+.ctrl-list {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.ctrl-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: #fff;
+  border: 1px solid #bbb;
+}

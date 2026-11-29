@@ -1,0 +1,497 @@
+"""Unified Mac, Power Mac G5 ATI FCode, and Apple / Bandai Pippin ROM manager.
+
+Ports ClassicMac's ``G5GraphicsROM`` and ``PippinROMDownloader`` to Python while
+preserving full backwards compatibility with ``quadra.RomStore`` (``Quadra800.rom``).
+All verified ROMs live on RBDATA under ``/var/lib/retroboot/roms/`` (``paths.roms_dir``)
+and are never stored in Git, the OS image, or logs.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+import os
+import stat
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+from urllib.parse import urlsplit
+
+from . import quadra
+from .machines import POWERMAC_G5, PIPPIN, QUADRA800, MachineError, sha256_file
+from .util import TransferMeter, format_transfer_progress
+
+log = logging.getLogger("retroboot.roms")
+
+ROM_MAX_BYTES = 4 * 1024 * 1024
+ATI_ROM_BYTES = 131_072
+ATI_MAX_USER_BYTES = 1_048_576
+PIPPIN_ROM_BYTES = 4_194_304
+ATI_VENDOR_ID = 0x1002
+
+RADEON_9800_KIND = "ati-radeon-9800"
+RADEON_7000_KIND = "ati-radeon-7000"
+PIPPIN_KIND = "pippin"
+QUADRA_KIND = QUADRA800
+
+RADEON_9800_SHA256 = "55bfd73835cd358c5ea8a3ae9fa2f5589e22c83e5a5249229de8c7f042004dbb"
+RADEON_9800_SE_SHA256 = "66ac3e934736bce76155964cf9c5244d00611a8a2b610bdac3a57dc55edf9393"
+RADEON_7000_SHA256 = "471cfd4e58b0fddf7befc72ccf79ffd06460edc6a4c34cbae23ed9f329aebc0f"
+PIPPIN_KINKA13_SHA256 = "4e13dbbc5d9cc3e2169e52257a876bc60788fba262b7462347b3e7340b527365"
+
+RADEON_9800_URL = "https://mcchord.net/classicmac/roms/ati-radeon-9800-g5-v1.rom"
+RADEON_7000_URL = "https://mcchord.net/classicmac/roms/ati-radeon-7000-g5-v1.rom"
+PIPPIN_ROM_URLS = (
+    "https://archive.org/download/mame-0.221-roms-merged/pippin.zip/bandai%20pippin%2C19960920%20-%20kinka%201.3%2C-%203e6b3ee4-a52528e9ce8c.rom",
+    "https://archive.org/download/mame-0.205-roms-merged/pippin.zip/bandai%20pippin%2C19960920%20-%20kinka%201.3%2C-%203e6b3ee4-a52528e9ce8c.rom",
+)
+
+KNOWN_ATI_SHA256: dict[str, tuple[str, str]] = {
+    RADEON_9800_SHA256: (RADEON_9800_KIND, "ATI Radeon 9800 XT Mac Edition (1.23, 128 KB)"),
+    RADEON_9800_SE_SHA256: (RADEON_9800_KIND, "ATI Radeon 9800 Pro Mac SE (1.26, 128 KB)"),
+    RADEON_7000_SHA256: (RADEON_7000_KIND, "ATI Radeon 7000 Mac Edition (2.26, 128 KB)"),
+}
+
+KNOWN_PIPPIN_SHA1: dict[str, str] = {
+    "8e512af6e34dd823f3defec77d43ecbff1ecad54": "Pippin Kinka 1.3 (4 MB)",
+    "6478ee9e8d5cfe3b00f699f7072482210e00c5cc": "Pippin Kinka 1.0 (4 MB)",
+    "eb8739cab1807c6c7c51acc7f4a3afc1f9c6ddbb": "Pippin Kinka Dev (4 MB)",
+}
+
+ROM_SPECS: dict[str, dict[str, Any]] = {
+    RADEON_9800_KIND: {
+        "kind": RADEON_9800_KIND,
+        "family": POWERMAC_G5,
+        "filename": "ati-radeon-9800.rom",
+        "urls": (RADEON_9800_URL,),
+        "env_override": "RETROBOOT_G5_RADEON9800_ROM_URL",
+        "sha256": RADEON_9800_SHA256,
+        "size_bytes": ATI_ROM_BYTES,
+        "label": "ATI Radeon 9800 XT Mac Edition (1.23, 128 KB)",
+        "models": "Power Mac G5 (ATI Radeon 9800 3D)",
+        "downloadable": True,
+    },
+    RADEON_7000_KIND: {
+        "kind": RADEON_7000_KIND,
+        "family": POWERMAC_G5,
+        "filename": "ati-radeon-7000.rom",
+        "urls": (RADEON_7000_URL,),
+        "env_override": "RETROBOOT_G5_RADEON7000_ROM_URL",
+        "sha256": RADEON_7000_SHA256,
+        "size_bytes": ATI_ROM_BYTES,
+        "label": "ATI Radeon 7000 Mac Edition (2.26, 128 KB)",
+        "models": "Power Mac G5 (ATI Radeon 7000)",
+        "downloadable": True,
+    },
+    PIPPIN_KIND: {
+        "kind": PIPPIN_KIND,
+        "family": PIPPIN,
+        "filename": "pippin.rom",
+        "urls": PIPPIN_ROM_URLS,
+        "env_override": "RETROBOOT_PIPPIN_ROM_URL",
+        "sha256": PIPPIN_KINKA13_SHA256,
+        "size_bytes": PIPPIN_ROM_BYTES,
+        "label": "Pippin Kinka 1.3 (4 MB)",
+        "models": "Apple / Bandai Pippin",
+        "downloadable": True,
+    },
+}
+
+
+class RomError(quadra.RomError):
+    """Invalid, missing, or unverified ROM file or download."""
+
+
+def _is_https_url(url: str | None) -> bool:
+    if not isinstance(url, str) or not url.strip():
+        return False
+    u = urlsplit(url.strip())
+    try:
+        port = u.port
+    except ValueError:
+        return False
+    return u.scheme.lower() == "https" and bool(u.hostname) and (port is None or port > 0)
+
+
+def resolved_download_urls(kind: str) -> tuple[str, ...]:
+    """Return HTTPS download URLs for ``kind``, honoring environment overrides."""
+    spec = ROM_SPECS.get(kind)
+    if spec is None:
+        raise RomError(f"Automatic download is not supported for ROM kind {kind!r}.")
+    env_key = spec["env_override"]
+    raw = (os.environ.get(env_key) or "").strip()
+    if raw:
+        if not _is_https_url(raw):
+            raise RomError(f"{env_key} must be an HTTPS URL.")
+        return (raw,)
+    return tuple(spec["urls"])
+
+
+def validate_ati_rom_bytes(data: bytes, kind: str = RADEON_9800_KIND) -> tuple[str, str]:
+    """Validate an ATI Mac FCode ROM buffer; return ``(resolved_kind, label)``."""
+    if kind not in (RADEON_9800_KIND, RADEON_7000_KIND):
+        raise RomError(f"{kind} does not use an ATI video ROM.")
+    size = len(data)
+    if not 1 <= size <= ATI_MAX_USER_BYTES:
+        raise RomError("ATI video ROM size must be between 1 byte and 1 MB.")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest in KNOWN_ATI_SHA256:
+        known_kind, label = KNOWN_ATI_SHA256[digest]
+        return known_kind, label
+    if size >= 0x30 and data[0] == 0x55 and data[1] == 0xAA:
+        pcir_off = data[0x18] | (data[0x19] << 8)
+        if 0 <= pcir_off and pcir_off + 8 <= size and data[pcir_off:pcir_off + 4] == b"PCIR":
+            vendor_id = data[pcir_off + 4] | (data[pcir_off + 5] << 8)
+            if vendor_id != ATI_VENDOR_ID:
+                raise RomError(
+                    f"The selected ROM is not an ATI PCI/AGP video ROM (vendor 0x{vendor_id:04x})."
+                )
+    kb = max(1, (size + 1023) // 1024)
+    card_label = "ATI Radeon 9800" if kind == RADEON_9800_KIND else "ATI Radeon 7000"
+    return kind, f"Custom {card_label} Mac ROM ({kb} KB)"
+
+
+def validate_pippin_rom_bytes(data: bytes) -> tuple[str, str]:
+    """Validate a 4 MiB Pippin Kinka ROM buffer; return ``(label, sha1_hex)``."""
+    if len(data) != PIPPIN_ROM_BYTES:
+        raise RomError(f"Pippin boot ROMs must be exactly 4 MB ({PIPPIN_ROM_BYTES} bytes).")
+    sha1 = hashlib.sha1(data).hexdigest()
+    label = KNOWN_PIPPIN_SHA1.get(sha1, "Pippin Boot ROM (4 MB)")
+    return label, sha1
+
+
+class RomManager(quadra.RomStore):
+    """Stores and validates Quadra 800, Power Mac G5 ATI, and Pippin ROMs under ``paths.roms_dir``."""
+
+    def _slot_path(self, kind: str) -> Path | None:
+        spec = ROM_SPECS.get(kind)
+        return self.root / spec["filename"] if spec else None
+
+    def _valid_slot_info(self, kind: str) -> dict | None:
+        spec = ROM_SPECS.get(kind)
+        p = self._slot_path(kind)
+        if spec is None or p is None:
+            return None
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return None
+        if not stat.S_ISREG(st.st_mode) or st.st_size <= 0 or st.st_size > ROM_MAX_BYTES:
+            return None
+        try:
+            data = quadra.read_regular(p, ROM_MAX_BYTES)
+        except (OSError, MachineError):
+            return None
+        sha256 = hashlib.sha256(data).hexdigest()
+        try:
+            if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
+                resolved_kind, label = validate_ati_rom_bytes(data, kind)
+                if resolved_kind != kind and sha256 in KNOWN_ATI_SHA256:
+                    return None
+            else:
+                label, _ = validate_pippin_rom_bytes(data)
+        except RomError:
+            return None
+        return {
+            "kind": kind,
+            "sha256": sha256,
+            "family": spec["family"],
+            "label": label,
+            "models": spec["models"],
+            "bytes": len(data),
+            "size_bytes": len(data),
+        }
+
+    def list(self) -> list[dict]:
+        """Return all verified ROMs currently present on disk (empty when none are installed)."""
+        out = [dict(item, kind=QUADRA_KIND, size_bytes=item["bytes"]) for item in super().list()]
+        for kind in (RADEON_9800_KIND, RADEON_7000_KIND, PIPPIN_KIND):
+            info = self._valid_slot_info(kind)
+            if info is not None:
+                out.append(info)
+        return out
+
+    def catalog_status(self) -> list[dict]:
+        """Return status of all supported ROM kinds for OOBE / Web UI."""
+        out: list[dict] = []
+        q_path = super().find(QUADRA800)
+        q_info = quadra.ROMS[quadra.ROM_SHA256]
+        out.append({
+            "kind": QUADRA_KIND,
+            "family": QUADRA800,
+            "present": q_path is not None,
+            "label": q_info["label"],
+            "models": q_info["models"],
+            "sha256": quadra.ROM_SHA256,
+            "size_bytes": q_info["bytes"],
+            "downloadable": False,
+            "copyright_required": False,
+        })
+        for kind in (RADEON_9800_KIND, RADEON_7000_KIND, PIPPIN_KIND):
+            spec = ROM_SPECS[kind]
+            present = self._valid_slot_info(kind)
+            out.append({
+                "kind": kind,
+                "family": spec["family"],
+                "present": present is not None,
+                "label": present["label"] if present else spec["label"],
+                "models": spec["models"],
+                "sha256": present["sha256"] if present else spec["sha256"],
+                "size_bytes": present["size_bytes"] if present else spec["size_bytes"],
+                "downloadable": True,
+                "copyright_required": True,
+            })
+        return out
+
+    def find(self, kind: str = QUADRA800) -> Path | None:
+        if kind == QUADRA800:
+            return super().find(QUADRA800)
+        if kind in ROM_SPECS and self._valid_slot_info(kind) is not None:
+            return self._slot_path(kind)
+        return None
+
+    def available(self, kind: str = QUADRA800) -> bool:
+        return self.find(kind) is not None
+
+    def _store_slot_bytes(self, kind: str, data: bytes, label: str) -> dict:
+        spec = ROM_SPECS[kind]
+        dest = self._slot_path(kind)
+        assert dest is not None
+        sha256 = hashlib.sha256(data).hexdigest()
+        existing = self._valid_slot_info(kind)
+        added = existing is None or existing["sha256"] != sha256
+        if added:
+            self._prepare_root()
+            quadra.write_new(self.root, dest, data, 0o600)
+        return {
+            "kind": kind,
+            "family": spec["family"],
+            "sha256": sha256,
+            "label": label,
+            "size_bytes": len(data),
+            "added": added,
+        }
+
+    def import_file(self, src: Path, kind: str | None = None) -> dict:
+        """Validate and import a local/USB ROM file for Quadra, G5 ATI, or Pippin."""
+        p = Path(src)
+        if kind in (None, QUADRA_KIND):
+            try:
+                data = quadra.read_regular(p, ROM_MAX_BYTES)
+            except OSError as exc:
+                raise RomError("The ROM file couldn't be read.") from exc
+            if kind is None:
+                sha = hashlib.sha256(data).hexdigest()
+                if quadra.rom_info(sha) is not None:
+                    res = super().add_file(p)
+                    return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+                if sha in KNOWN_ATI_SHA256:
+                    k, lbl = KNOWN_ATI_SHA256[sha]
+                    return self._store_slot_bytes(k, data, lbl)
+                if len(data) == PIPPIN_ROM_BYTES:
+                    lbl, _ = validate_pippin_rom_bytes(data)
+                    return self._store_slot_bytes(PIPPIN_KIND, data, lbl)
+                raise RomError(
+                    "That file isn't a recognized Mac, Radeon G5, or Pippin ROM."
+                )
+            res = super().add_file(p)
+            return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+
+        if kind not in ROM_SPECS:
+            raise RomError(f"Unsupported ROM kind: {kind}")
+        try:
+            data = quadra.read_regular(p, ROM_MAX_BYTES)
+        except OSError as exc:
+            raise RomError("The ROM file couldn't be read.") from exc
+        if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
+            resolved_kind, label = validate_ati_rom_bytes(data, kind)
+            return self._store_slot_bytes(resolved_kind, data, label)
+        label, _ = validate_pippin_rom_bytes(data)
+        return self._store_slot_bytes(PIPPIN_KIND, data, label)
+
+    def add_bytes(self, data: bytes, kind: str | None = None) -> dict:
+        """Import raw ROM bytes uploaded over the web API or passed in-memory."""
+        if len(data) > ROM_MAX_BYTES:
+            raise RomError("That file is too large to be a Mac ROM.")
+        if kind is None:
+            sha = hashlib.sha256(data).hexdigest()
+            if quadra.rom_info(sha) is not None or len(data) == quadra.ROMS[quadra.ROM_SHA256]["bytes"]:
+                # Preserve quadra.RomStore.add_file(tmp) 1-arg call path for existing spies.
+                res = super().add_bytes(data)
+                return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+            if sha in KNOWN_ATI_SHA256:
+                k, lbl = KNOWN_ATI_SHA256[sha]
+                return self._store_slot_bytes(k, data, lbl)
+            if len(data) == PIPPIN_ROM_BYTES:
+                lbl, _ = validate_pippin_rom_bytes(data)
+                return self._store_slot_bytes(PIPPIN_KIND, data, lbl)
+            # Fall back to super().add_bytes so its standard Quadra error message triggers.
+            res = super().add_bytes(data)
+            return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+
+        if kind == QUADRA_KIND:
+            res = super().add_bytes(data)
+            return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+        if kind not in ROM_SPECS:
+            raise RomError(f"Unsupported ROM kind: {kind}")
+        if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
+            _, label = validate_ati_rom_bytes(data, kind)
+            return self._store_slot_bytes(kind, data, label)
+        label, _ = validate_pippin_rom_bytes(data)
+        return self._store_slot_bytes(PIPPIN_KIND, data, label)
+
+    def remove_kind(self, kind: str) -> bool:
+        if kind == QUADRA_KIND:
+            return super().remove(quadra.ROM_SHA256)
+        p = self._slot_path(kind)
+        if p is None:
+            return False
+        try:
+            p.unlink()
+            return True
+        except FileNotFoundError:
+            return False
+
+    async def download(
+        self,
+        kind: str,
+        *,
+        copyright_accepted: bool = False,
+        progress: Callable[[float, str], None] | None = None,
+        urls: tuple[str, ...] | None = None,
+        expected_sha256: str | None = None,
+        expected_bytes: int | None = None,
+        ca_file: str | None = None,
+        verify_tls: bool = True,
+        timeout: float = 30.0,
+    ) -> dict:
+        """Download and SHA-256 verify a G5 Radeon or Pippin ROM over HTTPS."""
+        if kind not in ROM_SPECS:
+            raise RomError(f"Automatic download is not supported for {kind!r}.")
+        if not copyright_accepted:
+            raise RomError("You must accept the copyright and software license notice before downloading.")
+
+        spec = ROM_SPECS[kind]
+        targets = urls if urls is not None else resolved_download_urls(kind)
+        want_sha = (expected_sha256 or spec["sha256"]).lower()
+        want_bytes = int(expected_bytes or spec["size_bytes"])
+        dest = self._slot_path(kind)
+        assert dest is not None
+
+        existing = self._valid_slot_info(kind)
+        if existing is not None and existing["sha256"] == want_sha:
+            if progress:
+                progress(1.0, f"{existing['label']} is already installed.")
+            return {**existing, "added": False, "path": str(dest)}
+
+        import aiohttp
+
+        ssl_ctx: Any = None
+        if not verify_tls:
+            ssl_ctx = False
+        elif ca_file:
+            import ssl
+            ssl_ctx = ssl.create_default_context()
+            ssl_ctx.load_verify_locations(cafile=ca_file)
+
+        self._prepare_root()
+        last_error = "Could not reach download server."
+        for target_url in targets:
+            if not _is_https_url(target_url):
+                last_error = "ROM downloads require an HTTPS URL."
+                continue
+            if progress:
+                progress(0.0, f"Connecting to {urlsplit(target_url).hostname}…")
+            fd, tmp_name = tempfile.mkstemp(dir=self.root, prefix=f".{kind}-", suffix=".part")
+            tmp_path = Path(tmp_name)
+            try:
+                os.fchmod(fd, 0o600)
+                os.close(fd)
+                fd = -1
+                client_timeout = aiohttp.ClientTimeout(total=180.0, sock_connect=timeout, sock_read=timeout)
+                async with aiohttp.ClientSession(
+                    timeout=client_timeout,
+                    connector=aiohttp.TCPConnector(ssl=ssl_ctx),
+                    auto_decompress=False,
+                ) as session:
+                    resp = await _https_get(session, target_url)
+                    async with resp:
+                        if resp.status != 200:
+                            last_error = f"The server returned HTTP {resp.status}."
+                            continue
+                        clen = resp.headers.get("Content-Length")
+                        if clen is not None and clen.isdigit() and int(clen) != want_bytes:
+                            last_error = f"Unexpected ROM size ({clen} bytes)."
+                            continue
+                        meter = TransferMeter(total=want_bytes, initial=0)
+                        h = hashlib.sha256()
+                        received = 0
+                        last_report = 0.0
+                        with open(tmp_path, "wb") as out:
+                            async for chunk in resp.content.iter_chunked(64 * 1024):
+                                received += len(chunk)
+                                if received > want_bytes:
+                                    raise RomError(
+                                        f"Downloaded ROM exceeded expected size ({want_bytes} bytes)."
+                                    )
+                                out.write(chunk)
+                                h.update(chunk)
+                                now = time.monotonic()
+                                if progress and (now - last_report >= 0.15 or received == want_bytes):
+                                    last_report = now
+                                    speed, eta = meter.update(received)
+                                    progress(
+                                        received / want_bytes,
+                                        format_transfer_progress("Downloading ROM…", received, want_bytes, speed, eta),
+                                    )
+                if received != want_bytes:
+                    last_error = f"Incomplete ROM download ({received} of {want_bytes} bytes)."
+                    continue
+                if progress:
+                    progress(0.98, "Verifying ROM checksum…")
+                digest = await asyncio.to_thread(sha256_file, tmp_path)
+                if digest != want_sha:
+                    last_error = f"Downloaded {spec['label']} failed SHA-256 verification."
+                    continue
+                os.chmod(tmp_path, 0o600)
+                os.replace(tmp_path, dest)
+                info = self._valid_slot_info(kind) or {
+                    "kind": kind,
+                    "family": spec["family"],
+                    "sha256": digest,
+                    "label": spec["label"],
+                    "size_bytes": want_bytes,
+                }
+                if progress:
+                    progress(1.0, f"{info['label']} verified.")
+                return {**info, "added": True, "path": str(dest)}
+            except RomError as exc:
+                last_error = str(exc)
+            except Exception as exc:
+                last_error = str(exc) or type(exc).__name__
+            finally:
+                if fd >= 0:
+                    os.close(fd)
+                tmp_path.unlink(missing_ok=True)
+        raise RomError(f"Could not download {spec['label']}: {last_error}")
+
+
+async def _https_get(session, url: str, headers: dict[str, str] | None = None):
+    """GET following HTTPS-only redirects (allows Archive.org CDN mirror hosts)."""
+    from yarl import URL
+
+    current = url
+    req_headers = {"User-Agent": "RetroBoot/4.0.0", "Accept-Encoding": "identity", **(headers or {})}
+    for _ in range(8):
+        resp = await session.get(current, headers=req_headers, allow_redirects=False)
+        if resp.status in (301, 302, 303, 307, 308):
+            loc = resp.headers.get("Location", "")
+            nxt = str(resp.url.join(URL(loc)))
+            resp.release()
+            if not _is_https_url(nxt):
+                raise RomError("ROM download redirected to a non-HTTPS URL.")
+            current = nxt
+            continue
+        return resp
+    raise RomError("Too many redirects while downloading ROM.")

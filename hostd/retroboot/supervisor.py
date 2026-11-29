@@ -50,8 +50,8 @@ from . import audio as hostaudio, finder, pointer, powerdlg, power_osx
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
 from .jobs import Job, JobFailed
-from .machines import (POWERMAC, QUADRA800, LaunchOptions, MachineError, MachineUnavailable, build_argv,
-                       guest_geometry, launch_spec)
+from .machines import (PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, LaunchOptions, MachineError,
+                       MachineUnavailable, build_argv, guest_geometry, launch_spec)
 from .qmp import (NONBLACK_FRACTION, SETTLED_CHANGE, QMPClient, QMPError, encode_png, frame_samples,
                   genuine_content, read_ppm, samples_changed)
 from .util import atomic_write_json, mono, read_json, run as run_cmd, wall
@@ -223,6 +223,8 @@ class Supervisor:
         # AirPort, ATI or USB, and its Mac OS keeps the CPU busy unless RetroBoot Idle runs.
         self.family: str = POWERMAC
         self.chime_played: bool = False
+        self._pippin_direct_once: bool = False
+        self._pippin_once_disc: str | None = None
         self.unavailable: str | None = None       # why the last start was refused (MachineUnavailable)
         self.corrupt_disk_recovery: dict | None = None  # failed pre-launch disk repair state (#48)
         self.manual_resize_notice: str | None = None    # Monitors mode blocking live RESIZE (#19)
@@ -326,12 +328,19 @@ class Supervisor:
                 self._spawn(self._warm_oobe_platinum(), "oobe-platinum")
             await self.app.panel.show_rpi_oobe()
             return
-        if self.active_machine() is None:
+        m = self.active_machine()
+        if m is None:
             if not self.app.machines.list():
                 await self.app.panel.show_setup()
             else:
                 await self.app.panel.show_startup_options(notice="The selected Mac could not be found. Choose another in Startup Disk.")
             return
+        if getattr(m, "pippin", False) and self.app.settings.applied.get("pippin.boot_mode", "chooser") == "chooser" \
+                and not self._pippin_direct_once:
+            show_chooser = getattr(self.app.panel, "show_pippin_chooser", None)
+            if callable(show_chooser):
+                await show_chooser()
+                return
         await self.start_guest("boot")
 
     async def _warm_oobe_platinum(self) -> None:
@@ -490,10 +499,14 @@ class Supervisor:
         """Before a launch (guest stopped).  Returns a prep failure to tell the user about once.
         A blank disk without Mac OS yet (``no_system``: it starts up from a CD) has nothing
         to prepare: its preparation runs at the first start after Mac OS is installed."""
+        if getattr(machine, "pippin", False):
+            await self.app.ensure_guest_isolation()
+            return None
         if getattr(machine, "osx", False):
             # OS X owns its HFS+/journal recovery and native drivers. The classic
             # preparation library must never mount, repair or personalize its volume.
-            await self.app.graphics.prepare_launch(machine)
+            if not getattr(machine, "g5", False):
+                await self.app.graphics.prepare_launch(machine)
             await self.app.ensure_guest_isolation()
             return None
         if no_system:
@@ -511,10 +524,13 @@ class Supervisor:
         elif prep.get("result") == "applied":
             # Prepared by an older rbguestprep (a disk imported before an update, e.g. the
             # Software Update check that left Shut Down stuck): bring it up to date once.
-            want = self._prep(machine)["version"]()
+            calls = self._prep(machine)
+            want = calls["version"]()
             have = int(prep.get("version") or 1)
             up = prep.get("upgrade") or {}
-            if want is not None and have < want and not (
+            idle_missing = ((prep.get("report") or {}).get("retroboot_idle") == "tree-missing"
+                            and "idle_available" in calls and calls["idle_available"]())
+            if want is not None and (have < want or idle_missing) and not (
                     up.get("version") == want and int(up.get("attempts", 0)) >= self.cfg.prep_max_attempts):
                 await self.upgrade_prep(machine, have, want)
         st = machine.state()
@@ -986,11 +1002,30 @@ class Supervisor:
             self.app.panel.forget()
             await self.app.show_scene("splash")
         from . import graphics as hostgraphics
-        pkg_dir = self.paths.qemu_osx_package if machine.osx else self.paths.qemu_package
-        settings = hostgraphics.machine_settings(self.app.settings.applied, machine, pkg_dir)
+        pippin_m = getattr(machine, "pippin", False)
+        g5_m = getattr(machine, "g5", False)
+        if pippin_m:
+            pkg_dir = self.paths.qemu_package
+            settings = dict(self.app.settings.applied)
+            self._pippin_direct_once = False
+        elif g5_m:
+            pkg_dir = self.paths.qemu_g5_package
+            settings = dict(self.app.settings.applied)
+            ms = machine.settings()
+            if ms.get("g5_graphics") in ("ati-radeon9800", "ati-radeon7000", "standard"):
+                settings["display.g5_graphics"] = ms["g5_graphics"]
+            if ms.get("g5_gl_mode") in ("fast", "on", "off"):
+                settings["display.g5_gl_mode"] = ms["g5_gl_mode"]
+            if isinstance(ms.get("g5_cpus"), int):
+                settings["machine.g5_cpus"] = ms["g5_cpus"]
+            if isinstance(ms.get("g5_ram_mb"), int):
+                settings["machine.g5_ram_mb"] = ms["g5_ram_mb"]
+        else:
+            pkg_dir = self.paths.qemu_osx_package if machine.osx else self.paths.qemu_package
+            settings = hostgraphics.machine_settings(self.app.settings.applied, machine, pkg_dir)
         boot = plan["boot"]
         quadra = getattr(machine, "quadra", False)
-        if boot and not quadra and settings.get("machine.cpu") != "7400":
+        if boot and not quadra and not pippin_m and not g5_m and settings.get("machine.cpu") != "7400":
             settings["machine.cpu"] = "7400"     # the CD route is qualified on the G4 only
         display = self.app.presenter.display
         try:
@@ -1010,6 +1045,21 @@ class Supervisor:
                 if prepared.get("rom") or prepared.get("pram") or startup:
                     self.log.event("quadra_prepared", machine=machine.id, rom=prepared.get("rom"),
                                    pram=prepared.get("pram"), startup_device=startup)
+            elif pippin_m:
+                await asyncio.to_thread(self.app.package_for(machine).verify)
+                ndrv = loader = None
+                from . import pippin as pippin_mod
+                await asyncio.to_thread(pippin_mod.prepare, machine, None, self.paths)
+            elif g5_m:
+                await asyncio.to_thread(self.app.package_for(machine).verify)
+                ndrv = loader = None
+                from . import g5 as g5_mod, osx_identity
+                identity = await asyncio.to_thread(osx_identity.refresh, machine, self.paths.apps_lib)
+                self.log.event("osx_identity", machine=machine.id, identity=identity,
+                               source="stopped SystemVersion.plist")
+                supplied = await asyncio.to_thread(g5_mod.prepare, machine, None, self.paths)
+                if supplied:
+                    self.log.event("osx_nvram_created", machine=machine.id)
             else:
                 await asyncio.to_thread(self.app.package_for(machine).verify)
                 ndrv = None if machine.osx else self.app.package.ndrv
@@ -1029,7 +1079,7 @@ class Supervisor:
             screamer = (hostaudio.screamer_options(self.app.platform.profile.get("screamer"),
                                                    getattr(self.cfg, "audio_host_lead_ms", -1),
                                                    hostaudio.package_features(self.paths.qemu_package))
-                        if audio_capable and not quadra else {})
+                        if audio_capable and not quadra and not pippin_m else {})
             if audio_out:
                 extra = ({"connector": audio_out.get("connector"), "alsa": audio_out.get("alsa"),
                           "softvol": audio_out.get("softvol")}
@@ -1064,7 +1114,7 @@ class Supervisor:
                 else:
                     await self.play_startup_chime(machine, audio_out=audio_out)
             self.chime_played = True
-            if quadra or machine.osx:   # OS X uses native drivers; no OS9 device hooks
+            if quadra or machine.osx or pippin_m:   # OS X / Pippin: no OS9 device hooks
                 power_socket = buttons = cities = None
                 usb_mouse, wheel = False, None
             else:
@@ -1075,6 +1125,10 @@ class Supervisor:
                 cities = await self.mac_cities(machine, settings)        # Mac OS's location (macclock)
             osx_48k = (getattr(machine, "guest_os", None) == "macosx-10.4"
                        and (hostaudio.supports_48khz(audio_out) or machine.id == self.cfg.osx_48k_machine))
+            pippin_once_disc = self._pippin_once_disc if pippin_m else None
+            if pippin_m:
+                self._pippin_once_disc = None
+            cd_image = Path(pippin_once_disc) if pippin_once_disc else self.app.media.cd_for_launch(settings, self.log.event)
             argv = build_argv(machine, settings, self.paths, display,
                               LaunchOptions(display_backend=self.cfg.display_backend,
                                             audio_capable=audio_capable,
@@ -1083,7 +1137,7 @@ class Supervisor:
                                             ndrv_dir=Path(ndrv["dir"]) if ndrv else None,
                                             loader_dir=Path(loader["dir"]) if loader else None,
                                             lab_qmp=lab_qmp,
-                                            cd_image=self.app.media.cd_for_launch(settings, self.log.event),
+                                            cd_image=cd_image,
                                             boot_cd=Path(boot["path"]) if boot else None,
                                             boot_cd_drive=bool(boot and boot["drive"]),
                                             cd_drive=plan["drive"],
@@ -1140,14 +1194,15 @@ class Supervisor:
         self.content_deadline = content_deadline(
             before.get("content_s"), self.cfg.guest_content_timeout, self.cfg.guest_content_factor,
             self.cfg.guest_content_floor)
-        self.launch_disk = disk_stamp(machine.disk)   # after prep and the AirPort hook wrote it
+        self.launch_disk = None if pippin_m else disk_stamp(machine.disk)   # after prep and the AirPort hook wrote it
         machine.set_state(clean=False, dirty_since=wall(), running_session=session)
         self.machine = machine
         self.session = session
         self.family = machine.family
         self.app.battery.launched(session, power_socket is not None)
         self.app.keys.launched(session, buttons, ndrv)
-        self.app.graphics.launched("ati-radeon" if any("ati-vga" in a for a in argv) else "standard")
+        self.app.graphics.launched("ati-radeon" if any("ati-vga" in a or a.startswith("ati-radeon") for a in argv)
+                                   else "standard")
         self.cd_session = {"boot": boot, "drive": str(plan["drive"]) if plan["drive"] else None}
         if boot:
             self.log.event("guest_cd_start", session=session, machine=machine.id, why=plan["why"],
@@ -1161,8 +1216,8 @@ class Supervisor:
         self.guest_surface = None
         self.finder_timeout_logged = False
         self.handoff = None
-        # The accelerated boot (icount) is a Power Mac std-VGA feature: never on a 68k Mac.
-        self.boot_speed = "realtime" if quadra or machine.osx else settings["machine.boot_speed"]
+        # The accelerated boot (icount) is a Power Mac std-VGA feature: never on 68k, OS X, or Pippin.
+        self.boot_speed = "realtime" if quadra or machine.osx or pippin_m else settings["machine.boot_speed"]
         self.exit_event = asyncio.Event()
         self.content_event = asyncio.Event()
         self.finder_event = asyncio.Event()
@@ -1182,18 +1237,21 @@ class Supervisor:
         self.handle = handle
         self._place(session, handle, audio_out)
         g = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"))
-        if "-g" in argv:      # the boot framebuffer actually used (ATI's startup mode with the card)
+        if pippin_m:
+            from . import pippin as pippin_mod
+            g = pippin_mod.display_geometry(machine, settings)
+        elif "-g" in argv:      # the boot framebuffer actually used (ATI's startup mode with the card)
             g = tuple(int(v) for v in argv[argv.index("-g") + 1].split("x")[:2])
         self.log.event("guest_start", session=session, machine=machine.id, reason=reason, attempt=self.attempts,
                        boot_speed=self.boot_speed, geometry=f"{g[0]}x{g[1]}",
                        display=(display or {}).get("mode"),
-                       ndrv="native-package" if machine.osx else (ndrv or {}).get("sha256", "package")[:16],
+                       ndrv="native-package" if (machine.osx or pippin_m) else (ndrv or {}).get("sha256", "package")[:16],
                        lab_qmp=bool(lab_qmp) or None,
-                       ndrvloader=None if machine.osx else (loader or {}).get("sha256", "package")[:16],
+                       ndrvloader=None if (machine.osx or pippin_m) else (loader or {}).get("sha256", "package")[:16],
                        cd=self.app.media.inserted, content_deadline_s=self.content_deadline,
                        start_cd=boot["kind"] if boot else None, cd_drive=bool(plan["drive"]) or None,
                        argv_sha256=hashlib.sha256(json.dumps(argv).encode()).hexdigest()[:16],
-                       **({"family": QUADRA800} if quadra else {}))
+                       **({"family": machine.family} if machine.family != POWERMAC else {}))
         await self.app.show_scene("guest", reveal="first-content")
         await self.app.startup.on_launched()
         self._spawn(self._monitor(handle), "guest-monitor")
@@ -1373,8 +1431,9 @@ class Supervisor:
                 continue
             need_content = self.cfg.content_probe and not self.content_seen
             osx = bool(self.machine and self.machine.osx)
+            pippin_m = bool(self.machine and getattr(self.machine, "pippin", False))
             seen = self.osx_finder_visible if osx else self.finder_seen
-            need_finder = self.cfg.finder_probe and not seen and mono() < self.probe_until
+            need_finder = self.cfg.finder_probe and not seen and not pippin_m and mono() < self.probe_until
             if not need_content and not need_finder:
                 if self.cfg.finder_probe and not seen and self.content_seen and \
                         not self.finder_timeout_logged:
@@ -1564,7 +1623,12 @@ class Supervisor:
         if self.qmp:
             await self.qmp.close()
             self.qmp = None
-        clean = reason in ("guest-shutdown", "guest-reset")
+        pippin_clean = bool(
+            self.machine and getattr(self.machine, "pippin", False)
+            and reason == "host-qmp-quit"
+            and self.intent in ("restart", "shutdown-hold", "shutdown-poweroff", "shutdown-host")
+        )
+        clean = reason in ("guest-shutdown", "guest-reset") or pippin_clean
         runtime = round(mono() - self.t_start, 3) if self.t_start else None
         now_wall = wall()
         self.last_exit = {"reason": reason, "code": code, "wall": now_wall, "at": now_wall, "session": session,
@@ -1583,7 +1647,9 @@ class Supervisor:
             self.machine.set_state(**fields)
         intent = self.intent
         self.intent = None
-        restart = reason == "guest-shutdown" and self._restart_by_shutdown(session)
+        restart = (reason == "guest-shutdown" and self._restart_by_shutdown(session)) or (
+            pippin_clean and intent == "restart"
+        )
         self.restart_by_shutdown = None
         if restart:
             self.last_exit["restart_by_shutdown"] = True
@@ -1613,6 +1679,7 @@ class Supervisor:
         # exit ends in the host powering off or restarting, where Mac OS's own Shut Down had
         # darkened the panel and lighting it for a black frame was a visible flash (hostboot2).
         host_off = (intent in ("force-stop-poweroff", "shutdown-host") or
+                    (pippin_clean and intent in ("shutdown-poweroff", "shutdown-host")) or
                     (reason == "guest-shutdown" and intent not in ("shutdown-hold", "force-stop-hold")
                      and not restart and not self.app.stopping and (late or {}).get("then") != "hold"))
         await self.app.keys.guest_stopped(host_power_off=host_off)
@@ -1632,7 +1699,7 @@ class Supervisor:
             await self.app.panel.show_stopped("Mac OS was stopped.")
         elif reason == "guest-reset" or restart:
             await self.start_guest("guest-reset")
-        elif reason == "guest-shutdown":
+        elif reason == "guest-shutdown" or pippin_clean:
             if intent == "shutdown-hold":
                 await self.app.panel.show_stopped("Mac OS is shut down.")
             elif intent == "shutdown-host":
@@ -1840,6 +1907,11 @@ class Supervisor:
 
     async def wait_ready(self, job: Job | None) -> bool:
         """Wait until Mac OS is past its startup (mac_os_up) so it handles the power key."""
+        if self.machine is not None and getattr(self.machine, "pippin", False):
+            # Pippin shuts down/restarts via QMP quit without Mac OS Finder readiness.
+            if self.paused:
+                await self.resume(reveal="now")
+            return self.qmp is not None and self.active
         if self.machine is not None and self.machine.osx:
             # This allows an attempt to open the native Apple menu. Positive UI
             # recognition separately gates each Return; pixels never mean ready.
@@ -2302,12 +2374,13 @@ class Supervisor:
         if not aqua_known and not fallback_ok:
             return False
         reference = power_osx.reference(profile, version, build)
+        g5_tablet = bool(getattr(self.machine, "g5", False))
         if not self._session_alive(session):
             return False
         mice = await self.qmp.execute("query-mice")
         abs_mice = (sum(bool(m.get("current") and m.get("absolute")) for m in mice if isinstance(m, dict))
                     if isinstance(mice, list) else 0)
-        if aqua_known and abs_mice != 1:
+        if aqua_known and not g5_tablet and abs_mice != 1:
             return False
         if abs_mice == 1:
             await self.qmp.execute("input-send-event", {"events": [
@@ -2315,14 +2388,39 @@ class Supervisor:
                 {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
             await asyncio.sleep(0.2)  # keep the software cursor out of the measured menu/alert
         self._last_osx_frame = None
-        current = await self._osx_power_state() if aqua_known else None
+        current = await self._osx_power_state() if (aqua_known and not g5_tablet) else None
         before_frame = self._last_osx_frame
-        if before_frame is None and not aqua_known:
+        if before_frame is None and (not aqua_known or g5_tablet):
             before_frame = await self.dump_frame()
         via_fallback = False
         menu_frame = None
         if current in {"apple-menu", "shutdown-selected", "shutdown-confirmation"}:
             current = await self._osx_wait_power_state(session, {current})
+        elif g5_tablet and abs_mice == 1 and before_frame is not None:
+            # On Power Mac G5, click the Apple menu directly with the USB tablet to
+            # avoid sending Ctrl+F2 escape bytes into foreground X11/terminal windows.
+            bw, bh, brgb = before_frame
+            ax = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[0] * 32767 / max(1, bw))))
+            ay = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[1] * 32767 / max(1, bh))))
+            await self.qmp.execute("input-send-event", {"events": [
+                {"type": "abs", "data": {"axis": "x", "value": ax}},
+                {"type": "abs", "data": {"axis": "y", "value": ay}},
+                {"type": "btn", "data": {"down": True, "button": "left"}}]})
+            await asyncio.sleep(0.05)
+            await self.qmp.execute("input-send-event", {"events": [
+                {"type": "btn", "data": {"down": False, "button": "left"}}]})
+            deadline = mono() + 2.0
+            while self._session_alive(session):
+                await asyncio.sleep(0.25)
+                menu_frame = await self.dump_frame()
+                if menu_frame is not None:
+                    mw, mh, mrgb = menu_frame
+                    if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
+                        current = "apple-menu"
+                        via_fallback = True
+                        break
+                if mono() >= deadline:
+                    break
         else:
             # OS X keyboard polling needs the modifier visible before F2.
             await self.qmp.key_event("ctrl", True)
@@ -2340,7 +2438,7 @@ class Supervisor:
             if not self._session_alive(session):
                 return False
             await self.qmp.send_key("down", hold_ms=100)
-            if aqua_known:
+            if aqua_known and not g5_tablet:
                 current = await self._osx_wait_power_state(session, {"apple-menu", "shutdown-selected",
                                                                     "shutdown-confirmation"})
                 menu_frame = self._last_osx_frame
@@ -2353,42 +2451,96 @@ class Supervisor:
                 if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
                     current = "apple-menu"
                     via_fallback = True
+                elif (not aqua_known or g5_tablet) and abs_mice == 1:
+                    # Fallback for 10.4/10.5 tablet guests: Esc then click the Apple menu icon.
+                    await self.qmp.send_key("esc", hold_ms=80)
+                    await asyncio.sleep(0.1)
+                    ax = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[0] * 32767 / max(1, bw))))
+                    ay = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[1] * 32767 / max(1, bh))))
+                    await self.qmp.execute("input-send-event", {"events": [
+                        {"type": "abs", "data": {"axis": "x", "value": ax}},
+                        {"type": "abs", "data": {"axis": "y", "value": ay}},
+                        {"type": "btn", "data": {"down": True, "button": "left"}}]})
+                    await asyncio.sleep(0.05)
+                    await self.qmp.execute("input-send-event", {"events": [
+                        {"type": "btn", "data": {"down": False, "button": "left"}}]})
+                    await asyncio.sleep(0.25)
+                    menu_frame = await self.dump_frame()
+                    if menu_frame is not None:
+                        mw, mh, mrgb = menu_frame
+                        if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
+                            current = "apple-menu"
+                            via_fallback = True
         if current == "apple-menu":
-            await self.qmp.send_key("end", hold_ms=100)
-            await asyncio.sleep(0.15)
-            if not self._session_alive(session):
-                return False
-            await self.qmp.send_key("up", hold_ms=100)
-            if aqua_known and not via_fallback:
-                current = await self._osx_wait_power_state(session, {"shutdown-selected"})
-                sel_frame = self._last_osx_frame
-            else:
-                await asyncio.sleep(0.25)
-                sel_frame = await self.dump_frame()
-                current = None
-            if current is None and fallback_ok and menu_frame is not None and sel_frame is not None:
-                mw, mh, mrgb = menu_frame
-                sw, sh, srgb = sel_frame
-                if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
-                    current = "shutdown-selected"
-                    via_fallback = True
+            if (not aqua_known or g5_tablet) and abs_mice == 1:
+                for key in power_osx.type_ahead_keys("restart" if restart_by_shutdown else "shutdown"):
+                    await self.qmp.send_key(key, hold_ms=60)
+                    await asyncio.sleep(0.06)
+                sel_deadline = mono() + (1.5 if g5_tablet else 0.0)
+                while self._session_alive(session):
+                    await asyncio.sleep(0.25)
+                    sel_frame = await self.dump_frame()
+                    if fallback_ok and menu_frame is not None and sel_frame is not None:
+                        mw, mh, mrgb = menu_frame
+                        sw, sh, srgb = sel_frame
+                        if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
+                            current = "shutdown-selected"
+                            via_fallback = True
+                            break
+                    if mono() >= sel_deadline:
+                        break
+            if current == "apple-menu":
+                await self.qmp.send_key("end", hold_ms=100)
+                await asyncio.sleep(0.15)
+                if not self._session_alive(session):
+                    return False
+                await self.qmp.send_key("up", hold_ms=100)
+                if aqua_known and not via_fallback and not g5_tablet:
+                    current = await self._osx_wait_power_state(session, {"shutdown-selected"})
+                    sel_frame = self._last_osx_frame
+                else:
+                    sel_deadline = mono() + (1.5 if g5_tablet else 0.0)
+                    current = None
+                    while self._session_alive(session):
+                        await asyncio.sleep(0.25)
+                        sel_frame = await self.dump_frame()
+                        if fallback_ok and menu_frame is not None and sel_frame is not None:
+                            mw, mh, mrgb = menu_frame
+                            sw, sh, srgb = sel_frame
+                            if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
+                                current = "shutdown-selected"
+                                via_fallback = True
+                                break
+                        if mono() >= sel_deadline:
+                            break
         if current == "shutdown-selected":
             if not self._session_alive(session):
                 return False
             await self.qmp.send_key("ret", hold_ms=100)
-            if aqua_known and not via_fallback:
+            if aqua_known and not via_fallback and not g5_tablet:
                 current = await self._osx_wait_power_state(session, {"shutdown-confirmation"})
                 conf_frame = self._last_osx_frame
             else:
-                await asyncio.sleep(0.35)
-                conf_frame = await self.dump_frame()
+                conf_deadline = mono() + 4.0
                 current = None
-            if current is None and fallback_ok and before_frame is not None and conf_frame is not None:
-                bw, bh, brgb = before_frame
-                cw, ch, crgb = conf_frame
-                if (bw, bh) == (cw, ch) and power_osx.detect_confirmation_dialog(cw, ch, brgb, crgb):
-                    current = "shutdown-confirmation"
-                    via_fallback = True
+                first_poll = True
+                while self._session_alive(session):
+                    await asyncio.sleep(0.35 if first_poll else 0.25)
+                    first_poll = False
+                    conf_frame = await self.dump_frame()
+                    if conf_frame is not None:
+                        cw, ch, crgb = conf_frame
+                        if aqua_known and power_osx.state(profile, version, cw, ch, crgb, build=build) == "shutdown-confirmation":
+                            current = "shutdown-confirmation"
+                            break
+                        if fallback_ok and before_frame is not None:
+                            bw, bh, brgb = before_frame
+                            if (bw, bh) == (cw, ch) and power_osx.detect_confirmation_dialog(cw, ch, brgb, crgb):
+                                current = "shutdown-confirmation"
+                                via_fallback = True
+                                break
+                    if mono() >= conf_deadline:
+                        break
         if current != "shutdown-confirmation" or not self._session_alive(session):
             return False
         if not confirm:
@@ -2484,13 +2636,15 @@ class Supervisor:
         await self.app.panel.close(to_guest=True)
         await self.app.show_scene("guest", reveal="now")
         osx = bool(self.machine and self.machine.osx)
+        pippin_m = self.family == PIPPIN or bool(self.machine and getattr(self.machine, "pippin", False))
         by_shutdown = kind == "restart" and (self.family == QUADRA800 or osx)
         if by_shutdown:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id,
                            how="shut down, then start")
         else:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id)
-        job.update(0.3, "Asking Mac OS to shut down…" if kind == "shutdown" else "Asking Mac OS to restart…")
+        job.update(0.3, ("Stopping Pippin…" if kind == "shutdown" else "Restarting Pippin…") if pippin_m
+                   else ("Asking Mac OS to shut down…" if kind == "shutdown" else "Asking Mac OS to restart…"))
         exit_event = self.exit_event
         session = self.session
         self.intent = intent
@@ -2503,7 +2657,10 @@ class Supervisor:
         try:
             try:
                 async with self.power_lock:
-                    if osx:
+                    if pippin_m:
+                        await self.qmp.execute("quit")
+                        dialog = True
+                    elif osx:
                         dialog = await self._osx_shutdown_ui(kind, job, restart_by_shutdown=by_shutdown)
                     else:
                         dialog = await self._power_dialog("r" if kind == "restart" and not by_shutdown else "ret",
@@ -2521,7 +2678,7 @@ class Supervisor:
             if not dialog and not exit_event.is_set():
                 raise self._clean_failure(purpose, self.power_failure if self.power_failure in ("busy", "alert", "osx-ui")
                                           else "no-response")
-            job.update(0.5, "Waiting for Mac OS to finish…")
+            job.update(0.5, "Waiting for Pippin to finish…" if pippin_m else "Waiting for Mac OS to finish…")
             try:
                 await asyncio.wait_for(exit_event.wait(), self.cfg.clean_stop_timeout)
             except asyncio.TimeoutError:
@@ -2540,7 +2697,10 @@ class Supervisor:
                 self.intent = None
             raise
         reason = (self.last_exit or {}).get("reason")
-        if by_shutdown:
+        if pippin_m:
+            ok = reason in ("guest-shutdown", "guest-reset", "host-qmp-quit")
+            expected = reason if ok else ("guest-reset" if kind == "restart" else "guest-shutdown")
+        elif by_shutdown:
             # A 68k restart: hostd's Return (then a new start), or the user's own Restart in the
             # dialog hostd opened.  The user's own Shut Down is a shut down, as on a Power Mac.
             ok = reason == "guest-reset" or (reason == "guest-shutdown" and

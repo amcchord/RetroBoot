@@ -89,6 +89,22 @@ if [ "$board" = rpi ] || [ "$board" = gemini ]; then
   rm -f "$root/etc/default/intel-microcode" "$root/etc/default/amd64-microcode"
 fi
 chown -R 0:0 "$root/etc" "$root/usr/lib/retroboot" "$root/usr/lib/systemd"
+gamepad_mods=
+for m in uhid hid-playstation hid-sony hid-nintendo xpad hid-microsoft; do
+  if find "$root/lib/modules" \( -name "${m}.ko*" -o -name "${m//-/_}.ko*" \) 2>/dev/null | grep -q .; then
+    gamepad_mods="${gamepad_mods}${m}
+"
+  fi
+done
+rm -f "$root/etc/modules-load.d/retroboot-gamepads.conf"
+if [ -n "$gamepad_mods" ]; then
+  install -d "$root/etc/modules-load.d"
+  {
+    printf '# RetroBoot: kernel HID and USB/Bluetooth game controller drivers.\n'
+    printf '%s' "$gamepad_mods"
+  } > "$root/etc/modules-load.d/retroboot-gamepads.conf"
+  chmod 0644 "$root/etc/modules-load.d/retroboot-gamepads.conf"
+fi
 if [ "$flavor" = product ]; then rm -f "$root/etc/ssh/sshd_config.d/50-retroboot-debug.conf"; fi
 
 # ---- components ---------------------------------------------------------
@@ -181,6 +197,15 @@ if [ -f "$comp/qemu-osx/bin/qemu-system-ppc" ]; then
 else
   note_component qemu-osx '{"name":"qemu-osx","kind":"absent"}'
 fi
+if [ -f "$comp/qemu-g5/bin/qemu-system-ppc64" ]; then
+  log "qemu-g5: installing the Power Mac G5 emulator package"
+  install -d "$root/usr/lib/retroboot/qemu-g5"
+  cp -a "$comp/qemu-g5/." "$root/usr/lib/retroboot/qemu-g5/"
+  rm -f "$root/usr/lib/retroboot/qemu-g5/component.json"
+  note_component qemu-g5 "$(cat "$comp/qemu-g5/component.json")"
+else
+  note_component qemu-g5 '{"name":"qemu-g5","kind":"absent"}'
+fi
 if [ -f "$comp/qemu-m68k/bin/qemu-system-m68k" ]; then
   # The 68k Macs' emulator (hostd quadra.py), beside the PowerPC package; never an Apple ROM.
   log "qemu-m68k: installing the 68k emulator package"
@@ -238,6 +263,7 @@ cat > "$root/etc/hosts" <<'EOF'
 EOF
 : > "$root/etc/machine-id"
 rm -f "$root/var/lib/dbus/machine-id"
+rm -rf "$root/var/lib/NetworkManager/"*
 install -d "$root/boot/efi" "$root/var/lib/retroboot" "$root/var/log/journal"
 cat > "$root/etc/fstab" <<'EOF'
 # RetroBoot appliance (image/scripts/customize-rootfs.sh; the installer writes the same).
@@ -299,7 +325,7 @@ log "systemd presets and masks"
 for unit in cups.service cups.path cups-browsed.service; do
   in_root systemctl disable "$unit" >/dev/null 2>&1 || true
 done
-for unit in retroboot-presenter.service retroboot-data-layout.service var-log-journal.mount \
+for unit in retroboot-presenter.service retroboot-data-layout.service retroboot-machine-id.service var-log-journal.mount \
             var-lib-bluetooth.mount bluetooth.service \
             retroboot-growdata.service retroboot-bootdisplay.service retroboot-microcode.service retroboot-bootmark.service \
             retroboot-live-toram.service retroboot-bootdiag.service \

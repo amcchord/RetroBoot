@@ -118,6 +118,85 @@ static void test_display_messages(void)
     CHECK(rbd_parse(b, n, &m, err, sizeof err) < 0);
     CHECK(rbd_parse(b, 4, &m, err, sizeof err) < 0);
 
+    /* RBD_CURSOR = 5 & RBD_MOUSE = 6 */
+    uint32_t cpx[4] = {0x00112233u, 0xffaabbccu, 0x80ffffffu, 0xffffffffu};
+    n = put32(b, 0, RBD_CURSOR);
+    n = put32(b, n, RBD_CURSOR_HDR_LEN + 16);
+    n = put32(b, n, 2);
+    n = put32(b, n, 2);
+    n = put32(b, n, 1);
+    n = put32(b, n, 0);
+    n = put32(b, n, DRM_FORMAT_ARGB8888);
+    memcpy(b + n, cpx, 16);
+    n += 16;
+    CHECK_EQ(rbd_parse(b, n, &m, err, sizeof err), 0);
+    CHECK_EQ(m.type, RBD_CURSOR);
+    CHECK_EQ(m.u.cursor.width, 2);
+    CHECK_EQ(m.u.cursor.height, 2);
+    CHECK_EQ(m.u.cursor.hot_x, 1);
+    CHECK_EQ(m.u.cursor.hot_y, 0);
+    CHECK_EQ(m.u.cursor.format, DRM_FORMAT_ARGB8888);
+
+    /* width=0 hides cursor */
+    n = put32(b, 0, RBD_CURSOR);
+    n = put32(b, n, RBD_CURSOR_HDR_LEN);
+    n = put32(b, n, 0);
+    n = put32(b, n, 0);
+    n = put32(b, n, 0);
+    n = put32(b, n, 0);
+    n = put32(b, n, DRM_FORMAT_ARGB8888);
+    CHECK_EQ(rbd_parse(b, n, &m, err, sizeof err), 0);
+    CHECK_EQ(m.u.cursor.width, 0);
+
+    /* >64x64 or wrong format rejected */
+    n = put32(b, 0, RBD_CURSOR);
+    n = put32(b, n, RBD_CURSOR_HDR_LEN);
+    n = put32(b, n, 65);
+    n = put32(b, n, 65);
+    n = put32(b, n, 0);
+    n = put32(b, n, 0);
+    n = put32(b, n, DRM_FORMAT_ARGB8888);
+    CHECK(rbd_parse(b, n, &m, err, sizeof err) < 0);
+
+    n = put32(b, 0, RBD_MOUSE);
+    n = put32(b, n, RBD_MOUSE_LEN);
+    n = put32(b, n, (uint32_t)-10);
+    n = put32(b, n, 24);
+    n = put32(b, n, 1);
+    CHECK_EQ(rbd_parse(b, n, &m, err, sizeof err), 0);
+    CHECK_EQ(m.type, RBD_MOUSE);
+    CHECK_EQ(m.u.mouse.x, -10);
+    CHECK_EQ(m.u.mouse.y, 24);
+    CHECK_EQ(m.u.mouse.visible, 1);
+    CHECK(rbd_parse(b, n - 4, &m, err, sizeof err) < 0);
+
+    /* Hardware cursor compositing (integer 2x, alpha=0/128/255, visible=0 unchanged). */
+    rb_layout l = {0};
+    CHECK_EQ(rb_layout_compute(&l, 16, 16, 8, 8, RB_SCALING_INTEGER), 0);
+    uint32_t fb[16 * 16];
+    for (int i = 0; i < 16 * 16; i++)
+        fb[i] = 0x00406080u;
+    struct rb_guest g = {0};
+    g.cursor_defined = true;
+    g.cursor_w = 2;
+    g.cursor_h = 2;
+    g.cursor_hot_x = 1;
+    g.cursor_hot_y = 0;
+    memcpy(g.cursor_px, cpx, sizeof cpx);
+    g.mouse_x = 2;
+    g.mouse_y = 1;
+    g.mouse_visible = false;
+    rb_cursor_compose(&l, fb, 16, &g, (rb_rect){0, 0, 16, 16});
+    CHECK_EQ(fb[2 * 16 + 2], 0x00406080u); /* visible=0 leaves framebuffer untouched */
+    g.mouse_visible = true;
+    rb_cursor_compose(&l, fb, 16, &g, (rb_rect){0, 0, 16, 16});
+    CHECK_EQ(fb[2 * 16 + 2], 0x00406080u); /* alpha=0 pixel leaves bg */
+    CHECK_EQ(fb[2 * 16 + 4], 0x00aabbccu); /* alpha=255 pixel at (gx=2, gy=1) -> sx=4..5, sy=2..3 */
+    CHECK_EQ(fb[3 * 16 + 5], 0x00aabbccu);
+    CHECK_EQ(fb[4 * 16 + 4], 0x00ffffffu); /* (2,2) opaque white */
+    CHECK(fb[4 * 16 + 2] != 0x00406080u && fb[4 * 16 + 2] != 0x00ffffffu); /* (1,2) alpha=0x80 blended */
+    rb_layout_free(&l);
+
     uint8_t out[16];
     CHECK_EQ(rbd_encode(out, RBD_KEY, 36, 1, 2), 16);
     uint32_t v[4];
@@ -133,6 +212,11 @@ static void test_display_messages(void)
     CHECK_EQ(motion[1], 900);
     CHECK_EQ(rbd_encode(out, RBD_RELEASE_ALL, 0, 0, 0), 8);
     CHECK_EQ(rbd_encode(out, RBD_REFRESH_RATE, 16, 0, 1), 12);
+    CHECK_EQ(rbd_encode(out, RBD_GAMEPAD, 0x3FF07u, 0, 1), 12);
+    memcpy(v, out, 12);
+    CHECK_EQ(v[0], RBD_GAMEPAD);
+    CHECK_EQ(v[1], 4);
+    CHECK_EQ(v[2], 0x3FF07u);
 }
 
 static int lines_seen;
@@ -313,6 +397,38 @@ static void test_requests(void)
     j = J("{\"crt_bezel\":0}");
     CHECK(rb_parse_set_config(j, &cfg, err, sizeof err) < 0);
     cJSON_Delete(j);
+
+    /* 4.0.0 Pippin & guest_family set_config fields */
+    j = J("{\"cmd\":\"set_config\",\"gamepad_mode\":\"pippin\","
+          "\"pippin_stick_mode\":\"leftDpadRightTrackball\","
+          "\"pippin_gamepad_map\":{\"tr\":\"blue\",\"south\":\"none\"},"
+          "\"pippin_keyboard_mode\":true,\"guest_family\":\"pippin\"}");
+    CHECK_EQ(rb_parse_set_config(j, &cfg, err, sizeof err), 0);
+    CHECK(cfg.has_gamepad_mode && cfg.gamepad_mode == RB_GAMEPAD_PIPPIN);
+    CHECK(cfg.has_pippin_stick_mode && cfg.pippin_stick_mode == RB_PIPPIN_STICK_LEFT_DPAD_RIGHT_TRACKBALL);
+    CHECK(cfg.has_pippin_gamepad_map);
+    CHECK_EQ(cfg.pippin_gamepad_map[RB_GP_BTN_TR], RB_AJ_BLUE);
+    CHECK_EQ(cfg.pippin_gamepad_map[RB_GP_BTN_SOUTH], 0u);
+    CHECK_EQ(cfg.pippin_gamepad_map[RB_GP_BTN_NORTH], RB_AJ_BLUE);
+    CHECK(cfg.has_pippin_keyboard_mode && cfg.pippin_keyboard_mode);
+    CHECK(cfg.has_guest_family && cfg.guest_family == RB_FAMILY_PIPPIN);
+    cJSON_Delete(j);
+
+    const char *bad_cfg[] = {
+        "{\"pippin_stick_mode\":\"analog\"}",
+        "{\"pippin_gamepad_map\":123}",
+        "{\"pippin_gamepad_map\":{\"bogus\":\"red\"}}",
+        "{\"pippin_gamepad_map\":{\"south\":\"purple\"}}",
+        "{\"pippin_keyboard_mode\":\"yes\"}",
+        "{\"guest_family\":\"apple2\"}",
+    };
+    for (size_t i = 0; i < sizeof bad_cfg / sizeof bad_cfg[0]; i++) {
+        j = J(bad_cfg[i]);
+        CHECK(rb_parse_set_config(j, &cfg, err, sizeof err) < 0);
+        cJSON_Delete(j);
+    }
+    CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_POWERMAC_G5), "powermac-g5"));
+    CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_PIPPIN), "pippin"));
     CHECK(!strcmp(rb_scene_name(RB_SCENE_BLACK), "black"));
     CHECK(!strcmp(rb_panel_bg_name(RB_PANEL_BG_GUEST_DIMMED), "guest-dimmed"));
 }

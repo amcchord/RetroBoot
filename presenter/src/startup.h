@@ -24,8 +24,22 @@
 #include "checker.h"
 #include "region.h"
 
-enum rb_startup_style { RB_STARTUP_CLASSIC = 0, RB_STARTUP_OSX = 1 };
+enum rb_startup_style { RB_STARTUP_CLASSIC = 0, RB_STARTUP_OSX = 1, RB_STARTUP_PIPPIN = 2 };
 #define RB_OSX_BOOT_GRAY 0x00c0c0c0u /* measured on original Jaguar and Panther BootX */
+
+/* Pippin boot reveal: transition from checkerboard to Taos display once
+ * genuine non-blank Pippin pixels (>= 1% non-black) hold for >= 48 ms. */
+#define RB_PIPPIN_NONBLANK_PCT 1
+#define RB_PIPPIN_SETTLE_MS 48
+struct rb_pippin_reveal {
+    bool detected;
+    bool have_nonblank;
+    uint64_t nonblank_since_ms;
+    int last_nonblack_pct;
+    int inspections;
+};
+bool rb_startup_pippin_inspect(struct rb_pippin_reveal *r, const uint32_t *px, int w, int h,
+                               int stride_px, uint64_t now_ms);
 
 #define RB_ICON_SIZE 32
 /* The compact Mac's screen interior (the Happy Mac's face area) and the bar,

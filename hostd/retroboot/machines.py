@@ -59,18 +59,40 @@ class MachineUnavailable(MachineError):
 # (QEMU q800, qemu-system-m68k, quadra.py) with its own ROM and PRAM files.
 POWERMAC = "powermac"
 QUADRA800 = "quadra800"
-FAMILIES = (POWERMAC, QUADRA800)
+POWERMAC_G5 = "powermac-g5"
+PIPPIN = "pippin"
+FAMILIES = (POWERMAC, QUADRA800, POWERMAC_G5, PIPPIN)
 CLASSIC = "classic"
 OSX_PROFILES = ("macosx-10.2", "macosx-10.3", "macosx-10.4")
+ALL_OSX_PROFILES = (*OSX_PROFILES, "macosx-10.5")
 GUEST_OS_CHOICES = {CLASSIC: "Mac OS 8.5–9.2.2", "macosx-10.2": "Mac OS X 10.2 Jaguar",
                     "macosx-10.3": "Mac OS X 10.3 Panther", "macosx-10.4": "Mac OS X 10.4 Tiger"}
+G5_OS_CHOICES = {"macosx-10.4": "Mac OS X 10.4 Tiger", "macosx-10.5": "Mac OS X 10.5 Leopard"}
 # Catalog and template (ClassicMac config.json) machineFamily values -> family.
 OSX_TEMPLATE_FAMILY = "powerMacOSX"
+G5_TEMPLATE_FAMILY = "powerMacG5"
+PIPPIN_TEMPLATE_FAMILY = "pippin"
 OSX_CATALOG_FAMILY = "powermac-osx"   # capability-filtered catalog kind; machine family stays powermac
-TEMPLATE_FAMILIES = {"powerMacG4": POWERMAC, OSX_TEMPLATE_FAMILY: POWERMAC, "quadra800": QUADRA800}
-FAMILY_LABELS = {POWERMAC: "PowerPC", QUADRA800: "68k"}
+TEMPLATE_FAMILIES = {
+    "powerMacG4": POWERMAC,
+    OSX_TEMPLATE_FAMILY: POWERMAC,
+    "quadra800": QUADRA800,
+    G5_TEMPLATE_FAMILY: POWERMAC_G5,
+    PIPPIN_TEMPLATE_FAMILY: PIPPIN,
+}
+FAMILY_LABELS = {
+    POWERMAC: "PowerPC",
+    QUADRA800: "68k",
+    POWERMAC_G5: "PowerPC G5",
+    PIPPIN: "Pippin",
+}
 # What each family runs, for New Blank Disk (panel and web).
-FAMILY_CHOICES = {POWERMAC: "PowerPC: Mac OS 8.5–9.2.2", QUADRA800: "68k Quadra: System 7.1–Mac OS 8.1"}
+FAMILY_CHOICES = {
+    POWERMAC: "PowerPC: Mac OS 8.5–9.2.2",
+    QUADRA800: "68k Quadra: System 7.1–Mac OS 8.1",
+    POWERMAC_G5: "Power Mac G5: Mac OS X 10.3–10.4",
+    PIPPIN: "Apple / Bandai Pippin",
+}
 ROM_FILE = "Quadra800.rom"           # a Quadra Mac's ROM and PRAM, in its machine directory
 PRAM_FILE = "pram.img"
 _FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
@@ -87,11 +109,13 @@ def family_of_template(template) -> str | None:
 
 # machine.json schema_version: 1 for Power Macs, as always; 2 for 68k Macs, so a RetroBoot
 # from before 68k Macs (Go Back to the Previous Version), which reads only 1, leaves them out
-# instead of starting them as Power Macs. Schema 3 is OS X (also hidden from
-# pre-OS-X versions); this hostd reads all three.
-SCHEMA_VERSIONS = (1, 2, 3)
+# instead of starting them as Power Macs. Schema 3 is OS X, schema 4 is G5 / Pippin (also
+# hidden from 3.5.1 and earlier); this hostd reads all four.
+SCHEMA_VERSIONS = (1, 2, 3, 4)
 QUADRA_SCHEMA = 2
 OSX_SCHEMA = 3
+G5_SCHEMA = 4
+PIPPIN_SCHEMA = 4
 
 
 def guest_os_of_template(template) -> str:
@@ -101,23 +125,33 @@ def guest_os_of_template(template) -> str:
     value must fail closed instead of silently installing classic startup extensions.
     """
     value = template.get("guestOS", CLASSIC) if isinstance(template, dict) else CLASSIC
-    if not isinstance(value, str) or value not in GUEST_OS_CHOICES:
-        raise MachineError("This Mac's operating system is not supported by this RetroBoot.")
     tag = template.get("machineFamily", "powerMacG4") if isinstance(template, dict) else "powerMacG4"
-    if (value in OSX_PROFILES) != (tag == OSX_TEMPLATE_FAMILY):
+    fam = family_of_template(template)
+    valid = (*GUEST_OS_CHOICES, "macosx-10.5") if fam == POWERMAC_G5 else tuple(GUEST_OS_CHOICES)
+    if not isinstance(value, str) or value not in valid:
+        raise MachineError("This Mac's operating system is not supported by this RetroBoot.")
+    if (value in ALL_OSX_PROFILES) != (tag in (OSX_TEMPLATE_FAMILY, G5_TEMPLATE_FAMILY)):
         raise MachineError("Mac OS X needs its own machine type and operating-system version.")
-    if value != CLASSIC and family_of_template(template) != POWERMAC:
+    if value != CLASSIC and fam not in (POWERMAC, POWERMAC_G5):
         raise MachineError("Mac OS X needs a PowerPC Mac.")
+    if fam == POWERMAC_G5 and value not in ALL_OSX_PROFILES:
+        raise MachineError("Power Mac G5 requires Mac OS X.")
     return value
 
 
 def family_fields(template) -> dict:
     """machine.json fields for a new Mac made from ``template`` (catalog import, the
     installer, image builds): nothing for a Power Mac (machine.json stays as before)."""
-    if family_of_template(template) == QUADRA800:
+    fam = family_of_template(template)
+    if fam == QUADRA800:
         guest_os_of_template(template)
         return {"schema_version": QUADRA_SCHEMA, "family": QUADRA800, "rom": ROM_FILE, "pram": PRAM_FILE}
+    if fam == PIPPIN:
+        guest_os_of_template(template)
+        return {"schema_version": PIPPIN_SCHEMA, "family": PIPPIN, "guest_os": CLASSIC}
     profile = guest_os_of_template(template)
+    if fam == POWERMAC_G5:
+        return {"schema_version": G5_SCHEMA, "family": POWERMAC_G5, "guest_os": profile, "nvram": "nvram.img"}
     if profile in OSX_PROFILES:
         # Versions before OS X support read only schemas 1/2. Go Back must hide an
         # OS X Mac rather than start it with classic drivers and disk preparation.
@@ -328,7 +362,7 @@ class Machine:
 
     @property
     def family(self) -> str:
-        """POWERMAC (the default: machine.json without "family") or QUADRA800."""
+        """POWERMAC (default), QUADRA800, POWERMAC_G5, or PIPPIN."""
         return self.meta.get("family") or POWERMAC
 
     @property
@@ -336,12 +370,20 @@ class Machine:
         return self.family == QUADRA800
 
     @property
+    def g5(self) -> bool:
+        return self.family == POWERMAC_G5
+
+    @property
+    def pippin(self) -> bool:
+        return self.family == PIPPIN
+
+    @property
     def guest_os(self) -> str:
         return self.meta.get("guest_os") or guest_os_of_template(self.meta.get("template"))
 
     @property
     def osx(self) -> bool:
-        return self.guest_os in OSX_PROFILES
+        return self.guest_os in ALL_OSX_PROFILES
 
     @property
     def nvram(self) -> Path:
@@ -363,10 +405,14 @@ class Machine:
         return (self.meta.get("source") or {}).get("type") == "blank"
 
     def startup_volume(self) -> str:
+        if self.pippin:
+            return "system"
         return startup_volume(self.disk, osx=self.osx)
 
     def needs_cd(self) -> bool:
         """A blank disk that has no Mac OS yet: it starts up from a CD."""
+        if self.pippin:
+            return False
         return self.blank and self.startup_volume() != "system"
 
     def state(self) -> dict:
@@ -394,7 +440,11 @@ class Machine:
         return self.meta
 
     def _write_meta(self) -> None:
-        if self.quadra:
+        if self.pippin:
+            self.meta["schema_version"] = PIPPIN_SCHEMA
+        elif self.g5:
+            self.meta["schema_version"] = G5_SCHEMA
+        elif self.quadra:
             self.meta["schema_version"] = QUADRA_SCHEMA     # an earlier build may have written 1
         elif self.osx:
             self.meta["schema_version"] = OSX_SCHEMA
@@ -407,6 +457,10 @@ class Machine:
     def cpu_label(self, active_cpu: str | None = None) -> str:
         if self.quadra:
             return "Motorola 68040"
+        if self.pippin:
+            return "PowerPC 603 (Pippin)"
+        if self.g5:
+            return "PowerPC G5 (970FX)"
         if self.osx:
             return "PowerPC G4 (7400)"
         cpu = self.settings().get("cpu") or active_cpu or "7400"
@@ -414,11 +468,13 @@ class Machine:
 
     def public(self) -> dict:
         st = self.state()
-        try:
-            stat = self.disk.stat()
-            disk = {"bytes": stat.st_size, "allocated_bytes": stat.st_blocks * 512}
-        except OSError:
-            disk = None
+        disk = None
+        if not self.pippin:
+            try:
+                stat = self.disk.stat()
+                disk = {"bytes": stat.st_size, "allocated_bytes": stat.st_blocks * 512}
+            except OSError:
+                disk = None
         return {"id": self.id, "name": self.name, "os_version": self.meta.get("os_version"),
                 "created": self.meta.get("created"), "source": self.meta.get("source"),
                 "disk": disk, "clean": st.get("clean", True), "last_exit": st.get("last_exit"),
@@ -430,8 +486,14 @@ class Machine:
 
 _CLASSIC_RAM_CHOICES = (256, 384, 512, 768, 896)
 _OSX_RAM_CHOICES = (128, 256, 384, 512, 768, 896, 1024, 1536, 2048)
+_G5_RAM_CHOICES = (512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384)
+_PIPPIN_RAM_CHOICES = (5, 6, 8, 13, 16)
 _QUADRA_RAM_CHOICES = (64, 128, 256)
 _VALID_GRAPHICS = ("vga", "ati-radeon")
+_VALID_G5_GRAPHICS = ("ati-radeon9800", "ati-radeon7000", "standard")
+_VALID_G5_GL_MODES = ("fast", "on", "off")
+_VALID_PIPPIN_VIDEO = ("ntsc", "pal", "vga")
+_VALID_PIPPIN_BOOT = ("chooser", "direct")
 _VALID_ADAPTERS = ("ethernet", "airport")
 _VALID_CPUS = ("7400", "g3")
 
@@ -448,12 +510,41 @@ def _snap_ram(val: int, choices: tuple[int, ...], minimum: int = 0) -> int:
 
 def default_machine_settings(machine: Machine, *, recommended_settings: dict | None = None,
                              host_ram_mb: int | None = None, gl_available: bool = False,
-                             quadra_max_mb: int | None = None) -> dict:
+                             quadra_max_mb: int | None = None,
+                             g5_gl_available: bool = False) -> dict:
     """Initial per-Mac hardware settings derived from catalog recommendedSettings,
     machine.json['template'], and host RAM / OpenGL capabilities (#44)."""
     rs = dict(recommended_settings or machine.meta.get("recommended_settings") or {})
     tpl = machine.meta.get("template") if isinstance(machine.meta.get("template"), dict) else {}
     out: dict[str, Any] = {}
+    if machine.pippin:
+        req_ram = rs.get("ram_mb") or tpl.get("ramMB")
+        out["ram_mb"] = req_ram if req_ram in _PIPPIN_RAM_CHOICES else 13
+        vo = rs.get("video_out") or tpl.get("pippinVideoOut")
+        out["video_out"] = vo if vo in _VALID_PIPPIN_VIDEO else "ntsc"
+        bm = rs.get("boot_mode")
+        out["boot_mode"] = bm if bm in _VALID_PIPPIN_BOOT else "chooser"
+        out["active_disc"] = rs.get("active_disc") or "none"
+        return out
+    if machine.g5:
+        req_cpus = rs.get("g5_cpus") or tpl.get("cpuCount")
+        out["g5_cpus"] = req_cpus if isinstance(req_cpus, int) and 1 <= req_cpus <= 16 else 2
+        if machine.guest_os == "macosx-10.3":
+            out["g5_cpus"] = min(out["g5_cpus"], 2)
+        req_ram = rs.get("g5_ram_mb") or rs.get("ram_mb") or tpl.get("ramMB")
+        target = int(req_ram) if isinstance(req_ram, int) and not isinstance(req_ram, bool) else 2048
+        if host_ram_mb is not None and host_ram_mb < 2500:
+            target = min(target, 1024)
+        out["g5_ram_mb"] = _snap_ram(target, _G5_RAM_CHOICES, 512)
+        gfx = rs.get("g5_graphics") or tpl.get("graphicsCard")
+        out["g5_graphics"] = gfx if gfx in _VALID_G5_GRAPHICS else "ati-radeon9800"
+        gl_mode = rs.get("g5_gl_mode") or tpl.get("g5GraphicsGLMode")
+        if gl_mode in _VALID_G5_GL_MODES:
+            out["g5_gl_mode"] = gl_mode if g5_gl_available else "off"
+        else:
+            out["g5_gl_mode"] = "fast" if g5_gl_available else "off"
+        out["guest_adapter"] = "ethernet"
+        return out
     if machine.osx:
         tpl_id = str((machine.meta.get("source") or {}).get("template_id") or "")
         is_deluxe = "deluxe" in machine.id.lower() or "deluxe" in machine.name.lower() or "deluxe" in tpl_id.lower()
@@ -501,24 +592,67 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
 
 
 def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: int | None = None,
-                              quadra_max_mb: int | None = None, gl_available: bool = True) -> dict:
+                              quadra_max_mb: int | None = None, gl_available: bool = True,
+                              g5_gl_available: bool = True) -> dict:
     """Validate and merge per-machine settings for ``machine.json['settings']``."""
     if not isinstance(changes, dict):
         raise ValueError("Settings must be a JSON object.")
     cur = machine.settings()
-    allowed = {"graphics", "guest_adapter"}
-    if machine.osx:
-        allowed |= {"osx_ram_mb", "ram_mb"}
+    if machine.pippin:
+        allowed = {"ram_mb", "video_out", "boot_mode", "active_disc"}
+    elif machine.g5:
+        allowed = {"g5_cpus", "g5_ram_mb", "ram_mb", "g5_graphics", "g5_gl_mode", "graphics", "guest_adapter"}
+    elif machine.osx:
+        allowed = {"graphics", "guest_adapter", "osx_ram_mb", "ram_mb"}
     elif machine.quadra:
-        allowed |= {"ram_mb"}
+        allowed = {"graphics", "guest_adapter", "ram_mb"}
     else:
-        allowed |= {"ram_mb", "cpu"}
+        allowed = {"graphics", "guest_adapter", "ram_mb", "cpu"}
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"Unsupported per-machine setting(s): {', '.join(sorted(unknown))}.")
     merged = dict(cur)
     for k, v in changes.items():
-        if k == "osx_ram_mb" or (machine.osx and k == "ram_mb"):
+        if machine.pippin and k == "ram_mb":
+            if type(v) is not int or not 5 <= v <= 16:
+                raise ValueError("Pippin memory must be between 5 MB and 16 MB.")
+            merged["ram_mb"] = v
+        elif k == "video_out":
+            if v not in _VALID_PIPPIN_VIDEO:
+                raise ValueError(f"Pippin video output must be one of {_VALID_PIPPIN_VIDEO}.")
+            merged["video_out"] = v
+        elif k == "boot_mode":
+            if v not in _VALID_PIPPIN_BOOT:
+                raise ValueError("Pippin boot mode must be chooser or direct.")
+            merged["boot_mode"] = v
+        elif k == "active_disc":
+            if (not isinstance(v, str) or not v or len(v) > 160
+                    or v.startswith(".") or "/" in v or "\\" in v or ".." in v
+                    or any(ord(ch) < 32 or ord(ch) == 127 for ch in v)):
+                raise ValueError("Invalid Pippin disc identifier.")
+            merged["active_disc"] = v
+        elif k == "g5_cpus":
+            if type(v) is not int or not 1 <= v <= 16:
+                raise ValueError("Power Mac G5 CPUs must be between 1 and 16.")
+            if machine.guest_os == "macosx-10.3" and v > 2:
+                raise ValueError("Mac OS X 10.3 Panther supports up to 2 CPUs on Power Mac G5.")
+            merged["g5_cpus"] = v
+        elif k == "g5_ram_mb" or (machine.g5 and k == "ram_mb"):
+            if type(v) is not int or not 512 <= v <= 16384:
+                raise ValueError("Power Mac G5 memory must be between 512 MB and 16384 MB.")
+            merged["g5_ram_mb"] = v
+        elif k == "g5_graphics" or (machine.g5 and k == "graphics"):
+            val = "standard" if v == "vga" else v
+            if val not in _VALID_G5_GRAPHICS:
+                raise ValueError(f"Power Mac G5 graphics must be one of {_VALID_G5_GRAPHICS}.")
+            merged["g5_graphics"] = val
+        elif k == "g5_gl_mode":
+            if v not in _VALID_G5_GL_MODES:
+                raise ValueError("Power Mac G5 OpenGL mode must be fast, on, or off.")
+            if v in ("fast", "on") and not g5_gl_available:
+                raise ValueError("Host OpenGL 3.3 acceleration is not available on this computer.")
+            merged["g5_gl_mode"] = v
+        elif k == "osx_ram_mb" or (machine.osx and not machine.g5 and k == "ram_mb"):
             if type(v) is not int or v not in _OSX_RAM_CHOICES:
                 raise ValueError(f"Mac OS X memory must be one of {_OSX_RAM_CHOICES} MB.")
             if machine.guest_os == "macosx-10.4" and v < 256:
@@ -619,17 +753,24 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
         raise MachineError("Unknown kind of Mac")
     profile = guest_os_of_template(meta.get("template"))
     stored_profile = meta.get("guest_os", profile)
-    if not isinstance(stored_profile, str) or stored_profile not in GUEST_OS_CHOICES:
+    valid_profiles = (*GUEST_OS_CHOICES, "macosx-10.5") if family == POWERMAC_G5 else tuple(GUEST_OS_CHOICES)
+    if not isinstance(stored_profile, str) or stored_profile not in valid_profiles:
         raise MachineError("Unknown operating system")
     if stored_profile != profile:
         raise MachineError("The Mac's operating system does not match its settings.")
-    if profile in OSX_PROFILES and (family != POWERMAC or meta["schema_version"] != OSX_SCHEMA):
+    if profile in ALL_OSX_PROFILES and family not in (POWERMAC, POWERMAC_G5):
+        raise MachineError("Mac OS X needs a PowerPC Mac.")
+    if profile in ALL_OSX_PROFILES and family == POWERMAC and meta["schema_version"] != OSX_SCHEMA:
         raise MachineError("Mac OS X requires the OS X machine format.")
+    if family == POWERMAC_G5 and (profile not in ALL_OSX_PROFILES or meta["schema_version"] != G5_SCHEMA):
+        raise MachineError("Power Mac G5 requires schema version 4 and Mac OS X.")
+    if family == PIPPIN and (profile != CLASSIC or meta["schema_version"] != PIPPIN_SCHEMA):
+        raise MachineError("Pippin requires schema version 4.")
     if meta["schema_version"] == OSX_SCHEMA and profile not in OSX_PROFILES:
         raise MachineError("The OS X machine format requires an OS X profile.")
-    if "nvram" in meta and (profile not in OSX_PROFILES or meta["nvram"] != "nvram.img"):
+    if "nvram" in meta and (profile not in ALL_OSX_PROFILES or meta["nvram"] != "nvram.img"):
         raise MachineError("Invalid OS X startup-memory file name")
-    if profile in OSX_PROFILES:
+    if profile in ALL_OSX_PROFILES:
         from .osx_identity import validate
         try:
             validate(profile, meta.get("os_version"), meta.get("os_build"))
@@ -722,7 +863,7 @@ class MachineRegistry:
         except (OSError, ValueError):
             return None
         m = Machine(machine_id, d, meta)
-        if not m.disk.is_file():
+        if not m.pippin and not m.disk.is_file():
             return None
         return m
 
@@ -737,11 +878,16 @@ class MachineRegistry:
         (``family`` QUADRA800) gets a copy of ``rom``, a verified Quadra 800 ROM (the ROM
         store's, quadra.RomStore), and its PRAM from the emulator package at its first start."""
         name = clean_machine_name(name)
-        if family not in FAMILIES:
+        if family not in (POWERMAC, QUADRA800, POWERMAC_G5):
             raise MachineError("Choose the kind of Mac.")
-        tag = OSX_TEMPLATE_FAMILY if guest_os in OSX_PROFILES else "powerMacG4" if family == POWERMAC else family
+        tag = (
+            G5_TEMPLATE_FAMILY if family == POWERMAC_G5
+            else OSX_TEMPLATE_FAMILY if guest_os in OSX_PROFILES
+            else "powerMacG4" if family == POWERMAC
+            else family
+        )
         template = {"machineFamily": tag, "guestOS": guest_os}
-        if family != POWERMAC and guest_os != CLASSIC:
+        if family not in (POWERMAC, POWERMAC_G5) and guest_os != CLASSIC:
             raise MachineError("Mac OS X needs a PowerPC Mac.")
         guest_os_of_template(template)
         top = max(blank_sizes_gb(family)) * 1024 ** 3 if family == QUADRA800 else BLANK_MAX_BYTES
@@ -764,6 +910,10 @@ class MachineRegistry:
                 meta.update(family_fields({"machineFamily": QUADRA800}), template={"machineFamily": QUADRA800})
                 shutil.copyfile(rom, staging / ROM_FILE)
                 os.chmod(staging / ROM_FILE, 0o644)
+            elif family == POWERMAC_G5:
+                meta.update(family_fields(template), template=template)
+                from . import g5
+                g5.prepare(Machine(mid, staging, meta), self.paths.qemu_g5_package)
             elif guest_os in OSX_PROFILES:
                 meta.update(family_fields(template), template=template)
                 from .osx import prepare as osx_prepare
@@ -780,10 +930,50 @@ class MachineRegistry:
             raise MachineError("The new disk could not be made.")
         return m
 
+    def create_pippin(self, name: str = "Apple Pippin", *, settings: dict | None = None) -> Machine:
+        """Create an Apple / Bandai Pippin console machine (no hard disk; flash/nvram/pram)."""
+        name = clean_machine_name(name)
+        root = self.paths.machines
+        root.mkdir(parents=True, exist_ok=True)
+        mid = self.unique_id(name)
+        staging = root / f"{STAGING_PREFIX}{os.getpid()}-{int(time.time() * 1000)}"
+        staging.mkdir()
+        try:
+            template = {"machineFamily": PIPPIN_TEMPLATE_FAMILY, "guestOS": CLASSIC}
+            meta: dict[str, Any] = {
+                "schema_version": PIPPIN_SCHEMA,
+                "id": mid,
+                "name": name,
+                "os_version": "Pippin OS",
+                "family": PIPPIN,
+                "guest_os": CLASSIC,
+                "created": wall(),
+                "source": {"type": "pippin"},
+                "template": template,
+            }
+            m_stage = Machine(mid, staging, meta)
+            from . import pippin
+            pippin.prepare(m_stage, self.paths.qemu_package)
+            if settings:
+                meta["settings"] = validate_machine_settings(m_stage, settings)
+            atomic_write_json(staging / "machine.json", meta)
+            atomic_write_json(staging / "state.json", {"clean": True, "last_exit": None})
+            os.chmod(staging, 0o770)
+            os.rename(staging, root / mid)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+        m = self.get(mid)
+        if m is None:
+            raise MachineError("The Pippin console could not be created.")
+        return m
+
     def validate(self, machine: Machine | None) -> list[str]:
         problems = []
         if machine is None:
             return ["No Mac OS machine is installed."]
+        if machine.pippin:
+            return []
         try:
             size = machine.disk.stat().st_size
             if size < 512 or size % 512:
@@ -908,6 +1098,12 @@ class LaunchOptions:
 def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | None,
                options: LaunchOptions | None = None) -> list[str]:
     options = options or LaunchOptions()
+    if machine.g5:
+        from .g5 import build_argv as g5_argv
+        return g5_argv(machine, settings, paths, display, options)
+    if machine.pippin:
+        from .pippin import build_argv as pippin_argv
+        return pippin_argv(machine, settings, paths, display, options)
     if machine.osx:
         from .osx import build_argv as osx_argv
         return osx_argv(machine, settings, paths, display, options)
@@ -984,6 +1180,7 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
             "-cpu", cpu, "-m", str(ram), *data_dirs,
             *graphics.launch_device_args(card, display, eff_settings, exact,
                                          direct_framebuffer=direct_framebuffer(machine.meta.get("template"))),
+            *(["-global", "cuda.idle-irq-ms=50"] if via == "cuda" and card == graphics.STANDARD else []),
             "-global", f"macio-ide.dma-completion-delay-ns={1000000 if boot_cd else 0}",
             # Disk boots: finish an in-flight PIO read before a status read, so OpenBIOS's
             # polling no longer stalls (Mac OS gray ~7 s after launch instead of ~16 s, and
@@ -1061,7 +1258,7 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
         args += ["-device", device_arg(options.usb_wheel_per_report)]
     if sharing:
         share = safe_path(paths.share, "share path", "dir")
-        args += ["-device", f"virtio-9p-pci,fsdev=share0,mount_tag={tag}",
+        args += ["-device", f"virtio-9p-pci,addr=0x14,fsdev=share0,mount_tag={tag}",
                  "-fsdev", f"local,id=share0,security_model=none,path={share}"]
     return args
 
@@ -1070,15 +1267,30 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
                 run_as: str | None, display_backend: str, ndrv: dict | None = None,
                 lab_qmp: Path | None = None, loader: dict | None = None) -> dict:
     """The argv.json document consumed by guest-launcher."""
-    writable = [str(machine.dir), str(machine.disk), str(paths.share)]
-    if machine.family == QUADRA800:
+    if machine.pippin:
+        from . import pippin
+        writable = [
+            str(machine.dir),
+            str(machine.dir / pippin.FLASH_FILE),
+            str(machine.dir / pippin.NVRAM_FILE),
+            str(machine.dir / pippin.PRAM_FILE),
+        ]
+        package = {"root": str(paths.qemu_package), "verify": list(CRITICAL_PACKAGE_FILES)}
+    elif machine.family == QUADRA800:
+        writable = [str(machine.dir), str(machine.disk), str(paths.share)]
         # The 68k package; the launcher checks the Mac's ROM again (``rom``) and gives
         # QEMU its PRAM file to write.
         from .quadra import PACKAGE_FILES, ROM_SHA256
         package = {"root": str(paths.qemu_m68k_package), "verify": list(PACKAGE_FILES),
                    "rom": {"dir": str(machine.dir), "files": {machine.rom.name: ROM_SHA256}}}
         writable.insert(2, str(machine.pram))
+    elif machine.g5:
+        writable = [str(machine.dir), str(machine.disk), str(paths.share)]
+        from .g5 import PACKAGE_FILES as G5_PACKAGE_FILES
+        package = {"root": str(paths.qemu_g5_package), "verify": list(G5_PACKAGE_FILES)}
+        writable.insert(2, str(machine.nvram))
     else:
+        writable = [str(machine.dir), str(machine.disk), str(paths.share)]
         package = {"root": str(paths.qemu_package), "verify": list(CRITICAL_PACKAGE_FILES)}
         if machine.osx:
             from .osx import PACKAGE_FILES as OSX_PACKAGE_FILES
@@ -1109,12 +1321,21 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
         "run_as": run_as,
         "writable": writable,
         "cwd": str(machine.dir),
-        "boot_speed": "realtime" if machine.family == QUADRA800 or machine.osx else settings["machine.boot_speed"],
+        "boot_speed": ("realtime" if machine.family in (QUADRA800, POWERMAC_G5, PIPPIN) or machine.osx
+                       else settings["machine.boot_speed"]),
         "timezone": settings.get("system.timezone", "UTC"),
     }
-    if machine.family == QUADRA800:
-        spec["family"] = QUADRA800
-    if machine.osx:
+    if machine.family in (QUADRA800, POWERMAC_G5, PIPPIN):
+        spec["family"] = machine.family
+    if machine.g5:
+        spec["guest_os"] = machine.guest_os
+        spec["os_build"] = machine.meta.get("os_build")
+        if any(a.startswith("ati-radeon9800,") and ",gl=off," not in a for a in argv):
+            from . import g5_graphics
+            if g5_graphics.hardware_ready():
+                spec["egl_render_node"] = g5_graphics.host_gl()["render_node"]
+                spec["shader_cache"] = str(paths.data / "cache" / "mesa-g5")
+    elif machine.osx:
         spec["guest_os"] = machine.guest_os
         spec["os_build"] = machine.meta.get("os_build")
         if any(a.startswith("ati-vga,") for a in argv):

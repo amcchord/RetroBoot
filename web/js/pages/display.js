@@ -1,16 +1,67 @@
-import { h, swap, Scope } from '../util.js';
-import { win, kv, pageHeader, loading, button, confirm, dialog, toast } from '../ui.js';
+import { h, swap, Scope, uid } from '../util.js';
+import { win, kv, pageHeader, loading, button, badge, confirm, dialog, toast } from '../ui.js';
 import { store, subscribe, refreshStatus, refreshSettings, guestRunning } from '../store.js';
-import { get, post, asJob, friendlyMessage } from '../api.js';
+import { get, post, patch, asJob, friendlyMessage } from '../api.js';
 import { track, doneMessage } from '../jobs.js';
-import { settingsPanels } from '../settings.js';
+import { settingsPanels, startupFamily, currentValue, setDraft } from '../settings.js';
 import { liveScreen } from '../screen.js';
 import { hw } from '../words.js';
 import { hostPower } from '../actions.js';
+import { openRomModal, isG5CompatibleOsx } from '../roms.js';
 
 export const meta = { title: 'Display & Input', icon: 'display' };
 
 const TURNS = { 0: 'Standard', 90: '90° clockwise', 180: '180°', 270: '90° counterclockwise' };
+
+const APPLEJACK_TARGETS = [
+  ['dpad_up', 'D-Pad Up'],
+  ['dpad_down', 'D-Pad Down'],
+  ['dpad_left', 'D-Pad Left'],
+  ['dpad_right', 'D-Pad Right'],
+  ['red', 'Red (Bottom)'],
+  ['green', 'Green (Right)'],
+  ['yellow', 'Yellow (Left)'],
+  ['blue', 'Blue (Top)'],
+  ['ltrigger', 'Left Trigger'],
+  ['rtrigger', 'Right Trigger'],
+  ['square', 'Square (Left)'],
+  ['circle', 'Circle (Center)'],
+  ['triangle', 'Triangle (Right)'],
+  ['none', 'Unmapped'],
+];
+
+const DEFAULT_GAMEPAD_MAP = {
+  dpad_up: 'dpad_up',
+  dpad_down: 'dpad_down',
+  dpad_left: 'dpad_left',
+  dpad_right: 'dpad_right',
+  south: 'red',
+  east: 'green',
+  west: 'yellow',
+  north: 'blue',
+  tl2: 'ltrigger',
+  tr2: 'rtrigger',
+  select: 'square',
+  tl: 'circle',
+  start: 'triangle',
+};
+
+const GAMEPAD_INPUT_LABELS = {
+  dpad_up: 'D-Pad Up',
+  dpad_down: 'D-Pad Down',
+  dpad_left: 'D-Pad Left',
+  dpad_right: 'D-Pad Right',
+  south: 'A / Cross',
+  east: 'B / Circle',
+  west: 'X / Square',
+  north: 'Y / Triangle',
+  tl: 'LB / L1',
+  tr: 'RB / R1',
+  tl2: 'LT / L2',
+  tr2: 'RT / R2',
+  select: 'Select / View',
+  start: 'Start / Menu',
+};
 
 function rotationText(s) {
   const d = s.display || {};
@@ -30,11 +81,53 @@ function touchText(s) {
 
 const size = (a) => (a ? `${a[0]} × ${a[1]}` : null);
 
-/** 3D acceleration (ATI Radeon): what Mac OS uses now, what it needs, and installing ATI's software. */
+/** 3D acceleration (ATI Radeon G4 / G5): what Mac OS uses now, host GL readiness, and ROM setup. */
 function graphicsInfo(onInstall) {
   const g = (store.status || {}).graphics;
   if (!g) return loading();
-  if (g.family === 'quadra800') return h('p', { class: 'muted small' }, '3D acceleration needs a PowerPC Mac. The startup Mac is a 68k Mac (Quadra 800), which uses its own graphics card.');
+  const fam = startupFamily();
+  if (g.family === 'quadra800' || fam === 'quadra800') {
+    return h('p', { class: 'muted small' }, '3D acceleration needs a PowerPC Mac. The startup Mac is a 68k Mac (Quadra 800), which uses its own graphics card.');
+  }
+  if (g.family === 'pippin' || fam === 'pippin') {
+    const vout = currentValue('pippin.video_out') || 'ntsc';
+    return h('div', null,
+      kv([
+        ['Console graphics', 'Pippin Taos Video'],
+        ['Video output', vout.toUpperCase()],
+      ]),
+      h('p', { class: 'muted small' }, 'Pippin video output (NTSC / PAL / VGA) is shared with Machine & Startup and the Pippin Game Chooser.'),
+    );
+  }
+  const m = store.settings;
+  const activeId = currentValue('machine.active');
+  const activeChoice = m?.defs.get('machine.active')?.choices?.find((c) => c.value === activeId);
+  const g5 = g.g5 || null;
+  const isG5 = g.family === 'powermac-g5' || fam === 'powermac-g5' || (g5 && activeChoice && isG5CompatibleOsx({ id: activeChoice.value, name: activeChoice.label, guest_os: activeChoice.guest_os }));
+  if (isG5 && g5) {
+    const card = currentValue('display.g5_graphics') || g5.default_graphics || 'ati-radeon9800';
+    const glMode = currentValue('display.g5_gl_mode') || g5.default_gl_mode || 'fast';
+    const r9800 = g5.radeon9800_rom ? 'Installed (SHA-256 verified)' : 'Not installed';
+    const r7000 = g5.radeon7000_rom ? 'Installed (SHA-256 verified)' : 'Not installed';
+    const cardLabel = card === 'ati-radeon9800' ? 'ATI Radeon 9800 (3D)' : card === 'ati-radeon7000' ? 'ATI Radeon 7000 (3D)' : 'Standard VGA';
+    const romKind = card === 'ati-radeon7000' ? 'ati-radeon-7000' : 'ati-radeon-9800';
+    return h('div', null,
+      kv([
+        ['G5 graphics card', cardLabel],
+        ['3D GL mode', card === 'standard' ? 'Off (Standard VGA)' : glMode],
+        ['Host GPU acceleration', g5.hardware_ready ? `Ready (${g5.renderer || 'OpenGL 3.3 Core'})` : `Unavailable (${g5.reason || 'software fallback'})`],
+        ['Radeon 9800 ROM', r9800],
+        ['Radeon 7000 ROM', r7000],
+      ]),
+      h('div', { class: 'button-row' },
+        button('Download / Upload Radeon ROM…', {
+          icon: 'powermac_g5',
+          focusKey: 'display-g5-rom',
+          onClick: () => openRomModal({ kind: romKind, machineName: activeChoice?.label || 'Power Mac G5' }),
+        }),
+      ),
+    );
+  }
   const running = g.running ? (g.running === 'ati-radeon' ? '3D acceleration (ATI Radeon)' : 'Standard') : null;
   const rows = [
     ['Mac OS uses', running || 'Not running'],
@@ -51,6 +144,64 @@ function graphicsInfo(onInstall) {
   return h('div', null, ...parts);
 }
 
+function appleJackWindow() {
+  const m = store.settings;
+  const fam = startupFamily();
+  const mode = currentValue('input.gamepad_mode');
+  const hasPippin = fam === 'pippin' || mode === 'pippin' || (m?.defs.get('machine.active')?.choices || []).some((c) => c.family === 'pippin');
+  if (!hasPippin) return null;
+  const stick = currentValue('input.pippin_stick_mode') || 'bothTrackball';
+  const kbd = currentValue('input.pippin_keyboard_mode');
+  const curMap = { ...DEFAULT_GAMEPAD_MAP, ...(typeof currentValue('input.pippin_gamepad_map') === 'object' ? currentValue('input.pippin_gamepad_map') : {}) };
+  const editMapping = async () => {
+    const draftMap = { ...curMap };
+    const rows = Object.entries(GAMEPAD_INPUT_LABELS).map(([btnKey, btnLabel]) => {
+      const selId = uid('aj');
+      const sel = h('select', { id: selId, onchange: (e) => { draftMap[btnKey] = e.target.value; } },
+        ...APPLEJACK_TARGETS.map(([val, lbl]) => h('option', { value: val, selected: (draftMap[btnKey] || 'none') === val }, lbl)));
+      return h('div', { class: 'field-inline' }, h('label', { for: selId }, btnLabel), h('div', { class: 'select-wrap' }, sel));
+    });
+    const choice = await dialog({
+      title: 'AppleJack Button Mapping',
+      icon: 'pippin',
+      wide: true,
+      message: ['Map each physical controller button to an AppleJack Pippin input.'],
+      content: h('div', { class: 'aj-map-grid' }, ...rows),
+      buttons: [
+        { label: 'Reset Defaults', value: 'reset' },
+        { label: 'Cancel', value: 'cancel' },
+        { label: 'Save Mapping', value: 'save', variant: 'default', primary: true },
+      ],
+    });
+    if (choice === 'cancel' || !choice) return;
+    const nextMap = choice === 'reset' ? { ...DEFAULT_GAMEPAD_MAP } : draftMap;
+    if (m?.defs.has('input.pippin_gamepad_map')) {
+      setDraft('input.pippin_gamepad_map', nextMap);
+      toast('AppleJack mapping staged. Click Apply in the changes bar to save.', { level: 'info', timeout: 6000 });
+    } else if (m) {
+      try {
+        await patch('/api/v1/settings', { revision: m.revision, changes: { 'input.pippin_gamepad_map': nextMap } });
+        toast('AppleJack mapping saved.', { level: 'ok' });
+        await refreshSettings();
+      } catch (err) {
+        toast(friendlyMessage(err), { level: 'error' });
+      }
+    }
+  };
+  return win({ title: 'AppleJack Pippin Controller', icon: 'pippin' },
+    kv([
+      ['Controller mode', mode || 'pippin'],
+      ['Analog sticks', stick],
+      ['Keyboard mapping', kbd === false ? 'Off' : 'On (Arrows + Z/X/C/V + Q/E + 1/2/3)'],
+    ]),
+    h('p', { class: 'muted small' }, 'Home / Guide or Select + Start opens the in-game Pippin menu. Edit stick mode and keyboard mapping under Keyboard and Pointer, or customize button bindings below.'),
+    h('div', { class: 'row-actions' },
+      button('Configure Button Mapping…', { icon: 'pippin', className: 'btn-small', focusKey: 'aj-map-btn', onClick: editMapping }),
+      h('a', { class: 'btn btn-small', href: '#/devices' }, 'Connected Controllers…'),
+    ),
+  );
+}
+
 function current() {
   const s = store.status || {};
   const d = s.display || null;
@@ -58,7 +209,7 @@ function current() {
   const mode = d.mode ? `${d.mode[0]} × ${d.mode[1]}${d.mode[2] ? `, ${d.mode[2]} Hz` : ''}` : '—';
   return kv([
     [hw().Display, mode],
-    ['Mac OS screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : 'Not running'],
+    ['Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : 'Not running'],
     ['Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,
@@ -70,6 +221,7 @@ export function render() {
   const scope = new Scope();
   const curEl = h('div');
   const gfxEl = h('div');
+  const ajEl = h('div');
   const piEl = h('div');
   let piSelected = null;
   let piBusy = false;
@@ -78,17 +230,17 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('display', 'Display & Input', `How Mac OS appears on the ${hw().screen}, and how the keyboard and pointer behave.`),
+    pageHeader('display', 'Display & Input', `How Mac OS or Pippin appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`),
     h(
       'div',
       { class: 'two-col' },
-      h('div', { class: 'col' }, panels.el, piEl),
+      h('div', { class: 'col' }, panels.el, ajEl, piEl),
       h(
         'div',
         { class: 'col' },
         win({ title: hw().Screen, icon: 'display' }, outer.el, h('p', { class: 'muted small' }, `What the ${hw().display} shows right now. Watch it here when you change the display mode.`)),
         win({ title: 'Current Display', icon: 'display' }, curEl),
-        win({ title: '3D Acceleration', icon: 'display' }, gfxEl),
+        win({ title: '3D Acceleration & Graphics', icon: 'display' }, gfxEl),
       ),
     ),
   );
@@ -195,10 +347,12 @@ export function render() {
 
   const update = () => {
     swap(piEl, piDisplay());
+    swap(ajEl, appleJackWindow());
     swap(curEl, current());
     swap(gfxEl, graphicsInfo(installATI));
   };
   update();
   scope.add(subscribe('status', update));
+  scope.add(subscribe('settings', update));
   return { el, destroy: () => scope.destroy() };
 }

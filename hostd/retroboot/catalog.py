@@ -34,7 +34,8 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import sparsetar
-from .machines import (PRAM_FILE, QUADRA800, ROM_FILE, TEMPLATE_FAMILIES, OSX_CATALOG_FAMILY, OSX_PROFILES,
+from .machines import (ALL_OSX_PROFILES, OSX_CATALOG_FAMILY, OSX_PROFILES, OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC,
+                       POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE, TEMPLATE_FAMILIES,
                        MachineError, MachineRegistry,
                        direct_framebuffer, family_fields, family_of_template, guest_os_of_template, unique_machine_id,
                        validate_meta)
@@ -595,7 +596,9 @@ def sanitize_template_config(raw: bytes) -> dict:
     rs = cfg.get("recommendedSettings")
     if isinstance(rs, dict):
         clean_rs = {rk: (rs[rk][:40] if isinstance(rs[rk], str) else rs[rk])
-                    for rk in ("ram_mb", "osx_ram_mb", "graphics", "guest_adapter", "cpu")
+                    for rk in ("ram_mb", "osx_ram_mb", "graphics", "guest_adapter", "cpu",
+                               "g5_graphics", "g5_gl_mode", "g5_cpus", "g5_ram_mb",
+                               "video_out", "boot_mode")
                     if rk in rs and isinstance(rs[rk], (int, str)) and not isinstance(rs[rk], bool)}
         if clean_rs:
             keep["recommendedSettings"] = clean_rs
@@ -608,7 +611,7 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                           machines_dir: Path | None = None, machine_id: str | None = None,
                           allowed_families: set[str] | None = None,
                           expected_family: str | None = None, expected_guest_os: str | None = None,
-                          os_build: str | None = None) -> str:
+                          os_build: str | None = None, family_override: str | None = None) -> str:
     """Extract into staging and atomically register a new machine.  Returns its id.
 
     ``allowed_families`` (the kinds of Mac this computer can start, catalogs.runnable_families)
@@ -634,10 +637,21 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
         template = sanitize_template_config((staging / "config.json").read_bytes())
         family = family_of_template(template)
         profile = guest_os_of_template(template)
-        catalog_family = OSX_CATALOG_FAMILY if profile in OSX_PROFILES else family
+        catalog_family = OSX_CATALOG_FAMILY if (family != POWERMAC_G5 and profile in ALL_OSX_PROFILES) else family
         if (expected_family is not None and catalog_family != expected_family) or \
                 (expected_guest_os is not None and profile != expected_guest_os):
             raise ImportError_("The archive does not match its catalog description.", "unsafe_archive")
+        if family_override is not None:
+            if family_override not in (POWERMAC, POWERMAC_G5):
+                raise ImportError_("Unsupported target machine family.", "unsupported")
+            if family_override == POWERMAC_G5 and profile not in ALL_OSX_PROFILES:
+                raise ImportError_("Power Mac G5 requires Mac OS X.", "unsupported")
+            template["machineFamily"] = (
+                "powerMacG5" if family_override == POWERMAC_G5
+                else (OSX_TEMPLATE_FAMILY if profile in OSX_PROFILES else "powerMacG4")
+            )
+            family = family_of_template(template)
+            catalog_family = OSX_CATALOG_FAMILY if (family != POWERMAC_G5 and profile in ALL_OSX_PROFILES) else family
         if allowed_families is not None and catalog_family not in allowed_families:
             raise ImportError_(UNRUNNABLE.get(catalog_family, "This kind of Mac can't start on this RetroBoot."),
                                "unsupported")
@@ -649,7 +663,7 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
         meta = {"schema_version": 1, "id": mid, "name": (display_name or template.get("name") or "Mac OS")[:100],
                 "os_version": os_version, "disk": "disk.img", "created": wall(), "source": source,
                 "template": template, "files": info["files"], **family_fields(template)}
-        if profile in OSX_PROFILES and os_build is not None:
+        if profile in ALL_OSX_PROFILES and os_build is not None:
             meta["os_build"] = os_build
         try:
             validate_meta(meta, mid)
@@ -669,7 +683,9 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
 # Why a Mac can't be installed here (allowed_families).
 UNRUNNABLE = {QUADRA800: "This is a 68k Mac, and this RetroBoot doesn't have the 68k emulator to start it. "
                          "Install the latest RetroBoot update first.",
-             OSX_CATALOG_FAMILY: "This Mac needs Mac OS X support. Install the latest RetroBoot update first."}
+             OSX_CATALOG_FAMILY: "This Mac needs Mac OS X support. Install the latest RetroBoot update first.",
+             POWERMAC_G5: "This Power Mac G5 requires an x86_64 RetroBoot with the Power Mac G5 emulator.",
+             PIPPIN: "This Apple Pippin requires an updated PowerPC emulator."}
 
 
 def _check_family_files(staging: Path, template: dict, files: dict) -> None:

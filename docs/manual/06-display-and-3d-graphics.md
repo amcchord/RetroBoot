@@ -2,26 +2,31 @@
 
 # Chapter 6: Display Scaling & 3D Graphics
 
-Classic Mac OS was designed pixel-by-pixel for crisp 72-dpi displays. RetroBoot preserves that razor-sharp look on modern high-DPI monitors, laptops, and Raspberry Pi screens by aligning the bootloader checkerboard, the local Platinum panel, and Mac OS itself onto a single shared integer pixel grid. This chapter explains integer pixel scaling, the anchored checkerboard, per-Mac screen sizes and physical display modes, **ATI Radeon (`ATY,Rage6p`) 3D acceleration**, **Raspberry Pi DSI/DPI displays**, and **screen rotation and multi-display mirroring**.
+Classic Mac OS was drawn pixel-by-pixel for crisp 72-dpi displays. RetroBoot preserves that razor-sharp look on modern high-DPI monitors, laptops, and Raspberry Pi screens by aligning the bootloader checkerboard, the local Platinum panel, and Mac OS itself onto a single shared integer pixel grid. This chapter explains integer pixel scaling, hardware cursor compositing, the anchored checkerboard, per-Mac screen sizes and physical display modes, **G4 ATI Radeon (`ATY,Rage6p`)** and **Power Mac G5 ATI Radeon 9800 / 7000 (`OpenGL 3.3 Core`)** acceleration, **Standard VGA live resize**, **Raspberry Pi DSI/DPI displays**, and **screen rotation and multi-display mirroring**.
 
 ---
 
-## Display Composition, Integer Scaling & ATI Radeon EGL Pipeline
+## Display Composition, Hardware Cursors & 3D EGL Pipelines
+
+The Quadra 800 sends small screen changes such as cursor movement as a region of the shared frame (`QFB` dirty-page race fixed in `4.0.0`). Relative mouse movement wakes the active refresh rate immediately when the display has been idle, the local Platinum panels repaint only changed regions as you move the pointer, and when a guest provides a hardware cursor plane, `rb-presenter` composites it directly (`rb_cursor_compose` / `hw_cursor_rect`) without re-uploading the full framebuffer.
 
 ```mermaid
 flowchart LR
     HOST["Display & Input Settings (Pixel Size, Mac Screen, Scaling, Rotation, Graphics)"]
-    DISP["hostd Display & Graphics Policy (hostd/retroboot/display.py + graphics.py)"]
-    STD["Standard VGA + qemu_vga.ndrv (Software QuickDraw, Optional directFramebuffer)"]
-    ATI["ATI Radeon R100 / ATY,Rage6p (RAVE & OpenGL via Host Surfaceless EGL / GLES 3)"]
+    DISP["hostd Display & Graphics Policy (display.py + graphics.py + g5_graphics.py)"]
+    STD["Standard VGA (qemu_vga.ndrv or G5 VGA.host-resize=on)"]
+    ATI["G4 ATI Radeon R100 (Host Surfaceless EGL / GLES 3)"]
+    G5["G5 ATI Radeon 9800 / 7000 (Host EGL OpenGL 3.3 Core + 128 KB FCode ROM)"]
     RBD["RetroBoot Display Startup (Sets Target Size from 640x480 Boot)"]
-    PRES["rb-presenter (1x-4x Integer Scale or Sharp-Bilinear Fit, Rotation & Grid Alignment)"]
+    PRES["rb-presenter (Hardware Cursor, 1x-4x Integer Scale or Sharp-Bilinear Fit)"]
     OUT["Physical Display (DRM/KMS Scanout + Primary/Mirror Outputs)"]
 
     HOST --> DISP
     DISP --> STD
     DISP --> ATI
+    DISP --> G5
     ATI --> RBD
+    G5 --> PRES
     STD --> PRES
     RBD --> PRES
     PRES --> OUT
@@ -88,7 +93,29 @@ From the moment the bootloader hands off to the kernel, RetroBoot draws a classi
 
 ---
 
-## 3D Acceleration (Emulated ATI Radeon R100 / `ATY,Rage6p`)
+## Power Mac G5 Graphics: ATI Radeon 9800, Radeon 7000 & Standard VGA Live Resize (`4.0.0`)
+
+When running **Mac OS X 10.4.11 Tiger** (or a custom G5-compatible OS X disk) on an `x86_64` PC as a **Power Mac G5 (`PowerMac7,3`)**, RetroBoot exposes three dedicated display choices (`display.g5_graphics` in `hostd/retroboot/g5.py`):
+
+| G5 Graphics Option (`display.g5_graphics`) | Emulated Hardware & ROM | Acceleration / Resize Behavior |
+| --- | --- | --- |
+| **`ATI Radeon 9800 (3D acceleration)`** (`ati-radeon9800`, recommended) | Emulated Radeon 9800 (`ati-radeon9800`) with verified 128 KB Mac FCode ROM (`ati-radeon-9800.rom`) | Uses **Linux EGL Desktop OpenGL 3.3 Core** (`g5_graphics.py`: `EGL_EXT_platform_device`, `EGL_OPENGL_API` `0x30A2`, rejecting Mesa software rasterizers). Choose `display.g5_gl_mode`: **`fast`** (recommended), **`on`** (Full), or **`off`** (Software fallback). |
+| **`ATI Radeon 7000`** (`ati-radeon7000`) | Emulated Radeon 7000 (`ati-vga,model=rv100,agp=on`) with verified 128 KB Mac FCode ROM (`ati-radeon-7000.rom`) | Compatible 2D/3D FCode card (`gl_mode` stays `off`). |
+| **`Standard VGA`** (`standard`) | Built-in QEMU Standard VGA (`-vga std`, `VGA.host-resize=on`, `VGA.vgamem_mb=64`) | Requires no external ROM; supports **live host-resize** (`VGA.host-resize=on`) and is used automatically for CD boot (`boot_cd`) or if a Radeon ROM is not yet installed. |
+
+### Guided Radeon ROM Download & USB Import Workflow (`roms.py`)
+
+Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/ATI firmware, RetroBoot never bundles them inside the OS image. Whenever you pick `ati-radeon9800` or `ati-radeon7000` in **RetroBoot Setup**, **Startup Disk → Options…**, **Display & Sound**, or Web **`#/machine` / `#/display` / `#/storage`**:
+
+<img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac G5 hardware and ATI Radeon 9800 selector with host OpenGL 3.3 Core readiness and ROM prompt">
+
+1. Review the **Copyright & Software License Notice** and check the confirmation box.
+2. Click **Download ROM** to fetch the verified 128 KB FCode ROM over HTTPS (`mcchord.net`, verified by SHA-256) into `/var/lib/retroboot/roms/`, **or** click **Copy from USB Disk…** / **Upload ROM File…** to import your own `.rom` / `.bin` / `.fd` file (checked for PCI `0x55AA` / `PCIR` vendor `0x1002` or known SHA-256).
+3. If you prefer not to use an external ROM right away, select **Use Standard VGA** anytime—RetroBoot falls back cleanly with zero errors.
+
+---
+
+## 3D Acceleration on Power Mac G4 (Emulated ATI Radeon R100 / `ATY,Rage6p`)
 
 Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting it under **Graphics card** in the Web UI or per-Mac **Options…**) replaces QEMU's standard VGA card with an emulated **ATI Radeon R100** (`ati-vga,model=r100,vgamem_mb=32`, reported in Apple System Profiler as **`ATI,Rage6p`**, vendor ID `1002`, `32 MB` VRAM). Changes take effect when Mac OS restarts.
 

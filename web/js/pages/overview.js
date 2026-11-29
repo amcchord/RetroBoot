@@ -52,11 +52,12 @@ function stateBlock(status) {
     : g.since
       ? `Since ${fmtShortTime(g.since)} (${dur(g.since)})`
       : null;
+  const heroIcon = g.family === 'pippin' ? 'pippin' : g.family === 'powermac-g5' ? 'powermac_g5' : 'mac';
   const parts = [
     h(
       'div',
       { class: `state-hero tone-${info.tone}` },
-      h('span', { class: 'state-hero-icon', html: pixelIcon('mac', 64) }),
+      h('span', { class: 'state-hero-icon', html: pixelIcon(heroIcon, 64) }),
       h('div', null, h('p', { class: 'state-word' }, led(info.tone), h('span', null, info.word)), h('p', { class: 'state-detail' }, info.detail), since && g.state !== 'failed' ? h('p', { class: 'muted' }, since) : null),
     ),
   ];

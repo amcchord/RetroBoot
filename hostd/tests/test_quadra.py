@@ -277,6 +277,17 @@ class Arguments(WithRom):
         self.s = settings()
         self.display = {"mode": [1600, 1200, 60]}
 
+    def test_small_cache_requires_eviction(self):
+        options = LaunchOptions(tb_size_mb=32)
+        args = build_argv(self.m, self.s, self.paths, self.display, options)
+        self.assertIn("tcg,tb-size=64", args)
+        manifest = self.pkg / "manifest.json"
+        info = json.loads(manifest.read_text())
+        info["features"].append("tcg-tb-evict")
+        manifest.write_text(json.dumps(info))
+        args = build_argv(self.m, self.s, self.paths, self.display, options)
+        self.assertIn("tcg,tb-size=32", args)
+
     def test_golden(self):
         """The argv a sample 68k Mac gets (the contract's item 2)."""
         a = build_argv(self.m, self.s, self.paths, self.display, LaunchOptions(audio_device="default:CARD=PCH"))
@@ -569,6 +580,39 @@ class QuadraBase(Base):
 
     def keys(self) -> list[str]:
         return [k for r in helpers.fake_qemu_log(self.m68k) if "keys" in r for k in r["keys"]]
+
+
+class QuadraIdlePrepRetry(WithRom):
+    def test_missing_idle_bundle_is_retried_when_available(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, Mock
+
+        from retroboot.supervisor import Supervisor
+
+        helpers.make_quadra_machine(self.root)
+        machine = self.reg.get("mac-os-8-1")
+        machine.update_meta(prep={
+            "result": "applied", "version": 1, "attempts": 1,
+            "report": {"retroboot_idle": "tree-missing"},
+        })
+        prep68k = helpers.FakePrep68kModule()
+        prep68k.idle_tree = Mock(return_value=None)
+        prep = guestprep.GuestPrep(self.root, module=helpers.FakePrepModule(), module_68k=prep68k)
+        prep.apply_68k = AsyncMock(return_value={"result": "applied", "report": {"retroboot_idle": "installed"}})
+        supervisor = Supervisor.__new__(Supervisor)
+        supervisor.cfg = SimpleNamespace(prep_max_attempts=2)
+        supervisor.app = SimpleNamespace(guestprep=prep, graphics=SimpleNamespace(sync_startup=AsyncMock()),
+                                         ensure_guest_isolation=AsyncMock())
+        supervisor.log = Mock()
+        supervisor._platinum_source_disk = Mock(return_value=None)
+
+        asyncio.run(supervisor.prepare_disk(machine))
+        prep.apply_68k.assert_not_awaited()
+        prep68k.idle_tree.return_value = "/installed/retroboot-idle"
+        asyncio.run(supervisor.prepare_disk(machine))
+        asyncio.run(supervisor.prepare_disk(machine))
+        prep.apply_68k.assert_awaited_once_with(machine.disk)
+        self.assertEqual(machine.meta["prep"]["report"]["retroboot_idle"], "installed")
 
 
 class QuadraLifecycle(QuadraBase):

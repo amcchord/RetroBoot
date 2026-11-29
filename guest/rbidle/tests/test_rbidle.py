@@ -49,11 +49,15 @@ EXPECTED_HANDLER = [
     ("addqw", "#1,%a0@(24)"),              # COUNT
     ("movew", "%a0@(24),%d0"),
     ("cmpw", "%a0@(26),%d0"),              # min_run
-    ("bcss", "DONE"),
+    ("bcss", "LAUNCHER"),
     ("addql", "#1,%a0@(16)"),              # STOPs
     ("stop", "#8192"),                     # STOP #$2000
     ("bras", "DONE"),
     ("clrw", "%a0@(24)"),                  # BUSY
+    ("movel", "%a1,%sp@-"),
+    ("lea", "%pc@(STATE),%a1"),
+    ("clrl", "%a1@(8)"),
+    ("moveal", "%sp@+,%a1"),
     ("movel", "%sp@+,%d0"),                # DONE
     ("movew", "%sp@+,%sr"),
     ("moveal", "0x2b6,%a0"),               # what the replaced instructions did
@@ -97,40 +101,44 @@ class HandlerCode(unittest.TestCase):
         self.assertGreaterEqual(min_run, 1)
         self.assertEqual(b[28:48], bytes(20))
 
+    def instructions(self):
+        state = self.flat.index(b"RBidLnch", self.at) - self.at
+        return state, self.disassemble(48, state)
+
     def test_handler_decodes_to_the_intended_instructions(self):
-        insns = self.disassemble(48, 48 + 0x2e + 4 * 0 + 0x30)
+        state, insns = self.instructions()
         labels = {}
-        got = []
-        for addr, op, args in insns[:len(EXPECTED_HANDLER)]:
-            got.append((addr, op, args))
+        got = insns[:len(EXPECTED_HANDLER)]
         self.assertEqual(len(got), len(EXPECTED_HANDLER), insns)
-        addr_of = {}
         for i, ((addr, op, args), (want_op, want_args)) in enumerate(zip(got, EXPECTED_HANDLER)):
             self.assertEqual(op, want_op, f"instruction {i} at {addr:#x}: {op} {args}")
-            if want_args.startswith(("BUSY", "DONE", "COUNT")):
+            if want_args in ("BUSY", "DONE", "COUNT", "LAUNCHER"):
                 labels.setdefault(want_args, set()).add(int(args.split()[0], 16))
                 continue
             if "BLOCK" in want_args:
-                self.assertEqual(args, "%pc@(0x0),%a0")      # PC-relative to offset 0 of the block
-                continue
-            self.assertEqual(args, want_args, f"instruction {i} at {addr:#x}")
-            addr_of[i] = addr
-        # every branch to one label lands on the same instruction, the one the listing names
-        by_index = {i: a for i, (a, _o, _r) in enumerate(got)}
-        self.assertEqual(labels["COUNT"], {by_index[14]})
-        self.assertEqual(labels["BUSY"], {by_index[21]})
-        self.assertEqual(labels["DONE"], {by_index[22]})
-        # nothing follows the rts inside the block
-        self.assertEqual(got[-1][1], "rts")
+                want_args = "%pc@(0x0),%a0"
+            if "STATE" in want_args:
+                want_args = f"%pc@({state:#x}),%a1"
+            self.assertEqual(args, want_args, f"instruction {i} at {addr:#x}: {args}")
+        self.assertEqual(labels["COUNT"], {insns[14][0]})
+        self.assertEqual(labels["BUSY"], {insns[21][0]})
+        self.assertEqual(labels["DONE"], {insns[26][0]})
+        self.assertEqual(labels["LAUNCHER"], {insns[len(got)][0]})
+        launcher = insns[len(got):]
+        self.assertEqual(launcher[0][1:], ("movel", "%a1,%sp@-"))
+        self.assertEqual({int(args.split()[0], 16) for _, op, args in launcher if op == "braw"},
+                         {insns[18][0], insns[26][0]})
+        self.assertEqual(sum(op == "stop" for _, op, _ in insns), 1)
 
     def test_handler_is_position_independent(self):
-        # no absolute long addressing in the copied block (only $14C, $16A, $2B6 as absolute short)
-        insns = self.disassemble(48, 0x2e + 48 + 0x30)
-        for _a, op, args in insns[:len(EXPECTED_HANDLER)]:
-            if op.startswith("b"):          # relative branches print their target
+        _, insns = self.instructions()
+        lowmem = {0x14c, 0x16a, 0x172, 0x174, 0x178, 0x17c, 0x180,
+                  0x2b6, 0x82c, 0x830, 0x910, 0x914, 0x916, 0x9d6}
+        for _a, op, args in insns:
+            if op.startswith("b"):
                 continue
             for n in re.findall(r"0x([0-9a-f]+)\b", args):
-                if args.startswith("%pc@") or int(n, 16) in (0x14c, 0x16a, 0x2b6, 0x0):
+                if args.startswith("%pc@") or int(n, 16) in lowmem:
                     continue
                 self.fail(f"absolute reference in handler: {args}")
 
@@ -200,6 +208,23 @@ class Checker(unittest.TestCase):
         ram[0x100:0x100 + 48] = b"RBidIdle" + struct.pack(">HH", 1, 0) + bytes(36)
         r = rbidle_check.check(bytes(ram))
         self.assertFalse(r["active"])
+
+    def test_live_read_checks_a_block_crossing_chunk_boundary(self):
+        ram = _ram_with_site()
+        block = 0x20000 - 4
+        ram[block:block + 48] = (b"RBidIdle" + struct.pack(">HHIIIHH", 1, 1, 50, 3, 99, 0, 4)
+                                 + struct.pack(">4I", 0x10000, 0, 0, 0) + struct.pack(">I", 0x0100))
+        ram[0x10000:0x10008] = struct.pack(">HIH", 0x4EB9, block + 48, 0x4E71)
+
+        def read(offset, size):
+            self.assertLessEqual(size, 64 * 1024 + 7)
+            return bytes(ram[offset:offset + size])
+
+        found = rbidle_check.find_live_block(read, len(ram))
+        self.assertIsNotNone(found)
+        self.assertEqual((found["address"], found["stops"]), (block, 3))
+        ram[0x10000] = 0
+        self.assertIsNone(rbidle_check.find_live_block(read, len(ram)))
 
 
 if __name__ == "__main__":

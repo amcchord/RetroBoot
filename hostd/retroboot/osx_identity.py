@@ -14,7 +14,7 @@ import stat
 import subprocess
 import sys
 
-VERSION = re.compile(r"10\.[234](?:\.[0-9]{1,2})?\Z")
+VERSION = re.compile(r"10\.[2345](?:\.[0-9]{1,2})?\Z")
 BUILD = re.compile(r"[0-9]{1,2}[A-Z][0-9]{1,5}[a-z]?\Z")
 PRODUCT_VERSION = re.compile(r"[0-9]{1,2}(?:\.[0-9]{1,2}){1,2}\Z")
 PLIST_PATH = ("System", "Library", "CoreServices", "SystemVersion.plist")

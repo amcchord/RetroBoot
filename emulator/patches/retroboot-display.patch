@@ -79,10 +79,10 @@ index 69404bc..202ec5e 100644
  
 diff --git a/ui/retroboot.c b/ui/retroboot.c
 new file mode 100644
-index 0000000..3e73cbd
+index 0000000..91fef44
 --- /dev/null
 +++ b/ui/retroboot.c
-@@ -0,0 +1,910 @@
+@@ -0,0 +1,1168 @@
 +/*
 + * RetroBoot display backend
 + *
@@ -112,6 +112,7 @@ index 0000000..3e73cbd
 +#include "qemu/main-loop.h"
 +#include "qemu/memfd.h"
 +#include "qemu/timer.h"
++#include "qom/object.h"
 +#include "ui/console.h"
 +#include "ui/input.h"
 +#include "ui/kbd-state.h"
@@ -130,14 +131,21 @@ index 0000000..3e73cbd
 +#define RBD_RECV_BUDGET             256
 +#define RBD_RESIZE_MIN              64
 +#define RBD_RESIZE_MAX              16384
++#define RBD_CURSOR_MAX              64
++#define RBD_TILE_W                  64
++#define RBD_TILE_H                  16
 +/* fourcc_code('X', 'R', '2', '4'), as in drm_fourcc.h */
 +#define RBD_DRM_FORMAT_XRGB8888     0x34325258u
++/* fourcc_code('A', 'R', '2', '4'), as in drm_fourcc.h */
++#define RBD_DRM_FORMAT_ARGB8888     0x34325241u
 +
 +enum {
 +    RBD_MSG_HELLO = 1,
 +    RBD_MSG_SURFACE = 2,
 +    RBD_MSG_DAMAGE = 3,
 +    RBD_MSG_GUEST_EVENT = 4,
++    RBD_MSG_CURSOR = 5,
++    RBD_MSG_MOUSE = 6,
 +    RBD_MSG_KEY = 16,
 +    RBD_MSG_POINTER_ABS = 17,
 +    RBD_MSG_BUTTON = 18,
@@ -175,6 +183,24 @@ index 0000000..3e73cbd
 +    RBDRect rects[RBD_MAX_DAMAGE_RECTS];
 +} RBDDamage;
 +
++enum {
++    RBD_MSG_GAMEPAD = 23,
++};
++
++typedef struct RBDCursor {
++    uint32_t width;
++    uint32_t height;
++    uint32_t hot_x;
++    uint32_t hot_y;
++    uint32_t format;
++} RBDCursor;
++
++typedef struct RBDMouse {
++    int32_t x;
++    int32_t y;
++    uint32_t visible;
++} RBDMouse;
++
 +typedef struct RBDPair {
 +    uint32_t a;
 +    uint32_t b;
@@ -184,6 +210,8 @@ index 0000000..3e73cbd
 +QEMU_BUILD_BUG_ON(sizeof(RBDHello) != 48);
 +QEMU_BUILD_BUG_ON(sizeof(RBDSurface) != 24);
 +QEMU_BUILD_BUG_ON(sizeof(RBDRect) != 16);
++QEMU_BUILD_BUG_ON(sizeof(RBDCursor) != 20);
++QEMU_BUILD_BUG_ON(sizeof(RBDMouse) != 12);
 +QEMU_BUILD_BUG_ON(sizeof(RBDPair) != 8);
 +
 +/* Presenter button numbers 0..4, in protocol order. */
@@ -220,6 +248,13 @@ index 0000000..3e73cbd
 +    bool surface_pending;
 +    bool full_damage_pending;
 +    uint32_t damage_seq;
++
++    QEMUCursor *cursor;
++    bool cursor_known;
++    bool mouse_known;
++    int mouse_x;
++    int mouse_y;
++    bool mouse_on;
 +
 +    QKbdState *kbd;
 +    uint32_t buttons_down;
@@ -353,6 +388,58 @@ index 0000000..3e73cbd
 +    }
 +}
 +
++static void rbd_send_cursor(RetroBootDisplay *rbd)
++{
++    QEMUCursor *c = rbd->cursor;
++    g_autofree uint8_t *buf = NULL;
++    RBDCursor hdr;
++    size_t pixels;
++
++    if (rbd->fd < 0 || !rbd->cursor_known) {
++        return;
++    }
++    if (!c || c->width == 0 || c->height == 0 ||
++        c->width > RBD_CURSOR_MAX || c->height > RBD_CURSOR_MAX) {
++        hdr = (RBDCursor) {
++            .width = 0,
++            .height = 0,
++            .hot_x = 0,
++            .hot_y = 0,
++            .format = RBD_DRM_FORMAT_ARGB8888,
++        };
++        rbd_send(rbd, RBD_MSG_CURSOR, &hdr, sizeof(hdr), -1);
++        return;
++    }
++    pixels = (size_t)c->width * c->height;
++    hdr = (RBDCursor) {
++        .width = c->width,
++        .height = c->height,
++        .hot_x = c->hot_x >= 0 ? (uint32_t)c->hot_x : 0,
++        .hot_y = c->hot_y >= 0 ? (uint32_t)c->hot_y : 0,
++        .format = RBD_DRM_FORMAT_ARGB8888,
++    };
++    buf = g_malloc(sizeof(hdr) + pixels * sizeof(uint32_t));
++    memcpy(buf, &hdr, sizeof(hdr));
++    memcpy(buf + sizeof(hdr), c->data, pixels * sizeof(uint32_t));
++    rbd_send(rbd, RBD_MSG_CURSOR, buf,
++             sizeof(hdr) + pixels * sizeof(uint32_t), -1);
++}
++
++static void rbd_send_mouse(RetroBootDisplay *rbd)
++{
++    RBDMouse msg;
++
++    if (rbd->fd < 0 || !rbd->mouse_known) {
++        return;
++    }
++    msg = (RBDMouse) {
++        .x = rbd->mouse_x,
++        .y = rbd->mouse_y,
++        .visible = rbd->mouse_on,
++    };
++    rbd_send(rbd, RBD_MSG_MOUSE, &msg, sizeof(msg), -1);
++}
++
 +static void rbd_set_interval(RetroBootDisplay *rbd)
 +{
 +    update_displaychangelistener(&rbd->dcl,
@@ -426,6 +513,117 @@ index 0000000..3e73cbd
 +    return true;
 +}
 +
++#if !HOST_BIG_ENDIAN
++static inline bool rbd_is_bswap32_format(pixman_format_code_t format)
++{
++    return format == PIXMAN_b8g8r8x8 || format == PIXMAN_b8g8r8a8;
++}
++
++static inline uint32_t rbd_read_be32_opaque(const uint8_t *p)
++{
++    uint32_t raw;
++
++    memcpy(&raw, p, sizeof(raw));
++    return __builtin_bswap32(raw) | 0xff000000u;
++}
++
++static void rbd_copy_full_bswap32(RetroBootDisplay *rbd)
++{
++    const uint8_t *src = surface_data(rbd->surface);
++    size_t src_stride = surface_stride(rbd->surface);
++    uint8_t *dst = rbd->mem;
++    size_t dst_stride = rbd->mem_stride;
++    int width = rbd->mem_width;
++    int height = rbd->mem_height;
++
++    for (int y = 0; y < height; y++) {
++        const uint8_t *s = src + (size_t)y * src_stride;
++        uint32_t *d = (uint32_t *)(dst + (size_t)y * dst_stride);
++
++        for (int x = 0; x < width; x++) {
++            d[x] = rbd_read_be32_opaque(s + (size_t)x * 4);
++        }
++    }
++}
++
++static void rbd_publish_box_bswap32(RetroBootDisplay *rbd,
++                                    const pixman_box32_t *box,
++                                    pixman_region32_t *changed)
++{
++    const uint8_t *src = surface_data(rbd->surface);
++    size_t src_stride = surface_stride(rbd->surface);
++    uint8_t *mem = rbd->mem;
++    size_t stride = rbd->mem_stride;
++    int x, y, x2, y2, r;
++
++    for (y = box->y1; y < box->y2; y = y2) {
++        int run = -1;
++
++        y2 = MIN(QEMU_ALIGN_DOWN(y, RBD_TILE_H) + RBD_TILE_H, box->y2);
++        for (x = box->x1; x < box->x2; x = x2) {
++            int cols;
++            bool differs = false;
++
++            x2 = MIN(QEMU_ALIGN_DOWN(x, RBD_TILE_W) + RBD_TILE_W, box->x2);
++            cols = x2 - x;
++            for (r = y; r < y2; r++) {
++                const uint8_t *s = src + (size_t)r * src_stride + (size_t)x * 4;
++                uint32_t *d = (uint32_t *)(mem + (size_t)r * stride + (size_t)x * 4);
++
++                if (differs) {
++                    for (int c = 0; c < cols; c++) {
++                        d[c] = rbd_read_be32_opaque(s + (size_t)c * 4);
++                    }
++                } else {
++                    for (int c = 0; c < cols; c++) {
++                        uint32_t px = rbd_read_be32_opaque(s + (size_t)c * 4);
++
++                        if (d[c] != px) {
++                            differs = true;
++                            for (int k = c; k < cols; k++) {
++                                d[k] = rbd_read_be32_opaque(s + (size_t)k * 4);
++                            }
++                            break;
++                        }
++                    }
++                }
++            }
++            if (differs) {
++                if (run < 0) {
++                    run = x;
++                }
++            } else if (run >= 0) {
++                pixman_region32_union_rect(changed, changed, run, y,
++                                           x - run, y2 - y);
++                run = -1;
++            }
++        }
++        if (run >= 0) {
++            pixman_region32_union_rect(changed, changed, run, y,
++                                       box->x2 - run, y2 - y);
++        }
++    }
++}
++
++static void rbd_prepare_bswap32_damage(RetroBootDisplay *rbd,
++                                       const pixman_box32_t **boxes,
++                                       int *count)
++{
++    pixman_region32_t changed;
++    const pixman_box32_t *in_boxes;
++    int in_count, i;
++
++    pixman_region32_init(&changed);
++    in_boxes = pixman_region32_rectangles(&rbd->damage, &in_count);
++    for (i = 0; i < in_count; i++) {
++        rbd_publish_box_bswap32(rbd, &in_boxes[i], &changed);
++    }
++    pixman_region32_copy(&rbd->damage, &changed);
++    pixman_region32_fini(&changed);
++    *boxes = pixman_region32_rectangles(&rbd->damage, count);
++}
++#endif
++
 +static void rbd_copy_rect(RetroBootDisplay *rbd, int x, int y, int w, int h)
 +{
 +    pixman_image_composite32(PIXMAN_OP_SRC, rbd->surface->image, NULL,
@@ -439,6 +637,12 @@ index 0000000..3e73cbd
 +        memset(rbd->mem, 0, rbd->mem_size);
 +        return;
 +    }
++#if !HOST_BIG_ENDIAN
++    if (rbd_is_bswap32_format(surface_format(rbd->surface))) {
++        rbd_copy_full_bswap32(rbd);
++        return;
++    }
++#endif
 +    rbd_copy_rect(rbd, 0, 0, rbd->mem_width, rbd->mem_height);
 +}
 +
@@ -502,6 +706,15 @@ index 0000000..3e73cbd
 +    full = (pixman_box32_t) {
 +        .x1 = 0, .y1 = 0, .x2 = rbd->mem_width, .y2 = rbd->mem_height,
 +    };
++#if !HOST_BIG_ENDIAN
++    if (!surface_is_placeholder(rbd->surface) &&
++        rbd_is_bswap32_format(surface_format(rbd->surface))) {
++        pixman_region32_intersect_rect(&rbd->damage, &rbd->damage, 0, 0,
++                                       rbd->mem_width, rbd->mem_height);
++        rbd_prepare_bswap32_damage(rbd, &boxes, &count);
++        goto send_damage;
++    }
++#endif
 +    pixman_region32_intersect_rect(&rbd->damage, &rbd->damage, 0, 0,
 +                                   rbd->mem_width, rbd->mem_height);
 +    boxes = pixman_region32_rectangles(&rbd->damage, &count);
@@ -513,6 +726,9 @@ index 0000000..3e73cbd
 +        }
 +    }
 +
++#if !HOST_BIG_ENDIAN
++send_damage:
++#endif
 +    if (rbd->full_damage_pending) {
 +        /* An earlier damage message was dropped: repaint everything. */
 +        ret = rbd_send_damage(rbd, &full, 1);
@@ -538,6 +754,16 @@ index 0000000..3e73cbd
 +
 +/* Input ------------------------------------------------------------------ */
 +
++static void rbd_gamepad(uint32_t mask)
++{
++    Object *aj = object_resolve_path("/machine/applejack", NULL);
++
++    if (!aj) {
++        return;
++    }
++    object_property_set_uint(aj, "buttons", mask, NULL);
++}
++
 +static void rbd_release_all(RetroBootDisplay *rbd)
 +{
 +    QemuConsole *con = rbd->dcl.con;
@@ -553,6 +779,7 @@ index 0000000..3e73cbd
 +        rbd->buttons_down = 0;
 +        qemu_input_event_sync();
 +    }
++    rbd_gamepad(0);
 +}
 +
 +/*
@@ -713,6 +940,7 @@ index 0000000..3e73cbd
 +        memcpy(&pair, payload, sizeof(pair));
 +        break;
 +    case RBD_MSG_REFRESH_RATE:
++    case RBD_MSG_GAMEPAD:
 +        if (hdr.len < sizeof(uint32_t)) {
 +            warn_report_once("retroboot: ignoring truncated presenter message");
 +            return;
@@ -743,6 +971,9 @@ index 0000000..3e73cbd
 +        rbd->interval_ms = MIN(MAX(pair.a, RBD_REFRESH_MIN_MS),
 +                               RBD_REFRESH_MAX_MS);
 +        rbd_set_interval(rbd);
++        break;
++    case RBD_MSG_GAMEPAD:
++        rbd_gamepad(pair.a);
 +        break;
 +    default:
 +        warn_report_once("retroboot: ignoring unknown presenter message "
@@ -814,6 +1045,10 @@ index 0000000..3e73cbd
 +    if (rbd->handoff_event_pending) {
 +        /* Already reported through the clock event's handoff field. */
 +        rbd->handoff_event_pending = false;
++    }
++    if (rbd->fd >= 0) {
++        rbd_send_cursor(rbd);
++        rbd_send_mouse(rbd);
 +    }
 +}
 +
@@ -931,12 +1166,35 @@ index 0000000..3e73cbd
 +    return true;
 +}
 +
++static void rbd_mouse_set(DisplayChangeListener *dcl, int x, int y, bool on)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    rbd->mouse_known = true;
++    rbd->mouse_x = x;
++    rbd->mouse_y = y;
++    rbd->mouse_on = on;
++    rbd_send_mouse(rbd);
++}
++
++static void rbd_cursor_define(DisplayChangeListener *dcl, QEMUCursor *cursor)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    cursor_unref(rbd->cursor);
++    rbd->cursor = cursor ? cursor_ref(cursor) : NULL;
++    rbd->cursor_known = true;
++    rbd_send_cursor(rbd);
++}
++
 +static const DisplayChangeListenerOps rbd_dcl_ops = {
 +    .dpy_name             = "retroboot",
 +    .dpy_refresh          = rbd_refresh,
 +    .dpy_gfx_update       = rbd_gfx_update,
 +    .dpy_gfx_switch       = rbd_gfx_switch,
 +    .dpy_gfx_check_format = rbd_check_format,
++    .dpy_mouse_set        = rbd_mouse_set,
++    .dpy_cursor_define    = rbd_cursor_define,
 +};
 +
 +static void rbd_display_init(DisplayState *ds, DisplayOptions *opts)

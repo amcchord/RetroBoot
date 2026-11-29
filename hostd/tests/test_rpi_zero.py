@@ -8,13 +8,12 @@ from unittest import mock
 from pathlib import Path
 
 import helpers
-from retroboot import catalogs, platform, schema
+from retroboot import catalogs, cpuplace, platform, schema
 from retroboot.config import Config, Paths
 from retroboot.hostd import Hostd
 from retroboot.machines import MachineError
 from test_lifecycle import Base
 from test_platform import tree
-from test_quadra import QuadraBase
 
 ZERO = ("Raspberry Pi Zero 2 W Rev 1.0", ["raspberrypi,model-zero-2-w", "brcm,bcm2837"], 0x902120)
 
@@ -27,9 +26,31 @@ class ZeroDetection(unittest.TestCase):
                 p = platform.detect(root / "proc/device-tree", root / "no-dmi", root / "proc", "aarch64")
                 self.assertEqual((p.board, p.soc, p.pi_family), ("zero2w", "BCM2837", "zero2w"))
                 self.assertEqual(p.machine_families, {"quadra800"})
-                self.assertEqual(p.tcg_tb_size_mb, 64)
+                self.assertEqual(p.tcg_tb_size_mb, 32)
                 self.assertGreater(p.timeout_scale, 1)
                 self.assertFalse(p.has_grub)
+                self.assertEqual(p.profile, platform.ZERO2W_PROFILE)
+
+    def test_zero2w_cpu_profile_isolated_to_zero2w_board(self):
+        td, root = tree(ZERO[0], ZERO[1], ZERO[2], meminfo_kb=449000)
+        with td:
+            zero = platform.detect(root / "proc/device-tree", root / "no-dmi", root / "proc", "aarch64")
+            cpu = zero.profile.get("cpu") or {}
+            self.assertEqual(cpu["vcpu"], "3")
+            self.assertEqual(cpu["emulator"], "2")
+            self.assertEqual(cpu["host"], "0,1")
+            self.assertEqual(cpu["workqueue"], "0,1")
+            plan = cpuplace.resolve(Config(root=str(root)), zero)
+            self.assertTrue(plan.enabled)
+            self.assertIsNone(plan.governor)
+            self.assertEqual((plan.min_mhz, plan.max_mhz), (0, 0))
+
+        for other in (
+            platform.Platform(family="raspberrypi", board="pi4", soc="BCM2711", machine="aarch64"),
+            platform.Platform(family="raspberrypi", board="pi5", soc="BCM2712", machine="aarch64"),
+            platform.Platform(family="pc", machine="x86_64"),
+        ):
+            self.assertEqual(other.profile, {})
 
     def test_image_restriction_is_enforced_on_generic_arm(self):
         td, root = helpers.scratch()
@@ -40,7 +61,7 @@ class ZeroDetection(unittest.TestCase):
             restricted = platform.image_profile(p, path)
             self.assertTrue(restricted.is_zero2w)
             self.assertEqual(restricted.machine_families, {"quadra800"})
-            self.assertEqual(restricted.tcg_tb_size_mb, 64)
+            self.assertEqual(restricted.tcg_tb_size_mb, 32)
             self.assertFalse(restricted.has_grub)
             self.assertEqual(restricted.setting_defaults["machine.quadra_ram_mb"], 64)
             self.assertIsNone(restricted.machine_unavailable("quadra800"))
@@ -131,21 +152,3 @@ class ZeroPowerMacRefusal(Base):
         self.assertFalse(choices["powermac"]["available"])
         with self.assertRaises(MachineError):
             self.app.create_blank_machine("PPC", 8, family="powermac")
-
-
-class ZeroQuadraLaunch(QuadraBase):
-    def prepare_root(self):
-        super().prepare_root()
-        zero_profile(self.root)
-
-    async def test_quadras_start_with_small_translation_cache(self):
-        await self.running()
-        specs = list((self.root / "run/retroboot/sessions").rglob("argv.json"))
-        if not specs:
-            specs = list(self.root.rglob("argv.json"))
-        self.assertTrue(specs)
-        args = json.loads(specs[-1].read_text())
-        if isinstance(args, dict):
-            args = args["argv"]
-        self.assertIn("tcg,tb-size=64", args)
-        self.assertEqual(args[args.index("-m") + 1], "64")

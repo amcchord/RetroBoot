@@ -1,8 +1,11 @@
 import { h, swap, Scope } from '../util.js';
-import { win, kv, pageHeader, loading } from '../ui.js';
-import { store, subscribe } from '../store.js';
-import { settingsPanels, startupFamily } from '../settings.js';
+import { post, friendlyMessage } from '../api.js';
+import { win, kv, button, pageHeader, loading, toast } from '../ui.js';
+import { pixelIcon } from '../icons.js';
+import { store, subscribe, refreshStatus, refreshSettings } from '../store.js';
+import { settingsPanels, startupFamily, currentValue } from '../settings.js';
 import { formatValue, machineFamily, FAMILY_TEXT } from '../schema.js';
+import { isG5CompatibleOsx, openRomModal } from '../roms.js';
 
 export const meta = { title: 'Machine & Startup', icon: 'machine' };
 
@@ -15,7 +18,6 @@ function summary() {
     return def ? [label || def.label, formatValue(def, m.applied[key])] : null;
   };
   const g = (s && s.guest) || {};
-  // A 68k Mac (Quadra 800) has its own memory setting and always the 68040.
   const fam = g.family || machineFamily(m.defs, m.applied['machine.active']);
   const appliedMachine = m.defs.get('machine.active')?.choices?.find((c) => c.value === m.applied['machine.active']);
   const osx = (appliedMachine?.guest_os || '').startsWith('macosx-');
@@ -23,31 +25,125 @@ function summary() {
   const ram = osx && osxRam != null && osxRam !== 'auto' ? osxRam : m.applied['machine.ram_mb'];
   const memory = ['Memory', `${ram} MB`];
   const cpuLabel = g.cpu || g.cpu_label || appliedMachine?.cpu_label;
-  const rows = fam === 'quadra800'
-    ? [['Computer', FAMILY_TEXT.quadra800.machine], ['Processor', cpuLabel || FAMILY_TEXT.quadra800.cpu], row('machine.quadra_ram_mb')]
-    : osx
-      ? [memory, cpuLabel ? ['Processor', cpuLabel] : row('machine.cpu')].filter(Boolean)
-      : [memory, cpuLabel ? ['Processor', cpuLabel] : row('machine.cpu'), row('machine.boot_speed')].filter(Boolean);
+  let rows;
+  if (fam === 'quadra800') {
+    rows = [['Computer', FAMILY_TEXT.quadra800.machine], ['Processor', cpuLabel || FAMILY_TEXT.quadra800.cpu], row('machine.quadra_ram_mb')];
+  } else if (fam === 'powermac-g5') {
+    rows = [
+      ['Computer', FAMILY_TEXT['powermac-g5'].machine],
+      ['Processor', cpuLabel || FAMILY_TEXT['powermac-g5'].cpu],
+      row('machine.g5_cpus', 'Processors'),
+      row('machine.g5_ram_mb', 'Memory'),
+      row('display.g5_graphics', 'Graphics'),
+    ].filter(Boolean);
+  } else if (fam === 'pippin') {
+    rows = [
+      ['Console', FAMILY_TEXT.pippin.machine],
+      ['Processor', cpuLabel || FAMILY_TEXT.pippin.cpu],
+      row('pippin.ram_mb', 'Memory'),
+      row('pippin.video_out', 'Video Output'),
+      row('pippin.boot_mode', 'Startup Mode'),
+    ].filter(Boolean);
+  } else if (osx) {
+    rows = [memory, cpuLabel ? ['Processor', cpuLabel] : row('machine.cpu')].filter(Boolean);
+  } else {
+    rows = [memory, cpuLabel ? ['Processor', cpuLabel] : row('machine.cpu'), row('machine.boot_speed')].filter(Boolean);
+  }
   return [
     kv([
       ['Running now', g.machine_name || g.system || formatValue(m.defs.get('machine.active'), m.applied['machine.active'])],
       g.system && g.system !== g.machine_name ? ['System', g.system] : null,
       ...rows,
     ]),
-    h('p', { class: 'muted small' }, 'These are the values Mac OS is using now. Changes to the machine take effect when Mac OS restarts. Disks, imports and checkpoints are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
+    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. Disks, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
   ];
 }
 
 export function render() {
   const scope = new Scope();
   const sumEl = h('div');
+  let switching = false;
+
+  async function switchFamily(machineId, targetFamily) {
+    if (switching || !machineId) return;
+    switching = true;
+    try {
+      await post(`/api/v1/machines/${encodeURIComponent(machineId)}/family`, { family: targetFamily });
+      toast(`Switched machine hardware to ${targetFamily === 'powermac-g5' ? 'Power Mac G5' : 'Power Mac G4'}.`, { level: 'ok', timeout: 7000 });
+      await Promise.all([refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    } finally {
+      switching = false;
+    }
+  }
+
   const panels = scope.add(
     settingsPanels('machine', {
       extras: {
-        // The startup Mac's processor when it is a 68k Mac: fixed, so a line instead of a setting.
         Machine: () => {
           const el = h('div');
-          const update = () => swap(el, startupFamily() === 'quadra800' ? h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.quadra800.cpu} (a 68k Mac is a ${FAMILY_TEXT.quadra800.machine}).`) : null);
+          const update = () => {
+            const m = store.settings;
+            const fam = startupFamily();
+            if (fam === 'quadra800') {
+              swap(el, h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.quadra800.cpu} (a 68k Mac is a ${FAMILY_TEXT.quadra800.machine}).`));
+              return;
+            }
+            const activeId = currentValue('machine.active');
+            const choice = m?.defs.get('machine.active')?.choices?.find((c) => c.value === activeId);
+            const osxEligible = fam === 'powermac-g5' || (choice && isG5CompatibleOsx({ id: choice.value, name: choice.label, guest_os: choice.guest_os }));
+            if (!osxEligible) {
+              swap(el, null);
+              return;
+            }
+            const nextFam = fam === 'powermac-g5' ? 'powermac' : 'powermac-g5';
+            const g5Graphics = currentValue('display.g5_graphics') || 'ati-radeon9800';
+            const romKind = g5Graphics === 'ati-radeon7000' ? 'ati-radeon-7000' : 'ati-radeon-9800';
+            swap(
+              el,
+              h('div', { class: 'g5-switch-box' },
+                h('p', { class: 'muted small' },
+                  fam === 'powermac-g5'
+                    ? 'Running as Power Mac G5 (PowerMac7,3 · PowerPC 970FX). Switch back to Power Mac G4 anytime.'
+                    : 'This Mac OS X 10.4 Tiger machine can run as a Power Mac G5 (PowerMac7,3) with ATI Radeon 9800 3D acceleration.'),
+                h('div', { class: 'row-actions' },
+                  button(fam === 'powermac-g5' ? 'Switch to Power Mac G4' : 'Switch to Power Mac G5 (Recommended)', {
+                    icon: 'powermac_g5',
+                    className: 'btn-small',
+                    focusKey: 'switch-g4-g5',
+                    disabled: switching,
+                    onClick: () => switchFamily(activeId, nextFam),
+                  }),
+                  fam === 'powermac-g5'
+                    ? button('Download / Upload Radeon ROM…', {
+                        className: 'btn-small',
+                        focusKey: 'machine-g5-rom',
+                        onClick: () => openRomModal({ kind: romKind, machineName: choice?.label || 'Power Mac G5' }),
+                      })
+                    : null,
+                ),
+              ),
+            );
+          };
+          update();
+          return { el, update };
+        },
+        'Apple Pippin': () => {
+          const el = h('div');
+          const update = () => {
+            if (startupFamily() !== 'pippin') {
+              swap(el, null);
+              return;
+            }
+            swap(
+              el,
+              h('div', { class: 'row-actions' },
+                h('a', { class: 'btn btn-small', href: '#/storage' }, 'Manage Pippin Games & ROM…'),
+                h('a', { class: 'btn btn-small', href: '#/display' }, 'AppleJack Stick & Button Config…'),
+              ),
+            );
+          };
           update();
           return { el, update };
         },
@@ -57,7 +153,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('machine', 'Machine & Startup', 'The emulated Mac that runs Mac OS (a Power Mac G4, or a Quadra 800 for 68k Macs), and what happens when RetroBoot powers on.'),
+    pageHeader('machine', 'Machine & Startup', 'The emulated Mac or Apple Pippin console that runs at startup, and what happens when RetroBoot powers on.'),
     h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: 'mac' }, sumEl))),
   );
   const update = () => swap(sumEl, ...[].concat(summary()));

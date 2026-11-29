@@ -71,12 +71,23 @@ def supported(profile: str, version: str | None, build: str | None = None) -> bo
     return (profile, version, build) in REFERENCES
 
 
-FALLBACK_PROFILES = {"macosx-10.2", "macosx-10.3", "macosx-10.4"}
+FALLBACK_PROFILES = {"macosx-10.2", "macosx-10.3", "macosx-10.4", "macosx-10.5"}
+APPLE_MENU_CLICK = (22, 10)
+TYPE_AHEAD = {
+    "shutdown": ("s", "h", "u"),
+    "restart": ("r", "e", "s"),
+}
+
+
+def type_ahead_keys(action: str = "shutdown") -> tuple[str, ...]:
+    """Return Apple-menu type-ahead key sequence for ``shutdown`` or ``restart``."""
+    return TYPE_AHEAD.get(action, TYPE_AHEAD["shutdown"])
 
 
 def fallback_supported(profile: str, version: str | None = None, build: str | None = None) -> bool:
     """Whether keyboard Apple-menu navigation fallback may attempt clean shutdown on
-    unrecognized themes (e.g. Graphite) or Jaguar 10.2.8 when Aqua screenshots don't match (#45)."""
+    unrecognized themes (e.g. Graphite), Power Mac G5, or Jaguar 10.2.8 when Aqua
+    screenshots don't match (#45, 5.2.5)."""
     if profile not in FALLBACK_PROFILES:
         return False
     if version is not None and not (version == profile[7:] or version.startswith(profile[7:] + ".")):

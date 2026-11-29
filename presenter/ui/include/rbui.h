@@ -84,6 +84,13 @@ void rbui_key(rbui *ui, int key, const char *utf8, int down, unsigned mods);
 void rbui_render(rbui *ui, uint32_t *xrgb, int stride_px, int background,
                  const uint32_t *bg_image, int bg_stride_px, int show_cursor);
 
+/* Update a frame previously rendered with the same background. Only pixels
+ * inside the pending damage rectangle are written. Reports and clears the
+ * damage using rbui_damage's coordinates. Returns 0 if there is no repaint. */
+int rbui_render_damage(rbui *ui, uint32_t *xrgb, int stride_px, int background,
+                       const uint32_t *bg_image, int bg_stride_px, int show_cursor,
+                       int *x, int *y, int *w, int *h);
+
 /* Bounding rectangle of everything that changed since the last render
  * (including cursor moves); 0 if nothing. Changing the background type or
  * image is the caller's to track. */

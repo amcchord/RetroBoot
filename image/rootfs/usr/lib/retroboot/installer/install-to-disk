@@ -748,8 +748,25 @@ def configure_identity(root, hostname):
         f.write(hostname + '\n')
     with open(f'{root}/etc/hosts', 'w') as f:
         f.write(f'127.0.0.1\tlocalhost\n127.0.1.1\t{hostname}\n::1\t\tlocalhost ip6-localhost ip6-loopback\n')
-    with open(f'{root}/etc/machine-id', 'w') as f:
+    mid_path = f'{root}/etc/machine-id'
+    if os.path.islink(mid_path):
+        os.unlink(mid_path)
+    with open(mid_path, 'w') as f:
         f.write(uuid.uuid4().hex + '\n')
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(mid_path, 0o644)
+    dbus_mid = f'{root}/var/lib/dbus/machine-id'
+    if os.path.lexists(dbus_mid):
+        os.unlink(dbus_mid)
+    nm_dir = f'{root}/var/lib/NetworkManager'
+    if os.path.isdir(nm_dir):
+        for entry in os.listdir(nm_dir):
+            p = os.path.join(nm_dir, entry)
+            if os.path.isdir(p) and not os.path.islink(p):
+                shutil.rmtree(p)
+            else:
+                os.unlink(p)
 
 
 def populate_data(args, data):

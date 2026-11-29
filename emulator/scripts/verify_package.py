@@ -224,8 +224,13 @@ def display_socket_contract():
                 # A truncated relative payload must not poison the next command.
                 conn.send(struct.pack('=III',22,4,1))
             conn.send(struct.pack('=IIII',19,8,800,600))
-            mtype,payload,_=recv(conn);event=json.loads(payload)
-            assert mtype==4 and event['event']=='resize-request' and event['method']=='ui-info',event
+            while True:
+                mtype,payload,_=recv(conn)
+                if mtype in (3,5,6):
+                    continue
+                event=json.loads(payload)
+                assert mtype==4 and event['event']=='resize-request' and event['method']=='ui-info',event
+                break
             for s_ in qmps:
                 with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as c:
                     c.settimeout(10);c.connect(str(s_));f=c.makefile('rw');json.loads(f.readline())
@@ -399,6 +404,45 @@ def keys_contract():
             proc.terminate();proc.wait(timeout=10)
     return result
 checks['keys']=keys_contract()
+def pippin_contract():
+    """Pippin runtime: -M pippin machine, adb-applejack buttons QOM property,
+    and pippin-runtime-1 / display-cursor-1 package features."""
+    assert 'pippin' in output('-machine', 'help')
+    assert 'video-out' in output('-M', 'pippin,help')
+    aj_help = output('-device', 'adb-applejack,help')
+    assert 'buttons=<uint32>' in aj_help, aj_help
+    if (p/'manifest.json').exists():
+        feats = set(json.loads((p/'manifest.json').read_text()).get('features', []))
+        assert 'pippin-runtime-1' in feats, feats
+        assert 'display-cursor-1' in feats, feats
+    with tempfile.TemporaryDirectory(prefix='retroboot-pippin-') as tmp:
+        rom = Path(tmp)/'kinka-dummy.rom'
+        rom.write_bytes(b'\x00'*(4*1024*1024))
+        args=[str(q),'-M','pippin,audiodev=snd0','-audiodev','none,id=snd0',
+              '-bios',str(rom),'-display','none',
+              '-qmp',f'unix:{tmp}/qmp.sock,server=on,wait=off','-S']
+        proc=subprocess.Popen(args,stderr=subprocess.PIPE,text=True)
+        try:
+            for _ in range(100):
+                if os.path.exists(f'{tmp}/qmp.sock'):
+                    break
+                time.sleep(0.05)
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+                client.settimeout(10);client.connect(f'{tmp}/qmp.sock');f=client.makefile('rw');json.loads(f.readline())
+                def qmp(command,arguments=None):
+                    f.write(json.dumps({'execute':command,**({'arguments':arguments} if arguments else {})})+'\n');f.flush()
+                    return json.loads(f.readline())
+                assert 'return' in qmp('qmp_capabilities')
+                r0 = qmp('qom-get', {'path': '/machine/applejack', 'property': 'buttons'})
+                assert r0.get('return') == 0, r0
+                rs = qmp('qom-set', {'path': '/machine/applejack', 'property': 'buttons', 'value': 0x3FF07})
+                assert 'return' in rs, rs
+                r1 = qmp('qom-get', {'path': '/machine/applejack', 'property': 'buttons'})
+                assert r1.get('return') == 0x3FF07, r1
+        finally:
+            proc.terminate();proc.wait(timeout=10)
+    return 'pass'
+checks['pippin']=pippin_contract()
 def screamer_dma_pacing():
     """Mac OS's double-buffered sound DMA must complete one half at a time at
     the codec's pace (QuickTime movies, alerts, Sound control panel), and a

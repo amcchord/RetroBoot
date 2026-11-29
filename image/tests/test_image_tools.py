@@ -1255,3 +1255,141 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
         src = (IMAGE / 'rootfs/usr/lib/retroboot/installer/install-to-disk').read_text()
         self.assertIn('esp/EFI/BOOT/BOOTIA32.EFI', src)
         self.assertIn('esp/EFI/retroboot/grubia32.efi', src)
+
+    def test_release_400_image_config_qemu_g5_and_controllers(self):
+        image_conf = (IMAGE / 'config/image.conf').read_text()
+        self.assertRegex(image_conf, r'(?m)^version=4\.0\.0$')
+        self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
+
+        fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()
+        self.assertIn('RB_QEMU_G5_PACKAGE', fetch)
+        self.assertIn('linux-ppc64-g5', fetch)
+        self.assertIn('qemu-g5', fetch)
+
+        customize = (IMAGE / 'scripts/customize-rootfs.sh').read_text()
+        self.assertIn('/usr/lib/retroboot/qemu-g5', customize)
+        self.assertIn('/etc/modules-load.d/retroboot-gamepads.conf', customize)
+        self.assertIn('find "$root/lib/modules"', customize)
+        for mod in ('uhid', 'hid-playstation', 'hid-sony', 'hid-nintendo', 'xpad', 'hid-microsoft'):
+            self.assertIn(mod, customize)
+
+        bt_input = (IMAGE / 'rootfs/etc/bluetooth/input.conf').read_text()
+        self.assertIn('UserspaceHID=true', bt_input)
+        self.assertIn('ClassicBondedOnly=false', bt_input)
+
+        udev_pad = (IMAGE / 'rootfs/etc/udev/rules.d/72-retroboot-gamepad.rules').read_text()
+        self.assertIn('GROUP="input"', udev_pad)
+        self.assertIn('KERNEL=="uhid"', udev_pad)
+
+    def test_unique_machine_id_and_mac_dhcp_client_id(self):
+        import os
+        import re
+        import stat
+        import subprocess
+
+        inst = load(IMAGE / 'rootfs/usr/lib/retroboot/installer/install-to-disk', 'rb_install_to_disk_mid')
+        rb_mid = IMAGE / 'rootfs/usr/lib/retroboot/image/rb-machine-id'
+        lb_mid = IMAGE / 'rootfs/etc/initramfs-tools/scripts/local-bottom/retroboot-machine-id'
+        live = IMAGE / 'rootfs/etc/initramfs-tools/scripts/retroboot-live'
+        unit = IMAGE / 'rootfs/usr/lib/systemd/system/retroboot-machine-id.service'
+        preset = IMAGE / 'rootfs/usr/lib/systemd/system-preset/40-retroboot.preset'
+        nm_conf = IMAGE / 'rootfs/etc/NetworkManager/conf.d/50-retroboot.conf'
+        customize = (IMAGE / 'scripts/customize-rootfs.sh').read_text()
+
+        # 1. File modes, shell syntax, unit ordering, preset, NM DHCP config, and rootfs cleanup.
+        for script in (rb_mid, lb_mid):
+            self.assertEqual(stat.S_IMODE(script.stat().st_mode) & 0o111, 0o111, str(script))
+            subprocess.run(['sh', '-n', str(script)], check=True)
+        subprocess.run(['sh', '-n', str(live)], check=True)
+
+        live_text = live.read_text()
+        self.assertIn('/proc/sys/kernel/random/uuid', live_text)
+        self.assertIn('${rootmnt}/etc/machine-id', live_text)
+        self.assertIn('${rootmnt}/var/lib/dbus/machine-id', live_text)
+
+        nm_text = nm_conf.read_text()
+        self.assertIn('[connection-retroboot-dhcp]', nm_text)
+        self.assertIn('ipv4.dhcp-client-id=mac', nm_text)
+
+        self.assertIn('enable retroboot-machine-id.service', preset.read_text())
+        unit_text = unit.read_text()
+        self.assertIn('DefaultDependencies=no', unit_text)
+        self.assertIn('Before=systemd-machine-id-commit.service NetworkManager.service avahi-daemon.service dbus.service', unit_text)
+        self.assertIn('ExecStart=/usr/lib/retroboot/image/rb-machine-id', unit_text)
+        self.assertIn('retroboot-machine-id.service', customize)
+        self.assertIn('rm -rf "$root/var/lib/NetworkManager/"*', customize)
+
+        hex32 = re.compile(r'^[0-9a-f]{32}\n\Z')
+        with tempfile.TemporaryDirectory() as tmp:
+            root1 = pathlib.Path(tmp, 'root1')
+            root2 = pathlib.Path(tmp, 'root2')
+            for r in (root1, root2):
+                (r / 'etc').mkdir(parents=True)
+                (r / 'var/lib/dbus').mkdir(parents=True)
+                (r / 'var/lib/NetworkManager').mkdir(parents=True)
+                (r / 'var/lib/dbus/machine-id').write_text('stale\n')
+                (r / 'var/lib/NetworkManager/secret_key').write_text('stale-key')
+                (r / 'var/lib/NetworkManager/internal.lease').write_text('lease')
+
+            # 2. install-to-disk configure_identity produces unique 32-hex IDs and cleans NM/dbus state.
+            inst.configure_identity(str(root1), 'retroboot-1')
+            inst.configure_identity(str(root2), 'retroboot-2')
+            id1 = (root1 / 'etc/machine-id').read_text()
+            id2 = (root2 / 'etc/machine-id').read_text()
+            self.assertRegex(id1, hex32)
+            self.assertRegex(id2, hex32)
+            self.assertNotEqual(id1, id2)
+            self.assertEqual(stat.S_IMODE((root1 / 'etc/machine-id').stat().st_mode), 0o644)
+            self.assertFalse((root1 / 'var/lib/dbus/machine-id').exists())
+            self.assertEqual(list((root1 / 'var/lib/NetworkManager').iterdir()), [])
+
+            # 3. rb-machine-id keeps valid IDs intact and replaces empty/uninitialized/zero/invalid/mounted IDs.
+            uuid_src = pathlib.Path(tmp, 'uuid')
+            empty_mounts = pathlib.Path(tmp, 'mounts-empty')
+            empty_mounts.write_text('')
+            env = {**os.environ, 'RB_ROOT': str(root1), 'RB_UUID_FILE': str(uuid_src), 'RB_MOUNTS_FILE': str(empty_mounts)}
+
+            # Valid non-zero 32-hex stays untouched even if uuid source would yield a new value.
+            uuid_src.write_text('11111111-2222-3333-4444-555555555555\n')
+            subprocess.run(['sh', str(rb_mid)], env=env, check=True)
+            self.assertEqual((root1 / 'etc/machine-id').read_text(), id1)
+
+            for bad in ('', 'uninitialized\n', '00000000000000000000000000000000\n', 'deadbeef\n'):
+                (root1 / 'etc/machine-id').write_text(bad)
+                (root1 / 'var/lib/dbus/machine-id').write_text('stale\n')
+                (root1 / 'var/lib/NetworkManager/secret_key').write_text('secret')
+                (root1 / 'var/lib/NetworkManager/eth0.lease').write_text('lease')
+                subprocess.run(['sh', str(rb_mid)], env=env, check=True)
+                self.assertEqual((root1 / 'etc/machine-id').read_text(), '11111111222233334444555555555555\n')
+                self.assertEqual(stat.S_IMODE((root1 / 'etc/machine-id').stat().st_mode), 0o644)
+                self.assertFalse((root1 / 'var/lib/dbus/machine-id').exists())
+                self.assertFalse((root1 / 'var/lib/NetworkManager/secret_key').exists())
+                self.assertFalse((root1 / 'var/lib/NetworkManager/eth0.lease').exists())
+
+            # Bind-mounted transient /etc/machine-id triggers replacement even if text looks 32-hex.
+            mounts_bound = pathlib.Path(tmp, 'mounts-bound')
+            mounts_bound.write_text(f'tmpfs {root1}/etc/machine-id tmpfs rw 0 0\n')
+            uuid_src.write_text('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\n')
+            subprocess.run(['sh', str(rb_mid)], env={**env, 'RB_MOUNTS_FILE': str(mounts_bound)}, check=True)
+            self.assertEqual((root1 / 'etc/machine-id').read_text(), 'aaaaaaaabbbbccccddddeeeeeeeeeeee\n')
+
+            # 4. initramfs local-bottom/retroboot-machine-id prereqs + normal vs live boot.
+            pre = subprocess.run(['sh', str(lb_mid), 'prereqs'], capture_output=True, text=True, check=True)
+            self.assertEqual(pre.stdout, '\n')
+            cmdline = pathlib.Path(tmp, 'cmdline')
+            cmdline.write_text('BOOT_IMAGE=/vmlinuz root=PARTLABEL=RBROOT_A ro quiet\n')
+            lb_env = {**os.environ, 'rootmnt': str(root2), 'RB_UUID_FILE': str(uuid_src),
+                      'RB_CMDLINE_FILE': str(cmdline), 'RB_MOUNTS_FILE': str(empty_mounts)}
+            # Valid ID untouched.
+            subprocess.run(['sh', str(lb_mid)], env=lb_env, check=True)
+            self.assertEqual((root2 / 'etc/machine-id').read_text(), id2)
+            # Empty ID replaced on normal boot, skipped on boot=retroboot-live.
+            (root2 / 'etc/machine-id').write_text('')
+            cmdline.write_text('boot=retroboot-live rb.live=live.marker\n')
+            subprocess.run(['sh', str(lb_mid)], env=lb_env, check=True)
+            self.assertEqual((root2 / 'etc/machine-id').read_text(), '')
+            cmdline.write_text('root=PARTLABEL=RBROOT_A rw\n')
+            (root2 / 'var/lib/NetworkManager/secret_key').write_text('secret')
+            subprocess.run(['sh', str(lb_mid)], env=lb_env, check=True)
+            self.assertEqual((root2 / 'etc/machine-id').read_text(), 'aaaaaaaabbbbccccddddeeeeeeeeeeee\n')
+            self.assertFalse((root2 / 'var/lib/NetworkManager/secret_key').exists())

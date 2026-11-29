@@ -79,7 +79,8 @@ Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI 
 - **How it works (`presenter/src/input.c`, `pointer.c`):** When Classic Mac OS is active and you move a local relative mouse, touchpad, or pointing stick, RetroBoot reads unaccelerated raw sensor counts (`libinput_event_pointer_get_dx_unaccelerated` / `dy_unaccelerated`), converts your mouse's physical travel to a nominal **200 DPI** virtual guest mouse (`dpi / 200`), and passes those relative deltas into Mac OS—leaving acceleration curves to Mac OS itself.
 - **Mouse DPI (`input.mouse_dpi`, applies live):** Leave at **`0` (automatic)** to let RetroBoot read your device's `udev` `MOUSE_DPI` property (falling back to `1000` DPI if unreported), or type an explicit DPI between **`100` and `100,000`** to fine-tune sensitivity for high-DPI gaming mice.
 - **Pointer speed (`input.pointer_speed`, applies live):** Multiplies pointer travel (`0.5×` to `3.0×` in the local panel; `0.25×` to `4.0×` via Web/API).
-- **When Legacy tracking stays inactive:** Absolute input sources (touchscreens, stylus pens, KVM tablets, and the Web **Screen** page) and **Mac OS X** guests continue using direct absolute/relative coordinates automatically. Unchecking **Legacy mouse tracking** takes effect when Mac OS restarts.
+- **When Legacy tracking stays inactive:** Absolute input sources (touchscreens, stylus pens, KVM tablets, and the Web **Screen** page) and **Mac OS X** guests continue using direct absolute/relative coordinates automatically (`usb-tablet,axis-inset=75` on G5 Tiger). Unchecking **Legacy mouse tracking** takes effect when Mac OS restarts.
+- **Raspberry Pi Zero 2 W mouse, Finder idle & QFB responsiveness (`4.0.0` / PR #2):** Caps high-speed USB interrupt endpoints at 250 Hz while letting full-speed USB and Bluetooth mice use native intervals, wakes active display refresh immediately on relative pointer motion, narrows cursor damage and incremental local panel repaints, advances the first ADB poll in a burst, fixes the Quadra framebuffer (`QFB`) dirty-page race, and ships **RetroBoot Idle 1.1** (`rbidle-2`) to enter interrupt wait earlier when Mac OS 8.1 **Launcher** is idle in the foreground.
 
 ### USB Overdrive 1.4 & Natural Scrolling
 
@@ -92,23 +93,25 @@ Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI 
 
 ---
 
-## Game Controllers (`Arrow keys`, `WASD`, or `Off`)
+## Game Controllers (`Arrow keys`, `WASD`, `AppleJack`, or `Off`)
 
-USB gamepads and paired Bluetooth controllers (Xbox, PlayStation, Switch Pro, 8BitDo) work automatically in Classic Mac games without needing Mac OS joystick drivers (`presenter/src/gamepad.c`). While Mac OS is focused (and no RetroBoot panel or diagnostics overlay is open), RetroBoot translates up to 8 connected controllers into refcounted Mac key presses:
+USB gamepads and paired Bluetooth controllers (Xbox, PlayStation DualShock/DualSense, Nintendo Switch Pro, 8BitDo) work out of the box in Classic Mac games, **Apple / Bandai Pippin** titles, and RetroBoot's local Platinum menus (`presenter/src/gamepad.c`, BlueZ `UserspaceHID=true` & `ClassicBondedOnly=false` in `/etc/bluetooth/input.conf`, `72-retroboot-gamepad.rules`). RetroBoot reads up to **8** simultaneous controllers over `evdev`.
 
-Choose **Game controller** in **Keyboard & Mouse** (`input.gamepad_mode`, applies live):
-- **`Arrow keys`** *(default)* — D-pad, HAT0, and left analog stick (50% press / 35% release hysteresis) send **Up / Down / Left / Right** arrow keys.
+Choose **Game controller** in **Keyboard & Mouse** (or **Controller Mapping…** / Web **Display & Input**, `input.gamepad_mode`, applies live):
+- **`Arrow keys`** *(default for Classic Mac)* — D-pad, HAT0, and left analog stick (50% press / 35% release hysteresis) send **Up / Down / Left / Right** arrow keys.
 - **`WASD`** — D-pad, HAT0, and left analog stick send **`W` / `S` / `A` / `D`**.
-- **`Off`** — Disables gamepad-to-keyboard translation.
+- **`Apple Pippin (AppleJack)`** *(default for Pippin)* — Routes 18-bit AppleJack ADB buttons and analog-stick trackball movement directly to `-M pippin` (see [Chapter 13](13-apple-bandai-pippin.md#game-controllers-applejack-mapping--trackball-modes) for button remapping and trackball modes).
+- **`Off`** — Disables gamepad input routing.
 
-| Controller Input | Mapped Mac Key (`Arrows` / `WASD`) |
-| --- | --- |
-| **D-Pad / Hat / Left Stick** | Arrow keys (or `W` / `A` / `S` / `D`) |
-| **South button** (A / Cross) | **Space** |
-| **East button** (B / Circle) or **R1** | **Option (`⌥`)** |
-| **West button** (X / Square) or **L1** | **Control** |
-| **North button** (Y / Triangle) or **Start** | **Return** |
-| **Select** (Back / View) | **Escape** |
+| Controller Input | Classic Mac (`Arrows` / `WASD`) | Local Panel / Game Chooser Navigation |
+| --- | --- | --- |
+| **D-Pad / Hat / Left Stick** | Arrow keys (or `W` / `A` / `S` / `D`) | Move focus / scroll lists |
+| **South button** (A / Cross) | **Space** | **Return** (Activate / Play / Continue) |
+| **East button** (B / Circle) | **Option (`⌥`)** | **Escape** (Back / Cancel) |
+| **LB / L1** & **RB / R1** | **Control** (`L1`) / **Option (`⌥`)** (`R1`) | **Shift+Tab** (`LB`) / **Tab** (`RB`) |
+| **North button** (Y / Triangle) or **Start** | **Return** | **Return** (`Start`, when not in chord) |
+| **Select** (Back / View) | **Escape** | — |
+| **Home / Guide** or **Select + Start** | Opens **RetroBoot** overlay (`panel_chord`) | Opens / returns to **RetroBoot** overlay |
 
 ---
 
@@ -158,7 +161,7 @@ Many HDMI/DisplayPort codecs (such as AMD HD Audio HDMI outputs exposing only `I
 
 ## Bluetooth (`Bluetooth`)
 
-On computers equipped with a Bluetooth adapter, **Ctrl+Alt+Delete → Bluetooth** (and **Network → Bluetooth** in the Web UI) manages wireless keyboards, mice, trackpads, and game controllers (`hostd/retroboot/bluetooth.py`). Pairings are stored under `/var/lib/retroboot/bluetooth` on `RBDATA`, so they survive Software Updates and A/B rollbacks.
+On computers equipped with a Bluetooth adapter, **Ctrl+Alt+Delete → Bluetooth** (and **Devices & Controllers** / **Network → Bluetooth** in the Web UI) manages wireless keyboards, mice, trackpads, and game controllers (`hostd/retroboot/bluetooth.py`, configured with `UserspaceHID=true` and `ClassicBondedOnly=false` for DualShock, DualSense, Switch, Xbox, and 8BitDo controllers). Pairings are stored under `/var/lib/retroboot/bluetooth` on `RBDATA`, so they survive Software Updates and A/B rollbacks.
 
 <img src="../images/manual/panel-bluetooth.png" width="540" alt="Bluetooth window showing connected Magic Trackpad with battery level and nearby devices in pairing mode">
 

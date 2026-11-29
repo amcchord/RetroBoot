@@ -4,15 +4,24 @@
 #include <stddef.h>
 
 #include "cJSON.h"
+#include "gamepad.h"
 #include "scale.h"
 
 enum rb_scene { RB_SCENE_SPLASH = 0, RB_SCENE_GUEST, RB_SCENE_PANEL, RB_SCENE_BLACK };
 enum rb_reveal { RB_REVEAL_FIRST_CONTENT = 0, RB_REVEAL_NOW };
 enum rb_panel_bg { RB_PANEL_BG_CHECKERBOARD = 0, RB_PANEL_BG_GUEST_DIMMED, RB_PANEL_BG_BLACK };
+enum rb_guest_family {
+    RB_FAMILY_POWERMAC = 0,
+    RB_FAMILY_QUADRA800 = 1,
+    RB_FAMILY_POWERMAC_G5 = 2,
+    RB_FAMILY_PIPPIN = 3,
+};
 
 const char *rb_scene_name(enum rb_scene s);
 const char *rb_panel_bg_name(enum rb_panel_bg b);
 const char *rb_scaling_name(enum rb_scaling s);
+const char *rb_guest_family_name(enum rb_guest_family f);
+int rb_guest_family_parse(const char *s);
 
 struct rb_scene_req {
     enum rb_scene scene;
@@ -83,6 +92,14 @@ struct rb_set_config_req {
     bool natural_scroll;
     bool has_crt_bezel;
     bool crt_bezel;
+    bool has_pippin_stick_mode;
+    int pippin_stick_mode;
+    bool has_pippin_gamepad_map;
+    uint32_t pippin_gamepad_map[RB_GP_BTN_COUNT];
+    bool has_pippin_keyboard_mode;
+    bool pippin_keyboard_mode;
+    bool has_guest_family;
+    int guest_family;
 };
 
 int rb_parse_set_scene(const cJSON *req, struct rb_scene_req *out, char *err, size_t errlen);

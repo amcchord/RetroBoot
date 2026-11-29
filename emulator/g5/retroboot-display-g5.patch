@@ -1,0 +1,1351 @@
+diff --git a/meson.build b/meson.build
+index fd9ff2b..4cddeec 100644
+--- a/meson.build
++++ b/meson.build
+@@ -2555,6 +2555,7 @@ endif
+ config_host_data.set('CONFIG_SPICE', spice.found())
+ config_host_data.set('CONFIG_X11', x11.found())
+ config_host_data.set('CONFIG_DBUS_DISPLAY', dbus_display)
++config_host_data.set('CONFIG_RETROBOOT_DISPLAY', host_os == 'linux' and pixman.found())
+ config_host_data.set('CONFIG_CFI', get_option('cfi'))
+ config_host_data.set('CONFIG_SELINUX', selinux.found())
+ config_host_data.set('CONFIG_XEN_BACKEND', xen.found())
+diff --git a/qapi/ui.json b/qapi/ui.json
+index b2c42a7..819cbd9 100644
+--- a/qapi/ui.json
++++ b/qapi/ui.json
+@@ -1517,6 +1517,9 @@
+ #
+ # @dbus: Start a D-Bus service for the display.  (Since 7.0)
+ #
++# @retroboot: Hand the framebuffer and hardware cursor to
++#     the RetroBoot presenter over a local SEQPACKET socket.
++#
+ # Since: 2.12
+ ##
+ { 'enum'    : 'DisplayType',
+@@ -1529,10 +1532,31 @@
+     { 'name': 'curses', 'if': 'CONFIG_CURSES' },
+     { 'name': 'cocoa', 'if': 'CONFIG_COCOA' },
+     { 'name': 'spice-app', 'if': 'CONFIG_SPICE' },
+-    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' }
++    { 'name': 'dbus', 'if': 'CONFIG_DBUS_DISPLAY' },
++    { 'name': 'retroboot', 'if': 'CONFIG_RETROBOOT_DISPLAY' }
+   ]
+ }
+ 
++##
++# @DisplayRetroBoot:
++#
++# RetroBoot presenter display options.
++#
++# @socket: Path of the presenter's AF_UNIX SOCK_SEQPACKET socket.
++#     QEMU connects as a client and retries every 100 ms until the
++#     presenter listens, without blocking the guest.
++#
++# @idle-refresh: Refresh interval in milliseconds once the guest has
++#     drawn nothing and the presenter has sent no input for one second
++#     (default 100).  Any drawing or input restores the presenter's
++#     rate.  0 always refreshes at the presenter's rate.
++#
++# Since: 11.1
++##
++{ 'struct'  : 'DisplayRetroBoot',
++  'data'    : { 'socket' : 'str', '*idle-refresh' : 'uint32' },
++  'if'      : 'CONFIG_RETROBOOT_DISPLAY' }
++
+ ##
+ # @DisplayOptions:
+ #
+@@ -1567,7 +1591,9 @@
+       'egl-headless': { 'type': 'DisplayEGLHeadless',
+                         'if': 'CONFIG_OPENGL' },
+       'dbus': { 'type': 'DisplayDBus', 'if': 'CONFIG_DBUS_DISPLAY' },
+-      'sdl': { 'type': 'DisplaySDL', 'if': 'CONFIG_SDL' }
++      'sdl': { 'type': 'DisplaySDL', 'if': 'CONFIG_SDL' },
++      'retroboot': { 'type': 'DisplayRetroBoot',
++                     'if': 'CONFIG_RETROBOOT_DISPLAY' }
+   }
+ }
+ 
+diff --git a/ui/meson.build b/ui/meson.build
+index 39829a2..e957c98 100644
+--- a/ui/meson.build
++++ b/ui/meson.build
+@@ -71,6 +71,7 @@ system_ss.add(when: spice_protocol, if_true: files('vdagent.c'))
+ 
+ if host_os == 'linux'
+   system_ss.add(files('input-linux.c', 'udmabuf.c'))
++  system_ss.add(when: pixman, if_true: files('retroboot.c'))
+ endif
+ system_ss.add(when: cocoa, if_true: files('cocoa.m'))
+ 
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+new file mode 100644
+index 0000000..9f86763
+--- /dev/null
++++ b/ui/retroboot.c
+@@ -0,0 +1,1263 @@
++/*
++ * RetroBoot display backend
++ *
++ * Hands the guest framebuffer to the RetroBoot presenter through a sealed
++ * memfd and injects the presenter's keyboard and pointer input.  QEMU is the
++ * client of the presenter's AF_UNIX SOCK_SEQPACKET socket.  The protocol is
++ * specified in the RetroBoot repository, docs/ARCHITECTURE.md section 3
++ * ("Display socket"); all integers are host-endian.
++ *
++ * QEMU never blocks on the presenter: connection attempts are retried from a
++ * timer, every send is non-blocking, and a damage message that cannot be
++ * queued is replaced by one full-surface damage once the socket accepts data
++ * again.  The shared buffer always holds the latest copied frame.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include <sys/socket.h>
++#include <sys/un.h>
++
++#include "qapi/error.h"
++#include "qemu/cutils.h"
++#include "qemu/error-report.h"
++#include "qemu/main-loop.h"
++#include "qemu/memfd.h"
++#include "qemu/timer.h"
++#include "qom/object.h"
++#include "ui/console.h"
++#include "ui/input.h"
++#include "ui/kbd-state.h"
++#ifdef CONFIG_TCG
++#include "exec/icount.h"
++#endif
++
++#define RBD_PROTOCOL_VERSION        1
++#define RBD_MAX_DAMAGE_RECTS        64
++#define RBD_CONNECT_RETRY_MS        100
++#define RBD_REFRESH_CONNECTED_MS    16
++#define RBD_REFRESH_DISCONNECTED_MS 500
++#define RBD_REFRESH_MIN_MS          4
++#define RBD_REFRESH_MAX_MS          1000
++#define RBD_REFRESH_IDLE_MS         100     /* default idle-refresh */
++#define RBD_IDLE_AFTER_MS           1000
++#define RBD_RECV_BUFFER             512
++#define RBD_RECV_BUDGET             256
++#define RBD_RESIZE_MIN              64
++#define RBD_RESIZE_MAX              16384
++#define RBD_CURSOR_MAX              64
++#define RBD_TILE_W                  64
++#define RBD_TILE_H                  16
++/* fourcc_code('X', 'R', '2', '4'), as in drm_fourcc.h */
++#define RBD_DRM_FORMAT_XRGB8888     0x34325258u
++/* fourcc_code('A', 'R', '2', '4'), as in drm_fourcc.h */
++#define RBD_DRM_FORMAT_ARGB8888     0x34325241u
++
++enum {
++    RBD_MSG_HELLO = 1,
++    RBD_MSG_SURFACE = 2,
++    RBD_MSG_DAMAGE = 3,
++    RBD_MSG_GUEST_EVENT = 4,
++    RBD_MSG_CURSOR = 5,
++    RBD_MSG_MOUSE = 6,
++    RBD_MSG_KEY = 16,
++    RBD_MSG_POINTER_ABS = 17,
++    RBD_MSG_BUTTON = 18,
++    RBD_MSG_RESIZE = 19,
++    RBD_MSG_RELEASE_ALL = 20,
++    RBD_MSG_REFRESH_RATE = 21,
++    RBD_MSG_POINTER_REL = 22,
++};
++
++typedef struct RBDHeader {
++    uint32_t type;
++    uint32_t len;
++} RBDHeader;
++
++typedef struct RBDHello {
++    uint32_t version;
++    uint32_t qemu_pid;
++    char session[40];
++} RBDHello;
++
++typedef struct RBDSurface {
++    uint32_t width;
++    uint32_t height;
++    uint32_t stride;
++    uint32_t drm_format;
++    uint64_t size;
++} RBDSurface;
++
++typedef struct RBDRect {
++    int32_t x, y, w, h;
++} RBDRect;
++
++typedef struct RBDDamage {
++    uint32_t seq;
++    uint32_t count;
++    RBDRect rects[RBD_MAX_DAMAGE_RECTS];
++} RBDDamage;
++
++enum {
++    RBD_MSG_GAMEPAD = 23,
++};
++
++typedef struct RBDCursor {
++    uint32_t width;
++    uint32_t height;
++    uint32_t hot_x;
++    uint32_t hot_y;
++    uint32_t format;
++} RBDCursor;
++
++typedef struct RBDMouse {
++    int32_t x;
++    int32_t y;
++    uint32_t visible;
++} RBDMouse;
++
++typedef struct RBDPair {
++    uint32_t a;
++    uint32_t b;
++} RBDPair;
++
++QEMU_BUILD_BUG_ON(sizeof(RBDHeader) != 8);
++QEMU_BUILD_BUG_ON(sizeof(RBDHello) != 48);
++QEMU_BUILD_BUG_ON(sizeof(RBDSurface) != 24);
++QEMU_BUILD_BUG_ON(sizeof(RBDRect) != 16);
++QEMU_BUILD_BUG_ON(sizeof(RBDCursor) != 20);
++QEMU_BUILD_BUG_ON(sizeof(RBDMouse) != 12);
++QEMU_BUILD_BUG_ON(sizeof(RBDPair) != 8);
++
++/* Presenter button numbers 0..4, in protocol order. */
++static const InputButton rbd_buttons[] = {
++    INPUT_BUTTON_LEFT,
++    INPUT_BUTTON_MIDDLE,
++    INPUT_BUTTON_RIGHT,
++    INPUT_BUTTON_WHEEL_UP,
++    INPUT_BUTTON_WHEEL_DOWN,
++};
++
++typedef struct RetroBootDisplay {
++    DisplayChangeListener dcl;
++    Notifier mouse_mode_notifier;
++    char *socket_path;
++    int fd;
++    QEMUTimer *connect_timer;
++    bool waiting_logged;
++    uint32_t interval_ms;
++    int64_t start_ms;
++
++    /* Current console surface (owned by the console layer). */
++    DisplaySurface *surface;
++
++    /* Shared XRGB8888 buffer handed to the presenter. */
++    int mem_fd;
++    void *mem;
++    size_t mem_size;
++    uint32_t mem_width;
++    uint32_t mem_height;
++    uint32_t mem_stride;
++    pixman_image_t *mem_image;
++
++    pixman_region32_t damage;
++    bool surface_pending;
++    bool full_damage_pending;
++    uint32_t damage_seq;
++
++    QEMUCursor *cursor;
++    bool cursor_known;
++    bool mouse_known;
++    int mouse_x;
++    int mouse_y;
++    bool mouse_on;
++
++    QKbdState *kbd;
++    uint32_t buttons_down;
++
++    bool icount_at_start;
++    bool handoff_seen;
++    bool handoff_event_pending;
++    int64_t handoff_uptime_ms;
++    int64_t handoff_virtual_ms;
++
++    uint64_t connections;
++    uint64_t damage_sent;
++    uint64_t damage_dropped;
++
++    /* Idle refresh: nothing drawn and no input for RBD_IDLE_AFTER_MS */
++    uint32_t idle_refresh_ms;   /* 0: off */
++    bool drew;                  /* this refresh sent SURFACE or DAMAGE */
++    bool idle;
++    int64_t active_ms;          /* last drawing or input */
++} RetroBootDisplay;
++
++static void rbd_disconnect(RetroBootDisplay *rbd, const char *reason);
++
++static int64_t rbd_uptime_ms(RetroBootDisplay *rbd)
++{
++    return qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - rbd->start_ms;
++}
++
++/*
++ * Returns 1 when the message was queued, 0 when the socket is full (the
++ * caller decides whether to retry or drop) and -1 when the connection is
++ * gone (rbd_disconnect() has already run).
++ */
++static int rbd_send(RetroBootDisplay *rbd, uint32_t type,
++                    const void *payload, size_t len, int pass_fd)
++{
++    RBDHeader hdr = { .type = type, .len = len };
++    struct iovec iov[2] = {
++        { .iov_base = &hdr, .iov_len = sizeof(hdr) },
++        { .iov_base = (void *)payload, .iov_len = len },
++    };
++    struct msghdr msg = {
++        .msg_iov = iov,
++        .msg_iovlen = len ? 2 : 1,
++    };
++    union {
++        struct cmsghdr align;
++        char buf[CMSG_SPACE(sizeof(int))];
++    } control;
++    ssize_t ret;
++
++    if (rbd->fd < 0) {
++        return -1;
++    }
++    if (pass_fd >= 0) {
++        struct cmsghdr *cmsg;
++
++        memset(&control, 0, sizeof(control));
++        msg.msg_control = control.buf;
++        msg.msg_controllen = sizeof(control.buf);
++        cmsg = CMSG_FIRSTHDR(&msg);
++        cmsg->cmsg_level = SOL_SOCKET;
++        cmsg->cmsg_type = SCM_RIGHTS;
++        cmsg->cmsg_len = CMSG_LEN(sizeof(int));
++        memcpy(CMSG_DATA(cmsg), &pass_fd, sizeof(int));
++    }
++
++    do {
++        ret = sendmsg(rbd->fd, &msg, MSG_DONTWAIT | MSG_NOSIGNAL);
++    } while (ret < 0 && errno == EINTR);
++
++    if (ret < 0) {
++        if (errno == EAGAIN || errno == EWOULDBLOCK || errno == ENOBUFS) {
++            return 0;
++        }
++        rbd_disconnect(rbd, strerror(errno));
++        return -1;
++    }
++    return 1;
++}
++
++static void rbd_send_event(RetroBootDisplay *rbd, const char *json)
++{
++    rbd_send(rbd, RBD_MSG_GUEST_EVENT, json, strlen(json), -1);
++}
++
++static const char *rbd_clock_name(void)
++{
++#ifdef CONFIG_TCG
++    if (icount_enabled()) {
++        return "icount";
++    }
++#endif
++    return "real-time";
++}
++
++/* Also advertises relative-message support; an older presenter ignores it. */
++static void rbd_send_pointer_mode(RetroBootDisplay *rbd)
++{
++    if (rbd->fd >= 0) {
++        rbd_send_event(rbd, qemu_input_is_absolute(rbd->dcl.con) ?
++                       "{\"event\":\"pointer-mode\",\"relative\":false}" :
++                       "{\"event\":\"pointer-mode\",\"relative\":true}");
++    }
++}
++
++static void rbd_mouse_mode_changed(Notifier *notify, void *data)
++{
++    RetroBootDisplay *rbd = container_of(notify, RetroBootDisplay,
++                                       mouse_mode_notifier);
++    rbd_send_pointer_mode(rbd);
++}
++
++static void rbd_send_clock_event(RetroBootDisplay *rbd)
++{
++    g_autofree char *json = NULL;
++
++    if (rbd->handoff_seen) {
++        json = g_strdup_printf("{\"event\":\"clock\",\"clock\":\"%s\","
++                               "\"handoff_uptime_ms\":%" PRId64 "}",
++                               rbd_clock_name(), rbd->handoff_uptime_ms);
++    } else {
++        json = g_strdup_printf("{\"event\":\"clock\",\"clock\":\"%s\"}",
++                               rbd_clock_name());
++    }
++    rbd_send_event(rbd, json);
++}
++
++/* Watch for ClassicMac's instruction-count to real-time clock handoff. */
++static void rbd_check_clock(RetroBootDisplay *rbd)
++{
++#ifdef CONFIG_TCG
++    if (icount_enabled()) {
++        rbd->icount_at_start = true;
++    } else if (rbd->icount_at_start && !rbd->handoff_seen) {
++        rbd->handoff_seen = true;
++        rbd->handoff_event_pending = true;
++        rbd->handoff_uptime_ms = rbd_uptime_ms(rbd);
++        rbd->handoff_virtual_ms = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
++        info_report("retroboot: guest clock handed off to real time "
++                    "after %" PRId64 " ms (virtual clock %" PRId64 " ms)",
++                    rbd->handoff_uptime_ms, rbd->handoff_virtual_ms);
++    }
++#endif
++    if (rbd->handoff_event_pending && rbd->fd >= 0) {
++        g_autofree char *json = g_strdup_printf(
++            "{\"event\":\"boot-handoff\",\"clock\":\"real-time\","
++            "\"uptime_ms\":%" PRId64 ",\"virtual_ms\":%" PRId64 "}",
++            rbd->handoff_uptime_ms, rbd->handoff_virtual_ms);
++
++        if (rbd_send(rbd, RBD_MSG_GUEST_EVENT, json, strlen(json), -1) > 0) {
++            rbd->handoff_event_pending = false;
++        }
++    }
++}
++
++static void rbd_send_cursor(RetroBootDisplay *rbd)
++{
++    QEMUCursor *c = rbd->cursor;
++    g_autofree uint8_t *buf = NULL;
++    RBDCursor hdr;
++    size_t pixels;
++
++    if (rbd->fd < 0 || !rbd->cursor_known) {
++        return;
++    }
++    if (!c || c->width == 0 || c->height == 0 ||
++        c->width > RBD_CURSOR_MAX || c->height > RBD_CURSOR_MAX) {
++        hdr = (RBDCursor) {
++            .width = 0,
++            .height = 0,
++            .hot_x = 0,
++            .hot_y = 0,
++            .format = RBD_DRM_FORMAT_ARGB8888,
++        };
++        rbd_send(rbd, RBD_MSG_CURSOR, &hdr, sizeof(hdr), -1);
++        return;
++    }
++    pixels = (size_t)c->width * c->height;
++    hdr = (RBDCursor) {
++        .width = c->width,
++        .height = c->height,
++        .hot_x = c->hot_x >= 0 ? (uint32_t)c->hot_x : 0,
++        .hot_y = c->hot_y >= 0 ? (uint32_t)c->hot_y : 0,
++        .format = RBD_DRM_FORMAT_ARGB8888,
++    };
++    buf = g_malloc(sizeof(hdr) + pixels * sizeof(uint32_t));
++    memcpy(buf, &hdr, sizeof(hdr));
++    memcpy(buf + sizeof(hdr), c->data, pixels * sizeof(uint32_t));
++    rbd_send(rbd, RBD_MSG_CURSOR, buf,
++             sizeof(hdr) + pixels * sizeof(uint32_t), -1);
++}
++
++static void rbd_send_mouse(RetroBootDisplay *rbd)
++{
++    RBDMouse msg;
++
++    if (rbd->fd < 0 || !rbd->mouse_known) {
++        return;
++    }
++    msg = (RBDMouse) {
++        .x = rbd->mouse_x,
++        .y = rbd->mouse_y,
++        .visible = rbd->mouse_on,
++    };
++    rbd_send(rbd, RBD_MSG_MOUSE, &msg, sizeof(msg), -1);
++}
++
++static void rbd_set_interval(RetroBootDisplay *rbd)
++{
++    uint32_t ms = rbd->interval_ms;
++
++    if (rbd->idle) {
++        ms = MAX(ms, rbd->idle_refresh_ms);
++    }
++    qemu_console_listener_set_refresh(&rbd->dcl,
++                                 rbd->fd >= 0 ? ms : RBD_REFRESH_DISCONNECTED_MS);
++}
++
++/*
++ * Drawing or presenter input: back to the presenter's rate.  Lowering the
++ * interval re-arms the console timer from the last refresh, so the first
++ * frame after input is not delayed by the idle interval.
++ */
++static void rbd_active(RetroBootDisplay *rbd)
++{
++    rbd->active_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++    if (rbd->idle) {
++        rbd->idle = false;
++        rbd_set_interval(rbd);
++    }
++}
++
++/* Shared buffer ---------------------------------------------------------- */
++
++static void rbd_buffer_free(RetroBootDisplay *rbd)
++{
++    if (rbd->mem_image) {
++        pixman_image_unref(rbd->mem_image);
++        rbd->mem_image = NULL;
++    }
++    if (rbd->mem) {
++        qemu_memfd_free(rbd->mem, rbd->mem_size, rbd->mem_fd);
++        rbd->mem = NULL;
++    }
++    rbd->mem_fd = -1;
++    rbd->mem_size = 0;
++    rbd->mem_width = 0;
++    rbd->mem_height = 0;
++    rbd->mem_stride = 0;
++}
++
++/*
++ * Make the shared buffer match the current surface geometry.  A fresh,
++ * size-sealed memfd is created for every geometry change; the presenter
++ * learns about it through SURFACE.
++ */
++static bool rbd_buffer_ensure(RetroBootDisplay *rbd)
++{
++    Error *err = NULL;
++    uint32_t width, height, stride;
++    size_t size;
++    int fd = -1;
++    void *mem;
++
++    if (!rbd->surface) {
++        return false;
++    }
++    width = surface_width(rbd->surface);
++    height = surface_height(rbd->surface);
++    if (!width || !height) {
++        return false;
++    }
++    if (rbd->mem && rbd->mem_width == width && rbd->mem_height == height) {
++        return true;
++    }
++
++    stride = width * 4;
++    size = (size_t)stride * height;
++    mem = qemu_memfd_alloc("retroboot-display", size,
++                           F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL,
++                           &fd, &err);
++    if (!mem) {
++        error_report_err(err);
++        return false;
++    }
++
++    rbd_buffer_free(rbd);
++    rbd->mem = mem;
++    rbd->mem_fd = fd;
++    rbd->mem_size = size;
++    rbd->mem_width = width;
++    rbd->mem_height = height;
++    rbd->mem_stride = stride;
++    rbd->mem_image = pixman_image_create_bits(PIXMAN_x8r8g8b8, width, height,
++                                              mem, stride);
++    return true;
++}
++
++#if !HOST_BIG_ENDIAN
++static inline bool rbd_is_bswap32_format(pixman_format_code_t format)
++{
++    return format == PIXMAN_b8g8r8x8 || format == PIXMAN_b8g8r8a8;
++}
++
++static inline uint32_t rbd_read_be32_opaque(const uint8_t *p)
++{
++    uint32_t raw;
++
++    memcpy(&raw, p, sizeof(raw));
++    return __builtin_bswap32(raw) | 0xff000000u;
++}
++
++static void rbd_copy_full_bswap32(RetroBootDisplay *rbd)
++{
++    const uint8_t *src = surface_data(rbd->surface);
++    size_t src_stride = surface_stride(rbd->surface);
++    uint8_t *dst = rbd->mem;
++    size_t dst_stride = rbd->mem_stride;
++    int width = rbd->mem_width;
++    int height = rbd->mem_height;
++
++    for (int y = 0; y < height; y++) {
++        const uint8_t *s = src + (size_t)y * src_stride;
++        uint32_t *d = (uint32_t *)(dst + (size_t)y * dst_stride);
++
++        for (int x = 0; x < width; x++) {
++            d[x] = rbd_read_be32_opaque(s + (size_t)x * 4);
++        }
++    }
++}
++
++static void rbd_publish_box_bswap32(RetroBootDisplay *rbd,
++                                    const pixman_box32_t *box,
++                                    pixman_region32_t *changed)
++{
++    const uint8_t *src = surface_data(rbd->surface);
++    size_t src_stride = surface_stride(rbd->surface);
++    uint8_t *mem = rbd->mem;
++    size_t stride = rbd->mem_stride;
++    int x, y, x2, y2, r;
++
++    for (y = box->y1; y < box->y2; y = y2) {
++        int run = -1;
++
++        y2 = MIN(QEMU_ALIGN_DOWN(y, RBD_TILE_H) + RBD_TILE_H, box->y2);
++        for (x = box->x1; x < box->x2; x = x2) {
++            int cols;
++            bool differs = false;
++
++            x2 = MIN(QEMU_ALIGN_DOWN(x, RBD_TILE_W) + RBD_TILE_W, box->x2);
++            cols = x2 - x;
++            for (r = y; r < y2; r++) {
++                const uint8_t *s = src + (size_t)r * src_stride + (size_t)x * 4;
++                uint32_t *d = (uint32_t *)(mem + (size_t)r * stride + (size_t)x * 4);
++
++                if (differs) {
++                    for (int c = 0; c < cols; c++) {
++                        d[c] = rbd_read_be32_opaque(s + (size_t)c * 4);
++                    }
++                } else {
++                    for (int c = 0; c < cols; c++) {
++                        uint32_t px = rbd_read_be32_opaque(s + (size_t)c * 4);
++
++                        if (d[c] != px) {
++                            differs = true;
++                            for (int k = c; k < cols; k++) {
++                                d[k] = rbd_read_be32_opaque(s + (size_t)k * 4);
++                            }
++                            break;
++                        }
++                    }
++                }
++            }
++            if (differs) {
++                if (run < 0) {
++                    run = x;
++                }
++            } else if (run >= 0) {
++                pixman_region32_union_rect(changed, changed, run, y,
++                                           x - run, y2 - y);
++                run = -1;
++            }
++        }
++        if (run >= 0) {
++            pixman_region32_union_rect(changed, changed, run, y,
++                                       box->x2 - run, y2 - y);
++        }
++    }
++}
++
++static void rbd_prepare_bswap32_damage(RetroBootDisplay *rbd,
++                                       const pixman_box32_t **boxes,
++                                       int *count)
++{
++    pixman_region32_t changed;
++    const pixman_box32_t *in_boxes;
++    int in_count, i;
++
++    pixman_region32_init(&changed);
++    in_boxes = pixman_region32_rectangles(&rbd->damage, &in_count);
++    for (i = 0; i < in_count; i++) {
++        rbd_publish_box_bswap32(rbd, &in_boxes[i], &changed);
++    }
++    pixman_region32_copy(&rbd->damage, &changed);
++    pixman_region32_fini(&changed);
++    *boxes = pixman_region32_rectangles(&rbd->damage, count);
++}
++#endif
++
++static void rbd_copy_rect(RetroBootDisplay *rbd, int x, int y, int w, int h)
++{
++    pixman_image_composite32(PIXMAN_OP_SRC, rbd->surface->image, NULL,
++                             rbd->mem_image, x, y, 0, 0, x, y, w, h);
++}
++
++static void rbd_copy_full(RetroBootDisplay *rbd)
++{
++    if (surface_is_placeholder(rbd->surface)) {
++        /* QEMU's "display not active" notice is never shown to the user. */
++        memset(rbd->mem, 0, rbd->mem_size);
++        return;
++    }
++#if !HOST_BIG_ENDIAN
++    if (rbd_is_bswap32_format(surface_format(rbd->surface))) {
++        rbd_copy_full_bswap32(rbd);
++        return;
++    }
++#endif
++    rbd_copy_rect(rbd, 0, 0, rbd->mem_width, rbd->mem_height);
++}
++
++/* Frame delivery --------------------------------------------------------- */
++
++static int rbd_send_damage(RetroBootDisplay *rbd, const pixman_box32_t *boxes,
++                           int count)
++{
++    RBDDamage msg;
++    int i;
++
++    msg.seq = ++rbd->damage_seq;
++    msg.count = count;
++    for (i = 0; i < count; i++) {
++        msg.rects[i].x = boxes[i].x1;
++        msg.rects[i].y = boxes[i].y1;
++        msg.rects[i].w = boxes[i].x2 - boxes[i].x1;
++        msg.rects[i].h = boxes[i].y2 - boxes[i].y1;
++    }
++    return rbd_send(rbd, RBD_MSG_DAMAGE, &msg,
++                    offsetof(RBDDamage, rects) + count * sizeof(RBDRect), -1);
++}
++
++static void rbd_flush(RetroBootDisplay *rbd)
++{
++    pixman_box32_t full;
++    const pixman_box32_t *boxes;
++    int count, i, ret;
++
++    if (rbd->fd < 0 || !rbd->surface) {
++        return;
++    }
++
++    if (rbd->surface_pending) {
++        RBDSurface msg;
++
++        if (!rbd_buffer_ensure(rbd)) {
++            return;
++        }
++        rbd_copy_full(rbd);
++        pixman_region32_clear(&rbd->damage);
++        msg = (RBDSurface) {
++            .width = rbd->mem_width,
++            .height = rbd->mem_height,
++            .stride = rbd->mem_stride,
++            .drm_format = RBD_DRM_FORMAT_XRGB8888,
++            .size = rbd->mem_size,
++        };
++        if (rbd_send(rbd, RBD_MSG_SURFACE, &msg, sizeof(msg),
++                     rbd->mem_fd) > 0) {
++            rbd->surface_pending = false;
++            rbd->full_damage_pending = false;
++        }
++        rbd->drew = true;
++        return;
++    }
++
++    if (!rbd->mem) {
++        return;
++    }
++
++    full = (pixman_box32_t) {
++        .x1 = 0, .y1 = 0, .x2 = rbd->mem_width, .y2 = rbd->mem_height,
++    };
++#if !HOST_BIG_ENDIAN
++    if (!surface_is_placeholder(rbd->surface) &&
++        rbd_is_bswap32_format(surface_format(rbd->surface))) {
++        pixman_region32_intersect_rect(&rbd->damage, &rbd->damage, 0, 0,
++                                       rbd->mem_width, rbd->mem_height);
++        rbd_prepare_bswap32_damage(rbd, &boxes, &count);
++        goto send_damage;
++    }
++#endif
++    pixman_region32_intersect_rect(&rbd->damage, &rbd->damage, 0, 0,
++                                   rbd->mem_width, rbd->mem_height);
++    boxes = pixman_region32_rectangles(&rbd->damage, &count);
++    if (!surface_is_placeholder(rbd->surface)) {
++        for (i = 0; i < count; i++) {
++            rbd_copy_rect(rbd, boxes[i].x1, boxes[i].y1,
++                          boxes[i].x2 - boxes[i].x1,
++                          boxes[i].y2 - boxes[i].y1);
++        }
++    }
++
++#if !HOST_BIG_ENDIAN
++send_damage:
++#endif
++    if (rbd->full_damage_pending) {
++        /* An earlier damage message was dropped: repaint everything. */
++        ret = rbd_send_damage(rbd, &full, 1);
++    } else if (count > RBD_MAX_DAMAGE_RECTS) {
++        ret = rbd_send_damage(rbd, pixman_region32_extents(&rbd->damage), 1);
++    } else if (count > 0) {
++        ret = rbd_send_damage(rbd, boxes, count);
++    } else {
++        return;
++    }
++
++    rbd->drew = true;
++    if (ret > 0) {
++        rbd->full_damage_pending = false;
++        rbd->damage_sent++;
++    } else if (ret == 0) {
++        rbd->full_damage_pending = true;
++        rbd->damage_dropped++;
++    }
++    if (rbd->fd >= 0) {
++        pixman_region32_clear(&rbd->damage);
++    }
++}
++
++/* Input ------------------------------------------------------------------ */
++
++static void rbd_gamepad(uint32_t mask)
++{
++    Object *aj = object_resolve_path("/machine/applejack", NULL);
++
++    if (!aj) {
++        return;
++    }
++    object_property_set_uint(aj, "buttons", mask, NULL);
++}
++
++static void rbd_release_all(RetroBootDisplay *rbd)
++{
++    QemuConsole *con = rbd->dcl.con;
++    unsigned i;
++
++    qkbd_state_lift_all_keys(rbd->kbd);
++    if (rbd->buttons_down) {
++        for (i = 0; i < ARRAY_SIZE(rbd_buttons); i++) {
++            if (rbd->buttons_down & (1u << i)) {
++                qemu_input_queue_btn(con, rbd_buttons[i], false);
++            }
++        }
++        rbd->buttons_down = 0;
++        qemu_input_event_sync();
++    }
++    rbd_gamepad(0);
++}
++
++/*
++ * Map a surface pixel to the centre of its span on the absolute axis.  The
++ * classic Mac tablet driver computes value * extent / 0x8000, so the centre
++ * lands back on the same pixel for every surface size.
++ */
++static int rbd_abs_value(uint32_t pos, uint32_t extent)
++{
++    int64_t value = ((int64_t)pos * 2 + 1) * (INPUT_EVENT_ABS_MAX + 1) /
++                    (2 * (int64_t)extent);
++
++    return MIN(value, INPUT_EVENT_ABS_MAX);
++}
++
++static void rbd_pointer_abs(RetroBootDisplay *rbd, uint32_t x, uint32_t y)
++{
++    QemuConsole *con = rbd->dcl.con;
++    uint32_t width, height;
++
++    if (!rbd->surface) {
++        return;
++    }
++    width = surface_width(rbd->surface);
++    height = surface_height(rbd->surface);
++    if (!width || !height) {
++        return;
++    }
++    x = MIN(x, width - 1);
++    y = MIN(y, height - 1);
++    qemu_input_queue_abs(con, INPUT_AXIS_X, rbd_abs_value(x, width),
++                         INPUT_EVENT_ABS_MIN, INPUT_EVENT_ABS_MAX);
++    qemu_input_queue_abs(con, INPUT_AXIS_Y, rbd_abs_value(y, height),
++                         INPUT_EVENT_ABS_MIN, INPUT_EVENT_ABS_MAX);
++    qemu_input_event_sync();
++}
++
++/* Signed deltas have no desktop-edge clamp. USB/ADB devices consume them. */
++static void rbd_pointer_rel(RetroBootDisplay *rbd, int32_t dx, int32_t dy)
++{
++    qemu_input_queue_rel(rbd->dcl.con, INPUT_AXIS_X, CLAMP(dx, -32767, 32767));
++    qemu_input_queue_rel(rbd->dcl.con, INPUT_AXIS_Y, CLAMP(dy, -32767, 32767));
++    qemu_input_event_sync();
++}
++
++static void rbd_button(RetroBootDisplay *rbd, uint32_t button, bool down)
++{
++    uint32_t bit;
++
++    if (button >= ARRAY_SIZE(rbd_buttons)) {
++        return;
++    }
++    bit = 1u << button;
++    if (!down && !(rbd->buttons_down & bit)) {
++        return; /* never send a release for a button we did not press */
++    }
++    if (down) {
++        rbd->buttons_down |= bit;
++    } else {
++        rbd->buttons_down &= ~bit;
++    }
++    qemu_input_queue_btn(rbd->dcl.con, rbd_buttons[button], down);
++    qemu_input_event_sync();
++}
++
++static void rbd_key(RetroBootDisplay *rbd, uint32_t qcode, bool down)
++{
++    if (qcode == Q_KEY_CODE_UNMAPPED || qcode >= Q_KEY_CODE__MAX) {
++        return;
++    }
++    KeyValue kv = {
++        .type = KEY_VALUE_KIND_QCODE,
++        .u.qcode.data = (QKeyCode)qcode,
++    };
++    qkbd_state_key_event(rbd->kbd, qemu_input_key_value_to_linux(&kv), down);
++}
++
++/*
++ * The console layer and ClassicMac's VGA host-resize latch both ignore a
++ * request equal to the previous one, so asking again for a size the guest
++ * has since left would be lost.  Re-arm the latch through the VGA device's
++ * "host-resize-request" property: two synchronous writes under the BQL bump
++ * the request serial twice and leave the wanted size latched.  The guest
++ * driver debounces the serial, so it only ever acts on the final size.
++ */
++static bool rbd_resize_nudge(RetroBootDisplay *rbd, uint32_t width,
++                             uint32_t height)
++{
++    Object *dev = object_property_get_link(OBJECT(rbd->dcl.con), "device",
++                                           NULL);
++    g_autofree char *detour = NULL;
++    g_autofree char *wanted = NULL;
++    Error *err = NULL;
++
++    if (!dev || !object_property_find(dev, "host-resize-request")) {
++        return false;
++    }
++    detour = g_strdup_printf("%" PRIu32 "x%" PRIu32, width, height + 1);
++    wanted = g_strdup_printf("%" PRIu32 "x%" PRIu32, width, height);
++    if (!object_property_set_str(dev, "host-resize-request", detour, &err) ||
++        !object_property_set_str(dev, "host-resize-request", wanted, &err)) {
++        warn_report_err(err);
++        return false;
++    }
++    return true;
++}
++
++static void rbd_resize(RetroBootDisplay *rbd, uint32_t width, uint32_t height)
++{
++    QemuConsole *con = rbd->dcl.con;
++    g_autofree char *json = NULL;
++    const char *method = "unsupported";
++
++    if (width < RBD_RESIZE_MIN || height < RBD_RESIZE_MIN ||
++        width > RBD_RESIZE_MAX || height > RBD_RESIZE_MAX) {
++        warn_report("retroboot: ignoring resize to %" PRIu32 "x%" PRIu32,
++                    width, height);
++        return;
++    }
++    if (qemu_console_ui_info_supported(con)) {
++        QemuUIInfo info = *qemu_console_get_ui_info(con);
++
++        if (info.width != width || info.height != height) {
++            info.width = width;
++            info.height = height;
++            qemu_console_set_ui_info(con, &info, false);
++            method = "ui-info";
++        } else if (rbd->surface &&
++                   (surface_width(rbd->surface) != width ||
++                    surface_height(rbd->surface) != height) &&
++                   rbd_resize_nudge(rbd, width, height)) {
++            method = "re-request";
++        } else {
++            method = "unchanged";
++        }
++    }
++    json = g_strdup_printf("{\"event\":\"resize-request\",\"width\":%" PRIu32
++                           ",\"height\":%" PRIu32 ",\"method\":\"%s\"}",
++                           width, height, method);
++    rbd_send_event(rbd, json);
++}
++
++static void rbd_handle_message(RetroBootDisplay *rbd, const uint8_t *buf,
++                               size_t size)
++{
++    RBDHeader hdr;
++    RBDPair pair = { 0, 0 };
++    const uint8_t *payload = buf + sizeof(hdr);
++
++    if (size < sizeof(hdr)) {
++        warn_report_once("retroboot: ignoring short presenter message");
++        return;
++    }
++    memcpy(&hdr, buf, sizeof(hdr));
++    if (hdr.len != size - sizeof(hdr)) {
++        warn_report_once("retroboot: ignoring presenter message with "
++                         "inconsistent length");
++        return;
++    }
++
++    if (hdr.type == RBD_MSG_POINTER_REL) {
++        if (hdr.len != sizeof(pair)) {
++            warn_report_once("retroboot: ignoring malformed relative pointer");
++            return;
++        }
++        memcpy(&pair, payload, sizeof(pair));
++        rbd_active(rbd);
++        rbd_pointer_rel(rbd, (int32_t)pair.a, (int32_t)pair.b);
++        return;
++    }
++
++    switch (hdr.type) {
++    case RBD_MSG_KEY:
++    case RBD_MSG_POINTER_ABS:
++    case RBD_MSG_BUTTON:
++    case RBD_MSG_RESIZE:
++        if (hdr.len < sizeof(pair)) {
++            warn_report_once("retroboot: ignoring truncated presenter message");
++            return;
++        }
++        memcpy(&pair, payload, sizeof(pair));
++        break;
++    case RBD_MSG_REFRESH_RATE:
++    case RBD_MSG_GAMEPAD:
++        if (hdr.len < sizeof(uint32_t)) {
++            warn_report_once("retroboot: ignoring truncated presenter message");
++            return;
++        }
++        memcpy(&pair.a, payload, sizeof(uint32_t));
++        break;
++    default:
++        break;
++    }
++
++    if (hdr.type != RBD_MSG_REFRESH_RATE) {
++        rbd_active(rbd);
++    }
++    switch (hdr.type) {
++    case RBD_MSG_KEY:
++        rbd_key(rbd, pair.a, pair.b != 0);
++        break;
++    case RBD_MSG_POINTER_ABS:
++        rbd_pointer_abs(rbd, pair.a, pair.b);
++        break;
++    case RBD_MSG_BUTTON:
++        rbd_button(rbd, pair.a, pair.b != 0);
++        break;
++    case RBD_MSG_RESIZE:
++        rbd_resize(rbd, pair.a, pair.b);
++        break;
++    case RBD_MSG_RELEASE_ALL:
++        rbd_release_all(rbd);
++        break;
++    case RBD_MSG_REFRESH_RATE:
++        rbd->interval_ms = MIN(MAX(pair.a, RBD_REFRESH_MIN_MS),
++                               RBD_REFRESH_MAX_MS);
++        rbd_set_interval(rbd);
++        break;
++    case RBD_MSG_GAMEPAD:
++        rbd_gamepad(pair.a);
++        break;
++    default:
++        warn_report_once("retroboot: ignoring unknown presenter message "
++                         "type %" PRIu32, hdr.type);
++        break;
++    }
++}
++
++static void rbd_read(void *opaque)
++{
++    RetroBootDisplay *rbd = opaque;
++    uint8_t buf[RBD_RECV_BUFFER];
++    int budget = RBD_RECV_BUDGET;
++    ssize_t n;
++
++    while (rbd->fd >= 0 && budget-- > 0) {
++        n = recv(rbd->fd, buf, sizeof(buf), MSG_DONTWAIT | MSG_TRUNC);
++        if (n < 0) {
++            if (errno == EINTR) {
++                continue;
++            }
++            if (errno != EAGAIN && errno != EWOULDBLOCK) {
++                rbd_disconnect(rbd, strerror(errno));
++            }
++            return;
++        }
++        if (n == 0) {
++            rbd_disconnect(rbd, "end of stream");
++            return;
++        }
++        if ((size_t)n > sizeof(buf)) {
++            warn_report_once("retroboot: ignoring oversized presenter message");
++            continue;
++        }
++        rbd_handle_message(rbd, buf, n);
++    }
++}
++
++/* Connection ------------------------------------------------------------- */
++
++static void rbd_connected(RetroBootDisplay *rbd)
++{
++    RBDHello hello = {
++        .version = RBD_PROTOCOL_VERSION,
++        .qemu_pid = getpid(),
++    };
++    const char *session = g_getenv("RETROBOOT_SESSION");
++
++    if (session) {
++        pstrcpy(hello.session, sizeof(hello.session), session);
++    }
++    rbd->interval_ms = RBD_REFRESH_CONNECTED_MS;
++    rbd->surface_pending = true;
++    rbd->full_damage_pending = false;
++    pixman_region32_clear(&rbd->damage);
++    if (rbd_send(rbd, RBD_MSG_HELLO, &hello, sizeof(hello), -1) <= 0) {
++        if (rbd->fd >= 0) {
++            rbd_disconnect(rbd, "HELLO not accepted");
++        }
++        return;
++    }
++    rbd_set_interval(rbd);
++    /* Bring the console surface up to date, then publish the whole frame. */
++    qemu_console_hw_update(rbd->dcl.con);
++    rbd_flush(rbd);
++    if (rbd->fd >= 0) {
++        rbd_send_clock_event(rbd);
++        rbd_send_pointer_mode(rbd);
++    }
++    if (rbd->handoff_event_pending) {
++        /* Already reported through the clock event's handoff field. */
++        rbd->handoff_event_pending = false;
++    }
++    if (rbd->fd >= 0) {
++        if (!rbd->cursor_known) {
++            QEMUCursor *cur = qemu_console_get_cursor(rbd->dcl.con);
++            if (cur) {
++                rbd->cursor = cursor_ref(cur);
++                rbd->cursor_known = true;
++            }
++        }
++        rbd_send_cursor(rbd);
++        rbd_send_mouse(rbd);
++    }
++}
++
++static void rbd_try_connect(void *opaque)
++{
++    RetroBootDisplay *rbd = opaque;
++    struct sockaddr_un addr = { .sun_family = AF_UNIX };
++    int fd;
++
++    if (rbd->fd >= 0) {
++        return;
++    }
++    fd = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++    if (fd < 0) {
++        error_report("retroboot: socket: %s", strerror(errno));
++        goto retry;
++    }
++    pstrcpy(addr.sun_path, sizeof(addr.sun_path), rbd->socket_path);
++    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
++        if (!rbd->waiting_logged) {
++            info_report("retroboot: waiting for presenter at %s (%s)",
++                        rbd->socket_path, strerror(errno));
++            rbd->waiting_logged = true;
++        }
++        close(fd);
++        goto retry;
++    }
++
++    rbd->fd = fd;
++    rbd->waiting_logged = false;
++    rbd->connections++;
++    qemu_set_fd_handler(fd, rbd_read, NULL, rbd);
++    info_report("retroboot: connected to presenter at %s (connection %"
++                PRIu64 ")", rbd->socket_path, rbd->connections);
++    rbd_connected(rbd);
++    return;
++
++retry:
++    timer_mod(rbd->connect_timer,
++              qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + RBD_CONNECT_RETRY_MS);
++}
++
++static void rbd_disconnect(RetroBootDisplay *rbd, const char *reason)
++{
++    if (rbd->fd < 0) {
++        return;
++    }
++    qemu_set_fd_handler(rbd->fd, NULL, NULL, NULL);
++    close(rbd->fd);
++    rbd->fd = -1;
++    info_report("retroboot: presenter disconnected (%s); damage sent %"
++                PRIu64 ", dropped %" PRIu64 "; reconnecting", reason,
++                rbd->damage_sent, rbd->damage_dropped);
++    /* A presenter that vanished cannot release what it pressed. */
++    rbd_release_all(rbd);
++    pixman_region32_clear(&rbd->damage);
++    rbd->surface_pending = true;
++    rbd->full_damage_pending = false;
++    rbd_set_interval(rbd);
++    timer_mod(rbd->connect_timer,
++              qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + RBD_CONNECT_RETRY_MS);
++}
++
++/* DisplayChangeListener -------------------------------------------------- */
++
++static void rbd_refresh(DisplayChangeListener *dcl)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    qemu_console_hw_update(dcl->con);
++    rbd_check_clock(rbd);
++    rbd->drew = false;
++    rbd_flush(rbd);
++    if (rbd->drew || rbd->fd < 0) {
++        rbd_active(rbd);
++    } else if (!rbd->idle && rbd->idle_refresh_ms > rbd->interval_ms &&
++               qemu_clock_get_ms(QEMU_CLOCK_REALTIME) - rbd->active_ms >=
++               RBD_IDLE_AFTER_MS) {
++        /* an idle guest: scan the framebuffer less often */
++        rbd->idle = true;
++        rbd_set_interval(rbd);
++    }
++}
++
++static void rbd_gfx_update(DisplayChangeListener *dcl,
++                           int x, int y, int w, int h)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    if (rbd->fd < 0 || rbd->surface_pending) {
++        return;
++    }
++    pixman_region32_union_rect(&rbd->damage, &rbd->damage, x, y, w, h);
++}
++
++static void rbd_gfx_switch(DisplayChangeListener *dcl,
++                           DisplaySurface *new_surface)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    rbd->surface = new_surface;
++    pixman_region32_clear(&rbd->damage);
++    if (!new_surface) {
++        return;
++    }
++    if (rbd->mem && rbd->mem_width == surface_width(new_surface) &&
++        rbd->mem_height == surface_height(new_surface) &&
++        !rbd->surface_pending) {
++        /* Same geometry (page flip, depth change): resend the whole frame. */
++        pixman_region32_union_rect(&rbd->damage, &rbd->damage, 0, 0,
++                                   rbd->mem_width, rbd->mem_height);
++        return;
++    }
++    /*
++     * The device draws into a new surface after switching, so publish it
++     * from the next refresh rather than from here.
++     */
++    rbd->surface_pending = true;
++}
++
++static bool rbd_check_format(DisplayChangeListener *dcl,
++                             pixman_format_code_t format)
++{
++    /* Every console format is converted to XRGB8888 with pixman. */
++    return true;
++}
++
++static void rbd_mouse_set(DisplayChangeListener *dcl, int x, int y, bool on)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    rbd->mouse_known = true;
++    rbd->mouse_x = x;
++    rbd->mouse_y = y;
++    rbd->mouse_on = on;
++    rbd_send_mouse(rbd);
++}
++
++static void rbd_cursor_define(DisplayChangeListener *dcl, QEMUCursor *cursor)
++{
++    RetroBootDisplay *rbd = container_of(dcl, RetroBootDisplay, dcl);
++
++    cursor_unref(rbd->cursor);
++    rbd->cursor = cursor ? cursor_ref(cursor) : NULL;
++    rbd->cursor_known = true;
++    rbd_send_cursor(rbd);
++}
++
++static const DisplayChangeListenerOps rbd_dcl_ops = {
++    .dpy_name             = "retroboot",
++    .dpy_refresh          = rbd_refresh,
++    .dpy_gfx_update       = rbd_gfx_update,
++    .dpy_gfx_switch       = rbd_gfx_switch,
++    .dpy_gfx_check_format = rbd_check_format,
++    .dpy_mouse_set        = rbd_mouse_set,
++    .dpy_cursor_define    = rbd_cursor_define,
++};
++
++static void rbd_display_init(DisplayState *ds, DisplayOptions *opts)
++{
++    RetroBootDisplay *rbd;
++    const char *path = opts->u.retroboot.socket;
++    QemuConsole *con;
++
++    if (!path || !*path) {
++        error_report("-display retroboot requires socket=PATH");
++        exit(1);
++    }
++    if (strlen(path) >= sizeof(((struct sockaddr_un *)NULL)->sun_path)) {
++        error_report("retroboot: socket path is too long: %s", path);
++        exit(1);
++    }
++    con = qemu_console_lookup_default();
++    if (!con || !qemu_console_is_graphic(con)) {
++        error_report("retroboot: no graphical console to present");
++        exit(1);
++    }
++
++    rbd = g_new0(RetroBootDisplay, 1);
++    rbd->fd = -1;
++    rbd->mem_fd = -1;
++    rbd->socket_path = g_strdup(path);
++    rbd->interval_ms = RBD_REFRESH_CONNECTED_MS;
++    rbd->start_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
++    rbd->active_ms = rbd->start_ms;
++    rbd->idle_refresh_ms = opts->u.retroboot.has_idle_refresh ?
++        MIN(opts->u.retroboot.idle_refresh, RBD_REFRESH_MAX_MS) :
++        RBD_REFRESH_IDLE_MS;
++    pixman_region32_init(&rbd->damage);
++#ifdef CONFIG_TCG
++    rbd->icount_at_start = icount_enabled();
++#endif
++    rbd->kbd = qkbd_state_init(con);
++    qemu_console_register_listener(con, &rbd->dcl, &rbd_dcl_ops);
++    rbd->mouse_mode_notifier.notify = rbd_mouse_mode_changed;
++    qemu_add_mouse_mode_change_notifier(&rbd->mouse_mode_notifier);
++    rbd_set_interval(rbd);
++
++    rbd->connect_timer = timer_new_ms(QEMU_CLOCK_REALTIME, rbd_try_connect,
++                                      rbd);
++    rbd_try_connect(rbd);
++}
++
++static QemuDisplay qemu_display_retroboot = {
++    .type = DISPLAY_TYPE_RETROBOOT,
++    .init = rbd_display_init,
++    /* No text consoles: default serial/parallel/monitor go nowhere. */
++    .vc   = "null",
++};
++
++static void register_retroboot(void)
++{
++    qemu_display_register(&qemu_display_retroboot);
++}
++
++type_init(register_retroboot);

@@ -1,6 +1,6 @@
 # RetroBoot for families and kids
 
-RetroBoot 3.5.1 is built to turn any spare laptop, mini PC, or Raspberry Pi into an approachable, joyful classic Macintosh that kids and families can explore right away.
+RetroBoot **4.0.0** is built to turn any spare laptop, mini PC, or Raspberry Pi into an approachable, joyful classic Macintosh or **Apple / Bandai Pippin** console that kids and families can explore right away.
 
 ## Recommended first pick: Mega Deluxe v7 vs. Clean Mac OS 9.2.2
 
@@ -40,4 +40,4 @@ Turn on your RetroBoot and hear an authentic Macintosh power-on chord right when
 
 ## Playing with USB & Bluetooth game controllers
 
-Most USB gamepads and modern Bluetooth controllers (Xbox, PlayStation, Switch Pro, 8BitDo) work right away in classic Mac games! Pair a Bluetooth controller in **Ctrl+Alt+Delete → Bluetooth…**, or plug in a USB gamepad, then pick **Arrow keys**, **WASD**, or **Off** under **Keyboard & Pointer → Gamepad** in **Display & Sound** (or Web **Display & Input**).
+Most USB gamepads and modern Bluetooth controllers (Xbox, PlayStation, Switch Pro, 8BitDo) work right away in classic Mac games, **Apple Pippin** titles, and RetroBoot's menus! Pair a Bluetooth controller in **Ctrl+Alt+Delete → Bluetooth…**, or plug in a USB gamepad, then pick **Arrow keys**, **WASD**, **Apple Pippin (AppleJack)**, or **Off** under **Keyboard & Mouse → Game controller** (or Web **Display & Input**).

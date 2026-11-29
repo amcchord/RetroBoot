@@ -28,11 +28,12 @@ Standard Linux distributions print kernel messages, initialize framebuffer conso
 | Component | Binary / Location | Role & Responsibilities |
 | --- | --- | --- |
 | **`rb-splash`** | `/usr/lib/retroboot/bin/rb-splash` | Lightweight initramfs build of the presenter (linked only with `libdrm` and `libudev`). Redraws the anchored checkerboard and animates the Happy Mac progress bar or installer box until `rb-presenter` takes over. |
-| **`rb-presenter`** | `/usr/lib/retroboot/bin/rb-presenter` | C DRM/KMS compositor and `libinput` router (`retroboot-presenter.service`). Composes four scenes (`splash`, `guest`, `panel`, `black`), enforces integer/fit scaling and rotation, captures/fades Happy Mac art, renders Platinum UI documents, and exposes the remote frame tap. |
-| **`hostd`** | `/usr/lib/retroboot/hostd/` | Python appliance authority (`retroboot-hostd.service`). Owns the versioned settings store, machine registry, guest supervisor & frozen-guest watchdog, HTTPS/HTTP API (`443`/`80`) and static Web UI (`/usr/lib/retroboot/web/`), AirPort bridge, PMU power bridge, BlueZ pairing, CUPS wrapper, and A/B Software Update manager. |
-| **PowerPC Classic QEMU** | `/usr/lib/retroboot/qemu/` | Isolated `qemu-system-ppc` (`mac99`, G3/G4) package for Mac OS 8.5–9.2.2, paired with verified `qemu-ndrv` (`qemu_vga.ndrv`) and `qemu-classicvirtio` (`ndrvloader`) overlays. |
-| **68040 Quadra 800 QEMU** | `/usr/lib/retroboot/qemu-m68k/` | Isolated `qemu-system-m68k` (`q800`) package with `classicvirtio-68k.rom` and `q800-pram-seed.img` for System 7.5.5–Mac OS 8.1. Requires user-supplied `Quadra800.rom` verified by SHA-256. |
-| **PowerPC Mac OS X QEMU** | `/usr/lib/retroboot/qemu-osx/` | Isolated `qemu-system-ppc` (`10.0.13`) package with `openbios-ppc-osx` and `macosx-flash-seed.img` (16 KiB flash NVRAM) tuned for Mac OS X 10.2.8–10.4.11. |
+| **`rb-presenter`** | `/usr/lib/retroboot/bin/rb-presenter` | C DRM/KMS compositor, `libinput` + `evdev` gamepad router (`retroboot-presenter.service`). Composes four scenes (`splash`, `guest`, `panel`, `black`), composites guest hardware cursors (`rb_cursor_compose` / `hw_cursor_rect`) with incremental damage tracking, enforces integer/fit scaling and rotation, maps USB/Bluetooth controllers (`Arrows`, `WASD`, AppleJack), captures/fades Happy Mac art, renders Platinum UI documents, and exposes the remote frame tap. |
+| **`hostd`** | `/usr/lib/retroboot/hostd/` | Python appliance authority (`retroboot-hostd.service`). Owns the versioned settings store, machine registry, guest supervisor & frozen-guest watchdog, HTTPS/HTTP API (`443`/`80`) and static Web UI (`/usr/lib/retroboot/web/`), AirPort bridge, PMU power bridge, BlueZ pairing, CUPS wrapper, ROM/Pippin catalog managers, and A/B Software Update manager. |
+| **PowerPC Classic & Pippin QEMU** | `/usr/lib/retroboot/qemu/` | Isolated `qemu-system-ppc` package supporting both Power Mac G3/G4 (`mac99`, Mac OS 8.5–9.2.2 with `qemu-ndrv` and `qemu-classicvirtio`) and **Apple / Bandai Pippin** (`-M pippin`, PowerPC 603, Taos video, AppleJack ADB, MESH SCSI CD, Flash/NVRAM/PRAM). |
+| **68040 Quadra 800 QEMU** | `/usr/lib/retroboot/qemu-m68k/` | Isolated `qemu-system-m68k` (`q800`) package with `classicvirtio-68k.rom` and `q800-pram-seed.img` for System 7.5.5–Mac OS 8.1 (with `RetroBoot Idle 1.1` Launcher tuning & QFB fix). Requires user-supplied `Quadra800.rom` verified by SHA-256. |
+| **PowerPC G4 Mac OS X QEMU** | `/usr/lib/retroboot/qemu-osx/` | Isolated `qemu-system-ppc` (`10.0.13`) package with `openbios-ppc-osx` and `macosx-flash-seed.img` (16 KiB flash NVRAM) tuned for Mac OS X 10.2.8–10.4.11 on Power Mac G4 (`PowerMac3,1`). |
+| **Power Mac G5 QEMU (`PowerMac7,3`)** | `/usr/lib/retroboot/qemu-g5/` | Isolated `qemu-system-ppc64` (`-M mac99,via=pmu -cpu 970fx`) package (`g5-qemu-11.1-1`) with `openbios-ppc64-g5`, SATA storage, `VGA.host-resize=on`, ATI Radeon 7000 (`rv100`), and **ATI Radeon 9800** (`ati-radeon9800`) accelerated via **Linux EGL OpenGL 3.3 Core** (`g5_graphics.py`). |
 | **`rbwebproxy`** | `/usr/lib/retroboot/webproxy/rbwebproxy` | Sandboxed **Modern Web Helper** (`retroboot-webproxy.service`, `DynamicUser`). Intercepts guest HTTP (`:8080`) and DNS (`:8053`) to translate modern HTTPS pages into HTML/images readable by Internet Explorer 5, Netscape 4, and Classilla. |
 | **Socket-Isolated `cupsd`** | `/run/cups/cups.sock` (`cups.socket`) | Debian CUPS daemon constrained strictly to its Unix domain socket (`ListenStream=/run/cups/cups.sock`). TCP port `631` stays reserved for `hostd`'s virtual IPP server for Mac OS, preventing port collisions or external exposure. |
 | **`rbplatinum` v8** | `/usr/lib/retroboot/platinum/` | Runtime Platinum asset extractor. Extracts fonts, palettes, chrome sprites, brushed-metal assets, and authentic Mac icons (HFS+ Mac OS 9 and HFS Standard System 7.5.5 / Mac OS 8.1) from the user's own Mac OS disk into `/var/lib/retroboot/assets/platinum/`, falling back to built-in MIT art when no disk exists. |
@@ -40,29 +41,41 @@ Standard Linux distributions print kernel messages, initialize framebuffer conso
 
 ---
 
-## Full Runtime Component & IPC Socket Architecture
+## Full Runtime Component & 4-Engine Architecture
 
 ```mermaid
 flowchart TB
-    User["Local User (Display, Keyboard, Mouse, Touch)"] <-->|"DRM/KMS + libinput"| Pres["rb-presenter (C Compositor)"]
-    Browser["Paired Browser (HTTPS :443 / WSS)"] <-->|"REST + Binary Screen Tiles"| Hostd["hostd (Python System Authority)"]
+    User["Local User (Display, Keyboard, Mouse, Touch, USB/BT Gamepad)"] <-->|"DRM/KMS + libinput + evdev"| Pres["rb-presenter (C Compositor, Hardware Cursor, AppleJack)"]
+    Browser["Paired Browser (HTTPS :443 / WSS)"] <-->|"REST + Binary Screen Tiles"| Hostd["hostd (Python System Authority + ROM / Pippin Catalog)"]
 
-    Hostd <-->|"presenter.sock (JSON Control & UI)"| Pres
+    Hostd <-->|"presenter.sock (JSON Control, UI & Gamepad)"| Pres
     Hostd <-->|"remote.sock (Sealed Memfd Tap & Input)"| Pres
 
     Hostd -->|"Writes argv.json & Starts Unit"| Launcher["guest-launcher (retroboot-guest.service)"]
-    Launcher -->|"Verifies Package & Spawns as rbguest"| QEMU["Isolated QEMU Runtime (qemu, qemu-m68k, or qemu-osx)"]
+    Launcher -->|"PowerPC OS 9 / Pippin"| EmuPPC["qemu (qemu-system-ppc: Mac OS 9 & -M pippin)"]
+    Launcher -->|"PowerPC G4 OS X"| EmuOSX["qemu-osx (qemu-system-ppc: 10.2-10.4 G4)"]
+    Launcher -->|"68040 Quadra 800"| EmuM68K["qemu-m68k (qemu-system-m68k: 7.5.5-8.1)"]
+    Launcher -->|"Power Mac G5 (970FX)"| EmuG5["qemu-g5 (qemu-system-ppc64: 10.4 Tiger + EGL GL 3.3 Core)"]
 
-    QEMU <-->|"display.sock (Memfd XRGB8888 & Input)"| Pres
-    QEMU <-->|"qmp-control.sock / qmp-events.sock"| Hostd
-    QEMU <-->|"airport.sock (JSON 802.11 Bridge)"| Hostd
-    QEMU <-->|"power.sock (JSON PMU Battery & Sleep)"| Hostd
+    EmuPPC <-->|"display.sock (Memfd XRGB8888, Hardware Cursor & Input)"| Pres
+    EmuOSX <-->|"display.sock"| Pres
+    EmuM68K <-->|"display.sock"| Pres
+    EmuG5 <-->|"display.sock"| Pres
 
-    QEMU -->|"Port 80/53 Redirect (nftables)"| WebProxy["rbwebproxy (DynamicUser :8080 / :8053)"]
+    Hostd <-->|"qmp-control / qmp-events / airport / power"| EmuPPC
+    Hostd <-->|"qmp-control / qmp-events"| EmuG5
+
+    EmuPPC -->|"Port 80/53 Redirect (nftables)"| WebProxy["rbwebproxy (DynamicUser :8080 / :8053)"]
     Hostd <-->|"cups.sock (Printer Discovery & Jobs)"| Cupsd["cupsd (Socket-Isolated)"]
     Hostd -->|"Virtual LPD :515 / IPP :631 / PDF"| RBDATA["RBDATA (/var/lib/retroboot)"]
-    QEMU -->|"Disk, NVRAM, & ClassicVirtio Share"| RBDATA
+    EmuPPC -->|"Disk, Flash/NVRAM, ISOs & Share"| RBDATA
+    EmuG5 -->|"SATA Disk, NVRAM & Radeon ROM"| RBDATA
 ```
+
+### Hardware Cursor Compositing & Linux EGL OpenGL 3.3 Core
+
+- **Hardware Cursor Compositing (`presenter/src/presenter.c`, `cursor.c`):** When a guest driver exposes a hardware cursor plane (such as ATI Radeon or `qemu_vga.ndrv` cursor updates over `display.sock`), `rb-presenter` tracks `hw_cursor_rect` separately from full framebuffer redraws (`update_hw_cursor_damage`) and composites the cursor directly onto the shadow scanout buffer (`rb_cursor_compose`). Only the old and new cursor bounding boxes are damaged and scanned out, eliminating flicker during 3D rendering and cutting presenter CPU overhead.
+- **Linux EGL OpenGL 3.3 Core (`hostd/retroboot/g5_graphics.py`):** While Power Mac G4 `ati-radeon` (R100) uses OpenGL ES 3.0 (`osx_graphics.py` / `graphics.py`), Power Mac G5's **ATI Radeon 9800** (`ati-radeon9800`) uses desktop **OpenGL 3.3 Core** via surfaceless `EGL_EXT_platform_device` (`EGL_OPENGL_API` `0x30A2`, `EGL_KHR_surfaceless_context`) bound directly to `/dev/dri/renderD*` as `rbguest`, rejecting Mesa software rasterizers (`llvmpipe`, `softpipe`, `swrast`, `lavapipe`). Supported `gl=` modes are **`fast`** (recommended), **`on`** (full), and **`off`** (software fallback).
 
 ### Unix IPC Sockets (`/run/retroboot/` & `/run/cups/`)
 
@@ -149,11 +162,12 @@ Every file in `RBDATA` survives A/B root updates and **Go Back to the Previous V
 
 | Path | Owner / Mode | Purpose |
 | --- | --- | --- |
-| `/var/lib/retroboot/machines/<id>/` | `root:rbdata` (`2770`) | Each Mac's directory: sparse raw `disk.img`, `machine.json`, `state.json`, plus `Quadra800.rom`/`pram.img` (68k) or `nvram.img` (OS X). |
+| `/var/lib/retroboot/machines/<id>/` | `root:rbdata` (`2770`) | Each machine's directory: sparse raw `disk.img`, `machine.json` (`schema_version` 1–4), `state.json`, plus `Quadra800.rom`/`pram.img` (68k), `nvram.img` (OS X G4/G5), or `flash.img`/`nvram.img`/`pram.img` (Pippin). |
+| `/var/lib/retroboot/pippin/games/` | `root:rbdata` | Extracted 2048-byte `.iso` Pippin game discs converted from Archive.org `.zip`/`.bin`+`.cue` or USB imports. |
 | `/var/lib/retroboot/checkpoints/<id>/<ts>/` | `root:root` | Instant, zero-copy XFS reflink (`cp --reflink=always`) snapshots taken on clean shutdowns, **Fresh Install**, and pre-repair hooks. |
 | `/var/lib/retroboot/share/` | `rbguest` accessible | Host backing store for the `RetroBoot Share` volume: plain data forks, `.rdump` Rez resource forks, `.idump` Finder metadata, `.retroboot-incoming/` (`0700` staging), `.classicvirtio.nosync.noindex/`, and `Printed PDFs/`. |
 | `/var/lib/retroboot/media/` | `root:rbdata` (`2750`) | User-uploaded CD ISOs, StuffIt archives, and disk images for the virtual CD-ROM drive and media installer. |
-| `/var/lib/retroboot/roms/` | `root:root` (`0700`/`0600`) | SHA-256 indexed store of verified user-supplied Mac ROMs (such as `Quadra800.rom`); never included in OS images or updates. |
+| `/var/lib/retroboot/roms/` | `root:root` (`0700`/`0600`) | SHA-256 indexed store of verified user-supplied ROMs (`Quadra800.rom`, `ati-radeon-9800.rom`, `ati-radeon-7000.rom`, `pippin.rom`); never included in OS images or updates. |
 | `/var/lib/retroboot/config/` | `root:root` | `settings.json` (+ `.bak` and `known_good`), `hostd.local.json` per-device overlay, `install-seed.json`, and optional `lab-auth.env` (`0600`). |
 | `/var/lib/retroboot/network/connections/` | `root:root` (`0700`/`0600`) | NetworkManager `.nmconnection` keyfiles containing Wi-Fi SSIDs and PSKs; mounted via `50-retroboot-keyfile.conf` before NetworkManager starts. |
 | `/var/lib/retroboot/bluetooth/` | `root:root` (`0700`) | BlueZ adapter/device link keys, bind-mounted onto `/var/lib/bluetooth` by `var-lib-bluetooth.mount` before `bluetoothd` starts. |
@@ -184,8 +198,9 @@ flowchart LR
 ```
 
 1. **Unprivileged `rbguest` User:** QEMU executes strictly as `rbguest` (member of `audio`, `rbdata`, `render`, and `video` groups only). It has no read access to `/var/lib/retroboot/state/`, `/var/lib/retroboot/network/connections/`, `/var/lib/retroboot/roms/`, or other machines' directories.
-2. **Permanent `nftables inet retroboot_guest` Table:** Loaded before the guest starts by `retroboot-guestnet.service` and verified before every launch by `hostd`, this table matches `meta skuid rbguest` packets aimed at `fib daddr type local` (`127.0.0.0/8`, `::1`, and every host interface IP). It permits only DNS (`53`, `8053`), Modern Web Helper (`8080`), and RetroBoot's virtual printer ports (`515`, `631`, `9100`), immediately rejecting everything else with a TCP reset or ICMP `admin-prohibited`.
-3. **Root-Only Wi-Fi Credentials:** Wi-Fi passwords remain exclusively in `0600` keyfiles under `/var/lib/retroboot/network/connections/`. When AirPort emulation is active, `airport.sock` exchanges SSIDs, BSSIDs, channels, and signal strength—never WPA/WPA2/WPA3 passphrases or WEP keys. If Mac OS picks an unknown secured network, `rb-presenter` pauses guest input and prompts directly on the trusted host layer.
+2. **Per-Device Identity & DHCP Collision Prevention (`rb-machine-id`):** Both `install-to-disk` / `gemini-install.sh` and the boot-time `rb-machine-id` safety-net (`initramfs-tools` `local-bottom` + `retroboot-machine-id.service`) ensure every RetroBoot installation gets a fresh random `/etc/machine-id` (and NetworkManager uses `ipv4.dhcp-client-id=mac` in `50-retroboot.conf`), so multiple RetroBoot PCs, Pis, or VMs booted from the same image obtain distinct DHCP leases on the same LAN.
+3. **Permanent `nftables inet retroboot_guest` Table:** Loaded before the guest starts by `retroboot-guestnet.service` and verified before every launch by `hostd`, this table matches `meta skuid rbguest` packets aimed at `fib daddr type local` (`127.0.0.0/8`, `::1`, and every host interface IP). It permits only DNS (`53`, `8053`), Modern Web Helper (`8080`), and RetroBoot's virtual printer ports (`515`, `631`, `9100`), immediately rejecting everything else with a TCP reset or ICMP `admin-prohibited`.
+4. **Root-Only Wi-Fi Credentials:** Wi-Fi passwords remain exclusively in `0600` keyfiles under `/var/lib/retroboot/network/connections/`. When AirPort emulation is active, `airport.sock` exchanges SSIDs, BSSIDs, channels, and signal strength—never WPA/WPA2/WPA3 passphrases or WEP keys. If Mac OS picks an unknown secured network, `rb-presenter` pauses guest input and prompts directly on the trusted host layer.
 
 ---
 

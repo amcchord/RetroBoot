@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "flavor": "ppc64-g5",
+  "package": "linux-ppc64-g5",
+  "target_list": "ppc64-softmmu",
+  "binary": "qemu-system-ppc64",
+  "note": "Power Mac G5 (PowerMac7,3 / PowerPC 970FX) runtime on cat7/qemu 11.1.50 and cat7/openbios with RetroBoot display socket and Linux EGL ATI R350/Radeon 9800 backend.",
+  "qemu": {
+    "url": "https://github.com/cat7/qemu.git",
+    "branch": "G5-openbios",
+    "version": "11.1.50",
+    "commit": "8aae3e171ea1873104bd81bc438fe0c623c15780"
+  },
+  "classicmac": {
+    "url": "https://github.com/amcchord/ClassicMac.git",
+    "tag": "v5.2.5",
+    "commit": "70693a3a48483ae5267e55205cff104d7654362b"
+  },
+  "openbios": {
+    "url": "https://github.com/cat7/openbios.git",
+    "branch": "G5-openbios",
+    "commit": "de698b8e0edc03800dfe454dc369cc4d67a97866",
+    "build_date": "Oct 17 2026 00:00",
+    "extracflags": "-Wno-array-bounds -Wno-address-of-packed-member",
+    "builder_image": {
+      "image": "ghcr.io/openbios/openbios-builder",
+      "digest": "sha256:bf806644ccff091323dd56a853866ba09301b1a7fcb91e865fdb289499ef8b38"
+    },
+    "output": "openbios-ppc64-g5",
+    "sha256": "109c8418fc4499c60b1500d1e5e7081cc61cfca05f7303e2347cdb6e105d0e6b",
+    "bytes": 697688
+  },
+  "firmware": {
+    "openbios-ppc64-g5": {
+      "sha256": "109c8418fc4499c60b1500d1e5e7081cc61cfca05f7303e2347cdb6e105d0e6b",
+      "bytes": 697688,
+      "source": "cat7/openbios.git@de698b8e0edc03800dfe454dc369cc4d67a97866",
+      "binary_private_input": true
+    },
+    "qemu_vga.ndrv": {
+      "source_path": "ppcvid/qemu_vga.ndrv",
+      "sha256": "7a8a6599d8d1622a5a3e9a35472bcd5e16a1f38839251f081dd5aeeb3a468ee2",
+      "bytes": 24003,
+      "source": "ClassicMac v5.2.5 ppcvid/qemu_vga.ndrv",
+      "binary_private_input": true
+    },
+    "vgabios-stdvga.bin": {
+      "source_path": "pc-bios/vgabios-stdvga.bin",
+      "sha256": "e8fc9e55790dbe3cb31f019a3deb57206ba6c54f5e581adb2ab2677a9d391472",
+      "bytes": 39424,
+      "source": "cat7/qemu.git pc-bios/vgabios-stdvga.bin",
+      "binary_private_input": true
+    }
+  },
+  "patches": [
+    {
+      "path": "emulator/g5/classicmac-g5-vga-resize.patch",
+      "sha256": "6788bb90377e57bc0aa5f60122c7e913d5f9711c6aa196a9e93b7a92cbbe8e5e",
+      "purpose": "ClassicMac 5.2.5 QEXT host-resize support for VGA/virtio-vga on Power Mac G5",
+      "files": [
+        "hw/display/vga-pci.c",
+        "hw/display/vga_int.h",
+        "hw/display/virtio-vga.c",
+        "include/hw/display/bochs-vbe.h"
+      ]
+    },
+    {
+      "path": "emulator/g5/classicmac-g5-ati-fixes.patch",
+      "sha256": "2e17e07242f18d28d581151143558780c542ea7c1b28b7ce03e56c2cd41d4530",
+      "purpose": "ClassicMac 5.2.5 Power Mac G5 ATI Radeon R350 fixes (32-bit ARGB cursor R/B ordering and EDID hotplug resize)",
+      "files": [
+        "hw/display/ati_r350.c",
+        "hw/display/ati_r350_int.h"
+      ]
+    },
+    {
+      "path": "emulator/g5/retroboot-display-g5.patch",
+      "sha256": "12c00291f4cf52b0a4ae1350590ad01ebbe0fb56b2d7b9b6283f2ed715c55a54",
+      "purpose": "RetroBoot -display retroboot UI backend for QEMU 11.1.50 (SEQPACKET/memfd, cursor/mouse, relative pointer, gamepad, idle refresh, Linux QKeyCode translation)",
+      "files": [
+        "meson.build",
+        "qapi/ui.json",
+        "ui/meson.build",
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-ati-r350-egl.patch",
+      "sha256": "1f84135e03886796bc3b76aa64c81b17e9dea68915a5121810f7f77e88587635",
+      "purpose": "Linux EGL offscreen OpenGL 3.3+ Core backend for ATI R350/Radeon 9800 (dlopen libEGL.so.1/libGL.so.1, EGL_EXT_platform_device render node selection, thread-safe surfaceless context and shader workers)",
+      "files": [
+        "hw/display/ati_r350_gl.c"
+      ]
+    }
+  ],
+  "features": [
+    "g5-runtime-1",
+    "g5-qemu-11.1-1",
+    "g5-firmware-1",
+    "g5-ati-r350-egl-1",
+    "display-retroboot",
+    "display-cursor-1",
+    "display-relative-pointer",
+    "display-idle-refresh"
+  ]
+}

@@ -3,6 +3,7 @@
 
     rbidle_check.py --qmp RUN/qmp.sock [--ram-mb 128] [--json]
     rbidle_check.py --dump RAM.bin [--json]
+    sudo rbidle_check.py --pid QEMU_PID [--sample-seconds 10] --json
 
 With --qmp it saves the guest's RAM with QMP ``pmemsave`` (physical address
 0; Mac OS on a 68040 with virtual memory off maps RAM one to one) and reads
@@ -16,6 +17,9 @@ without RetroBoot Idle reports where it would patch.
 Exit status 0 when RetroBoot Idle is active with every site verified, 1
 otherwise.  The counters (idle calls, STOPs) grow while the guest idles;
 take two readings to see it working.
+
+On Linux, --pid scans guest RAM in bounded chunks without creating a RAM dump
+or stopping QEMU, and samples each emulation thread and the guest STOP counter.
 """
 from __future__ import annotations
 
@@ -25,6 +29,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 MAGIC = b"RBidIdle"
@@ -105,14 +110,103 @@ def dump_via_qmp(sock: str, ram_mb: int) -> bytes:
         q.close()
 
 
+def live_ram(proc: Path) -> tuple[int, int]:
+    argv = (proc / "cmdline").read_bytes().split(b"\0")
+    if os.path.basename(argv[0]) != b"qemu-system-m68k" or b"q800" not in argv[argv.index(b"-M") + 1].split(b","):
+        raise ValueError("PID does not identify a Quadra 800 emulator")
+    size = int(argv[argv.index(b"-m") + 1]) << 20
+    matches = []
+    for line in (proc / "maps").read_text().splitlines():
+        fields = line.split()
+        a, b = (int(n, 16) for n in fields[0].split("-"))
+        if len(fields) == 5 and fields[1].startswith("rw") and b - a == size:
+            matches.append(a)
+    if len(matches) != 1:
+        raise ValueError(f"expected one anonymous {size >> 20} MiB guest RAM mapping, found {len(matches)}")
+    return matches[0], size
+
+
+def find_live_block(read, size: int) -> dict | None:
+    """Find the resident block and verify its patch sites through small reads."""
+    chunk = 64 * 1024
+    for start in range(0, size, chunk):
+        data = read(start, min(size - start, chunk + len(MAGIC) - 1))
+        at = data.find(MAGIC)
+        while 0 <= at < chunk:
+            address = start + at
+            block = parse_block(read(address, min(size - address, HANDLER_OFFSET)), 0)
+            if block:
+                want = struct.pack(">HIH", 0x4EB9, address + HANDLER_OFFSET, 0x4E71)
+                if all(0 <= s <= size - len(want) and read(s, len(want)) == want for s in block["sites"]):
+                    return {**block, "address": address}
+            at = data.find(MAGIC, at + len(MAGIC))
+    return None
+
+
+def thread_stats(proc: Path) -> dict:
+    stats = {}
+    for task in (proc / "task").iterdir():
+        try:
+            stat = (task / "stat").read_text()
+        except FileNotFoundError:
+            continue
+        name, fields = stat.split(" (", 1)[1].rsplit(") ", 1)
+        fields = fields.split()
+        stats[task.name] = (name, int(fields[19]), int(fields[11]) + int(fields[12]))
+    return stats
+
+
+def check_live(pid: int, seconds: float) -> dict:
+    proc = Path("/proc") / str(pid)
+    base, size = live_ram(proc)
+    with (proc / "mem").open("rb", buffering=0) as mem:
+        def read(address, count):
+            return os.pread(mem.fileno(), count, base + address)
+
+        block = find_live_block(read, size)
+        first = thread_stats(proc)
+        t0 = time.monotonic()
+        time.sleep(seconds)
+        elapsed = time.monotonic() - t0
+        last = thread_stats(proc)
+        if str(pid) not in last or first[str(pid)][1] != last[str(pid)][1]:
+            raise ValueError("QEMU exited or restarted during sampling")
+        rate = os.sysconf("SC_CLK_TCK") * elapsed
+        report = {"pid": pid, "sample_s": round(elapsed, 3), "active": False,
+                  "threads": [{"tid": int(tid), "name": last[tid][0],
+                               "cpu_pct_one_core": round(100 * (last[tid][2] - first[tid][2]) / rate, 1)}
+                              for tid in first.keys() & last.keys() if last[tid][1] == first[tid][1]]}
+        report["threads"].sort(key=lambda thread: thread["tid"])
+        if not block:
+            return {**report, "reason": "no verified RetroBoot Idle block in RAM"}
+        end = parse_block(read(block["address"], HANDLER_OFFSET), 0)
+        if end is None:
+            return {**report, "reason": "RetroBoot Idle block changed during sampling"}
+        return {**report, "active": True, "block": hex(block["address"]), "version": end["version"],
+                "min_run": end["min_run"], "idle_calls": end["idle_calls"], "stops": end["stops"],
+                "idle_calls_delta": (end["idle_calls"] - block["idle_calls"]) & 0xFFFFFFFF,
+                "stops_delta": (end["stops"] - block["stops"]) & 0xFFFFFFFF}
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     src = ap.add_mutually_exclusive_group(required=True)
     src.add_argument("--qmp", help="QMP socket of the running guest")
     src.add_argument("--dump", help="raw RAM dump (pmemsave from address 0)")
+    src.add_argument("--pid", type=int, help="read a live Linux Quadra process without a RAM dump")
     ap.add_argument("--ram-mb", type=int, default=128)
+    ap.add_argument("--sample-seconds", type=float, default=10)
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    if a.pid is not None:
+        if not (a.pid > 0 and 0 < a.sample_seconds <= 60):
+            ap.error("--pid must be positive and --sample-seconds must be in (0, 60]")
+        try:
+            report = check_live(a.pid, a.sample_seconds)
+        except (OSError, ValueError, IndexError, KeyError) as exc:
+            ap.exit(2, f"Unable to sample the Quadra: {exc}\n")
+        print(json.dumps(report, indent=1 if a.json else None))
+        return 0 if report["active"] else 1
     ram = Path(a.dump).read_bytes() if a.dump else dump_via_qmp(a.qmp, a.ram_mb)
     report = check(ram)
     if a.json:

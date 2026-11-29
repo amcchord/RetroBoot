@@ -211,10 +211,19 @@ class Panel:
         await self.show(RetroBootWindow(self))
 
     async def show_setup(self) -> None:
-        await self.show(SetupWelcome(self))
+        if callable(getattr(self.app, "oobe_pending", None)) and self.app.oobe_pending():
+            from .oobe import OobeWelcome
+            await self.show(OobeWelcome(self))
+        else:
+            await self.show(SetupWelcome(self))
 
     async def show_rpi_oobe(self) -> None:
-        await self.show(RpiOobeWelcome(self))
+        from .oobe import OobeWelcome
+        await self.show(OobeWelcome(self))
+
+    async def show_pippin_chooser(self) -> None:
+        from .pippin_oobe import PippinGameChooser
+        await self.show(PippinGameChooser(self))
 
     async def show_needs_cd(self, name: str, blank: bool) -> None:
         await self.show(NeedsCD(self, name, blank))
@@ -513,8 +522,34 @@ class RetroBootWindow(Screen):
             return qname
         return "Save as PDF"
 
+    def _is_pippin(self) -> bool:
+        sup = self.app.supervisor
+        m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
+        if m is not None and getattr(m, "family", None) == "pippin":
+            return True
+        return getattr(sup, "family", None) == "pippin"
+
     def panes(self) -> list[dict]:
         webproxy = getattr(self.app, "webproxy", None)
+        if self._is_pippin():
+            rows = [
+                ui.row("pippin-switch", "Switch Game…", "Pippin Game Chooser", "pippin"),
+                ui.row("pippin-controls", "Controller Mapping…", "AppleJack & stick mode", "keyboard"),
+            ]
+            if self.app.bluetooth.capable():
+                rows.append(ui.row("bluetooth", "Bluetooth Controllers…", self._bluetooth_summary(), "bluetooth"))
+            rows += [
+                ui.row("pippin-settings", "Pippin Settings…", "NTSC / PAL / VGA · RAM", "pippin"),
+                ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
+                ui.row("display", "Display & Sound", self._display_summary(), "display"),
+                ui.row("network", "Network & Web Access", self._network_summary(), "network"),
+                ui.row("update", "Software Update", self._update_summary(), "update"),
+                ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
+                ui.row("diagnostics", "Diagnostics", self._diagnostics_summary(), "profiler"),
+            ]
+            if self.installer:
+                rows.append(ui.row("installer", "Start Installer", "RetroBoot's installer on this card", "cd"))
+            return rows
         rows = [ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
                 ui.row("keyboard", "Keyboard & Mouse", self._keyboard_summary(), "keyboard"),
@@ -588,19 +623,22 @@ class RetroBootWindow(Screen):
         elif mode == "stopped" and (self.notice or sup.failure):
             items.append(ui.text(self.notice or f"Last problem: {sup.failure.get('message')} "
                                                 f"Evidence {sup.failure.get('evidence')}."))
+        is_pippin = self._is_pippin()
+        guest_label = "Pippin" if is_pippin else "Mac OS"
         items.append(ui.icon_view("pane", rows, self.selected, columns=4, header=f"{len(rows)} items, {state}"))
         items += self.about()
         chosen = self.selected is not None
         if mode == "running":
-            main = ui.btn("cancel", "Return to Mac OS", default=not chosen)
+            main = ui.btn("cancel", f"Return to {guest_label}", default=not chosen)
         else:
-            main = ui.btn("start", "Start Mac OS", default=not chosen,
+            main = ui.btn("start", f"Start {guest_label}", default=not chosen,
                           disabled=mode == "stopped" and sup.active_machine() is None)
         items.append(ui.buttons(ui.btn("power", "Shut Down…", align="left"),
+                                ui.btn("restart", f"Restart {guest_label}") if (is_pippin and mode == "running") else None,
                                 ui.btn("force-reboot", "Force Reboot…", align="left"),
                                 ui.btn("open", "Open", default=True) if chosen else None, main))
-        return ui.window(self.doc_id, "Startup Options" if mode == "paused" else "RetroBoot", items, width=560,
-                         focus="pane")
+        return ui.window(self.doc_id, "Startup Options" if mode == "paused" else ("Apple Pippin" if is_pippin else "RetroBoot"),
+                         items, width=560, focus="pane")
 
     async def change(self, id, value):
         if id == "pane":
@@ -666,6 +704,15 @@ class RetroBootWindow(Screen):
             await p.show(TimeZone(p, back=p.show_recovery, title="Date & Time"))
         elif pane == "diagnostics":
             await p.show(Diagnostics(p))
+        elif pane == "pippin-switch":
+            from .pippin_oobe import PippinGameChooser
+            await p.show(PippinGameChooser(p, back=p.show_recovery))
+        elif pane == "pippin-controls":
+            from .pippin_oobe import PippinControlsScreen
+            await p.show(PippinControlsScreen(p, back=p.show_recovery))
+        elif pane == "pippin-settings":
+            from .pippin_oobe import PippinSettingsScreen
+            await p.show(PippinSettingsScreen(p, back=p.show_recovery))
         elif pane == "installer" and self.installer:
             await p.show(StartInstaller(p))
 
@@ -684,7 +731,7 @@ class RetroBootWindow(Screen):
 
 
 PANES = ("disk", "display", "keyboard", "network", "printers", "webhelper", "bluetooth", "download", "update",
-         "timezone", "diagnostics", "installer")
+         "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 
 class StartInstaller(Screen):
@@ -2192,12 +2239,17 @@ STARTUP_CHIME_LABELS = {
 GAMEPAD_MODE_LABELS = {
     "arrows": "Arrow keys",
     "wasd": "WASD",
+    "pippin": "AppleJack (Pippin)",
     "off": "Off",
 }
 _OPTIONAL_SETTING_TYPES = {
     "audio.startup_chime": str,
     "audio.output": str,
+    "display.g5_graphics": str,
+    "display.g5_gl_mode": str,
     "input.gamepad_mode": str,
+    "input.pippin_stick_mode": str,
+    "input.pippin_keyboard_mode": bool,
     "input.natural_scroll": bool,
 }
 
@@ -2342,26 +2394,62 @@ class DisplaySound(Screen):
         gfx = app.graphics.ui_context()
         startup_mac = app.machines.get(v.get("machine.active"))
         quadra = startup_mac is not None and startup_mac.quadra
-        ati_on = v.get("display.graphics", "standard") == "ati-radeon"
-        if not gfx.get("available"):
-            gfx_note = gfx.get("message")
-        elif getattr(startup_mac, "osx", False):
-            gfx_note = "Quartz Extreme and OpenGL. Choose the desktop size in Mac OS X Displays."
-        elif ati_on and (app.presenter.display or {}).get("mode"):
-            from .. import graphics as gfxpolicy
-            w, h = gfxpolicy.mac_screen(app.presenter.display, v, app.graphics.exact())   # with the sizes chosen here
-            gfx_note = f"Mac OS uses {w} × {h} with the ATI Radeon. Takes effect when Mac OS restarts."
-        else:
-            gfx_note = "For 3D games and programs. Takes effect when Mac OS restarts."
+        is_g5 = startup_mac is not None and getattr(startup_mac, "family", None) == "powermac-g5"
+        from .g5_oobe import CARD_TO_ROM_KIND, g5_host_gl_status, g5_wizard_eligible, rom_available
+        osx_g5_ready = is_g5 or (
+            startup_mac is not None and getattr(startup_mac, "osx", False)
+            and g5_wizard_eligible(app, guest_os=(startup_mac.meta or {}).get("guest_os"),
+                                   os_version=(startup_mac.meta or {}).get("os_version"))
+        )
         rotation = [ui.popup("display.rotation", "Rotation:", list(schema.ROTATION_LABELS.items()),
                              str(v.get("display.rotation", "auto")))]
         if caps.get("accelerometer"):   # rotation (ARCHITECTURE 4.5): Rotation Lock only with a tilt sensor
             rotation.append(ui.checkbox("display.rotation_lock", "Rotation Lock", bool(v.get("display.rotation_lock")),
                                         disabled=v.get("display.rotation", "auto") != "auto"))
-        graphics = None if quadra else ui.stack(
-            ui.checkbox("display.graphics", "3D acceleration (ATI Radeon)", ati_on,
-                        disabled=not gfx.get("available") and not ati_on),
-            ui.text(gfx_note, "small") if gfx_note else None)
+        if is_g5:
+            g5_card = str(v.get("display.g5_graphics", "ati-radeon9800"))
+            g5_gl = str(v.get("display.g5_gl_mode", "fast"))
+            gl_st = g5_host_gl_status(app)
+            rom_kind = CARD_TO_ROM_KIND.get(g5_card)
+            rom_ok = rom_available(app, rom_kind) if rom_kind else True
+            g5_note = (
+                f"Host GL: {gl_st.get('renderer') or 'Ready'}"
+                if gl_st.get("hardware_ready")
+                else f"Host GL unavailable ({gl_st.get('reason') or 'gl=off'})"
+            )
+            graphics = ui.stack(
+                ui.popup("display.g5_graphics", "G5 Graphics:", [
+                    ("ati-radeon9800", "ATI Radeon 9800 (Recommended)"),
+                    ("ati-radeon7000", "ATI Radeon 7000"),
+                    ("standard", "Standard VGA"),
+                ], g5_card),
+                ui.popup("display.g5_gl_mode", "3D Mode:", [
+                    ("fast", "Fast (Recommended)"),
+                    ("on", "Full GL"),
+                    ("off", "Software (Off)"),
+                ], g5_gl, disabled=g5_card == "standard"),
+                ui.text(g5_note, "small"),
+                ui.buttons(ui.btn("g5-download-rom", "ROM Setup…" if rom_ok else "Download ROM…", align="left"))
+                if rom_kind else None,
+            )
+        else:
+            ati_on = v.get("display.graphics", "standard") == "ati-radeon"
+            if not gfx.get("available"):
+                gfx_note = gfx.get("message")
+            elif getattr(startup_mac, "osx", False):
+                gfx_note = "Quartz Extreme and OpenGL. Choose the desktop size in Mac OS X Displays."
+            elif ati_on and (app.presenter.display or {}).get("mode"):
+                from .. import graphics as gfxpolicy
+                w, h = gfxpolicy.mac_screen(app.presenter.display, v, app.graphics.exact())   # with the sizes chosen here
+                gfx_note = f"Mac OS uses {w} × {h} with the ATI Radeon. Takes effect when Mac OS restarts."
+            else:
+                gfx_note = "For 3D games and programs. Takes effect when Mac OS restarts."
+            graphics = None if quadra else ui.stack(
+                ui.checkbox("display.graphics", "3D acceleration (ATI Radeon)", ati_on,
+                            disabled=not gfx.get("available") and not ati_on),
+                ui.text(gfx_note, "small") if gfx_note else None,
+                ui.buttons(ui.btn("g5-download-rom", "Radeon 9800 ROM…", align="left"))
+                if osx_g5_ready else None)
         return [ui.columns(pixel, resolution), ui.columns(ui.stack(*rotation), graphics)]
 
     def _pi_display_page(self, v: dict, caps: dict) -> list:
@@ -2544,10 +2632,17 @@ class DisplaySound(Screen):
         changed = self.values.get(id) != value
         self.values[id] = value
         if changed and id in ("display.pixel_scale", "display.guest_size", "display.scaling", "display.rotation",
-                              "display.graphics", "audio.enabled", "audio.output", "input.legacy_mouse"):
+                              "display.graphics", "display.g5_graphics", "display.g5_gl_mode",
+                              "audio.enabled", "audio.output", "input.legacy_mouse"):
             await self.panel.refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note
 
     async def action(self, id, values):
+        if id == "g5-download-rom":
+            from .g5_oobe import CARD_TO_ROM_KIND, RomDownloadScreen
+            card = str(self.values.get("display.g5_graphics") or "ati-radeon9800")
+            kind = CARD_TO_ROM_KIND.get(card, "ati-radeon-9800")
+            await self.panel.show(RomDownloadScreen(self.panel, kind=kind, back=lambda: self.panel.show(self)))
+            return
         if id.startswith("pi-display."):
             from ..rpidisplay import DisplayError
             if id == "pi-display.restart":
@@ -2692,17 +2787,25 @@ class StartupDisk(Screen):
                 parts.append(os_label(m.meta.get("os_version")) or "Mac OS")    # "8.1" reads "Mac OS 8.1"
             if m.quadra:
                 parts.append(FAMILY_LABELS[QUADRA800])          # "Mac OS 8.1 · 68k"
+            elif getattr(m, "family", None) == "powermac-g5":
+                parts.append("Power Mac G5")
+            elif getattr(m, "family", None) == "pippin":
+                parts.append("Apple Pippin")
             # The startup Mac has the check mark (as the current item of a menu), so its detail
             # stays short: "Mac OS 7.5.5 · 68k · Running" fits beside a long name.
             if m.id == running:
                 parts.append("Running")
             elif m.id == desired and running:
                 parts.append("Starts next")
-            rows.append(ui.row(m.id, m.name, " · ".join(parts), "disk", checked=m.id == desired))
+            icon_name = "pippin" if getattr(m, "family", None) == "pippin" else (
+                "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "disk"
+            )
+            rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=m.id == desired))
         sel = app.machines.get(self.selected) if self.selected else None
         items = [ui.text("Choose the Mac that starts with this computer."),
                  ui.lst("machine", rows, self.selected, rows=5),
-                 ui.buttons(ui.btn("download", "Download a Mac…", align="left"),
+                 ui.buttons(ui.btn("setup-system", "Set Up Mac or Pippin…", align="left"),
+                            ui.btn("download", "Download a Mac…", align="left"),
                             ui.btn("new", "New Blank Disk…", align="left"),
                             ui.btn("cd", "Start Up from Disc…" if sel and sel.osx else "Start Up from CD…",
                                    align="left", disabled=sel is None))]
@@ -2758,6 +2861,9 @@ class StartupDisk(Screen):
         p = self.panel
         if id == "cancel":
             await self.back()
+        elif id == "setup-system":
+            from .oobe import ChooseSystemScreen
+            await p.show(ChooseSystemScreen(p, back=lambda: self.reopen()))
         elif id in ("download", "install"):
             await p.show(CatalogList(p, back=lambda: self.reopen(), then=after_download))
         elif id == "use" and self.selected:
@@ -2827,6 +2933,7 @@ class MacOptions(Screen):
         self.error: str | None = None
         cur = self._load_settings()
         m = self.app.machines.get(machine_id)
+        self.family = str(getattr(m, "family", POWERMAC) or POWERMAC) if m is not None else POWERMAC
         self.ram_key = "osx_ram_mb" if (m is not None and m.osx) else "ram_mb"
         raw_ram = cur.get(self.ram_key)
         if raw_ram is None and self.ram_key == "ram_mb":
@@ -2840,6 +2947,12 @@ class MacOptions(Screen):
             )
         self.ram = str(raw_ram)
         self.graphics = str(cur.get("graphics") or self.app.settings.desired.get("display.graphics", "standard"))
+        self.g5_cpus = str(cur.get("g5_cpus") or self.app.settings.desired.get("machine.g5_cpus", 2))
+        self.g5_ram_mb = str(cur.get("g5_ram_mb") or self.app.settings.desired.get("machine.g5_ram_mb", 2048))
+        self.g5_graphics = str(cur.get("g5_graphics") or self.app.settings.desired.get("display.g5_graphics", "ati-radeon9800"))
+        self.g5_gl_mode = str(cur.get("g5_gl_mode") or self.app.settings.desired.get("display.g5_gl_mode", "fast"))
+        self.pippin_ram_mb = str(cur.get("ram_mb") or self.app.settings.desired.get("pippin.ram_mb", 13))
+        self.pippin_video = str(cur.get("video_out") or self.app.settings.desired.get("pippin.video_out", "ntsc"))
 
     def _load_settings(self) -> dict:
         fn = getattr(self.app, "machine_settings", None)
@@ -2868,36 +2981,105 @@ class MacOptions(Screen):
             opts.append((self.ram, "Automatic" if self.ram == "auto" else f"{self.ram} MB"))
         return opts
 
+    def _g5_eligible(self, m) -> bool:
+        from .g5_oobe import g5_wizard_eligible
+        return m is not None and (
+            self.family == "powermac-g5"
+            or (getattr(m, "osx", False) and g5_wizard_eligible(
+                self.app,
+                guest_os=(m.meta or {}).get("guest_os"),
+                os_version=(m.meta or {}).get("os_version"),
+            ))
+        )
+
     def doc(self):
         m = self.app.machines.get(self.machine_id)
         if m is None:
             return ui.alert(self.doc_id, "caution", "That Mac is no longer available.", None,
                             ui.buttons(ui.btn("cancel", "OK", default=True)))
+        if getattr(m, "family", None) == "pippin":
+            items = [
+                ui.columns(
+                    ui.icon("pippin", 32),
+                    ui.stack(
+                        ui.text(f"Options for “{m.name}”", "emphasis"),
+                        ui.text("Shared with Web Settings. Changes take effect on restart.", "small"),
+                    ),
+                ),
+                ui.popup("pippin_ram_mb", "Memory (RAM):", [("5", "5 MB"), ("8", "8 MB"), ("13", "13 MB (Default)"), ("16", "16 MB")], self.pippin_ram_mb),
+                ui.popup("pippin_video", "Video Output:", [("ntsc", "NTSC"), ("pal", "PAL"), ("vga", "VGA")], self.pippin_video),
+            ]
+            if self.error:
+                items.append(ui.text(self.error, "emphasis"))
+            items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)))
+            return ui.window(self.doc_id, "Pippin Options", items, width=460)
         gfx = self.app.graphics.ui_context()
         gfx_ok = bool(gfx.get("available"))
         ram_opts = self._ram_choices(m)
+        g5_eligible = self._g5_eligible(m)
+        icon_name = "powermac_g5" if self.family == "powermac-g5" else "disk"
         items = [
             ui.columns(
-                ui.icon("disk", 32),
+                ui.icon(icon_name, 32),
                 ui.stack(
                     ui.text(f"Options for “{m.name}”", "emphasis"),
                     ui.text("Shared with Web Settings. Changes take effect the next time this Mac starts.", "small"),
                 ),
             ),
-            ui.popup("ram", "Memory (RAM):", ram_opts, self.ram),
         ]
-        if m.quadra:
-            items.append(ui.text("Graphics: Built-in 68k display", "small"))
+        if g5_eligible:
+            items.append(ui.popup("family", "Mac Hardware:", [
+                ("powermac-g5", "Power Mac G5 (PowerMac7,3)"),
+                ("powermac", "Power Mac G4"),
+            ], self.family))
+        if g5_eligible and self.family == "powermac-g5":
+            from .g5_oobe import CARD_TO_ROM_KIND, g5_host_gl_status, rom_available
+            gl_st = g5_host_gl_status(self.app)
+            rom_kind = CARD_TO_ROM_KIND.get(self.g5_graphics)
+            rom_ok = rom_available(self.app, rom_kind) if rom_kind else True
+            items += [
+                ui.popup("g5_cpus", "Processors:", [("1", "1 CPU"), ("2", "2 CPUs (Default)"), ("4", "4 CPUs")], self.g5_cpus),
+                ui.popup("g5_ram_mb", "Memory (RAM):", [("1024", "1024 MB"), ("2048", "2048 MB (Default)"), ("4096", "4096 MB")], self.g5_ram_mb),
+                ui.popup("g5_graphics", "Graphics:", [
+                    ("ati-radeon9800", "ATI Radeon 9800 (3D)"),
+                    ("ati-radeon7000", "ATI Radeon 7000 (3D)"),
+                    ("standard", "Standard VGA"),
+                ], self.g5_graphics),
+                ui.popup("g5_gl_mode", "3D Acceleration:", [
+                    ("fast", "Fast (Recommended)"),
+                    ("on", "Full GL"),
+                    ("off", "Software (Off)"),
+                ], self.g5_gl_mode, disabled=self.g5_graphics == "standard"),
+                ui.text(
+                    f"Host GPU: {gl_st.get('renderer') or 'Ready'}"
+                    if gl_st.get("hardware_ready")
+                    else f"Host GPU unavailable ({gl_st.get('reason') or 'gl=off'})",
+                    "small",
+                ),
+            ]
+            if rom_kind:
+                items.append(ui.text(
+                    "128 KB FCode ROM: Installed" if rom_ok else "128 KB FCode ROM: Not installed — click Download ROM…",
+                    "small",
+                ))
         else:
-            gfx_opts = [("standard", "Standard VGA"), ("ati-radeon", "ATI Radeon (3D)")]
-            items.append(ui.popup("graphics", "Graphics:", gfx_opts, self.graphics,
-                                  disabled=not gfx_ok and self.graphics == "standard"))
-            if not gfx_ok and gfx.get("message"):
-                items.append(ui.text(gfx["message"], "small"))
+            items.append(ui.popup("ram", "Memory (RAM):", ram_opts, self.ram))
+            if m.quadra:
+                items.append(ui.text("Graphics: Built-in 68k display", "small"))
+            else:
+                gfx_opts = [("standard", "Standard VGA"), ("ati-radeon", "ATI Radeon (3D)")]
+                items.append(ui.popup("graphics", "Graphics:", gfx_opts, self.graphics,
+                                      disabled=not gfx_ok and self.graphics == "standard"))
+                if not gfx_ok and gfx.get("message"):
+                    items.append(ui.text(gfx["message"], "small"))
         if self.error:
             items.append(ui.text(self.error, "emphasis"))
-        items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)))
-        return ui.window(self.doc_id, "Mac Options", items, width=460)
+        btns = []
+        if g5_eligible and self.family == "powermac-g5" and self.g5_graphics in ("ati-radeon9800", "ati-radeon7000"):
+            btns.append(ui.btn("download-rom", "Download ROM…", align="left"))
+        btns += [ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)]
+        items.append(ui.buttons(*btns))
+        return ui.window(self.doc_id, "Mac Options", items, width=480)
 
     async def change(self, id, value):
         self.error = None
@@ -2905,10 +3087,37 @@ class MacOptions(Screen):
             self.ram = str(value)
         elif id == "graphics":
             self.graphics = str(value)
+        elif id == "family" and value in ("powermac", "powermac-g5"):
+            self.family = str(value)
+            await self.panel.refresh()
+        elif id == "g5_cpus":
+            self.g5_cpus = str(value)
+        elif id == "g5_ram_mb":
+            self.g5_ram_mb = str(value)
+        elif id == "g5_graphics":
+            self.g5_graphics = str(value)
+            await self.panel.refresh()
+        elif id == "g5_gl_mode":
+            self.g5_gl_mode = str(value)
+        elif id == "pippin_ram_mb":
+            self.pippin_ram_mb = str(value)
+        elif id == "pippin_video":
+            self.pippin_video = str(value)
 
     async def action(self, id, values):
         if id == "cancel":
             await self.disk.reopen(self.machine_id)
+            return
+        if id == "download-rom":
+            from .g5_oobe import CARD_TO_ROM_KIND, RomDownloadScreen
+            kind = CARD_TO_ROM_KIND.get(self.g5_graphics, "ati-radeon-9800")
+            m = self.app.machines.get(self.machine_id)
+            await self.panel.show(RomDownloadScreen(
+                self.panel,
+                kind=kind,
+                back=lambda: self.panel.show(self),
+                machine_name=m.name if m else None,
+            ))
             return
         if id != "save":
             return
@@ -2916,12 +3125,42 @@ class MacOptions(Screen):
         if m is None:
             await self.disk.reopen()
             return
-        ram_str = str(values.get("ram", self.ram))
-        gfx_val = str(values.get("graphics", self.graphics))
-        ram_val: Any = "auto" if ram_str == "auto" else (int(ram_str) if ram_str.isdecimal() else ram_str)
-        changes: dict[str, Any] = {self.ram_key: ram_val}
-        if not m.quadra:
-            changes["graphics"] = gfx_val
+        if getattr(m, "family", None) == "pippin":
+            changes = {
+                "ram_mb": int(values.get("pippin_ram_mb", self.pippin_ram_mb)),
+                "video_out": str(values.get("pippin_video", self.pippin_video)),
+            }
+        elif self._g5_eligible(m):
+            target_family = str(values.get("family", self.family))
+            if target_family != getattr(m, "family", POWERMAC):
+                switcher = getattr(self.app, "set_machine_family", None)
+                if callable(switcher):
+                    try:
+                        res = switcher(self.machine_id, target_family, origin="panel")
+                        if inspect.isawaitable(res):
+                            await res
+                    except Exception as exc:
+                        self.error = str(exc)
+                        await self.panel.refresh()
+                        return
+            if target_family == "powermac-g5":
+                changes = {
+                    "g5_cpus": int(values.get("g5_cpus", self.g5_cpus)),
+                    "g5_ram_mb": int(values.get("g5_ram_mb", self.g5_ram_mb)),
+                    "g5_graphics": str(values.get("g5_graphics", self.g5_graphics)),
+                    "g5_gl_mode": str(values.get("g5_gl_mode", self.g5_gl_mode)),
+                }
+            else:
+                ram_str = str(values.get("ram", self.ram))
+                ram_val: Any = "auto" if ram_str == "auto" else (int(ram_str) if ram_str.isdecimal() else ram_str)
+                changes = {self.ram_key: ram_val, "graphics": str(values.get("graphics", self.graphics))}
+        else:
+            ram_str = str(values.get("ram", self.ram))
+            gfx_val = str(values.get("graphics", self.graphics))
+            ram_val: Any = "auto" if ram_str == "auto" else (int(ram_str) if ram_str.isdecimal() else ram_str)
+            changes = {self.ram_key: ram_val}
+            if not m.quadra:
+                changes["graphics"] = gfx_val
         updater = getattr(self.app, "update_machine_settings", None)
         try:
             if callable(updater):
@@ -3664,11 +3903,27 @@ class CatalogList(Screen):
             # A failed or stopped download comes back to this list (Try Again, another Mac);
             # after a download that worked, Not Now goes where the list came from.
             back = lambda job: self.back if job.state == SUCCEEDED else (lambda: p.show(self))
-            await p.start_job(lambda: self.app.import_job(spec, origin="panel"),
-                              f"Downloading “{it.entry['name']}”",
-                              (lambda job: then(p, job, back(job))) if then else
-                              (lambda job: after_import(p, job, back(job), self.on_installed)),
-                              allow_cancel=True)
+
+            async def start_import(extra_spec: dict | None = None) -> None:
+                full_spec = {**spec, **(extra_spec or {})}
+                await p.start_job(lambda: self.app.import_job(full_spec, origin="panel"),
+                                  f"Downloading “{it.entry['name']}”",
+                                  (lambda job: then(p, job, back(job))) if then else
+                                  (lambda job: after_import(p, job, back(job), self.on_installed)),
+                                  allow_cancel=True)
+
+            from .g5_oobe import G5HardwareGraphicsScreen, g5_wizard_eligible
+            if g5_wizard_eligible(self.app, entry_id=it.entry.get("id"), name=it.entry.get("name"),
+                                  os_version=it.entry.get("osVersion"), guest_os=it.entry.get("guestOS")):
+                await p.show(G5HardwareGraphicsScreen(
+                    p,
+                    it.entry["name"],
+                    back=lambda: p.show(self),
+                    on_selected=lambda fam, g5_settings: start_import({"family": fam, "settings": g5_settings}),
+                    os_version=it.entry.get("osVersion"),
+                ))
+                return
+            await start_import()
 
 
 class UsbList(Screen):
@@ -4030,112 +4285,7 @@ class TimeZone(Screen):
         await (self.next_() if self.next_ else self.back())
 
 
-class RpiOobeWelcome(Screen):
-    """First-start Raspberry Pi onboarding: Network, Command key, Bluetooth -> Time Zone."""
-    doc_id = "oobe-welcome"
-    tick = 3.0
-    guest_background_ok = False
-
-    def __init__(self, panel):
-        super().__init__(panel)
-        self.addresses: list[str] | None = None
-        self.wifi: dict | None = None
-        self.wifi_state: dict | None = None
-        if getattr(self.app, "loop", None) is not None:
-            self.app.loop.create_task(self._load())
-
-    async def _load(self):
-        try:
-            self.addresses = await self.app.network.all_addresses()
-        except Exception:
-            self.addresses = []
-        try:
-            self.wifi = await self.app.network.wifi_hardware()
-        except Exception:
-            self.wifi = None
-        try:
-            self.wifi_state = await self.app.network.wifi_state()
-        except Exception:
-            self.wifi_state = None
-        if self.addresses and callable(getattr(self.app, "prefetch_timezone", None)):
-            self.app.prefetch_timezone()
-        if self.panel.screen is self and self.panel.visible:
-            await self.panel.refresh()
-
-    async def on_tick(self):
-        await self._load()
-
-    def doc(self):
-        plat = self.app.platform
-        subtitle = plat.model or "Set up network, time zone, and startup options for your Mac."
-        if self.addresses is None:
-            net_line = "Network: Checking…"
-        elif self.addresses:
-            ws = self.wifi_state or {}
-            ssid = ws.get("ssid") if ws.get("connected") else None
-            net_line = (f"Network: Connected to “{ssid}” ({self.addresses[0]})" if ssid
-                        else f"Network: Connected ({self.addresses[0]})")
-        else:
-            net_line = "Network: Not connected"
-        swap = bool(self.app.settings.desired.get("input.swap_command_option"))
-        items = [
-            ui.columns(ui.icon("mac", 32), ui.stack(
-                ui.text("Welcome to RetroBoot", "emphasis"),
-                ui.text(subtitle, "small"))),
-            ui.text(net_line),
-            ui.text("Connect to Wi-Fi or Ethernet to set your time zone automatically, use Web Management, "
-                    "or check for updates.", "small"),
-            ui.popup("input.swap_command_option", "Command key:",
-                     [("mac", "Mac-style (Win = Command)"), ("pc", "PC-style (Alt = Command)")],
-                     "pc" if swap else "mac"),
-            ui.text("Press Alt+Q to quit or Alt+S to save (Windows key = Option)." if swap else
-                    "Press Windows+Q to quit or Windows+S to save (Alt = Option).", "small"),
-        ]
-        util_btns = []
-        has_wifi = bool(self.wifi or (self.wifi_state or {}).get("available") or self.app.capabilities().get("wifi"))
-        util_btns.append(ui.btn("wifi", "Wi-Fi…") if has_wifi else ui.btn("network", "Network…"))
-        if self.app.bluetooth.capable():
-            util_btns.append(ui.btn("bluetooth", "Bluetooth…"))
-        if util_btns:
-            items.append(ui.buttons(*util_btns))
-        cont_label = "Continue" if self.addresses else "Continue Offline"
-        items.append(ui.buttons(ui.btn("poweroff", "Shut Down"),
-                                ui.btn("continue", cont_label, default=True)))
-        return ui.window(self.doc_id, "RetroBoot Setup", items, width=500)
-
-    async def change(self, id, value):
-        if id == "input.swap_command_option":
-            swap = (value == "pc") if isinstance(value, str) else bool(value)
-            if swap != bool(self.app.settings.desired.get("input.swap_command_option")):
-                await self.app.apply_engine.change_and_apply({"input.swap_command_option": swap})
-            await self.panel.refresh()
-
-    async def action(self, id, values):
-        p = self.panel
-        me = lambda: p.show(self)
-        if "input.swap_command_option" in values:
-            val = values["input.swap_command_option"]
-            swap = (val == "pc") if isinstance(val, str) else bool(val)
-            if swap != bool(self.app.settings.desired.get("input.swap_command_option")):
-                await self.app.apply_engine.change_and_apply({"input.swap_command_option": swap})
-        if id == "wifi":
-            await p.show(WiFi(p, back=me))
-        elif id == "network":
-            await p.show(NetworkWeb(p, back=me))
-        elif id == "bluetooth":
-            from .bluetooth import BluetoothDevices
-            await p.show(BluetoothDevices(p, back=me))
-        elif id == "poweroff":
-            await p.show_power_alert()
-        elif id == "continue":
-            async def after_tz():
-                tz_back = lambda: p.show(TimeZone(p, back=me, next_=after_tz, title="Time Zone"))
-                if self.app.machines.list():
-                    await p.show(RpiOobeStartupMac(p, back=tz_back))
-                else:
-                    await p.show(SetupWelcome(p, back=tz_back, skip_timezone=True))
-
-            await p.show(TimeZone(p, back=me, next_=after_tz, title="Time Zone"))
+from .oobe import OobeWelcome as RpiOobeWelcome  # noqa: E402,F401
 
 
 class RpiOobeStartupMac(Screen):
@@ -4160,17 +4310,22 @@ class RpiOobeStartupMac(Screen):
             parts = [os_label(m.meta.get("os_version")) or "Mac OS"]
             if m.quadra:
                 parts.append(FAMILY_LABELS[QUADRA800])
-            rows.append(ui.row(m.id, m.name, " · ".join(parts), "mac", checked=(m.id == self.selected)))
+            icon_name = "pippin" if getattr(m, "family", None) == "pippin" else (
+                "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "mac"
+            )
+            rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=(m.id == self.selected)))
+        is_zero = bool(getattr(self.app.platform, "is_zero2w", False))
         items = [
             ui.text("Choose your startup Mac", "emphasis"),
             ui.text("Choose which Mac starts when you turn this computer on. You can switch any time "
                     "in Startup Disk (Control-Alt-Delete).", "small"),
             ui.lst("machine", rows, self.selected, rows=4),
             ui.buttons(ui.btn("download", "Download Another Mac…", align="left"),
+                       ui.btn("setup-system", "Set Up Mac or Pippin…", align="left") if not is_zero else None,
                        ui.btn("cancel", "Back"),
                        ui.btn("start", "Start Mac OS", default=True, disabled=not self.selected)),
         ]
-        return ui.window(self.doc_id, "RetroBoot Setup", items, width=520)
+        return ui.window(self.doc_id, "RetroBoot Setup", items, width=540)
 
     async def change(self, id, value):
         if id == "machine" and isinstance(value, str):
@@ -4181,6 +4336,10 @@ class RpiOobeStartupMac(Screen):
         p = self.panel
         if id == "cancel":
             await self.back()
+            return
+        if id == "setup-system":
+            from .oobe import ChooseSystemScreen
+            await p.show(ChooseSystemScreen(p, back=lambda: p.show(self)))
             return
         if id == "download":
             await p.show(CatalogList(p, back=lambda: p.show(self), then=self._after_download))

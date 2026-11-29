@@ -85,6 +85,7 @@ class InstallerState:
         self.erase_confirmed = False
         self.picker = None                             # picker.Picker: the Macs found and checked
         self.host_only = False
+        self.oobe_after_install = False
         self.plan: list[dict] = []                     # the chosen Macs: {key, choice, id, name, startup}
         self.results: dict[str, dict] = {}             # per Mac: {state, id, error}
         self.media_network: dict | None = None        # {"ssid", "profile", "connected"}
@@ -937,6 +938,8 @@ def install_job(app, st: InstallerState) -> Job:
         seed = {"settings": {k: app.settings.applied[k] for k in SEED_KEYS}}
         if startup:
             seed["settings"]["machine.active"] = startup["id"]
+        if st.host_only or getattr(st, "oobe_after_install", False):
+            seed["oobe"] = True
         seed_path = app.paths.run / "install-seed.json"
         atomic_write_json(seed_path, seed)
         tool = app.paths.installer_dir / "install-to-disk"
@@ -987,7 +990,7 @@ def install_job(app, st: InstallerState) -> Job:
         for m in local:     # an install-to-disk without per-machine lines (older contract)
             if st.results[m["key"]]["state"] != "installed":
                 st.results[m["key"]] = {"state": "installed", "id": m["id"]}
-        if remote or st.remember_auth is not None:
+        if remote or st.remember_auth is not None or _has_staged_roms(app):
             await target_pass(app, st, job, share, 1.0)
         result = install_summary(st)
         if app.panel.board == "rpi":
@@ -1112,6 +1115,7 @@ async def target_pass(app, st: InstallerState, job: Job, lo: float, hi: float, s
         if auth is not None:
             write_lab_auth(mnt, auth)
             app.lifecycle.event("installer_lab_auth_kept")
+        _copy_staged_roms(app, mnt)
         finalize_seed(mnt, st)
     finally:
         rc, _, err = await _run_tool(app, [tool, "--target", target, *extra, "--unmount-data", str(mnt)], job, hi, hi)
@@ -1156,6 +1160,8 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
                                     machines_dir=machines, machine_id=m["id"],
                                     expected_guest_os=c.entry.get("guestOS"), os_build=c.entry.get("osBuild"))
         archive.unlink(missing_ok=True)     # verified and unpacked: the space goes back to the Macs
+        if m.get("family") or m.get("settings"):
+            _apply_installed_g5_meta(machines / mid, m.get("family"), m.get("settings"))
         return mid
     res["state"] = "unpacking"
     if c.sha256:
@@ -1189,6 +1195,46 @@ def _drop_download(data: Path, c) -> None:
             (data / "downloads" / f"{c.sha256}{suffix}").unlink()
         except FileNotFoundError:
             pass
+
+
+def _has_staged_roms(app) -> bool:
+    roms_dir = getattr(app.paths, "roms_dir", None) or getattr(app.paths, "rom_store", None)
+    try:
+        return bool(roms_dir and Path(roms_dir).is_dir() and any(Path(roms_dir).iterdir()))
+    except OSError:
+        return False
+
+
+def _copy_staged_roms(app, data: Path) -> None:
+    import shutil
+    roms_dir = getattr(app.paths, "roms_dir", None) or getattr(app.paths, "rom_store", None)
+    if not roms_dir or not Path(roms_dir).is_dir():
+        return
+    dst = data / "roms"
+    dst.mkdir(parents=True, exist_ok=True)
+    for src in Path(roms_dir).iterdir():
+        if src.is_file() and not src.is_symlink():
+            shutil.copy2(src, dst / src.name)
+
+
+def _apply_installed_g5_meta(mdir: Path, family: str | None, settings: dict | None) -> None:
+    meta_path = mdir / "machine.json"
+    if not meta_path.is_file():
+        return
+    try:
+        meta = json.loads(meta_path.read_text())
+    except (OSError, ValueError):
+        return
+    if not isinstance(meta, dict):
+        return
+    if family == "powermac-g5":
+        meta["family"] = "powermac-g5"
+        meta["schema_version"] = 4
+    if isinstance(settings, dict) and settings:
+        cur = dict(meta.get("settings") or {})
+        cur.update(settings)
+        meta["settings"] = cur
+    atomic_write_json(meta_path, meta)
 
 
 def finalize_seed(data: Path, st: InstallerState) -> None:

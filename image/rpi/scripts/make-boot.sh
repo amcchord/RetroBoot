@@ -14,6 +14,15 @@ out=${1:?output dir}
 rm -rf "$out"; mkdir -p "$out"
 cp "$RPI_SRC/boot/config.txt" "$out/config.txt"
 tr -s ' \n' ' ' < "$RPI_SRC/boot/cmdline.txt.in" | sed 's/ $//' > "$out/cmdline.txt.in"
+# Cap high-speed interrupt endpoints at 250 Hz on the Zero. The controller
+# takes microframes. usbhid.mousepoll=0 keeps the mouse's descriptor interval
+# instead of overriding the USB interval encoding at every connection speed.
+# Keep these arguments before the managed splash suffix.
+if [ "${RB_RPI_MODEL:-pi4-5}" = zero2w ]; then
+  sed 's/ retroboot.progress=/ dwc_otg.int_ep_interval_min=32 usbhid.mousepoll=0 retroboot.progress=/' \
+    "$out/cmdline.txt.in" > "$out/cmdline-zero2w.txt"
+  mv "$out/cmdline-zero2w.txt" "$out/cmdline.txt.in"
+fi
 grep -q '@ROOT_PARTUUID@' "$out/cmdline.txt.in" || die "cmdline.txt.in lacks @ROOT_PARTUUID@"
 # HyperPixel uses the serial UART pins. A tty0 fallback keeps /dev/console valid
 # when its profile disables the UART; fbcon is explicitly mapped away from every

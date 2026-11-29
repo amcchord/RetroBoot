@@ -127,6 +127,10 @@ def main():
     assert re.search(r't2-hold=<bool>.*default: on', via1), via1             # the ROM's calibration
     assert re.search(r'x-t2-hold-quiet-us=<uint32>.*default: 100\b', via1), via1
     assert re.search(r'x-t2-hold-max-us=<uint32>.*default: 20000\b', via1), via1
+    # timer 2 one-shot as on the real 6522 (retroboot-q800-via-t2-one-shot.patch)
+    assert re.search(r't2-one-shot=<bool>.*default: on', via1), via1
+    via2 = output('-device', 'mos6522-q800-via2,help')
+    assert re.search(r't2-one-shot=<bool>.*default: on', via2), via2
     output('-device', 'dp8393x,help')           # the Quadra's built-in SONIC (-nic model=dp83932)
     output('-device', 'apple-sound-chip,help')  # the ASC
     assert 'retroboot' in output('-display', 'help')
@@ -201,6 +205,34 @@ def main():
                                      capture_output=True, text=True, timeout=60).stdout
                 assert 'hot-data-writes: 0' in off, off
                 checks['hot_data_pages'] = 'default 64, off switch'
+            # single-threaded TCG without a barrier around every guest access
+            # (retroboot-m68k-relaxed-guest-order.patch): relaxed where the kernel has private
+            # expedited membarrier(2), strict without it or with -accel tcg,strict-order=on
+            order = re.search(r'guest-order: (relaxed|strict)', jit)
+            assert order, jit
+            strict = subprocess.run([str(qemu), '-accel', 'tcg,strict-order=on', '-M', 'none',
+                                     '-display', 'none', '-S', '-qmp', 'stdio'],
+                                    input='\n'.join(json.dumps(c) for c in (
+                                        {'execute': 'qmp_capabilities'},
+                                        {'execute': 'human-monitor-command',
+                                         'arguments': {'command-line': 'info jit'}},
+                                        {'execute': 'quit'})) + '\n',
+                                    capture_output=True, text=True, timeout=60).stdout
+            assert 'guest-order: strict' in strict, strict
+            checks['guest_order'] = order.group(1)
+            # code-region eviction instead of full flushes (retroboot-m68k-tb-evict.patch)
+            regions = re.search(r'TB evictions\s+\d+ \((\d+) regions\)', jit)
+            assert regions and int(regions.group(1)) >= 2, jit
+            noevict = subprocess.run([str(qemu), '-accel', 'tcg,x-tb-evict=off', '-M', 'none',
+                                      '-display', 'none', '-S', '-qmp', 'stdio'],
+                                     input='\n'.join(json.dumps(c) for c in (
+                                         {'execute': 'qmp_capabilities'},
+                                         {'execute': 'human-monitor-command',
+                                          'arguments': {'command-line': 'info jit'}},
+                                         {'execute': 'quit'})) + '\n',
+                                     capture_output=True, text=True, timeout=60).stdout
+            assert '(1 regions)' in noevict, noevict
+            checks['tb_evict_regions'] = int(regions.group(1))
 
             def recv(conn):
                 data, anc, _, _ = conn.recvmsg(65536, socket.CMSG_SPACE(16))
@@ -231,10 +263,13 @@ def main():
 
             def resize(conn, w, h):
                 conn.send(struct.pack('=IIII', 19, 8, w, h))
-                mtype, payload, _ = recv(conn)
-                e = json.loads(payload)
-                assert mtype == 4 and e['event'] == 'resize-request', e
-                return e['method']
+                while True:
+                    mtype, payload, _ = recv(conn)
+                    if mtype in (3, 5, 6):
+                        continue
+                    e = json.loads(payload)
+                    assert mtype == 4 and e['event'] == 'resize-request', e
+                    return e['method']
 
             def wait_latched(want):
                 deadline = time.monotonic() + 5

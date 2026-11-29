@@ -155,6 +155,47 @@ class InstallerTemplateTest(unittest.TestCase):
         text = (IMAGE / 'build.sh').read_text()
         self.assertLess(text.index('exec "$here/gemini/build.sh"'), text.index('require_root'))
 
+    def test_installer_machine_id_fresh_and_keep_data(self):
+        import os
+
+        text = (GEMINI / 'installer/gemini-install.sh.in').read_text()
+        self.assertIn('valid_machine_id_file', text)
+        self.assertIn('gen_machine_id', text)
+        self.assertIn('$new/etc/machine-id', text)
+        self.assertIn('$new/var/lib/NetworkManager/', text)
+        self.assertNotIn('local ', text)
+
+        # Extract valid_machine_id_file + gen_machine_id and run under POSIX sh.
+        fns = text[text.index('valid_machine_id_file()'):text.index('do_install()')]
+        with tempfile.TemporaryDirectory() as d:
+            uuid_src = pathlib.Path(d) / 'uuid'
+            cur = pathlib.Path(d) / 'cur'
+            new = pathlib.Path(d) / 'new'
+            for p in (cur / 'etc', new / 'etc', new / 'var/lib/dbus', new / 'var/lib/NetworkManager'):
+                p.mkdir(parents=True)
+            uuid_src.write_text('12345678-90ab-cdef-1234-567890abcdef\n')
+            (cur / 'etc/machine-id').write_text('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n')
+            snippet = f'''
+set -eu
+die() {{ echo "$*" >&2; exit 1; }}
+{fns}
+KEEP_DATA=1
+if [ "$KEEP_DATA" = 1 ] && valid_machine_id_file "{cur}/etc/machine-id"; then
+  cp -f "{cur}/etc/machine-id" "{new}/etc/machine-id"
+else
+  gen_machine_id > "{new}/etc/machine-id"
+fi
+'''
+            env = {**os.environ, 'RB_UUID_FILE': str(uuid_src)}
+            subprocess.run(['sh', '-c', snippet], env=env, check=True)
+            self.assertEqual((new / 'etc/machine-id').read_text(), 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n')
+
+            # Invalid/zero/empty cur/etc/machine-id during --keep-data gets replaced cleanly.
+            for bad in ('', 'uninitialized\n', '00000000000000000000000000000000\n'):
+                (cur / 'etc/machine-id').write_text(bad)
+                subprocess.run(['sh', '-c', snippet], env=env, check=True)
+                self.assertEqual((new / 'etc/machine-id').read_text(), '1234567890abcdef1234567890abcdef\n')
+
 
 @unittest.skipUnless(shutil.which('dash') or pathlib.Path('/bin/sh').exists(), 'no POSIX shell')
 class BootOkTest(unittest.TestCase):

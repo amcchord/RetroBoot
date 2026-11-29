@@ -1,6 +1,6 @@
 # Mac disk library
 
-RetroBoot 3.5.1 includes all **14 ready-to-run Macs** right out of the box—built into both the installer and **Ctrl+Alt+Delete → Download a Mac** with no account, password, or server configuration needed. You can also download archives manually with SHA-256 verification from the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+RetroBoot **4.0.0** includes all **14 ready-to-run Macs** right out of the box—built into both the installer and **Ctrl+Alt+Delete → Download a Mac** with no account, password, or server configuration needed (plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)). You can also download archives manually with SHA-256 verification from the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
 
 ![Download a Mac catalog selector](../images/download-a-mac.png)
 
@@ -10,7 +10,8 @@ RetroBoot filters the list to the Mac runtimes supported by your hardware and gr
 | --- | --- | --- |
 | **68k (Quadra 800)** | System 7.5.5 (v2), System 7.5.5 Deluxe v3, Mac OS 8.1 (v2), Mac OS 8.1 Deluxe v3, **Mac OS 8.1 Mega Deluxe** | x86-64 PCs, Raspberry Pi 4/5, Raspberry Pi Zero 2 W & Gemini PDA |
 | **PowerPC Classic** | Mac OS 9.2.1 (v5), Mac OS 9.2.2 (v6), Deluxe v11, SuperDeluxe v8, **Mega Deluxe v7** | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
-| **PowerPC Mac OS X** | Jaguar 10.2.8, Panther 10.3.9, Tiger 10.4.11 Period Editions & **Tiger Deluxe** | x86-64 PCs |
+| **PowerPC Mac OS X (G5 / G4)** | Jaguar 10.2.8 (G4), Panther 10.3.9 (G4), Tiger 10.4.11 Period Edition & **Tiger Deluxe** (**Power Mac G5 + ATI Radeon 9800** recommended for Tiger) | x86-64 PCs |
+| **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 
 ## Featured & curated editions
 
@@ -20,7 +21,7 @@ RetroBoot filters the list to the Mac runtimes supported by your hardware and gr
 - **SuperDeluxe v8:** 59 classic games (*Harry the Handsome Executive*, *Mighty Mike*, *Bub & Bob*, *Wolfenstein 3D*, *Angband*), Color *The Oregon Trail* v1.2, full After Dark collection, ClarisWorks 5, Home Page 3, Audion, SoundEdit 16, clean ACTION Menus™, ACTION GoMac Battery Monitor & 2-second bar delay, SimpleText printing, and clean desktop ([SuperDeluxe guide](superdeluxe-image.md)).
 - **Deluxe v11:** 16 classic games, Audion with SomaFM Groove Salad, After Dark screensavers, sample QuickTime movies, clean ACTION Menus™, ACTION GoMac Battery Monitor & 2-second delay, clean desktop, and automatic on-demand Myst disc mounting ([Deluxe guide](deluxe-image.md)).
 - **Mac OS 7.5.5 (v2) / 8.1 (v2) & Deluxe v3:** Streamlined 68k clean bases (`7.5.5 v2`, `8.1 v2`) and 23-game Deluxe editions (`7.5.5 Deluxe v3`, `8.1 Deluxe v3`) with ClarisWorks 5 and After Dark—ideal for Raspberry Pi Zero 2 W and 68k nostalgia.
-- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. RetroBoot automatically applies per-Mac recommended RAM (`2048 MB` for Tiger Deluxe, `1024 MB` for Tiger/Panther Period on capable PCs) and `ATI Radeon` graphics—adjustable anytime in **Startup Disk** or **Machine & Startup**.
+- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. On `x86_64` PCs, RetroBoot **4.0.0** recommends **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) + ATI Radeon 9800** (`gl=fast`) for **10.4 Tiger** (with guided 128 KB Mac FCode ROM setup), while **10.3.9 Panther Period Edition** runs on **Power Mac G4**; you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web **Machine & Startup**.
 
 Downloading an edition imports it as an independent Mac alongside your existing ones and creates an automatic **Fresh Install** checkpoint. Add additional third-party HTTPS catalogs anytime via **Image Servers…** ([guide](image-servers.md)).
 

@@ -8,30 +8,38 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 ---
 
-## First-Boot Setup (`RetroBoot Setup`)
+## Unified 4.0 First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`)
 
-If no Mac disk is installed yet—or on a fresh **Raspberry Pi** microSD card—first boot runs **RetroBoot Setup** (`oobe-welcome` on Raspberry Pi, or `setup-welcome` on a host-only PC install) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
+If no Mac or Pippin console is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **4.0.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
 
-- On **Raspberry Pi 4/5 & Zero 2 W**, RetroBoot greets you with live **Network / Wi-Fi…** and **Bluetooth…** configuration plus **Command key** selection, advances through automatic **Time Zone** detection, and then either lets you pick between **Zero 2 W**'s preloaded clean **System 7.5.5 (v2)** and **Mac OS 8.1 (v2)** installs (with **Download Another Mac…** right on screen) or opens **Download a Mac** on an empty Pi 4/5 card.
+<table>
+  <tr>
+    <td align="center">
+      <img src="../images/manual/oobe-choose-system.png" width="390" alt="RetroBoot 4.0 Set Up Mac or Pippin screen">
+    </td>
+    <td align="center">
+      <img src="../images/manual/oobe-g5-tiger.png" width="390" alt="Power Mac G5 hardware and ATI Radeon 9800 selector for Mac OS X 10.4 Tiger">
+    </td>
+  </tr>
+</table>
 
-<img src="../images/manual/pi45-first-setup.png" width="560" alt="RetroBoot Setup and Download a Mac hero selection on first boot">
-
-1. **Optional Hardware & Network Prep:**
+1. **Welcome, Network & Keyboard (`oobe-welcome`):**
    - **Command key:** Choose **Mac-style (Win = Command)** or **PC-style (Alt = Command)** right away (also changeable later).
-   - **Network…:** Join a Wi-Fi network (or confirm wired Ethernet) before downloading a Mac.
-   - **Bluetooth…:** Shown when a Bluetooth adapter is present so you can pair wireless keyboards or mice during setup.
-2. **Choose an Install Source:**
-   - **The Internet (RetroBoot Mac library):** Browse RetroBoot's built-in **14-Mac catalog** over HTTPS with automatic SHA-256 verification.
-   - **A USB disk:** Import a `.tar.gz` Mac archive (with optional `.sha256` sidecar) from an attached USB flash drive.
-3. **Time Zone Detection (`3.4.0+`):**
-   - If your time zone is still `UTC` and a network connection is up, RetroBoot automatically queries HTTPS geolocation (`ipinfo.io`, `ipwho.is`, `ipapi.co`) to suggest your local IANA time zone. You can click **Detect**, search by city, filter by region, and verify the live local clock preview before clicking **Continue**.
-4. **Pick Your Mac in `Download a Mac`:**
+   - **Wi-Fi… / Network…:** Join a Wi-Fi network (or confirm wired Ethernet) before downloading a Mac or Pippin title.
+   - **Bluetooth…:** Shown when a Bluetooth adapter is present so you can pair wireless keyboards, mice, or game controllers during setup.
+2. **Time Zone Detection (`TimeZone`):**
+   - If your time zone is still `UTC` and a network connection is up, RetroBoot automatically queries HTTPS geolocation (`ipinfo.io`, `ipwho.is`, `ipapi.co`) to suggest your local IANA time zone. Click **Detect**, search by city, filter by region, and verify the live local clock preview before clicking **Continue**.
+3. **Choose Mac or Apple Pippin (`oobe-choose-system`):**
+   - **Classic Mac & Mac OS X:** Opens **RetroBoot Setup** (`SetupWelcome`) to install from **The Internet** (RetroBoot's built-in **14-Mac catalog** over HTTPS with SHA-256 verification) or **A USB disk** (`.tar.gz` archive + optional `.sha256`). *(On Raspberry Pi Zero 2 W, onboarding routes straight to the preloaded **System 7.5.5 (v2)** / **Mac OS 8.1 (v2)** picker or 68k catalog, explaining why G5 and Pippin require x86-64 / Pi 4–5.)*
+   - **Apple / Bandai Pippin:** Launches the 6-step Pippin Console Wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump library, Chooser/Direct Boot). See [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md).
+4. **Pick Your Mac in `Download a Mac` & Power Mac G5 Recommendation for Tiger:**
    - When **Mac OS 9.2.2 Mega Deluxe** and **Mac OS 9.2.2** are both available and not yet installed, **Download a Mac** highlights them as **Recommended Picks** right at the top:
      - **Mac OS 9.2.2 Mega Deluxe — Recommended:** RetroBoot's flagship family edition with 126 curated titles across 8 Launcher tabs, Kid Pix Studio Deluxe, Zoombinis, Oregon Trail, SimCity, and ClarisWorks 5.
      - **Mac OS 9.2.2 — Classic Clean desktop:** A fast, clean Mac OS 9.2.2 desktop ready for your own software.
    - On 68k-only boards such as **Raspberry Pi Zero 2 W**, RetroBoot highlights **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher) alongside clean **Mac OS 8.1 (v2)**.
-   - Check **Browse all 14 Library Macs** to view every 68k, PowerPC Mac OS 9, and Mac OS X edition supported on your hardware.
-   - Downloads show live sliding-window transfer speed and ETA (`3.4.0+`), verify SHA-256 checksums, prepare the disk offline, create an automatic **Fresh Install** checkpoint, and prompt you to click **Start Mac OS**.
+   - Check **Browse all 14 Library Macs** to view every 68k, PowerPC Classic, and Mac OS X edition supported on your hardware.
+   - **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800 for 10.4 Tiger:** Selecting **Mac OS X 10.4.11 Tiger** on an `x86_64` PC opens **Power Mac Hardware & Graphics** (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, PowerPC 970FX, 2 CPUs, 2048 MB RAM)** with **ATI Radeon 9800** 3D acceleration, followed by a guided **Copyright & Software License Notice** walkthrough to download the verified 128 KB Mac FCode ROM over HTTPS (`mcchord.net`) or copy it from a USB disk (with **Standard VGA** available anytime). *(10.3.9 Panther · Period Edition runs on Power Mac G4.)*
+   - Downloads show live sliding-window transfer speed and ETA, verify SHA-256 checksums, prepare the disk offline, create an automatic **Fresh Install** checkpoint, and prompt you to click **Start Mac OS**.
 
 > [!NOTE]
 > If you stop a download partway through, RetroBoot keeps the `.part` file and offers **Resume** next time you open **Download a Mac**, continuing from where it left off.
@@ -50,9 +58,9 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 
 | Icon | Availability | What It Controls |
 | --- | --- | --- |
-| **Startup Disk** | Always | Choose which Mac starts next, open per-Mac **Options…** (RAM & graphics), manage **Checkpoints…** (including **Fresh Install**), create **New Blank Disk…** (2–64 GB), **Start Up from CD…**, eject mounted USB Share drives, and toggle **Start Mac OS automatically** / **Show progress while Mac OS starts**. |
+| **Startup Disk** | Always | Choose which Mac or Pippin console starts next, open per-machine **Options…** (RAM, G4/G5 switch, G5 CPUs & Radeon 9800/7000/VGA, or Pippin video/RAM/boot mode), manage **Checkpoints…** (including **Fresh Install**), run **Set Up Mac or Pippin…**, create **New Blank Disk…** (2–64 GB), **Start Up from CD…**, eject mounted USB Share drives, and toggle **Start Mac OS automatically** / **Show progress while Mac OS starts**. |
 | **Display & Sound** | Always | Four-tab control panel (`Monitor`, `Sound`, `Keyboard`, plus `Pi Display` on Raspberry Pi) with a live **Main Volume** slider and **Mute** toggle pinned at the bottom. |
-| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, and **Touch gestures**. |
+| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, and **Touch gestures**. |
 | **Network & Web Access** | Always | Connect to Wi-Fi (**Wi-Fi…**), view the Web UI address, **QR code**, 6-digit pairing code (with **New Code** regeneration), and TLS certificate SHA-256 fingerprint, toggle **Allow web management**, or jump to **Web Helper…**. |
 | **Printers…** | Always (`3.3.0+`) | Configure Mac OS 9's virtual **Color LaserWriter 12/600 PS** (`Save as PDF` in `RetroBoot Share/Printed PDFs` or Linux CUPS printer queues), toggle **Also save PDF copy**, run **Test Page**, **Find Printers…** (mDNS/IPP/USB discovery), or **Add by IP…**. |
 | **Modern Web Helper** | When available (`3.2.0+`) | Live status and translated page count, enable/disable toggle, **Page view** (`Automatic` / `Simplified pages` / `Full pages`), old home pages → System 7 Today, search engine choice, LAN access toggle, and local **Whitelist…** management. |
@@ -94,7 +102,7 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 | **Time Synchronizer & City Seeding** | Mac OS 9 | Reads the guest's `loc#` city table (`macloc.py`) and passes `-prom-env retroboot-location=...` at each boot (`macclock.py`) so Mac OS 9.2.2 Time Synchronizer matches your zone without stalling Restart/Shut Down for ~100 s. |
 | **USB Overdrive 1.4** | Mac OS 8.5–9.2.2 | Preinstalled and registered on prepared OS 9 disks (`usboverdrive.py`): maps right-click to Control-click, scroll wheel to 3 lines/notch, and middle-click to Command-click when QEMU's `usb-mouse` is attached. |
 | **`rbdisplay` (`RetroBoot Display`)** | Mac OS 9 | Installs `RetroBoot Display` and ` RetroBoot Display Startup` in `Extensions` (`ati.py`) so ATI Radeon boots switch automatically from 640×480 to your configured RetroBoot resolution during the extension parade. |
-| **`rbidle` (`RetroBoot Idle`)** | 68k (7.5.5–8.1) | Installs `RetroBoot Idle` (`INIT`/`RBid`) in `Extensions` (`prep68k.py`) to keep idle CPU low on Quadra 800 guests (respects user disabling and stays off if Virtual Memory is enabled). |
+| **`rbidle` (`RetroBoot Idle`)** | 68k (7.5.5–8.1) | Installs `RetroBoot Idle` (`INIT`/`RBid`) in `Extensions` to let the guest CPU sleep between interrupts. If preparation previously ran without the extension bundle, RetroBoot retries the next time the Mac starts with the bundle available. It respects disabled extensions and requires Virtual Memory to be off. |
 | **Clean Boot, Awake & DHCP** | Mac OS 7.5.5–9.2.2 | Disables General Controls' improper-shutdown dialog (`'Smrt'` bit `0x40` + removes `Shutdown Check` on 68k), sets Energy Saver desktop (`-300`) and portable (`-360`) sleep timers to **Never**, turns off Software Update's weekly auto-check (`'scpp'` bit `0x8000` so dead Apple servers don't hang Shut Down), and configures TCP/IP for DHCP on `Ethernet` or `AirPort` (preserving custom user configs). |
 
 ---
@@ -105,7 +113,8 @@ All **14 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalo
 
 - **68k (`quadra800`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.
 - **PowerPC Classic (`powerMacG4`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
-- **PowerPC Mac OS X (`powerMacOSX`):** Runs on **x86-64 PCs** only.
+- **PowerPC Mac OS X (`powerMacG5` / `powerMacOSX`):** Runs on **x86-64 PCs** only (**Power Mac G5 `PowerMac7,3`** recommended for **10.4 Tiger**; **Power Mac G4** used for **10.2 Jaguar**, **10.3.9 Panther Period Edition**, and G4-mode 10.4).
+- **Apple / Bandai Pippin (`pippin`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA** (see [Chapter 13](13-apple-bandai-pippin.md)).
 
 ### 1. 68k Classic Macs (`quadra800` — 68040, 2 GiB HFS Disk)
 
@@ -170,7 +179,7 @@ All **14 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalo
 
 <img src="../images/manual/zero2w-system755.png" width="640" alt="System 7.5.5 running on Raspberry Pi Zero 2 W">
 
-- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games and automatically selects **2048 MB RAM** and **ATI Radeon** graphics (`Quartz Extreme` and `OpenGL`) on capable PCs.
+- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games. On `x86_64` PCs, **RetroBoot 4.0.0 recommends running Mac OS X 10.4 Tiger as a Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) with ATI Radeon 9800 3D acceleration** (`gl=fast`), and provides a guided ROM download/USB setup if the 128 KB Mac FCode ROM is not installed yet (**10.3.9 Panther · Period Edition** and **10.2.8 Jaguar** run on **Power Mac G4**, and you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web `#/machine`).
 
 ---
 
@@ -195,7 +204,11 @@ You can keep multiple Macs installed side by side—for example, Mega Deluxe v7 
 2. Select any installed Mac in the list and click **Use This Mac**.
    - If Mac OS is currently stopped, the new Mac becomes active immediately.
    - If another Mac is currently running, **Startup Disk** marks your selection **Starts next** alongside the **Running** Mac and offers **Restart Now** (or you can finish saving your work and restart later).
-3. Click **Options…** on any selected Mac to configure per-Mac **Memory (RAM)** (`64–256 MB` on 68k, `256–896 MB` on PowerPC OS 9, `Automatic` or `128–2048 MB` on Mac OS X—`256–2048 MB` for Tiger) and **Graphics** (`Standard VGA` vs `ATI Radeon (3D)` on PowerPC). These per-Mac overrides are shared directly with the Web UI.
+3. Click **Options…** on any selected machine to configure per-machine hardware and graphics:
+   - **68k / PowerPC Classic:** **Memory (RAM)** (`64–256 MB` on 68k, `256–896 MB` on PowerPC OS 9) and **Graphics** (`Standard VGA` vs `ATI Radeon (3D)` on PowerPC).
+   - **Mac OS X (`10.4` Tiger / G5-compatible disks on `x86_64`):** Switch between **Power Mac G5 (`PowerMac7,3`)** and **Power Mac G4**, adjust **Processors** (`1` / `2` / `4`; schema supports `1–16` and caps `10.3` at `2` if manually selected), **Memory (RAM)** (`1024–4096 MB` in panel, `512–16384 MB` via schema), **Graphics** (`ATI Radeon 9800`, `ATI Radeon 7000`, `Standard VGA`), and **3D Acceleration** (`Fast`, `Full`, `Software`), or launch **Download / Upload Radeon ROM…**.
+   - **Apple / Bandai Pippin:** Configure **Video Output** (`NTSC` / `PAL` / `VGA`), **Memory** (`5–16 MB`), **Startup Mode** (`Chooser` vs `Direct`), and **Controller Mapping…**.
+   These per-machine overrides are shared directly with the Web UI.
 4. You can also create a **New Blank Disk…** (`2–64 GB` sparse disk for installing from a physical CD or ISO), boot once from an optical disc or ISO via **Start Up from CD…** (or **Start Up from Disc…** for OS X), **Eject** attached USB Share flash drives, or **Delete…** unused Macs (RetroBoot protects the currently running, active startup, and sole remaining Mac from accidental deletion).
 
 ### Downloading Additional Macs

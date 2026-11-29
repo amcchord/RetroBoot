@@ -1,0 +1,398 @@
+RetroBoot: single-threaded TCG reuses its oldest code instead of flushing every translation (m68k series).
+
+QEMU's translated code goes into one append-only buffer.  With a single TCG
+thread the buffer is one region, and once it is full tb_flush() discards
+every translation; all of it, the Finder and the system included, is then
+translated again as it runs.  On a Raspberry Pi Zero 2 W (Mac OS 8.1,
+-accel tcg,tb-size=64) one cold start fills 55 MB of the 64, every
+application launch translates about 10,000 more blocks (and invalidates as
+many; invalidated code keeps its space until the next flush), and the
+buffer flushed three times in twenty launches, each flush adding 1 to 2.5 s
+to the launch it hit.
+
+With one TCG thread (always the case for m68k) and -accel tcg,x-tb-evict
+on (the default), the buffer is split into 8 MiB regions anyway (2 to 16 of
+them).  When every region is full, tb_evict_oldest__serial() takes the
+oldest: every TB in it is invalidated (tb_phys_invalidate unlinks the jumps
+into it and drops it from the hash table, the page lists and the jump
+caches), the region's lookup tree is reset and the region is reused.  It
+runs where tb_gen_code would flush (serial context, no TB running), then
+leaves the execution loop so no stale last_tb is chained.  RetroBoot's
+branch-cache slots (exec/tb-slot.h) are embedded in translated code, so
+their arena is split into one part per region and only the evicted region's
+part is recycled.  The full flush remains for everything else (and when
+eviction is off).  "info jit" reports "TB evictions N (R regions)".
+
+Zero 2 W, 20 launches of 5 applications after a cold start: 0 flushes,
+11 evictions (emulator/reports/zero2w-performance-2026-11-28.md).
+
+diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
+--- a/include/tcg/tcg.h
++++ b/include/tcg/tcg.h
+@@ -450,6 +450,18 @@
+ extern uintptr_t tcg_splitwx_diff;
+ extern TCGv_env tcg_env;
+ 
++/*
++ * RetroBoot tb-evict: with one TCG thread, split code_gen_buffer into regions
++ * and, once all are full, reuse the oldest instead of flushing everything
++ * (accel/tcg/tb-maint.c tb_evict_oldest__serial).
++ */
++extern bool tcg_region_evict;
++size_t tcg_region_count(void);
++size_t tcg_region_index(const void *p);
++bool tcg_region_evict_begin(size_t *idx);
++void tcg_region_tb_foreach(size_t idx, GTraverseFunc func, gpointer user_data);
++void tcg_region_evict_finish(TCGContext *s, size_t idx);
++
+ bool in_code_gen_buffer(const void *p);
+ 
+ #ifdef CONFIG_DEBUG_TCG
+diff --git a/include/exec/tb-slot.h b/include/exec/tb-slot.h
+--- a/include/exec/tb-slot.h
++++ b/include/exec/tb-slot.h
+@@ -17,5 +17,7 @@
+ TBSlot *tcg_tb_slot_new(uint64_t pc, uint32_t flags);
+ void tcg_tb_gen_bump(void);
+ void tcg_tb_slot_reset(void);
++void tcg_tb_slot_reset_part(size_t part);
++bool tb_evict_oldest__serial(void);
+ 
+ #endif
+diff --git a/tcg/region.c b/tcg/region.c
+--- a/tcg/region.c
++++ b/tcg/region.c
+@@ -72,8 +72,11 @@
+     /* fields protected by the lock */
+     size_t current; /* current region index */
+     size_t agg_size_full; /* aggregate size of full regions */
++    size_t evict_next; /* RetroBoot tb-evict: the oldest region */
+ };
+ 
++bool tcg_region_evict;
++
+ static struct tcg_region_state region;
+ 
+ /*
+@@ -191,6 +194,21 @@
+     }
+ }
+ 
++static struct tcg_region_tree *tc_ptr_to_region_tree(const void *p);
++
++size_t tcg_region_count(void)
++{
++    return region.n;
++}
++
++/* Index of the region holding @p (a pointer into code_gen_buffer). */
++size_t tcg_region_index(const void *p)
++{
++    struct tcg_region_tree *rt = tc_ptr_to_region_tree(p);
++
++    return rt ? ((void *)rt - region_trees) / tree_size : 0;
++}
++
+ static struct tcg_region_tree *tc_ptr_to_region_tree(const void *p)
+ {
+     size_t region_idx;
+@@ -403,6 +421,54 @@
+     qemu_mutex_unlock(&region.lock);
+ }
+ 
++/*
++ * RetroBoot tb-evict.  True, with the oldest region in @idx, once every
++ * region has been handed out and eviction is on.  Serial context only.
++ */
++bool tcg_region_evict_begin(size_t *idx)
++{
++    bool full;
++
++    if (!tcg_region_evict || region.n < 2) {
++        return false;
++    }
++    qemu_mutex_lock(&region.lock);
++    full = region.current == region.n;
++    *idx = region.evict_next;
++    qemu_mutex_unlock(&region.lock);
++    return full;
++}
++
++void tcg_region_tb_foreach(size_t idx, GTraverseFunc func, gpointer user_data)
++{
++    struct tcg_region_tree *rt = region_trees + idx * tree_size;
++
++    qemu_mutex_lock(&rt->lock);
++    q_tree_foreach(rt->tree, func, user_data);
++    qemu_mutex_unlock(&rt->lock);
++}
++
++/* Every TB of region @idx is invalid now: forget them and hand it to @s. */
++void tcg_region_evict_finish(TCGContext *s, size_t idx)
++{
++    struct tcg_region_tree *rt = region_trees + idx * tree_size;
++    size_t size_full = s->code_gen_buffer_size;
++
++    qemu_mutex_lock(&rt->lock);
++    /* Increment the refcount first so that destroy acts as a reset */
++    q_tree_ref(rt->tree);
++    q_tree_destroy(rt->tree);
++    qemu_mutex_unlock(&rt->lock);
++
++    qemu_mutex_lock(&region.lock);
++    /* the region @s filled is now full; the evicted one was counted as full */
++    region.agg_size_full += size_full - TCG_HIGHWATER;
++    region.agg_size_full -= MIN(region.agg_size_full, region.size - TCG_HIGHWATER);
++    tcg_region_assign(s, idx);
++    region.evict_next = (idx + 1) % region.n;
++    qemu_mutex_unlock(&region.lock);
++}
++
+ /* Call from a safe-work context */
+ void tcg_region_reset_all(void)
+ {
+@@ -412,6 +478,7 @@
+     qemu_mutex_lock(&region.lock);
+     region.current = 0;
+     region.agg_size_full = 0;
++    region.evict_next = 0;
+ 
+     for (i = 0; i < n_ctxs; i++) {
+         TCGContext *s = qatomic_read(&tcg_ctxs[i]);
+@@ -438,7 +505,8 @@
+      * Use a single region if all we have is one vCPU thread.
+      */
+     if (max_threads == 1) {
+-        return 1;
++        /* RetroBoot tb-evict: 8 MiB regions, reused oldest first */
++        return tcg_region_evict ? MAX(2, MIN(16, tb_size / (8 * MiB))) : 1;
+     }
+ 
+     /*
+diff --git a/accel/tcg/tb-context.h b/accel/tcg/tb-context.h
+--- a/accel/tcg/tb-context.h
++++ b/accel/tcg/tb-context.h
+@@ -34,6 +34,7 @@
+ 
+     /* statistics */
+     unsigned tb_flush_count;
++    unsigned tb_evict_count;    /* RetroBoot tb-evict */
+     unsigned tb_phys_invalidate_count;
+     unsigned tb_hot_data_drops;     /* RetroBoot: x-hot-data-writes */
+ };
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -895,6 +895,48 @@
+     qemu_plugin_flush_cb();
+ }
+ 
++/*
++ * RetroBoot tb-evict: reuse the oldest code region instead of flushing every
++ * translation once code_gen_buffer is full.  Every TB in the region is
++ * invalidated (which unlinks jumps into it, drops it from the hash table,
++ * the page lists and the jump caches) and its branch-cache slots are
++ * recycled.  Serial context (one TCG thread), no TB running; the caller
++ * leaves the execution loop afterwards so no stale last_tb gets chained.
++ */
++static gboolean tb_evict_collect(gpointer key, gpointer value, gpointer data)
++{
++    g_ptr_array_add(data, value);
++    return false;
++}
++
++bool tb_evict_oldest__serial(void)
++{
++    g_autoptr(GPtrArray) tbs = NULL;
++    CPUState *cpu;
++    size_t idx;
++    guint i;
++
++    if (!tcg_region_evict_begin(&idx)) {
++        return false;
++    }
++    tbs = g_ptr_array_new();
++    tcg_region_tb_foreach(idx, tb_evict_collect, tbs);
++    for (i = 0; i < tbs->len; i++) {
++        TranslationBlock *tb = g_ptr_array_index(tbs, i);
++
++        if (!(tb_cflags(tb) & CF_INVALID) && tb_page_addr0(tb) != -1) {
++            tb_phys_invalidate(tb, -1);
++        }
++    }
++    CPU_FOREACH(cpu) {
++        tcg_flush_jmp_cache(cpu);
++    }
++    tcg_tb_slot_reset_part(idx);
++    tcg_region_evict_finish(tcg_ctx, idx);
++    qatomic_inc(&tb_ctx.tb_evict_count);
++    return true;
++}
++
+ static void do_tb_flush(CPUState *cpu, run_on_cpu_data tb_flush_count)
+ {
+     /* If it is already been done on request of another CPU, just retry. */
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -424,26 +424,39 @@
+     return tb->tc.ptr;
+ }
+ 
+-#define TB_SLOT_ARENA (1u << 17)
++#define TB_SLOT_ARENA (1u << 18)
++#define TB_SLOT_PARTS 16
+ 
+ uint32_t tcg_tb_gen = 1;
+ TBSlot tcg_tb_slot_none = { .pc = UINT64_MAX, .gen = 0 };
+ static TBSlot *tb_slot_arena;
+-static unsigned tb_slot_next;
++/*
++ * RetroBoot tb-evict: translated code embeds pointers to its slots, so each
++ * code region allocates from its own part of the arena, which is recycled
++ * only when that region is (tcg_tb_slot_reset_part).
++ */
++static unsigned tb_slot_next[TB_SLOT_PARTS];
++
++static unsigned tb_slot_parts(void)
++{
++    return MAX(1, MIN(TB_SLOT_PARTS, tcg_region_count()));
++}
+ 
+ TBSlot *tcg_tb_slot_new(uint64_t pc, uint32_t flags)
+ {
+-    unsigned i;
++    unsigned i, part, per;
+     TBSlot *s;
+ 
+     if (unlikely(!tb_slot_arena)) {
+         tb_slot_arena = g_new0(TBSlot, TB_SLOT_ARENA);
+     }
+-    i = qatomic_fetch_inc(&tb_slot_next);
+-    if (i >= TB_SLOT_ARENA) {
++    part = tcg_region_index(tcg_ctx->code_gen_ptr) % tb_slot_parts();
++    per = TB_SLOT_ARENA / tb_slot_parts();
++    i = qatomic_fetch_inc(&tb_slot_next[part]);
++    if (i >= per) {
+         return NULL;
+     }
+-    s = &tb_slot_arena[i];
++    s = &tb_slot_arena[part * per + i];
+     s->pc = pc;
+     s->flags = flags;
+     s->gen = 0;
+@@ -458,8 +471,18 @@
+ 
+ void tcg_tb_slot_reset(void)
+ {
++    unsigned i;
++
++    tcg_tb_gen_bump();
++    for (i = 0; i < TB_SLOT_PARTS; i++) {
++        qatomic_set(&tb_slot_next[i], 0);
++    }
++}
++
++void tcg_tb_slot_reset_part(size_t part)
++{
+     tcg_tb_gen_bump();
+-    qatomic_set(&tb_slot_next, 0);
++    qatomic_set(&tb_slot_next[part % tb_slot_parts()], 0);
+ }
+ 
+ const void *HELPER(lookup_tb_slot)(CPUArchState *env, void *p)
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -316,6 +316,12 @@
+     if (unlikely(!tb)) {
+         /* flush must be done */
+         if (cpu_in_serial_context(cpu)) {
++            if (tb_evict_oldest__serial()) {
++                /* RetroBoot tb-evict: restart the loop, no stale last_tb */
++                mmap_unlock();
++                cpu->exception_index = EXCP_INTERRUPT;
++                cpu_loop_exit(cpu);
++            }
+             trace_tb_gen_code_buffer_overflow("tcg_tb_alloc");
+             tb_flush__exclusive_or_serial();
+             goto buffer_overflow;
+diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
+--- a/accel/tcg/tcg-all.c
++++ b/accel/tcg/tcg-all.c
+@@ -46,6 +46,7 @@
+ #include "accel/tcg/cpu-ops.h"
+ #include "internal-common.h"
+ #include "qemu/guest-order.h"
++#include "tcg/tcg.h"
+ 
+ 
+ struct TCGState {
+@@ -54,6 +55,7 @@
+     OnOffAuto mttcg_enabled;
+     bool one_insn_per_tb;
+     bool strict_order;
++    bool tb_evict;
+     int splitwx_enabled;
+     unsigned long tb_size;
+ };
+@@ -82,6 +84,7 @@
+ #else
+     s->splitwx_enabled = 0;
+ #endif
++    s->tb_evict = true;
+ }
+ 
+ bool one_insn_per_tb;
+@@ -160,6 +163,8 @@
+ #endif
+ 
+     tcg_allowed = true;
++    /* RetroBoot tb-evict: regions only matter with a single TCG thread */
++    tcg_region_evict = s->tb_evict && max_threads == 1;
+ 
+     page_init();
+     tb_htable_init();
+@@ -268,6 +273,16 @@
+     s->strict_order = value;
+ }
+ 
++static bool tcg_get_tb_evict(Object *obj, Error **errp)
++{
++    return TCG_STATE(obj)->tb_evict;
++}
++
++static void tcg_set_tb_evict(Object *obj, bool value, Error **errp)
++{
++    TCG_STATE(obj)->tb_evict = value;
++}
++
+ static void tcg_get_hot_data_writes(Object *obj, Visitor *v,
+                                     const char *name, void *opaque,
+                                     Error **errp)
+@@ -348,6 +363,12 @@
+         "load and store in single-threaded TCG (off: leave them out when "
+         "device threads can use process-wide barriers instead)");
+ 
++    object_class_property_add_bool(oc, "x-tb-evict",
++                                   tcg_get_tb_evict, tcg_set_tb_evict);
++    object_class_property_set_description(oc, "x-tb-evict",
++        "With one TCG thread, reuse the oldest 8 MiB of translated code once "
++        "the buffer is full instead of flushing every translation");
++
+     object_class_property_add(oc, "x-hot-data-writes", "int",
+         tcg_get_hot_data_writes, tcg_set_hot_data_writes,
+         NULL, NULL);
+diff --git a/accel/tcg/tcg-stats.c b/accel/tcg/tcg-stats.c
+--- a/accel/tcg/tcg-stats.c
++++ b/accel/tcg/tcg-stats.c
+@@ -158,6 +158,9 @@
+ 
+     g_string_append_printf(buf, "TB flush count      %u\n",
+                            qatomic_read(&tb_ctx.tb_flush_count));
++    g_string_append_printf(buf, "TB evictions        %u (%zu regions)\n",
++                           qatomic_read(&tb_ctx.tb_evict_count),
++                           tcg_region_count());
+     g_string_append_printf(buf, "TB invalidate count %u\n",
+                            qatomic_read(&tb_ctx.tb_phys_invalidate_count));
+     g_string_append_printf(buf, "Hot data page drops %u\n",

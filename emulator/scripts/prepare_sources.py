@@ -91,8 +91,9 @@ def main():
     local_patch=ROOT/lock['patch_application'][lock['patch_order'][-1]]['replacement']
     repair=ROOT/'emulator/patches/classic-nvram-unused-osx-helper.patch'
     # RetroBoot-owned QEMU patches (display backend, ...), applied last, in order.
+    retroboot_assets=lock.get('retroboot_assets',[])
     retroboot=[(ROOT/e['path'],e['sha256']) for e in lock.get('retroboot_patches',[])]
-    identity=':'.join([sha(LOCK),sha(local_patch),sha(repair)]+[sha(path) for path,_ in retroboot])
+    identity=':'.join([sha(LOCK),sha(local_patch),sha(repair)]+[sha(ROOT/a['path']) for a in retroboot_assets]+[sha(path) for path,_ in retroboot])
     if stamp.exists():
         state=json.loads(stamp.read_text())
         if state['identity']!=identity or any(not (q/p).is_file() or sha(q/p)!=v for p,v in state['files'].items()):
@@ -117,6 +118,12 @@ def main():
         run('git','-C',str(q),'apply',*(f'--exclude={p}' for p in excludes),str(patch))
     run('git','-C',str(q),'apply',str(local_patch))
     run('git','-C',str(q),'apply',str(repair))
+    for asset in retroboot_assets:
+        src=ROOT/asset['path']
+        if sha(src)!=asset['sha256']:
+            raise SystemExit(f'RetroBoot asset hash mismatch: {src}')
+        dest=q/asset['destination'];dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(src,dest)
     for path,digest in retroboot:
         if sha(path)!=digest:
             raise SystemExit(f'RetroBoot patch hash mismatch: {path}')
@@ -144,6 +151,7 @@ def main():
     changed=subprocess.check_output(['git','-C',str(q),'diff','--name-only'],text=True).splitlines()
     changed+=subprocess.check_output(['git','-C',str(q),'ls-files','--others','--exclude-standard'],text=True).splitlines()
     changed+= [a['destination'] for a in lock['assets']]
+    changed+= [a['destination'] for a in retroboot_assets]
     state={'identity':identity,'classicmac_commit':lock['classicmac']['commit'],'qemu_commit':lock['qemu']['commit'],'files':{p:sha(q/p) for p in sorted(set(changed))}}
     stamp.write_text(json.dumps(state,indent=2)+'\n')
     print(q)

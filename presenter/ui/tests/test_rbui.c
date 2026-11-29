@@ -876,26 +876,22 @@ static void test_builtin(void)
     rbui_free(ui);
 }
 
-/* Render, apply an input, render again: every changed pixel must lie inside
- * the reported damage. */
-typedef void (*step_fn)(rbui *ui, unsigned r);
-
+/* A damage-only repaint must produce the same pixels as a full repaint. */
 static int damage_ok(rbui *ui, uint32_t *a, uint32_t *b, int w, int h, const char *what)
 {
-    int x, y, dw, dh;
-    int has = rbui_damage(ui, &x, &y, &dw, &dh);
+    int x = 0, y = 0, dw = 0, dh = 0;
+    int has = rbui_render_damage(ui, a, w, RBUI_BG_CHECKERBOARD, NULL, 0, 1, &x, &y, &dw, &dh);
     rbui_render(ui, b, w, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    if (!memcmp(a, b, (size_t)w * h * sizeof(*a))) return 1;
     for (int yy = 0; yy < h; ++yy)
-        for (int xx = 0; xx < w; ++xx)
+        for (int xx = 0; xx < w; ++xx) {
             if (a[yy * w + xx] != b[yy * w + xx]) {
-                int in = has && xx >= x && yy >= y && xx < x + dw && yy < y + dh;
-                if (!in) {
-                    CHECK(0, "%s: pixel %d,%d changed outside damage (%d %d,%d %dx%d)", what, xx, yy, has, x, y, dw, dh);
-                    return 0;
-                }
+                CHECK(0, "%s: pixel %d,%d differs after repaint (%d %d,%d %dx%d)",
+                      what, xx, yy, has, x, y, dw, dh);
+                return 0;
             }
-    memcpy(a, b, (size_t)w * (size_t)h * 4);
-    return 1;
+        }
+    return 0;
 }
 
 static unsigned rng_state = 12345;
@@ -994,6 +990,35 @@ static void test_damage(void)
     }
     free(a);
     free(b);
+}
+
+static void test_damage_background(void)
+{
+    const int w = 640, h = 480, stride = w + 4;
+    const size_t pixels = (size_t)stride * h;
+    uint32_t *incremental = calloc(pixels, sizeof(*incremental));
+    uint32_t *full = calloc(pixels, sizeof(*full));
+    uint32_t *background = malloc(pixels * sizeof(*background));
+    rbui *ui = new_ui(w, h, NULL);
+    const int modes[] = {RBUI_BG_IMAGE, RBUI_BG_IMAGE_DIMMED, RBUI_BG_BLACK};
+    CHECK(set(ui, kJoin) == 0, "join panel parses");
+    for (size_t i = 0; i < pixels; ++i) background[i] = rnd() & 0xffffff;
+    for (size_t i = 0; i < sizeof(modes) / sizeof(*modes); ++i) {
+        rbui_render(ui, incremental, stride, modes[i], background, stride, 1);
+        for (int y = 0; y < h; y += 23) {
+            int x = y * 7 % w;
+            rbui_pointer(ui, x, y, 0);
+            rbui_render_damage(ui, incremental, stride, modes[i], background, stride, 1,
+                               NULL, NULL, NULL, NULL);
+            rbui_render(ui, full, stride, modes[i], background, stride, 1);
+            CHECK(!memcmp(incremental, full, pixels * sizeof(*full)),
+                  "background %d differs after cursor moves to %d,%d", modes[i], x, y);
+        }
+    }
+    rbui_free(ui);
+    free(background);
+    free(full);
+    free(incremental);
 }
 
 /* ---- Golden renders and layout determinism ------------------------------------ */
@@ -1824,6 +1849,37 @@ static void test_ui_310(void)
     rbui_free(ui);
 }
 
+static void test_400_icons(void)
+{
+    static const char *const names[] = {"pippin", "powermac_g5"};
+    static const int sizes[] = {16, 32};
+    for (size_t ni = 0; ni < 2; ++ni) {
+        CHECK(icon_index(names[ni]) >= 0, "icon_index(%s) >= 0", names[ni]);
+        for (size_t si = 0; si < 2; ++si) {
+            int sz = sizes[si];
+            const rbi_icon *ic = icon_get(names[ni], sz);
+            CHECK(ic != NULL && ic->size == sz, "%s %dx%d present", names[ni], sz, sz);
+            int opaque = 0;
+            if (ic && ic->pal && ic->px) {
+                for (int p = 0; p < sz * sz; ++p)
+                    if (ic->px[p] && (ic->pal[ic->px[p]] >> 24)) ++opaque;
+            }
+            CHECK(opaque >= (sz == 16 ? 40 : 120), "%s %dx%d has non-blank pixels (%d)", names[ni], sz, sz, opaque);
+        }
+    }
+    events e = {0};
+    rbui *ui = new_ui(640, 480, &e);
+    const char *doc = "{\"id\":\"ic400\",\"items\":[{\"type\":\"list\",\"id\":\"L\",\"view\":\"icons\","
+                      "\"items\":[{\"id\":\"p\",\"label\":\"Pippin\",\"icon\":\"pippin\"},"
+                      "{\"id\":\"g5\",\"label\":\"Power Mac G5\",\"icon\":\"powermac_g5\"}]}]}";
+    CHECK(set(ui, doc) == 0, "4.0.0 icons render doc accepted");
+    uint32_t *px = calloc(640 * 480, 4);
+    rbui_render(ui, px, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    free(px);
+    ev_clear(&e);
+    rbui_free(ui);
+}
+
 int main(int argc, char **argv)
 {
     /* Goldens use the original MIT fonts and icons, never a bundle on this machine. */
@@ -1842,11 +1898,12 @@ int main(int argc, char **argv)
     static const struct { const char *name; void (*fn)(void); } tests[] = {
         {"checkerboard", test_checkerboard}, {"keyboard", test_keyboard}, {"field", test_field},
         {"pointer", test_pointer}, {"state", test_state}, {"errors", test_errors}, {"builtin", test_builtin},
-        {"scroll", test_scroll}, {"tick", test_tick}, {"long_menu", test_long_menu}, {"regressions", test_regressions}, {"golden", test_golden}, {"damage", test_damage}, {"fuzz", test_fuzz},
+        {"scroll", test_scroll}, {"tick", test_tick}, {"long_menu", test_long_menu}, {"regressions", test_regressions}, {"golden", test_golden}, {"damage", test_damage}, {"damage_background", test_damage_background}, {"fuzz", test_fuzz},
         {"assets", test_assets}, {"click_list", test_click_list}, {"icon_view", test_icon_view},
         {"about_items", test_about_items},
         {"band_bevels_slider", test_band_bevels_slider}, {"reveal", test_reveal},
         {"controls9", test_controls9}, {"feedback", test_feedback}, {"ui_310", test_ui_310},
+        {"icons_400", test_400_icons},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         if (only && strcmp(only, tests[i].name) != 0) continue;

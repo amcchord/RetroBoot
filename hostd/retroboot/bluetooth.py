@@ -102,6 +102,13 @@ def message_for(code: str, name: str = "the device") -> str:
 
 # --- classification ------------------------------------------------------------
 
+GAMEPAD_NAME_RE = re.compile(
+    r"xbox|wireless controller|dualsense|dualshock|playstation|ps4|ps5|"
+    r"pro controller|joy-?con|8bitdo|gamepad|joystick|controller|nimbus|"
+    r"stadia|backbone|gamesir|gulikit|flydigi|pippin|applejack"
+)
+
+
 def classify(props: dict) -> str | None:
     """The input kind of a BlueZ device from its Class of Device, GAP Appearance,
     icon, services and name; None when it is not an input device."""
@@ -113,7 +120,7 @@ def classify(props: dict) -> str | None:
     kind = None
     if isinstance(appearance, int) and (appearance >> 6) == 0x0F:   # Human Interface Device category
         kind = {1: "keyboard", 2: "mouse", 3: "gamepad", 4: "gamepad", 5: "tablet", 7: "tablet",
-                9: "trackpad"}.get(appearance & 0x3F, "other")
+                8: "gamepad", 9: "trackpad"}.get(appearance & 0x3F, "other")
     if kind in (None, "other") and isinstance(cls, int) and ((cls >> 8) & 0x1F) == 0x05:   # Peripheral
         minor, sub = (cls >> 6) & 0x03, (cls >> 2) & 0x0F
         if minor == 1:
@@ -137,6 +144,8 @@ def classify(props: dict) -> str | None:
         kind = "trackpad"
     if kind == "other" and re.search(r"keyboard", name):
         kind = "keyboard"
+    if kind in ("other", None) and GAMEPAD_NAME_RE.search(name):
+        kind = "gamepad"
     return kind
 
 
@@ -213,6 +222,7 @@ def _has(bits: int, *nums: int) -> bool:
 
 KEY_ENTER, KEY_A, KEY_Z, KEY_SPACE = 28, 30, 44, 57
 BTN_LEFT, BTN_TOOL_FINGER, BTN_TOUCH = 0x110, 0x145, 0x14A
+BTN_JOYSTICK, BTN_GAMEPAD = 0x120, 0x130
 EV_KEY, EV_REL, EV_ABS = 1, 2, 3
 BUS_USB, BUS_BLUETOOTH, BUS_I8042 = 0x03, 0x05, 0x11
 
@@ -241,8 +251,21 @@ class InputDevices:
             pointer = (_has(ev, EV_REL) and _has(rel, 0, 1) and _has(key, BTN_LEFT)) or \
                       (_has(ev, EV_ABS) and _has(ab, 0, 1) and (_has(key, BTN_TOUCH) or _has(key, BTN_LEFT)
                                                                 or _has(key, BTN_TOOL_FINGER)))
+            gamepad = _has(ev, EV_KEY) and any(_has(key, code) for code in (BTN_GAMEPAD, BTN_JOYSTICK, 0x131, 0x133, 0x134))
             out.append({"name": _read(d / "name") or "", "bus": bus, "uniq": (_read(d / "uniq") or "").upper(),
-                        "keyboard": keyboard, "pointer": pointer})
+                        "keyboard": keyboard, "pointer": pointer, "gamepad": gamepad})
+        return out
+
+    def gamepads(self, devs: list[dict] | None = None) -> list[dict]:
+        out = []
+        for d in (self.scan() if devs is None else devs):
+            if not d.get("gamepad") or d["bus"] == BUS_I8042:
+                continue
+            out.append({
+                "name": d["name"] or "Game Controller",
+                "bus": "bluetooth" if d["bus"] == BUS_BLUETOOTH else "usb",
+                "uniq": d["uniq"],
+            })
         return out
 
     def presence(self, count_builtin: bool = True, devs: list[dict] | None = None) -> tuple[bool, bool]:
@@ -740,6 +763,7 @@ class Bluetooth:
         self._leases: dict[str, float] = {}
         self._seen: dict[str, tuple[float, int]] = {}      # address -> (mono, rssi)
         self._connected: set[str] = set()
+        self._trust_attempted: set[str] = set()
         self._task: asyncio.Task | None = None
         self._sync_lock = asyncio.Lock()
         self._disc_lock = asyncio.Lock()
@@ -833,6 +857,68 @@ class Bluetooth:
             return "off"
         return "on" if self.powered() else "turning-on"
 
+    def connected_gamepads(self) -> list[dict]:
+        """Connected Bluetooth and USB/presenter game controllers for status / /api/v1/bluetooth / Pippin UI."""
+        out: list[dict] = []
+        by_devnode: dict[str, dict] = {}
+        by_name: dict[str, dict] = {}
+
+        def _merge(item: dict) -> None:
+            name = str(item.get("name") or "").strip()
+            if not name:
+                return
+            devnode = str(item.get("devnode") or "").strip()
+            name_key = name.lower()
+            existing = (by_devnode.get(devnode) if devnode else None) or by_name.get(name_key)
+            if existing is not None:
+                if not existing.get("devnode") and devnode:
+                    existing["devnode"] = devnode
+                    by_devnode[devnode] = existing
+                if existing.get("battery") is None and item.get("battery") is not None:
+                    existing["battery"] = item["battery"]
+                for k in ("address", "le", "uniq"):
+                    if not existing.get(k) and item.get(k) is not None:
+                        existing[k] = item[k]
+                if existing.get("bus") in (None, "usb") and item.get("bus") == "bluetooth":
+                    existing["bus"] = "bluetooth"
+                return
+            entry = {
+                "name": name,
+                "bus": item.get("bus") or "usb",
+                "devnode": devnode or None,
+                "battery": item.get("battery"),
+                "connected": True,
+                **({"address": item["address"]} if item.get("address") else {}),
+                **({"kind": item["kind"]} if item.get("kind") else {"kind": "gamepad"}),
+                **({"le": item["le"]} if "le" in item else {}),
+            }
+            out.append(entry)
+            if devnode:
+                by_devnode[devnode] = entry
+            by_name.setdefault(name_key, entry)
+
+        if self.capable():
+            for d in self.devices():
+                if d["kind"] == "gamepad" and d["connected"]:
+                    _merge({
+                        "address": d["address"],
+                        "name": d["name"],
+                        "kind": d["kind"],
+                        "bus": "bluetooth",
+                        "battery": d["battery"],
+                        "le": d["le"],
+                    })
+        pres = getattr(self.app, "presenter", None)
+        pres_input = getattr(pres, "input", None) if pres is not None else None
+        if isinstance(pres_input, dict):
+            for pad in pres_input.get("gamepads") or ():
+                if isinstance(pad, dict):
+                    _merge(pad)
+        for pad in self.inputs.gamepads():
+            if isinstance(pad, dict):
+                _merge(pad)
+        return out
+
     def public(self, viewer: str | None = None, viewer_id: str | None = None) -> dict:
         """State for the panel (viewer "panel"), the web API ("web", with the browser's
         pairing id) and status (None). A pairing code is included only for the viewer
@@ -851,7 +937,7 @@ class Bluetooth:
                "blocked": "hard" if rf["hard"] else "soft" if rf["soft"] else None,
                "scanning": bool(adapter and adapter.get("discovering")),
                "adapter": {"address": adapter.get("address"), "name": adapter.get("name")} if adapter else None,
-               "devices": self.devices() if adapter else [], "pairing": sess,
+               "devices": self.devices() if adapter else [], "gamepads": self.connected_gamepads(), "pairing": sess,
                "assistant": {"active": self.assistant["active"], "looking_for": self.assistant["looking_for"],
                              "stage": self.assistant["stage"], "offer": self.offer_enabled()},
                "backend": self.backend.describe()}
@@ -868,15 +954,36 @@ class Bluetooth:
             except Exception:  # pragma: no cover
                 log.exception("bluetooth listener failed")
 
+    async def _auto_trust(self, address: str) -> None:
+        try:
+            await self.backend.set_trusted(address, True)
+            self.app.lifecycle.event("bluetooth_auto_trusted", address=address)
+        except Exception as exc:
+            log.debug("auto-trust %s failed: %s", address, exc)
+
     def _backend_changed(self) -> None:
         now = mono()
         connected = set()
+        need_trust: list[str] = []
         for p in self.backend.devices():
             addr = str(p.get("Address", "")).upper()
             if isinstance(p.get("RSSI"), int):
                 self._seen[addr] = (now, p["RSSI"])
-            if p.get("Connected") and (p.get("Paired") or p.get("Bonded")):
+            is_paired = bool(p.get("Paired") or p.get("Bonded"))
+            if p.get("Connected") and is_paired:
                 connected.add(addr)
+            if ADDRESS_RE.fullmatch(addr) and is_paired and not p.get("Trusted") and addr not in self._trust_attempted:
+                uuids = {str(u).lower() for u in p.get("UUIDs") or []}
+                if classify(p) is not None or HID_UUID in uuids or HOGP_UUID in uuids:
+                    self._trust_attempted.add(addr)
+                    need_trust.append(addr)
+        if need_trust:
+            try:
+                asyncio.get_running_loop()
+                for addr in need_trust:
+                    self._spawn(self._auto_trust(addr))
+            except RuntimeError:
+                pass
         for addr in sorted(connected - self._connected):
             self.app.lifecycle.event("bluetooth_connected", address=addr)
         for addr in sorted(self._connected - connected):
@@ -957,6 +1064,7 @@ class Bluetooth:
             # the GPD after ``systemctl restart bluetooth``), and paired devices
             # can't reconnect until it is on again.
             self._gen = self.backend.generation
+            self._trust_attempted.clear()
             self.app.lifecycle.event("bluetooth_daemon_restarted", generation=self._gen)
             self._was_powered = False       # paired devices are asked to reconnect once it is on
             await self.sync_power("bluetoothd")
@@ -1281,6 +1389,7 @@ class Bluetooth:
             await self.cancel_pairing()
         await self.backend.remove(address)
         self._seen.pop(address, None)
+        self._trust_attempted.discard(address)
         self.assistant["tries"].pop(address, None)
         self._restart_scan = True
         self.app.lifecycle.event("bluetooth_forgotten", address=address, origin=origin)

@@ -174,6 +174,27 @@ do_status() {
   [ ! -e "$LFS/.retroboot-initrd.log" ] || echo "initrd log of the last boot: $LFS/.retroboot-initrd.log"
 }
 
+valid_machine_id_file() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  mid_lines=$(wc -l < "$1" 2>/dev/null | tr -d ' ')
+  [ "${mid_lines:-0}" -le 1 ] || return 1
+  mid_val=$(tr -d '\n' < "$1" 2>/dev/null) || return 1
+  case "$mid_val" in
+    00000000000000000000000000000000) return 1 ;;
+  esac
+  printf '%s' "$mid_val" | grep -Eq '^[0-9a-f]{32}$'
+}
+
+gen_machine_id() {
+  mid_new=$(tr -d ' \r\n-' < "${RB_UUID_FILE:-/proc/sys/kernel/random/uuid}" 2>/dev/null || true)
+  if ! printf '%s' "$mid_new" | grep -Eq '^[0-9a-f]{32}$' || [ "$mid_new" = "00000000000000000000000000000000" ]; then
+    mid_new=$(od -An -tx1 -N16 "${RB_URANDOM_FILE:-/dev/urandom}" 2>/dev/null | tr -d ' \n' || true)
+  fi
+  printf '%s' "$mid_new" | grep -Eq '^[0-9a-f]{32}$' || die "could not generate a random machine-id"
+  [ "$mid_new" != "00000000000000000000000000000000" ] || die "generated zero machine-id"
+  printf '%s\n' "$mid_new"
+}
+
 do_install() {
   verify_payload
   find_parts; find_lfs
@@ -202,6 +223,16 @@ do_install() {
     die "the unpacked tree has no /sbin/init"
   [ -f "$new$TREE_BOOTIMG" ] && cmp -s "$new$TREE_BOOTIMG" "$HERE/$BOOTIMG" || die "the tree's boot.img differs from $BOOTIMG"
   sync
+  mkdir -p "$new/etc"
+  rm -f "$new/var/lib/dbus/machine-id"
+  rm -rf "$new/var/lib/NetworkManager/"*
+  if [ "$KEEP_DATA" = 1 ] && valid_machine_id_file "$cur/etc/machine-id"; then
+    cp -f "$cur/etc/machine-id" "$new/etc/machine-id" || die "--keep-data: copying machine-id failed"
+    chmod 0644 "$new/etc/machine-id"
+  else
+    gen_machine_id > "$new/etc/machine-id" || die "writing /etc/machine-id failed"
+    chmod 0644 "$new/etc/machine-id"
+  fi
   if [ "$KEEP_DATA" = 1 ] && [ -d "$cur/var/lib/retroboot" ]; then
     cp -a --sparse=always "$cur/var/lib/retroboot/." "$new/var/lib/retroboot/" ||
       die "--keep-data: copying the data failed (the existing installation is intact)"
