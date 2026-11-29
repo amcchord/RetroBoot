@@ -2,9 +2,10 @@
   "schema_version": 1,
   "flavor": "ppc64-g5",
   "package": "linux-ppc64-g5",
+  "package_revision": "r3",
   "target_list": "ppc64-softmmu",
   "binary": "qemu-system-ppc64",
-  "note": "Power Mac G5 (PowerMac7,3 / PowerPC 970FX) runtime on cat7/qemu 11.1.50 and cat7/openbios with RetroBoot display socket and Linux EGL ATI R350/Radeon 9800 backend.",
+  "note": "Power Mac G5 (PowerMac7,3 / PowerPC 970FX) runtime on cat7/qemu 11.1.50 and cat7/openbios with RetroBoot display socket and Linux EGL ATI R350 (Radeon 9800) + RV100 (Radeon 7000) backends.",
   "qemu": {
     "url": "https://github.com/cat7/qemu.git",
     "branch": "G5-openbios",
@@ -66,7 +67,7 @@
     },
     {
       "path": "emulator/g5/classicmac-g5-ati-fixes.patch",
-      "sha256": "2e17e07242f18d28d581151143558780c542ea7c1b28b7ce03e56c2cd41d4530",
+      "sha256": "b95d1931b7494737387f0d943abcbe7467e8d573b8643824cacb05763ce030fe",
       "purpose": "ClassicMac 5.2.5 Power Mac G5 ATI Radeon R350 fixes (32-bit ARGB cursor R/B ordering and EDID hotplug resize)",
       "files": [
         "hw/display/ati_r350.c",
@@ -86,11 +87,40 @@
     },
     {
       "path": "emulator/g5/retroboot-g5-ati-r350-egl.patch",
-      "sha256": "1f84135e03886796bc3b76aa64c81b17e9dea68915a5121810f7f77e88587635",
+      "sha256": "79c5c2ff27ec2ad81f3f32fe7f853780f50ad29d7f2c4591f32e2974d55ea68e",
       "purpose": "Linux EGL offscreen OpenGL 3.3+ Core backend for ATI R350/Radeon 9800 (dlopen libEGL.so.1/libGL.so.1, EGL_EXT_platform_device render node selection, thread-safe surfaceless context and shader workers)",
       "files": [
         "hw/display/ati_r350_gl.c"
       ]
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-ati-r350-perf.patch",
+      "sha256": "fb26b5af322506b604de8abd584a282e4bc9cb1181de171380d483d6cc1f2c22",
+      "files": [
+        "hw/display/ati_r350.c",
+        "hw/display/ati_r350_3d.c",
+        "hw/display/ati_r350_gl.c",
+        "hw/display/ati_r350_gl.h",
+        "hw/display/ati_r350_int.h",
+        "hw/display/ati_r350_regs.h"
+      ],
+      "purpose": "Fix R350 2x2 texture stride, CMASK clear, shader worker sharing, prim-1 zero-size NOWORK, multi-array texcoord routing, and gl-color-resident guard"
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-ati-rv100-egl.patch",
+      "sha256": "d9fc620093b94e3d3e28ea6a6f3311fe66f0cc4e19921cf94c20f67fe5ab98df",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_gl.c",
+        "hw/display/ati_gl.h",
+        "hw/display/ati_gl_if.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h",
+        "hw/display/meson.build"
+      ],
+      "purpose": "Linux EGL/GLES 3.0 hardware 3D backend for ATI RV100/Radeon 7000 (ati-vga,model=rv100,gl=on|off, default off; SW renderer rejection; gl-stats/x-accel-stats)"
     }
   ],
   "features": [
@@ -98,6 +128,7 @@
     "g5-qemu-11.1-1",
     "g5-firmware-1",
     "g5-ati-r350-egl-1",
+    "g5-ati-rv100-egl-1",
     "display-retroboot",
     "display-cursor-1",
     "display-relative-pointer",

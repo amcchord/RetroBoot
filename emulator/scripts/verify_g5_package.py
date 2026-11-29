@@ -38,6 +38,8 @@ def main() -> None:
 
     ati_help = output('-device', 'ati-radeon9800,help')
     assert 'gl=<str>' in ati_help, ati_help
+    rv100_help = output('-device', 'ati-vga,help')
+    assert 'gl=<OnOffAuto>' in rv100_help or 'gl=<bool/on/off/auto>' in rv100_help or 'gl=<' in rv100_help, rv100_help
     assert 'host-resize=<bool>' in output('-device', 'VGA,help')
 
     for name, spec in lock['firmware'].items():
@@ -51,7 +53,8 @@ def main() -> None:
     if (p / 'manifest.json').is_file():
         m = json.loads((p / 'manifest.json').read_text())
         for feat in ('g5-runtime-1', 'g5-qemu-11.1-1', 'g5-firmware-1',
-                     'g5-ati-r350-egl-1', 'display-retroboot', 'display-cursor-1'):
+                     'g5-ati-r350-egl-1', 'g5-ati-rv100-egl-1',
+                     'display-retroboot', 'display-cursor-1'):
             assert feat in m.get('features', []), feat
         for rel, spec in m['files'].items():
             assert hashlib.sha256((p / rel).read_bytes()).hexdigest() == spec['sha256'], rel
@@ -139,31 +142,36 @@ def main() -> None:
             listener.close()
 
     if os.environ.get('RETROBOOT_G5_TEST_GL') == '1':
-        with tempfile.TemporaryDirectory(prefix='retroboot-g5-gl-') as tmp:
-            args = [
-                str(q), '-M', 'mac99,via=pmu', '-cpu', '970fx', '-m', '512',
-                '-bios', str(p / 'share/qemu/openbios-ppc64-g5'),
-                '-L', str(p / 'share/qemu'),
-                '-vga', 'none', '-device', 'ati-radeon9800,id=r9800,gl=fast',
-                '-display', 'none',
-                '-qmp', f'unix:{tmp}/qmp.sock,server=on,wait=off', '-S',
-            ]
-            proc = subprocess.Popen(args, stderr=subprocess.PIPE, text=True)
-            try:
-                for _ in range(100):
-                    if os.path.exists(f'{tmp}/qmp.sock'):
-                        break
-                    time.sleep(0.05)
-                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qc:
-                    qc.settimeout(10)
-                    qc.connect(f'{tmp}/qmp.sock')
-                    f = qc.makefile('rw')
-                    json.loads(f.readline())
-                    f.write(json.dumps({'execute': 'qmp_capabilities'}) + '\n'); f.flush(); json.loads(f.readline())
-                    f.write(json.dumps({'execute': 'qom-get', 'arguments': {'path': '/machine/peripheral/r9800', 'property': 'gl-stats'}}) + '\n'); f.flush()
-                    checks['ati_r350_gl'] = json.loads(f.readline())
-            finally:
-                proc.terminate(); proc.wait(timeout=10)
+        def probe_gl(dev_spec: str, dev_id: str) -> dict:
+            with tempfile.TemporaryDirectory(prefix='retroboot-g5-gl-') as tmp:
+                args = [
+                    str(q), '-M', 'mac99,via=pmu', '-cpu', '970fx', '-m', '512',
+                    '-bios', str(p / 'share/qemu/openbios-ppc64-g5'),
+                    '-L', str(p / 'share/qemu'),
+                    '-vga', 'none', '-device', f'{dev_spec},id={dev_id}',
+                    '-display', 'none',
+                    '-qmp', f'unix:{tmp}/qmp.sock,server=on,wait=off', '-S',
+                ]
+                proc = subprocess.Popen(args, stderr=subprocess.PIPE, text=True)
+                try:
+                    for _ in range(100):
+                        if os.path.exists(f'{tmp}/qmp.sock'):
+                            break
+                        time.sleep(0.05)
+                    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as qc:
+                        qc.settimeout(10)
+                        qc.connect(f'{tmp}/qmp.sock')
+                        f = qc.makefile('rw')
+                        json.loads(f.readline())
+                        f.write(json.dumps({'execute': 'qmp_capabilities'}) + '\n'); f.flush(); json.loads(f.readline())
+                        f.write(json.dumps({'execute': 'qom-get', 'arguments': {'path': f'/machine/peripheral/{dev_id}', 'property': 'gl-stats'}}) + '\n'); f.flush()
+                        return json.loads(f.readline())
+                finally:
+                    proc.terminate(); proc.wait(timeout=10)
+
+        checks['ati_r350_gl'] = probe_gl('ati-radeon9800,gl=fast', 'r9800')
+        checks['ati_rv100_gl'] = probe_gl('ati-vga,model=rv100,gl=on,rombar=0',
+                                          'rv100')
 
     checks['runtime_qualification'] = 'not run'
     print(json.dumps(checks, indent=2))

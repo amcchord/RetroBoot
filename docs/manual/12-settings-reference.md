@@ -43,7 +43,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 66
 | `display.rotation_lock` | Rotation Lock | `false` | `true`, `false` | Live | Requires `accelerometer` capability; freezes orientation when `display.rotation` is `"auto"`. |
 | `display.graphics` | Graphics card | `"standard"` | `"standard"`, `"ati-radeon"` (3D acceleration) | Mac OS Restart | PowerPC (`powermac`) only; requires capable emulator package, host OpenGL render node, and guest ATI software (Classic) or qualified Tiger (`8S165`). |
 | `display.g5_graphics` | G5 graphics card | `"ati-radeon9800"` | `"ati-radeon9800"`, `"ati-radeon7000"`, `"standard"` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Radeon cards require a verified 128 KB Mac FCode ROM. |
-| `display.g5_gl_mode` | G5 3D acceleration | `"fast"` | `"fast"` (Recommended), `"on"` (Full), `"off"` (Software) | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; controls host OpenGL 3.3 Core acceleration for ATI Radeon 9800. |
+| `display.g5_gl_mode` | G5 3D acceleration | `"on"` | `"on"` (Full GL, Recommended), `"fast"` (Fast), `"off"` (Software) | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; controls host OpenGL acceleration for ATI Radeon 9800 (OpenGL 3.3 Core) and ATI Radeon 7000 (`gl=on` via EGL/GLES 3.0 when supported). |
 | `display.host_mode` | Display resolution | `"auto"` | `"auto"` or `WxH@R` from detected display modes (e.g., `1920x1080@60`) | **Timed 15s** | Requires `display_modes` capability; reverts after 15 seconds unless confirmed. |
 
 ### Apple / Bandai Pippin (`pippin`)

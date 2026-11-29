@@ -1,0 +1,4382 @@
+diff --git a/hw/display/ati.c b/hw/display/ati.c
+index e206a22..a91b7a4 100644
+--- a/hw/display/ati.c
++++ b/hw/display/ati.c
+@@ -132,6 +132,9 @@ static void ati_crtc_commit_offset(ATIVGAState *s)
+         } else {
+             ati_vga_set_offset(&s->vga, s->crtc_offset_active);
+         }
++        if (s->r100_gl && ati_has_rv100_3d(s)) {
++            ati_3d_gl_scanout_sync(s);
++        }
+         qemu_console_hw_invalidate(s->vga.con);
+     }
+ }
+@@ -698,6 +701,9 @@ static bool ati_graphic_update(void *opaque)
+                               s->cursor_image_size : 0;
+     s->vga.cursor_dirty_offset = s->cursor_image_offset;
+     s->vga.cursor_dirty_valid = false;
++    if (s->mode && s->r100_gl && ati_has_rv100_3d(s)) {
++        ati_3d_gl_scanout_sync(s);
++    }
+     complete = s->vga.hw_ops->gfx_update(&s->vga);
+     s->vga.scanout_map = NULL;
+     ati_cursor_update_host_dirty(s, false, !s->vga.cursor_dirty_valid ||
+@@ -1099,13 +1105,13 @@ static uint32_t *ati_surface_register(ATIVGAState *s, hwaddr addr)
+ 
+ static void ati_surface_update(ATIVGAState *s)
+ {
+-    bool enabled = false;
++    bool enabled;
+ 
+     if (!ati_is_rv100_family(s)) {
+         return;
+     }
++    enabled = (s->regs.surface_cntl & R100_SURF_AP0_SWP_MASK) != 0;
+     if (!(s->regs.surface_cntl & R100_SURF_TRANSLATION_DIS)) {
+-        enabled = s->regs.surface_cntl & R100_SURF_AP0_SWP_MASK;
+         for (unsigned i = 0; i < ATI_SURFACE_COUNT; i++) {
+             enabled |= (s->regs.surface_info[i] &
+                          (0xffff | R100_SURF_AP0_SWP_MASK)) &&
+@@ -1122,36 +1128,38 @@ static bool ati_surface_offset(ATIVGAState *s, hwaddr addr, uint64_t *offset,
+     uint32_t swap = s->regs.surface_cntl;
+ 
+     *offset = addr;
+-    for (unsigned i = 0; i < ATI_SURFACE_COUNT; i++) {
+-        uint32_t lower = s->regs.surface_lower[i];
+-        uint32_t upper = s->regs.surface_upper[i];
+-        uint32_t info = s->regs.surface_info[i];
+-        unsigned int pitch = (info & 0xffff) * 16;
+-        unsigned int mode = (info >> 16) & 3;
+-        uint64_t tiled;
+-
+-        if (!(info & (0xffff | R100_SURF_AP0_SWP_MASK |
+-                       R100_SURF_AP1_SWP_MASK)) ||
+-            addr < lower || addr > upper) {
+-            continue;
+-        }
+-        /* Zero pitch disables tiling, while byte swapping still applies. */
+-        if (pitch) {
+-            if ((mode != R100_SURF_TILE_COLOR_MACRO &&
+-                 mode != R100_SURF_TILE_COLOR_BOTH) ||
+-                !ati_2d_tile_offset(s, lower, pitch, 4,
+-                                    mode == R100_SURF_TILE_COLOR_BOTH ? 3 : 1,
+-                                    (addr - lower) % pitch,
+-                                    (addr - lower) / pitch, &tiled)) {
+-                return false;
++    if (!(s->regs.surface_cntl & R100_SURF_TRANSLATION_DIS)) {
++        for (unsigned i = 0; i < ATI_SURFACE_COUNT; i++) {
++            uint32_t lower = s->regs.surface_lower[i];
++            uint32_t upper = s->regs.surface_upper[i];
++            uint32_t info = s->regs.surface_info[i];
++            unsigned int pitch = (info & 0xffff) * 16;
++            unsigned int mode = (info >> 16) & 3;
++            uint64_t tiled;
++
++            if (!(info & (0xffff | R100_SURF_AP0_SWP_MASK |
++                           R100_SURF_AP1_SWP_MASK)) ||
++                addr < lower || addr > upper) {
++                continue;
+             }
+-            *offset = lower + tiled;
+-            if (*offset > upper) {
+-                return false;
++            /* Zero pitch disables tiling, while byte swapping still applies. */
++            if (pitch) {
++                if ((mode != R100_SURF_TILE_COLOR_MACRO &&
++                     mode != R100_SURF_TILE_COLOR_BOTH) ||
++                    !ati_2d_tile_offset(s, lower, pitch, 4,
++                                        mode == R100_SURF_TILE_COLOR_BOTH ? 3 : 1,
++                                        (addr - lower) % pitch,
++                                        (addr - lower) / pitch, &tiled)) {
++                    return false;
++                }
++                *offset = lower + tiled;
++                if (*offset > upper) {
++                    return false;
++                }
+             }
++            swap = info;
++            break;
+         }
+-        swap = info;
+-        break;
+     }
+     switch ((swap >> (ap1 ? 22 : 20)) & 3) {
+     case 1:
+@@ -1169,6 +1177,28 @@ static uint64_t ati_aper_read(ATIVGAState *s, hwaddr addr, unsigned int size,
+ {
+     uint64_t value = 0;
+ 
++    if (unlikely(s->r100_gl) && size) {
++        uint64_t min_off = UINT64_MAX;
++        uint64_t max_off = 0;
++
++        for (unsigned i = 0; i < size; i++) {
++            uint64_t offset;
++
++            if (ati_surface_offset(s, addr + i, &offset, ap1)) {
++                min_off = MIN(min_off, offset);
++                max_off = MAX(max_off, offset);
++            }
++        }
++        if (min_off <= max_off) {
++            uint64_t fb_start = (uint64_t)(s->r100_3d.mc_fb_location &
++                                           0xffffU) << 16;
++
++            ati_3d_gl_sync_range(s, fb_start + min_off,
++                                 max_off - min_off + 1, false,
++                                 ATI_3D_SYNC_STATUS);
++        }
++    }
++
+     for (unsigned i = 0; i < size; i++) {
+         uint64_t offset;
+         uint8_t byte = ati_surface_offset(s, addr + i, &offset, ap1) ?
+@@ -1188,6 +1218,9 @@ static void ati_aper_write(ATIVGAState *s, hwaddr addr, uint64_t value,
+         if (ati_surface_offset(s, addr + i, &offset, ap1)) {
+             s->vga.vram_ptr[offset] = value >> (i * 8);
+             memory_region_set_dirty(&s->vga.vram, offset, 1);
++            if (unlikely(s->r100_gl)) {
++                ati_3d_gl_vram_written(s, offset, 1);
++            }
+         }
+     }
+ }
+@@ -1404,6 +1437,8 @@ static uint64_t ati_reg_read(void *opaque, hwaddr addr, unsigned int size)
+         val = 64; /* free CMDFIFO entries */
+         if (qatomic_read(&s->engine_busy)) {
+             val |= BIT(31) | BIT(16); /* GUI_ACTIVE, CP_CMDSTRM_BUSY */
++        } else if (s->r100_gl && ati_has_rv100_3d(s)) {
++            ati_3d_gl_sync(s, ATI_3D_SYNC_STATUS);
+         }
+         break;
+     case CRTC_H_TOTAL_DISP ... CRTC_H_TOTAL_DISP + 3:
+@@ -2586,6 +2621,9 @@ static int ati_vga_pre_save(void *opaque)
+     int64_t elapsed;
+ 
+     ati_engine_wait(s);
++    if (s->r100_gl && ati_has_rv100_3d(s)) {
++        ati_3d_gl_sync(s, ATI_3D_SYNC_STATUS);
++    }
+ 
+     if (!ati_crtc_enabled(s)) {
+         s->crtc_frame_elapsed_ns = 0;
+@@ -2871,24 +2909,24 @@ static void ati_agp_attach(ATIVGAState *s)
+     }
+ }
+ 
+-/* 17" multiscan CRT: 640x480 to 1280x1024, preferred 1152x870@75 */
++/* 17" multiscan CRT: 640x480 to 1280x1024 + 1280x800@60, preferred 1152x870@75 */
+ static const uint8_t ati_mac_crt_edid[128] = {
+     0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+     0x06, 0x10, 0x75, 0x01, 0x00, 0x00, 0x00, 0x00,
+-    0x0c, 0x09, 0x01, 0x01, 0x08, 0x20, 0x18, 0x78,
++    0x0c, 0x09, 0x01, 0x03, 0x08, 0x20, 0x18, 0x78,
+     0x0a, 0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26,
+-    0x0f, 0x50, 0x54, 0x31, 0x6b, 0x80, 0x01, 0x01,
++    0x0f, 0x50, 0x54, 0x31, 0x6b, 0x80, 0x81, 0x00,
+     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+     0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x10, 0x27,
+     0x80, 0x30, 0x41, 0x66, 0x2d, 0x30, 0x40, 0x80,
+     0x13, 0x00, 0x40, 0xf0, 0x10, 0x00, 0x00, 0x1e,
+     0x00, 0x00, 0x00, 0xfd, 0x00, 0x32, 0x4b, 0x1e,
+-    0x46, 0x0a, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20,
++    0x78, 0x11, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20,
+     0x20, 0x20, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x4d,
+     0x75, 0x6c, 0x74, 0x69, 0x70, 0x6c, 0x65, 0x20,
+-    0x53, 0x63, 0x61, 0x6e, 0x00, 0x00, 0x00, 0x10,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76,
++    0x53, 0x63, 0x61, 0x6e, 0xd8, 0x1b, 0x00, 0xa0,
++    0x50, 0x20, 0x19, 0x30, 0x30, 0x20, 0x34, 0x00,
++    0x69, 0xe2, 0x10, 0x00, 0x00, 0x18, 0x00, 0x89,
+ };
+ 
+ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -3061,6 +3099,7 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+     dev->config[PCI_INTERRUPT_PIN] = 1;
+     timer_init_ns(&s->vblank_timer, QEMU_CLOCK_VIRTUAL, ati_crtc_event, s);
+     ati_3d_raster_init(s);
++    ati_3d_gl_init(s);
+     ati_engine_init(s);
+ }
+ 
+@@ -3138,6 +3177,7 @@ static void ati_vga_reset(DeviceState *dev)
+         s->blt_row_buffer_size = 0;
+     }
+     ati_3d_reset(s);
++    ati_3d_gl_reset(s);
+     qemu_console_hw_invalidate(s->vga.con);
+ }
+ 
+@@ -3148,6 +3188,7 @@ static void ati_vga_exit(PCIDevice *dev)
+     ati_engine_fini(s);
+     timer_del(&s->vblank_timer);
+     ati_3d_raster_fini(s);
++    ati_3d_gl_fini(s);
+     if (s->agp_as_valid) {
+         address_space_destroy(&s->agp_as);
+         s->agp_as_valid = false;
+@@ -3159,9 +3200,15 @@ static void ati_vga_exit(PCIDevice *dev)
+     s->blt_row_buffer_size = 0;
+ }
+ 
++static char *ati_vga_gl_stats_get(Object *obj, Error **errp)
++{
++    return ati_3d_gl_stats(ATI_VGA(obj));
++}
++
+ static const Property ati_vga_properties[] = {
+     DEFINE_PROP_UINT32("vgamem_mb", ATIVGAState, vga.vram_size_mb, 0),
+     DEFINE_PROP_STRING("model", ATIVGAState, model),
++    DEFINE_PROP_ON_OFF_AUTO("gl", ATIVGAState, gl, ON_OFF_AUTO_OFF),
+     /* AGP capability: on, or auto for a Radeon on an AGP bus */
+     DEFINE_PROP_ON_OFF_AUTO("agp", ATIVGAState, agp, ON_OFF_AUTO_OFF),
+     DEFINE_PROP_UINT32("raster-threads", ATIVGAState, raster_threads, 0),
+@@ -3191,6 +3238,9 @@ static void ati_vga_class_init(ObjectClass *klass, const void *data)
+ 
+     device_class_set_legacy_reset(dc, ati_vga_reset);
+     device_class_set_props(dc, ati_vga_properties);
++    object_class_property_add_str(klass, "gl-stats", ati_vga_gl_stats_get, NULL);
++    object_class_property_add_str(klass, "x-accel-stats", ati_vga_gl_stats_get,
++                                  NULL);
+     dc->vmsd = &vmstate_ati_vga;
+     dc->hotpluggable = false;
+     set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
+diff --git a/hw/display/ati_2d.c b/hw/display/ati_2d.c
+index 463a174..02cdded 100644
+--- a/hw/display/ati_2d.c
++++ b/hw/display/ati_2d.c
+@@ -1626,6 +1626,25 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
+     if (!ati_2d_clip_rects(ctx, &vis_src, &vis_dst)) {
+         return false;
+     }
++    source_needed = ati_2d_source_needed(ctx);
++    pixels = (uint64_t)vis_dst.width * vis_dst.height;
++    if (pixels > ATI_2D_MAX_PIXELS ||
++        (account_work && !ati_3d_consume_2d_work(s, pixels))) {
++        return false;
++    }
++    if (s->r100_gl && !ctx->rage128 && !source_needed && !ctx->host_data_active &&
++        (ctx->rop3 == 0x00 || ctx->rop3 == 0xff ||
++         (ctx->rop3 == 0xf0 && ctx->solid_brush))) {
++        uint32_t color = ctx->rop3 == 0x00 ? 0 :
++                         ctx->rop3 == 0xff ? 0xffffffffU : ctx->frgd_clr;
++        if (ati_3d_gl_fill(s, ctx->dst_offset, ctx->dst_stride, ctx->dst_tile,
++                           vis_dst.x, vis_dst.y, vis_dst.width, vis_dst.height,
++                           ctx->bpp, color, ctx->need_swap,
++                           ctx->write_mask_active,
++                           ctx->color_compare_active)) {
++            return true;
++        }
++    }
+     if (!ati_2d_prepare_surface(s, ctx, ctx->dst_offset, ctx->dst_stride,
+                                 ctx->dst_tile, &vis_dst, "destination", true,
+                                 &direct.dst_bits,
+@@ -1638,7 +1657,6 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
+                                 &read_bits, &read_vram_offset)) {
+         return false;
+     }
+-    source_needed = ati_2d_source_needed(ctx);
+     if (source_needed) {
+         if (ctx->host_data_active) {
+             if (!ctx->src_bits ||
+@@ -1655,10 +1673,31 @@ static bool ati_2d_do_blt(ATIVGAState *s, const ATI2DCtx *ctx,
+             direct.src_bits = src_bits;
+         }
+     }
+-    pixels = (uint64_t)vis_dst.width * vis_dst.height;
+-    if (pixels > ATI_2D_MAX_PIXELS ||
+-        (account_work && !ati_3d_consume_2d_work(s, pixels))) {
+-        return false;
++    if (s->r100_gl && !ctx->rage128) {
++        uint64_t dst_end = 0;
++
++        if (ctx->dst_tile) {
++            dst_end = (uint64_t)QEMU_ALIGN_UP(vis_dst.y + vis_dst.height, 16) *
++                      ctx->dst_stride;
++        } else {
++            ati_2d_rect_layout(ctx, ctx->dst_stride, &vis_dst, "destination",
++                               &dst_end);
++        }
++        ati_3d_gl_sync_range(s, ctx->dst_offset, dst_end, true,
++                             ATI_3D_SYNC_2D);
++        if (source_needed && !ctx->host_data_active) {
++            uint64_t src_end = 0;
++
++            if (ctx->src_tile) {
++                src_end = (uint64_t)QEMU_ALIGN_UP(vis_src.y + vis_src.height,
++                                                  16) * ctx->src_stride;
++            } else {
++                ati_2d_rect_layout(ctx, ctx->src_stride, &vis_src, "source",
++                                   &src_end);
++            }
++            ati_3d_gl_sync_range(s, ctx->src_offset, src_end, false,
++                                 ATI_3D_SYNC_2D);
++        }
+     }
+     DPRINTF("dst: (%d,%d) %dx%d -> vis_dst: (%d,%d) %dx%d\n",
+             ctx->dst.x, ctx->dst.y, ctx->dst.width, ctx->dst.height,
+@@ -2279,6 +2318,9 @@ static void ati_2d_bresenham(ATIVGAState *s, unsigned int length)
+     bool major_y = s->regs.dp_cntl & DST_Y_MAJOR;
+ 
+     ati_host_data_finish(s);
++    if (s->r100_gl && ati_has_rv100_3d(s)) {
++        ati_3d_gl_sync(s, ATI_3D_SYNC_2D);
++    }
+     setup_2d_blt_ctx(s, &ctx);
+     ctx.source_clip_active = false;
+     for (unsigned int i = 0; i < length; i++) {
+@@ -2311,6 +2353,9 @@ void ati_2d_polyline(ATIVGAState *s, const uint32_t *points,
+     unsigned int phase = s->regs.brush_y_x & 31;
+ 
+     ati_host_data_finish(s);
++    if (s->r100_gl && ati_has_rv100_3d(s)) {
++        ati_3d_gl_sync(s, ATI_3D_SYNC_2D);
++    }
+     setup_2d_blt_ctx(s, &ctx);
+     ctx.source_clip_active = false;
+     for (unsigned int vertex = 1; vertex < count; vertex++) {
+diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
+index b2bbebd..9d1460e 100644
+--- a/hw/display/ati_3d.c
++++ b/hw/display/ati_3d.c
+@@ -53,13 +53,17 @@
+ #include <math.h>
+ #include "ati_int.h"
+ #include "ati_regs.h"
++#include "ati_gl.h"
++#include "ati_gl_if.h"
+ #include "exec/target_page.h"
+ #include "qemu/bswap.h"
++#include "qemu/error-report.h"
+ #include "qemu/log.h"
+ #include "qemu/rcu.h"
+ #include "qemu/thread.h"
+ #include "qemu/main-loop.h"
+ #include "system/qtest.h"
++#include "system/physmem.h"
+ #include "system/runstate.h"
+ #include "migration/vmstate.h"
+ #include "trace.h"
+@@ -4112,6 +4116,10 @@ static bool r100_draw_state_supported(ATIVGAState *s,
+     return true;
+ }
+ 
++static bool r100_gl_try_draw(ATIVGAState *s, const R100Vertex *vertices,
++                             unsigned int count, unsigned int primitive);
++static void r100_gl_clear_zmask(ATIVGAState *s);
++
+ static void r100_draw_vertices(ATIVGAState *s, R100Vertex *vertices,
+                                unsigned int count, uint32_t vf_cntl)
+ {
+@@ -4133,6 +4141,9 @@ static void r100_draw_vertices(ATIVGAState *s, R100Vertex *vertices,
+             goto out;
+         }
+     }
++    if (s->r100_gl && r100_gl_try_draw(s, vertices, count, primitive)) {
++        return;
++    }
+     r100_raster_begin(s);
+     switch (primitive) {
+     case R100_VF_PRIM_POINT_LIST:
+@@ -4517,6 +4528,8 @@ static bool r100_stream_read_payload(ATIVGAState *s, R100Stream *stream,
+     return true;
+ }
+ 
++static void ati_3d_gl_sync_scratch(ATIVGAState *s);
++
+ static void r100_write_scratchback(ATIVGAState *s, unsigned int index)
+ {
+     ATI3DState *r = &s->r100_3d;
+@@ -4526,6 +4539,9 @@ static void r100_write_scratchback(ATIVGAState *s, unsigned int index)
+                                               R100_SCRATCH_SWAP_SHIFT, 2));
+ 
+     if (r->scratch_umsk & BIT(index)) {
++        if (s->r100_gl) {
++            ati_3d_gl_sync_scratch(s);
++        }
+         /* a fence: what the engine drew before it is visible first */
+         smp_wmb();
+         r100_gpu_write_u32(s, address + index * 4,
+@@ -5178,6 +5194,9 @@ static bool r100_clear_zmask(ATIVGAState *s, const uint32_t *payload,
+     if (first < last) {
+         r->zmask_used = true;
+         s->r100_state_generation++;
++        if (s->r100_gl) {
++            r100_gl_clear_zmask(s);
++        }
+     }
+     return true;
+ }
+@@ -5200,6 +5219,9 @@ static bool r100_process_packet3(ATIVGAState *s, unsigned int opcode,
+         return true;
+     case R100_PACKET3_WAIT_FOR_IDLE:
+         /* TODO: Implement asynchronous CP execution and a real idle wait. */
++        if (s->r100_gl) {
++            ati_3d_gl_sync(s, ATI_3D_SYNC_STATUS);
++        }
+         return true;
+     case R100_PACKET3_3D_LOAD_VBPNTR:
+         return r100_load_vbpntr(s, payload, count);
+@@ -5957,6 +5979,1734 @@ int ati_3d_post_load(ATIVGAState *s)
+     return 0;
+ }
+ 
++/*
++ * ---------------------------------------------------------------------
++ * RV100 OpenGL ES 3.0 hardware acceleration (ati_glr / ati_gl)
++ * ---------------------------------------------------------------------
++ */
++
++#define R100_GL_MAX_TRACK   32
++#define R100_GL_TEXC_BITS   10
++#define R100_GL_TEXC_N      (1U << R100_GL_TEXC_BITS)
++#define R100_GL_TARGET_H    2048
++
++typedef struct ATIGLTrack {
++    ATIImage img;
++    uint32_t pitch_reg;
++    bool tiled;
++    bool gl_owned;
++    bool gl_valid;
++    bool reading;
++    bool dirty;
++    int dx0, dy0, dx1, dy1;
++    uint32_t gen;
++    uint32_t read_gen;
++    uint64_t lru;
++    uint64_t vram_hash;
++    ATIReadJob *pending;
++} ATIGLTrack;
++
++typedef struct ATIGLTexCache {
++    bool valid;
++    uint64_t key;
++    uint32_t mc;
++    uint32_t len;
++    uint32_t gen;
++    uint64_t upload_seq;
++    bool in_vram;
++    uint64_t vram_off;
++} ATIGLTexCache;
++
++typedef struct ATI3DGL {
++    QemuMutex lock;
++    ATIRenderer *r;
++    char info[256];
++    char stats[1024];
++    int any_cached;
++    uint64_t tick;
++    uint64_t tex_seq;
++    ATIGLTrack track[R100_GL_MAX_TRACK];
++    ATIGLTexCache texc[R100_GL_TEXC_N];
++    ATIVertex *vbuf;
++    unsigned int vbuf_cap;
++    uint64_t draws;
++    uint64_t verts;
++    uint64_t sw_fallbacks;
++    uint64_t fb_nogl;
++    uint64_t fb_state;
++    uint64_t fb_tex;
++    uint64_t fb_prim;
++    uint64_t uploads;
++    uint64_t upload_skips;
++    uint64_t readbacks;
++    uint64_t readbacks_joined;
++    uint64_t tex_uploads;
++    uint64_t tex_hits;
++    uint64_t zclears;
++    uint64_t gl_fills;
++    uint64_t rb_why[ATI_3D_SYNC_N];
++} ATI3DGL;
++
++static uint8_t r100_gl_color_fmt(unsigned int f)
++{
++    switch (f) {
++    case 2:
++        return ATI_FMT_I8;
++    case 3:
++        return ATI_FMT_ARGB1555;
++    case 4:
++        return ATI_FMT_RGB565;
++    case 6:
++        return ATI_FMT_ARGB8888;
++    case 7:
++        return ATI_FMT_RGB332;
++    case 8:
++        return ATI_FMT_Y8;
++    case 15:
++        return ATI_FMT_ARGB4444;
++    default:
++        return ATI_FMT_NONE;
++    }
++}
++
++static uint8_t r100_gl_tex_fmt(unsigned int f)
++{
++    switch (f) {
++    case 0:
++        return ATI_FMT_I8;
++    case 1:
++        return ATI_FMT_AI88;
++    case 2:
++        return ATI_FMT_RGB332;
++    case 3:
++        return ATI_FMT_ARGB1555;
++    case 4:
++        return ATI_FMT_RGB565;
++    case 5:
++        return ATI_FMT_ARGB4444;
++    case 6:
++        return ATI_FMT_ARGB8888;
++    case 7:
++        return ATI_FMT_RGBA8888;
++    case 8:
++        return ATI_FMT_Y8;
++    case R100_TXFORMAT_VYUY422:
++        return ATI_FMT_VYUY422;
++    case R100_TXFORMAT_YVYU422:
++        return ATI_FMT_YVYU422;
++    case R100_TXFORMAT_DXT1:
++        return ATI_FMT_DXT1;
++    case R100_TXFORMAT_DXT23:
++        return ATI_FMT_DXT23;
++    case R100_TXFORMAT_DXT45:
++        return ATI_FMT_DXT45;
++    default:
++        return ATI_FMT_NONE;
++    }
++}
++
++static uint16_t r100_gl_cmp_func(unsigned int f)
++{
++    static const uint16_t map[8] = {
++        GL_NEVER, GL_LESS, GL_LEQUAL, GL_EQUAL,
++        GL_GEQUAL, GL_GREATER, GL_NOTEQUAL, GL_ALWAYS
++    };
++
++    return map[f & 7];
++}
++
++static uint16_t r100_gl_stencil_op(unsigned int op)
++{
++    static const uint16_t map[8] = {
++        GL_KEEP, GL_ZERO, GL_REPLACE, GL_INCR,
++        GL_DECR, GL_INVERT, GL_INCR_WRAP, GL_DECR_WRAP
++    };
++
++    return map[op & 7];
++}
++
++static uint16_t r100_gl_blend_factor(unsigned int f)
++{
++    switch (f) {
++    case 32:
++        return GL_ZERO;
++    case 33:
++        return GL_ONE;
++    case 34:
++        return GL_SRC_COLOR;
++    case 35:
++        return GL_ONE_MINUS_SRC_COLOR;
++    case 36:
++        return GL_DST_COLOR;
++    case 37:
++        return GL_ONE_MINUS_DST_COLOR;
++    case 38:
++        return GL_SRC_ALPHA;
++    case 39:
++        return GL_ONE_MINUS_SRC_ALPHA;
++    case 40:
++        return GL_DST_ALPHA;
++    case 41:
++        return GL_ONE_MINUS_DST_ALPHA;
++    case 42:
++        return GL_SRC_ALPHA_SATURATE;
++    default:
++        return GL_ONE;
++    }
++}
++
++static uint16_t r100_gl_wrap_mode(unsigned int m)
++{
++    switch (m & 7) {
++    case R100_TXFILTER_CLAMP_WRAP:
++        return GL_REPEAT;
++    case R100_TXFILTER_CLAMP_MIRROR:
++        return GL_MIRRORED_REPEAT;
++    default:
++        return GL_CLAMP_TO_EDGE;
++    }
++}
++
++static void r100_gl_argb_to_float(uint32_t c, float o[4])
++{
++    o[0] = ((c >> 16) & 0xffU) / 255.0f;
++    o[1] = ((c >> 8) & 0xffU) / 255.0f;
++    o[2] = (c & 0xffU) / 255.0f;
++    o[3] = ((c >> 24) & 0xffU) / 255.0f;
++}
++
++static bool r100_gl_plane_mask(uint8_t fmt, uint32_t mask, uint8_t *cmask)
++{
++    uint8_t out = 0;
++
++    switch (fmt) {
++    case ATI_FMT_ARGB8888:
++        if ((mask & 0x00ff0000U) == 0x00ff0000U) {
++            out |= 1;
++        } else if (mask & 0x00ff0000U) {
++            return false;
++        }
++        if ((mask & 0x0000ff00U) == 0x0000ff00U) {
++            out |= 2;
++        } else if (mask & 0x0000ff00U) {
++            return false;
++        }
++        if ((mask & 0x000000ffU) == 0x000000ffU) {
++            out |= 4;
++        } else if (mask & 0x000000ffU) {
++            return false;
++        }
++        if ((mask & 0xff000000U) == 0xff000000U) {
++            out |= 8;
++        } else if (mask & 0xff000000U) {
++            return false;
++        }
++        *cmask = out;
++        return true;
++    case ATI_FMT_RGB565:
++        if ((mask & 0xffffU) == 0xffffU) {
++            *cmask = 0xf;
++            return true;
++        }
++        if ((mask & 0xffffU) == 0) {
++            *cmask = 0;
++            return true;
++        }
++        return false;
++    case ATI_FMT_ARGB1555:
++        if ((mask & 0xffffU) == 0xffffU) {
++            *cmask = 0xf;
++            return true;
++        }
++        if ((mask & 0xffffU) == 0x7fffU) {
++            *cmask = 0x7;
++            return true;
++        }
++        if ((mask & 0xffffU) == 0) {
++            *cmask = 0;
++            return true;
++        }
++        return false;
++    default:
++        if (ati_fmt_bpp(fmt) == 1 && (mask & 0xffU) == 0xffU) {
++            *cmask = 0xf;
++            return true;
++        }
++        if (ati_fmt_bpp(fmt) == 2 && (mask & 0xffffU) == 0xffffU) {
++            *cmask = 0xf;
++            return true;
++        }
++        if (!(mask & (ati_fmt_bpp(fmt) == 1 ? 0xffU : 0xffffU))) {
++            *cmask = 0;
++            return true;
++        }
++        return false;
++    }
++}
++
++static void r100_gl_refresh_cached_locked(ATI3DGL *gl)
++{
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        if (gl->track[i].gl_owned || gl->track[i].gl_valid) {
++            qatomic_set(&gl->any_cached, 1);
++            return;
++        }
++    }
++    for (unsigned int i = 0; i < R100_GL_TEXC_N; i++) {
++        if (gl->texc[i].valid) {
++            qatomic_set(&gl->any_cached, 1);
++            return;
++        }
++    }
++    qatomic_set(&gl->any_cached, 0);
++}
++
++static void r100_gl_track_land_locked(ATIVGAState *s, ATI3DGL *gl,
++                                      ATIGLTrack *k)
++{
++    ATIReadJob *j = k->pending;
++    uint64_t off;
++    size_t len;
++    bool in_vram;
++
++    if (!j || !ati_glr_read_done(j)) {
++        return;
++    }
++    len = j->len;
++    if (!k->tiled && ati_r100_gpu_vram_offset(s, j->img.mc, len, &off)) {
++        memcpy(s->vga.vram_ptr + off, j->buf, len);
++        memory_region_set_dirty(&s->vga.vram, off, len);
++        in_vram = true;
++    } else if (!k->tiled) {
++        ati_r100_gpu_write(s, j->img.mc, j->buf, len, true);
++        in_vram = false;
++    } else {
++        unsigned int bpp = ati_fmt_bpp(j->img.fmt);
++        R100DirtyBatch batch = { 0 };
++
++        for (int y = 0; y < j->img.h; y++) {
++            for (int x = 0; x < j->img.w; x++) {
++                uint64_t pix_off;
++
++                if (r100_color_pixel_offset(k->pitch_reg, j->img.w, bpp, x, y,
++                                            &pix_off)) {
++                    r100_gpu_write(s, j->img.mc + pix_off,
++                                   j->buf + (size_t)y * j->img.pitch +
++                                   (size_t)x * bpp, bpp, true, &batch);
++                }
++            }
++        }
++        r100_dirty_batch_flush(s, &batch);
++        in_vram = false;
++    }
++    if (k->gen == k->read_gen) {
++        k->gl_owned = false;
++        k->dirty = false;
++        if (!k->tiled && in_vram && j->img.mc == k->img.mc &&
++            len == (size_t)k->img.pitch * k->img.h) {
++            k->gl_valid = true;
++            k->vram_hash = j->hash;
++        } else {
++            k->gl_valid = false;
++        }
++    }
++    ati_glr_read_free(j);
++    k->pending = NULL;
++    r100_gl_refresh_cached_locked(gl);
++}
++
++static bool r100_gl_readback_slot(ATIVGAState *s, ATI3DGL *gl, ATIGLTrack *k)
++{
++    ATIReadJob *pending;
++    ATIImage img;
++    uint32_t pitch_reg;
++    uint32_t read_gen;
++    bool tiled;
++    size_t len;
++    uint8_t *buf;
++    uint64_t off;
++    uint64_t hash;
++
++    /* Caller holds gl->lock; drops gl->lock around synchronous GL waits. */
++    if (!k->gl_owned || k->reading) {
++        return false;
++    }
++    if (k->pending && k->gen == k->read_gen) {
++        pending = k->pending;
++        k->reading = true;
++        qemu_mutex_unlock(&gl->lock);
++        ati_glr_read_wait(gl->r, pending);
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++        r100_gl_track_land_locked(s, gl, k);
++        gl->readbacks_joined++;
++        return true;
++    }
++    if (k->pending) {
++        pending = k->pending;
++        k->pending = NULL;
++        k->reading = true;
++        qemu_mutex_unlock(&gl->lock);
++        ati_glr_read_wait(gl->r, pending);
++        ati_glr_read_free(pending);
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++    }
++    if (!k->gl_owned) {
++        return false;
++    }
++
++    img = k->img;
++    pitch_reg = k->pitch_reg;
++    tiled = k->tiled;
++    read_gen = k->gen;
++    len = (size_t)img.pitch * img.h;
++    if (!k->dirty && !tiled && ati_r100_gpu_vram_offset(s, img.mc, len, &off)) {
++        hash = ati_vram_hash(s->vga.vram_ptr + off, len);
++        k->gl_owned = false;
++        k->gl_valid = true;
++        k->vram_hash = hash;
++        r100_gl_refresh_cached_locked(gl);
++        return true;
++    }
++
++    k->reading = true;
++    qemu_mutex_unlock(&gl->lock);
++
++    if (!tiled && ati_r100_gpu_vram_offset(s, img.mc, len, &off)) {
++        buf = g_memdup2(s->vga.vram_ptr + off, len);
++        hash = ati_glr_target_read(gl->r, &img, buf);
++        memcpy(s->vga.vram_ptr + off, buf, len);
++        memory_region_set_dirty(&s->vga.vram, off, len);
++        g_free(buf);
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++        if (k->gl_owned && k->gen == read_gen) {
++            k->gl_owned = false;
++            k->gl_valid = true;
++            k->dirty = false;
++            k->vram_hash = hash;
++        }
++    } else if (!tiled) {
++        buf = g_malloc(len);
++        ati_r100_gpu_read(s, img.mc, buf, len);
++        ati_glr_target_read(gl->r, &img, buf);
++        ati_r100_gpu_write(s, img.mc, buf, len, true);
++        g_free(buf);
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++        if (k->gl_owned && k->gen == read_gen) {
++            k->gl_owned = false;
++            k->gl_valid = false;
++            k->dirty = false;
++        }
++    } else {
++        unsigned int bpp = ati_fmt_bpp(img.fmt);
++        R100DirtyBatch batch = { 0 };
++
++        buf = g_malloc0(len);
++        for (int y = 0; y < img.h; y++) {
++            for (int x = 0; x < img.w; x++) {
++                uint64_t pix_off;
++
++                if (r100_color_pixel_offset(pitch_reg, img.w, bpp, x, y,
++                                            &pix_off)) {
++                    ati_r100_gpu_read(s, img.mc + pix_off,
++                                      buf + (size_t)y * img.pitch +
++                                      (size_t)x * bpp, bpp);
++                }
++            }
++        }
++        ati_glr_target_read(gl->r, &img, buf);
++        for (int y = 0; y < img.h; y++) {
++            for (int x = 0; x < img.w; x++) {
++                uint64_t pix_off;
++
++                if (r100_color_pixel_offset(pitch_reg, img.w, bpp, x, y,
++                                            &pix_off)) {
++                    r100_gpu_write(s, img.mc + pix_off,
++                                   buf + (size_t)y * img.pitch +
++                                   (size_t)x * bpp, bpp, true, &batch);
++                }
++            }
++        }
++        r100_dirty_batch_flush(s, &batch);
++        g_free(buf);
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++        if (k->gl_owned && k->gen == read_gen) {
++            k->gl_owned = false;
++            k->gl_valid = false;
++        }
++    }
++    gl->readbacks++;
++    r100_gl_refresh_cached_locked(gl);
++    return true;
++}
++
++static uint64_t r100_gl_target_span(const ATIGLTrack *k)
++{
++    uint64_t span = (uint64_t)k->img.pitch * k->img.h;
++
++    if (k->tiled) {
++        span = (uint64_t)k->img.pitch * QEMU_ALIGN_UP(k->img.h, 16);
++    }
++    return span;
++}
++
++static ATIGLTrack *r100_gl_track_acquire(ATIVGAState *s, ATI3DGL *gl,
++                                         const ATIImage *img,
++                                         uint32_t pitch_reg)
++{
++    ATIGLTrack *k = NULL;
++    ATIGLTrack *empty = NULL;
++    ATIGLTrack *lru = NULL;
++    size_t len = (size_t)img->pitch * img->h;
++    uint64_t off;
++    uint8_t *buf;
++    bool tiled = (pitch_reg & (R100_COLOR_TILE_ENABLE |
++                               R100_COLOR_MICROTILE_ENABLE)) != 0;
++
++    for (;;) {
++        k = NULL;
++        empty = NULL;
++        lru = NULL;
++        for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++            ATIGLTrack *t = &gl->track[i];
++
++            if (t->img.w && t->img.mc == img->mc &&
++                t->img.pitch == img->pitch && t->img.fmt == img->fmt &&
++                t->pitch_reg == pitch_reg) {
++                k = t;
++                break;
++            }
++            if (!t->img.w && !empty) {
++                empty = t;
++            } else if (t->img.w && (!lru || t->lru < lru->lru)) {
++                lru = t;
++            }
++        }
++        if (k && k->gl_owned && img->h > k->img.h) {
++            if (r100_gl_readback_slot(s, gl, k)) {
++                gl->rb_why[ATI_3D_SYNC_2D]++;
++                continue;
++            }
++        }
++        if (!k && !empty && lru && lru->gl_owned) {
++            if (r100_gl_readback_slot(s, gl, lru)) {
++                gl->rb_why[ATI_3D_SYNC_2D]++;
++                continue;
++            }
++        }
++        break;
++    }
++
++    if (k) {
++        k->lru = ++gl->tick;
++        if (img->h > k->img.h) {
++            k->img.h = img->h;
++            k->gl_valid = false;
++        }
++        if (k->gl_owned) {
++            return k;
++        }
++        if (k->gl_valid && !tiled) {
++            size_t klen = (size_t)k->img.pitch * k->img.h;
++
++            if (ati_r100_gpu_vram_offset(s, k->img.mc, klen, &off) &&
++                ati_vram_hash(s->vga.vram_ptr + off, klen) == k->vram_hash) {
++                k->gl_owned = true;
++                k->dirty = false;
++                gl->upload_skips++;
++                r100_gl_refresh_cached_locked(gl);
++                return k;
++            }
++        }
++    } else {
++        k = empty ? empty : lru;
++        if (k->pending) {
++            ATIReadJob *pending = k->pending;
++            k->pending = NULL;
++            qemu_mutex_unlock(&gl->lock);
++            ati_glr_read_wait(gl->r, pending);
++            ati_glr_read_free(pending);
++            qemu_mutex_lock(&gl->lock);
++        }
++        memset(k, 0, sizeof(*k));
++        k->img = *img;
++        k->pitch_reg = pitch_reg;
++        k->tiled = tiled;
++        k->lru = ++gl->tick;
++    }
++
++    /* Upload target bytes into GL FBO */
++    if (!tiled && ati_r100_gpu_vram_offset(s, img->mc, len, &off)) {
++        buf = g_memdup2(s->vga.vram_ptr + off, len);
++    } else if (!tiled) {
++        buf = g_malloc0(len);
++        ati_r100_gpu_read(s, img->mc, buf, len);
++    } else {
++        unsigned int bpp = ati_fmt_bpp(img->fmt);
++
++        buf = g_malloc0(len);
++        for (int y = 0; y < img->h; y++) {
++            for (int x = 0; x < img->w; x++) {
++                uint64_t pix_off;
++
++                if (r100_color_pixel_offset(pitch_reg, img->w, bpp, x, y,
++                                            &pix_off)) {
++                    ati_r100_gpu_read(s, img->mc + pix_off,
++                                      buf + (size_t)y * img->pitch +
++                                      (size_t)x * bpp, bpp);
++                }
++            }
++        }
++    }
++    ati_glr_target_upload_take(gl->r, &k->img, buf);
++    k->gl_owned = true;
++    k->gl_valid = false;
++    k->dirty = false;
++    gl->uploads++;
++    r100_gl_refresh_cached_locked(gl);
++    return k;
++}
++
++static void r100_gl_track_dirty(ATIGLTrack *k, int x0, int y0, int x1, int y1)
++{
++    if (x1 < x0 || y1 < y0) {
++        return;
++    }
++    x0 = MAX(x0, 0);
++    y0 = MAX(y0, 0);
++    x1 = MIN(x1, (int)k->img.w - 1);
++    y1 = MIN(y1, (int)k->img.h - 1);
++    if (x1 < x0 || y1 < y0) {
++        return;
++    }
++    if (!k->dirty) {
++        k->dirty = true;
++        k->dx0 = x0;
++        k->dy0 = y0;
++        k->dx1 = x1;
++        k->dy1 = y1;
++    } else {
++        k->dx0 = MIN(k->dx0, x0);
++        k->dy0 = MIN(k->dy0, y0);
++        k->dx1 = MAX(k->dx1, x1);
++        k->dy1 = MAX(k->dy1, y1);
++    }
++}
++
++static bool r100_gl_decode_dxt_to_argb(ATIVGAState *s,
++                                       const R100TextureState *tex,
++                                       ATITexUnit *tu, uint8_t **out_buf,
++                                       size_t *out_len)
++{
++    uint32_t total = 0;
++    uint8_t *buf;
++    unsigned int levels = tex->max_level + 1;
++
++    if (levels > 12) {
++        levels = 12;
++    }
++    tu->img.fmt = ATI_FMT_ARGB8888;
++    tu->img.swap = 0;
++    for (unsigned int l = 0; l < levels; l++) {
++        uint32_t pitch = (uint32_t)tex->level[l].width * 4U;
++
++        tu->level_offs[l] = total;
++        tu->level_w[l] = tex->level[l].width;
++        tu->level_h[l] = tex->level[l].height;
++        tu->level_pitch[l] = pitch;
++        total += pitch * tex->level[l].height;
++    }
++    tu->levels = levels;
++    tu->img.pitch = tu->level_pitch[0];
++    buf = g_malloc(total);
++
++    for (unsigned int l = 0; l < levels; l++) {
++        const R100TextureLevel *lv = &tex->level[l];
++        uint32_t bw = DIV_ROUND_UP(lv->width, 4);
++        uint32_t bh = DIV_ROUND_UP(lv->height, 4);
++        uint64_t raw_len = (uint64_t)lv->pitch * bh;
++        g_autofree uint8_t *raw = g_malloc(raw_len);
++        bool alpha_in_map = (tex->txformat & R100_TXFORMAT_ALPHA_IN_MAP) != 0;
++
++        if (!ati_r100_gpu_read(s, lv->offset, raw, raw_len)) {
++            g_free(buf);
++            return false;
++        }
++        for (uint32_t by = 0; by < bh; by++) {
++            for (uint32_t bx = 0; bx < bw; bx++) {
++                R100TextureBlock blk = { 0 };
++                size_t boff = (size_t)by * lv->pitch +
++                              (size_t)bx * tex->block_bytes;
++
++                memcpy(blk.data, raw + boff, tex->block_bytes);
++                for (unsigned int py = 0; py < 4 && by * 4 + py < lv->height;
++                     py++) {
++                    uint8_t *row = buf + tu->level_offs[l] +
++                                   (size_t)(by * 4 + py) * tu->level_pitch[l];
++
++                    for (unsigned int px = 0;
++                         px < 4 && bx * 4 + px < lv->width; px++) {
++                        R100Color c = r100_decode_dxt_texel(&blk, tex->format,
++                                                            alpha_in_map,
++                                                            px, py);
++                        uint32_t argb = r100_encode_color(c, 6);
++
++                        stl_le_p(row + (size_t)(bx * 4 + px) * 4, argb);
++                    }
++                }
++            }
++        }
++    }
++    *out_buf = buf;
++    *out_len = total;
++    return true;
++}
++
++static uint32_t r100_gl_hash_bytes(const uint8_t *data, size_t len)
++{
++    uint32_t hash = 2166136261U;
++    size_t i = 0;
++
++    for (; i + 4 <= len; i += 4) {
++        hash = (hash ^ ldl_he_p(data + i)) * 16777619U;
++    }
++    for (; i < len; i++) {
++        hash = (hash ^ data[i]) * 16777619U;
++    }
++    return hash;
++}
++
++static bool r100_gl_vram_tex_clean(ATIVGAState *s, uint32_t mc, uint32_t len,
++                                   uint64_t *vram_off_out)
++{
++    uint64_t off, a0, a1, so, sl;
++
++    if (!len || !ati_r100_gpu_vram_offset(s, mc, len, &off)) {
++        return false;
++    }
++    *vram_off_out = off;
++    so = s->crtc_offset_active;
++    sl = (uint64_t)s->vga.params.line_offset *
++         MAX((uint32_t)s->vga.vbe_regs[VBE_DISPI_INDEX_YRES], 1U);
++    a0 = QEMU_ALIGN_DOWN(off, 4096);
++    a1 = QEMU_ALIGN_UP(off + len, 4096);
++    if (a0 < so + sl && so < a1) {
++        return false;
++    }
++    return !physical_memory_test_and_clear_dirty(
++        memory_region_get_ram_addr(&s->vga.vram) + a0, a1 - a0,
++        DIRTY_MEMORY_VGA, NULL);
++}
++
++static bool r100_gl_prepare_tex(ATIVGAState *s, ATI3DGL *gl,
++                                const R100TextureState *tex, ATITexUnit *tu)
++{
++    uint8_t fmt;
++    bool tiled;
++    uint32_t total = 0;
++    uint64_t key;
++    uint8_t *data = NULL;
++    size_t data_len = 0;
++    uint32_t hash;
++    ATIGLTexCache *c;
++    uint64_t raw_len;
++    bool in_vram = false;
++    uint64_t vram_off = 0;
++
++    memset(tu, 0, sizeof(*tu));
++    if (!tex->valid || tex->volume) {
++        return false;
++    }
++    if ((tex->format == R100_TXFORMAT_VYUY422 ||
++         tex->format == R100_TXFORMAT_YVYU422) && !tex->yuv_to_rgb) {
++        return false;
++    }
++    fmt = r100_gl_tex_fmt(tex->format);
++    if (fmt == ATI_FMT_NONE) {
++        return false;
++    }
++    tiled = (tex->txoffset & (R100_TXO_MACRO_TILE | R100_TXO_MICRO_TILE_X2 |
++                              R100_TXO_MICRO_TILE_OPT)) != 0;
++    if (tex->block_bytes && tiled) {
++        return false;
++    }
++
++    tu->enabled = true;
++    tu->img.mc = tex->offset;
++    tu->img.w = tex->width;
++    tu->img.h = tex->height;
++    tu->img.fmt = fmt;
++    tu->img.swap = 0;
++    tu->min_filter = (tex->filter & R100_TXFILTER_MAG_LINEAR) ? GL_LINEAR
++                                                              : GL_NEAREST;
++    {
++        static const uint16_t minf[16] = {
++            [0] = GL_NEAREST, [1] = GL_LINEAR,
++            [2] = GL_NEAREST_MIPMAP_NEAREST, [3] = GL_NEAREST_MIPMAP_LINEAR,
++            [6] = GL_LINEAR_MIPMAP_NEAREST, [7] = GL_LINEAR_MIPMAP_LINEAR,
++            [8] = GL_NEAREST, [9] = GL_LINEAR,
++            [10] = GL_NEAREST_MIPMAP_NEAREST, [11] = GL_NEAREST_MIPMAP_LINEAR,
++        };
++        uint16_t mf = minf[(tex->filter >> 1) & 15];
++
++        tu->min_filter = mf ? mf : GL_LINEAR;
++    }
++    tu->mag_filter = (tex->filter & R100_TXFILTER_MAG_LINEAR) ? GL_LINEAR
++                                                              : GL_NEAREST;
++    tu->wrap_s = r100_gl_wrap_mode(tex->smode);
++    tu->wrap_t = r100_gl_wrap_mode(tex->tmode);
++    tu->border[0] = tex->border_color.r;
++    tu->border[1] = tex->border_color.g;
++    tu->border[2] = tex->border_color.b;
++    tu->border[3] = tex->border_color.a;
++    tu->chroma_key = (tex->txformat & (1U << 29)) != 0;
++    tu->alpha_in_map = (tex->txformat & R100_TXFORMAT_ALPHA_IN_MAP) != 0;
++
++    raw_len = r100_texture_length(tex);
++    if (!raw_len || raw_len > (32U << 20)) {
++        return false;
++    }
++    ati_3d_gl_sync_range(s, tex->offset, raw_len, false, ATI_3D_SYNC_TEX);
++
++    key = ((uint64_t)tex->offset << 32) ^ ((uint64_t)tex->format << 24) ^
++          ((uint64_t)tex->width << 12) ^ tex->height ^
++          ((uint64_t)(tex->max_level + 1) << 28) ^
++          ((uint64_t)tiled << 30) ^ ((uint64_t)tu->alpha_in_map << 31);
++    c = &gl->texc[(key * 0x9E3779B97F4A7C15ULL) >> (64 - R100_GL_TEXC_BITS)];
++
++    if (tex->block_bytes) {
++        if (!r100_gl_decode_dxt_to_argb(s, tex, tu, &data, &data_len)) {
++            return false;
++        }
++        hash = r100_gl_hash_bytes(data, data_len);
++    } else if (tiled) {
++        unsigned int cpp = tex->cpp;
++        uint32_t pitch = QEMU_ALIGN_UP(tex->width * cpp, 4);
++        g_autofree uint8_t *raw = g_malloc(raw_len);
++
++        if (!ati_r100_gpu_read(s, tex->offset, raw, raw_len)) {
++            return false;
++        }
++        tu->levels = 1;
++        tu->level_offs[0] = 0;
++        tu->level_w[0] = tex->width;
++        tu->level_h[0] = tex->height;
++        tu->level_pitch[0] = pitch;
++        tu->img.pitch = pitch;
++        data_len = (size_t)pitch * tex->height;
++        data = g_malloc0(data_len);
++        for (unsigned int y = 0; y < tex->height; y++) {
++            for (unsigned int x = 0; x < tex->width; x++) {
++                uint64_t pix_off;
++
++                if (r100_texture_pixel_offset(tex->txoffset, tex->pitch, cpp,
++                                              x, y, &pix_off) &&
++                    pix_off + cpp <= raw_len) {
++                    memcpy(data + (size_t)y * pitch + (size_t)x * cpp,
++                           raw + pix_off, cpp);
++                }
++            }
++        }
++        hash = r100_gl_hash_bytes(data, data_len);
++    } else {
++        unsigned int levels = tex->max_level + 1;
++
++        if (levels > 12) {
++            levels = 12;
++        }
++        for (unsigned int l = 0; l < levels; l++) {
++            tu->level_offs[l] = tex->level[l].offset - tex->offset;
++            tu->level_w[l] = tex->level[l].width;
++            tu->level_h[l] = tex->level[l].height;
++            tu->level_pitch[l] = tex->level[l].pitch;
++        }
++        tu->levels = levels;
++        tu->img.pitch = tu->level_pitch[0];
++        total = (uint32_t)raw_len;
++
++        qemu_mutex_lock(&gl->lock);
++        if (c->valid && c->key == key && c->len == total &&
++            (gl->tex_seq - c->upload_seq < 900) && c->in_vram &&
++            r100_gl_vram_tex_clean(s, tex->offset, total, &vram_off)) {
++            tu->key = key;
++            tu->gen = c->gen;
++            gl->tex_hits++;
++            qemu_mutex_unlock(&gl->lock);
++            return true;
++        }
++        qemu_mutex_unlock(&gl->lock);
++
++        data_len = total;
++        data = g_malloc(data_len);
++        if (!ati_r100_gpu_read(s, tex->offset, data, data_len)) {
++            g_free(data);
++            return false;
++        }
++        in_vram = ati_r100_gpu_vram_offset(s, tex->offset, total, &vram_off);
++        hash = r100_gl_hash_bytes(data, data_len);
++    }
++
++    qemu_mutex_lock(&gl->lock);
++    if (c->valid && c->key == key && c->len == (uint32_t)data_len &&
++        c->gen == hash && (gl->tex_seq - c->upload_seq < 900)) {
++        tu->key = key;
++        tu->gen = hash;
++        gl->tex_hits++;
++        qemu_mutex_unlock(&gl->lock);
++        g_free(data);
++        return true;
++    }
++    tu->key = key;
++    tu->gen = hash;
++    c->valid = true;
++    c->key = key;
++    c->mc = tex->offset;
++    c->len = (uint32_t)data_len;
++    c->gen = hash;
++    c->in_vram = in_vram;
++    c->vram_off = vram_off;
++    c->upload_seq = ++gl->tex_seq;
++    gl->tex_uploads++;
++    r100_gl_refresh_cached_locked(gl);
++    qemu_mutex_unlock(&gl->lock);
++
++    ati_glr_texture(gl->r, key, hash, tu, data, data_len);
++    g_free(data);
++    return true;
++}
++
++static bool r100_gl_decode_state(ATIVGAState *s, ATI3DGL *gl, ATIDrawState *st,
++                                 const R100DrawState *draw)
++{
++    ATI3DState *r = &s->r100_3d;
++    uint32_t rb3d = draw->rb_cntl;
++    uint32_t cpitch = draw->color_pitch_reg;
++    uint32_t se = r100_context_read(r, R100_SE_CNTL);
++    uint32_t pp = draw->pp_cntl;
++    uint32_t misc = r100_context_read(r, R100_PP_MISC);
++    uint8_t cf = r100_gl_color_fmt(draw->color_format);
++    unsigned int bpp = ati_fmt_bpp(cf);
++    uint8_t cmask;
++
++    memset(st, 0, sizeof(*st));
++    if (!bpp || !draw->color_pitch) {
++        gl->fb_state++;
++        return false;
++    }
++    if ((cpitch & (R100_COLOR_TILE_ENABLE | R100_COLOR_MICROTILE_ENABLE))) {
++        uint64_t dummy;
++
++        if (!r100_color_pixel_offset(cpitch, draw->color_pitch, bpp, 0, 0,
++                                     &dummy)) {
++            gl->fb_state++;
++            return false;
++        }
++    }
++    st->color.mc = draw->color_offset;
++    st->color.pitch = draw->color_pitch * bpp;
++    st->color.fmt = cf;
++    st->color.swap = 0;
++    st->color.w = draw->color_pitch;
++    st->color.h = MAX(draw->clip_bottom + 1, 1);
++    if (st->color.h > R100_GL_TARGET_H) {
++        gl->fb_state++;
++        return false;
++    }
++
++    st->scissor = true;
++    st->sc_x0 = draw->clip_left;
++    st->sc_y0 = draw->clip_top;
++    st->sc_x1 = draw->clip_right;
++    st->sc_y1 = draw->clip_bottom;
++
++    if (rb3d & (R100_RB3D_Z_ENABLE | R100_RB3D_STENCIL_ENABLE)) {
++        st->depth_mc = draw->depth.offset & ~15U;
++        st->depth_pitch = draw->depth.pitch;
++        st->z_test = (rb3d & R100_RB3D_Z_ENABLE) != 0;
++        st->z_write = (rb3d & (R100_RB3D_Z_ENABLE | R100_RB3D_Z_WRITE_ENABLE)) ==
++                      (R100_RB3D_Z_ENABLE | R100_RB3D_Z_WRITE_ENABLE);
++        st->z_func = r100_gl_cmp_func(draw->depth.zcntl >> 4);
++        st->depth_fmt = (draw->depth.cpp == 2) ? 16 : 24;
++        if (rb3d & R100_RB3D_STENCIL_ENABLE) {
++            st->stencil = true;
++            st->depth_fmt = 24;
++            st->st_func = r100_gl_cmp_func(draw->depth.zcntl >>
++                                           R100_STENCIL_TEST_SHIFT);
++            st->st_fail = r100_gl_stencil_op(draw->depth.zcntl >>
++                                             R100_STENCIL_FAIL_SHIFT);
++            st->st_zpass = r100_gl_stencil_op(draw->depth.zcntl >>
++                                              R100_STENCIL_ZPASS_SHIFT);
++            st->st_zfail = r100_gl_stencil_op(draw->depth.zcntl >>
++                                              R100_STENCIL_ZFAIL_SHIFT);
++            st->st_ref = draw->depth.stencil_reference;
++            st->st_mask = draw->depth.stencil_mask;
++            st->st_wmask = draw->depth.stencil_writemask;
++        }
++    }
++    if (rb3d & R100_RB3D_ALPHA_BLEND_ENABLE) {
++        uint32_t b = r100_context_read(r, R100_RB3D_BLENDCNTL);
++        unsigned int eq = (b >> 12) & 3;
++
++        st->blend = true;
++        st->blend_src = r100_gl_blend_factor((b >> 16) & 63);
++        st->blend_dst = r100_gl_blend_factor((b >> 24) & 63);
++        st->blend_eq = (eq == 2) ? GL_FUNC_SUBTRACT :
++                       (eq == 3) ? GL_FUNC_REVERSE_SUBTRACT : GL_FUNC_ADD;
++    }
++    if (rb3d & R100_RB3D_ROP_ENABLE) {
++        st->rop_enable = true;
++        st->rop = draw->color_rop;
++        if (st->rop != 10 && st->rop != 12) {
++            gl->fb_state++;
++            return false;
++        }
++    }
++    st->plane_mask = (rb3d & R100_RB3D_PLANE_MASK_ENABLE) ? draw->plane_mask
++                                                          : 0xffffffffU;
++    if (!r100_gl_plane_mask(cf, st->plane_mask, &cmask)) {
++        gl->fb_state++;
++        return false;
++    }
++    st->color_mask = (st->rop_enable && st->rop == 10) ? 0 : cmask;
++
++    {
++        bool bcull = extract32(se, 1, 2) != 3;
++        bool fcull = extract32(se, 3, 2) != 3;
++
++        st->front_ccw = !(se & BIT(0));
++        if (bcull || fcull) {
++            st->cull_enable = true;
++            st->cull_face = (bcull && fcull) ? GL_FRONT_AND_BACK :
++                            bcull ? GL_BACK : GL_FRONT;
++        }
++    }
++    st->flat = extract32(se, R100_SE_DIFFUSE_SHADE_SHIFT, 2) ==
++               R100_SE_SHADE_FLAT;
++    /*
++     * SW ati_3d.c ignores RE_SOLID_COLOR and uses the constant vertex color
++     * when SE_DIFFUSE_SHADE is 0; overriding with uninitialized RE_SOLID_COLOR
++     * blacks out constant-color Aqua/OpenGL quads.
++     */
++    st->solid_color = false;
++    st->flat_vtx = extract32(se, R100_SE_FLAT_SHADE_VTX_SHIFT, 2);
++    r100_gl_argb_to_float(r100_context_read(r, R100_RE_SOLID_COLOR), st->solid);
++    st->zbias = (se & BIT(18)) != 0;
++    if (st->zbias) {
++        st->zbias_factor = r100_float(r100_context_read(r, 0x1db0));
++        st->zbias_const = r100_float(r100_context_read(r, 0x1db4));
++    }
++
++    if (pp & R100_PP_ALPHA_TEST_ENABLE) {
++        st->alpha_test = true;
++        st->alpha_func = (misc >> 8) & 7;
++        st->alpha_ref = (misc & 0xffU) / 255.0f;
++    }
++    if (pp & R100_PP_FOG_ENABLE) {
++        uint32_t fc = r100_context_read(r, R100_PP_FOG_COLOR);
++
++        st->fog = true;
++        r100_gl_argb_to_float(fc | 0xff000000U, st->fog_color);
++        st->fog_src = (fc & R100_FOG_TABLE) ? 1 :
++                      ((fc & R100_FOG_SOURCE_MASK) ==
++                       R100_FOG_USE_DIFFUSE_ALPHA) ? 2 : 0;
++    }
++    st->specular = (pp & R100_PP_SPECULAR_ENABLE) != 0;
++    st->stage_enable = (pp >> 12) & 7;
++    st->tex_enable = (pp >> 4) & 7;
++    for (int u = 0; u < 3; u++) {
++        st->stage[u].cblend = draw->txcblend[u];
++        st->stage[u].ablend = draw->txablend[u];
++        st->stage[u].tfactor[0] = draw->tfactor[u].r;
++        st->stage[u].tfactor[1] = draw->tfactor[u].g;
++        st->stage[u].tfactor[2] = draw->tfactor[u].b;
++        st->stage[u].tfactor[3] = draw->tfactor[u].a;
++        if (st->tex_enable & (1U << u)) {
++            if (!r100_gl_prepare_tex(s, gl, &draw->texture[u], &st->tex[u])) {
++                gl->fb_tex++;
++                return false;
++            }
++            if (draw->texture[u].txformat & R100_TXFORMAT_PERSPECTIVE_ENABLE) {
++                st->persp_tex = true;
++            }
++        }
++    }
++    return true;
++}
++
++static bool r100_gl_pack_vertex(ATIVGAState *s, const R100DrawState *draw,
++                                const R100Vertex *in, ATIVertex *v)
++{
++    uint32_t coord_fmt = r100_context_read(&s->r100_3d, R100_SE_COORD_FMT);
++    uint32_t vfmt = s->r100_3d.se_vtx_fmt;
++    static const uint32_t qbit[3] = {
++        R100_VTX_FMT_Q0, R100_VTX_FMT_Q1, R100_VTX_FMT_Q2
++    };
++    float rhw = (coord_fmt & R100_VTX_W0_IS_NOT_1_OVER_W0) ?
++                (in->w != 0.0f ? 1.0f / in->w : 1.0f) : in->w;
++    float inv_rhw = rhw != 0.0f ? 1.0f / rhw : 1.0f;
++
++    memset(v, 0, sizeof(*v));
++    v->x = in->x;
++    v->y = in->y;
++    v->z = in->z;
++    v->rhw = rhw;
++    v->c0[0] = in->color.r;
++    v->c0[1] = in->color.g;
++    v->c0[2] = in->color.b;
++    v->c0[3] = in->color.a;
++    v->c1[0] = in->specular.r;
++    v->c1[1] = in->specular.g;
++    v->c1[2] = in->specular.b;
++    v->c1[3] = in->specular.a;
++
++    for (unsigned int u = 0; u < 3; u++) {
++        const R100TextureState *tex = &draw->texture[u];
++        unsigned int rt = tex->valid ? tex->route : u;
++        bool premult = (coord_fmt & R100_VTX_ST_PRE_MULT_1_OVER_W0(rt)) != 0;
++        float s_val = in->s[rt] * inv_rhw;
++        float t_val = in->t[rt] * inv_rhw;
++        float q_val = (!premult || (vfmt & qbit[rt])) ?
++                      in->q[rt] * inv_rhw : in->q[rt];
++
++        if (tex->valid && tex->nonparametric && tex->width && tex->height) {
++            s_val /= (float)tex->width;
++            t_val /= (float)tex->height;
++        }
++        v->tc[u][0] = s_val;
++        v->tc[u][1] = t_val;
++        v->tc[u][2] = q_val;
++    }
++    return true;
++}
++
++static void r100_gl_fallback_sync(ATIVGAState *s, const R100DrawState *draw)
++{
++    uint64_t color_len = (uint64_t)draw->color_pitch * draw->color_cpp *
++                         MAX(draw->clip_bottom + 1, 1);
++
++    if (draw->color_pitch_reg &
++        (R100_COLOR_TILE_ENABLE | R100_COLOR_MICROTILE_ENABLE)) {
++        color_len = (uint64_t)draw->color_pitch * draw->color_cpp *
++                    QEMU_ALIGN_UP(MAX(draw->clip_bottom + 1, 1), 16);
++    }
++    if (color_len) {
++        ati_3d_gl_sync_range(s, draw->color_offset, color_len, true,
++                             ATI_3D_SYNC_2D);
++    }
++    for (unsigned int u = 0; u < 3; u++) {
++        if ((draw->pp_cntl & BIT(4 + u)) && draw->texture[u].valid) {
++            ati_3d_gl_sync_range(s, draw->texture[u].offset,
++                                 r100_texture_length(&draw->texture[u]),
++                                 false, ATI_3D_SYNC_2D);
++        }
++    }
++}
++
++static bool r100_gl_try_draw(ATIVGAState *s, const R100Vertex *vertices,
++                             unsigned int count, unsigned int primitive)
++{
++    ATI3DGL *gl = s->r100_gl;
++    R100DrawState draw_state = { .valid = false };
++    R100DrawState *draw;
++    ATIDrawState st;
++    uint16_t glprim;
++    unsigned int en = 0;
++    unsigned int submitted = 0;
++
++    if (!gl || !gl->r) {
++        if (gl) {
++            gl->fb_nogl++;
++        }
++        return false;
++    }
++    draw = r100_draw_state(s, &draw_state);
++    if (!r100_gl_decode_state(s, gl, &st, draw)) {
++        gl->sw_fallbacks++;
++        r100_gl_fallback_sync(s, draw);
++        return false;
++    }
++    if (st.flat && st.flat_vtx < 2 &&
++        (primitive == R100_VF_PRIM_TRIANGLE_LIST ||
++         primitive == R100_VF_PRIM_TRIANGLE_STRIP ||
++         primitive == R100_VF_PRIM_TRIANGLE_FAN ||
++         primitive == R100_VF_PRIM_QUAD_STRIP ||
++         primitive == R100_VF_PRIM_LINE_LIST ||
++         primitive == R100_VF_PRIM_LINE_STRIP)) {
++        gl->fb_state++;
++        gl->sw_fallbacks++;
++        r100_gl_fallback_sync(s, draw);
++        return false;
++    }
++
++    /* Convert/expand primitives into gl->vbuf */
++    {
++        unsigned int need = count;
++
++        if (primitive == R100_VF_PRIM_RECTANGLE_LIST) {
++            need = (count / 3) * 6;
++        } else if (primitive == R100_VF_PRIM_QUAD_LIST) {
++            need = (count / 4) * 6;
++        } else if (primitive == R100_VF_PRIM_POLYGON) {
++            need = count >= 3 ? (count - 2) * 3 : 0;
++        }
++        if (need > gl->vbuf_cap) {
++            gl->vbuf_cap = MAX(need, 256U);
++            gl->vbuf = g_renew(ATIVertex, gl->vbuf, gl->vbuf_cap);
++        }
++    }
++
++    switch (primitive) {
++    case R100_VF_PRIM_POINT_LIST:
++        glprim = GL_POINTS;
++        for (unsigned int i = 0; i < count; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[en++]);
++        }
++        submitted = count;
++        break;
++    case R100_VF_PRIM_LINE_LIST:
++        glprim = GL_LINES;
++        en = count - (count & 1U);
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = en / 2;
++        break;
++    case R100_VF_PRIM_LINE_STRIP:
++        glprim = GL_LINE_STRIP;
++        en = count;
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = count > 1 ? count - 1 : 0;
++        break;
++    case R100_VF_PRIM_TRIANGLE_LIST:
++        glprim = GL_TRIANGLES;
++        en = count - (count % 3);
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = en / 3;
++        break;
++    case R100_VF_PRIM_TRIANGLE_FAN:
++        glprim = GL_TRIANGLE_FAN;
++        en = count;
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = count >= 3 ? count - 2 : 0;
++        break;
++    case R100_VF_PRIM_TRIANGLE_STRIP:
++    case R100_VF_PRIM_QUAD_STRIP:
++        glprim = GL_TRIANGLE_STRIP;
++        en = count;
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = count >= 3 ? count - 2 : 0;
++        break;
++    case R100_VF_PRIM_RECTANGLE_LIST:
++        glprim = GL_TRIANGLES;
++        for (unsigned int i = 0; i + 2 < count; i += 3) {
++            ATIVertex v0, v1, v2, v3;
++
++            r100_gl_pack_vertex(s, draw, &vertices[i], &v0);
++            r100_gl_pack_vertex(s, draw, &vertices[i + 1], &v1);
++            r100_gl_pack_vertex(s, draw, &vertices[i + 2], &v2);
++            v3 = v2;
++            v3.x = v0.x + v2.x - v1.x;
++            v3.y = v0.y + v2.y - v1.y;
++            v3.z = v0.z + v2.z - v1.z;
++            v3.rhw = v0.rhw + v2.rhw - v1.rhw;
++            for (int c = 0; c < 4; c++) {
++                v3.c0[c] = v0.c0[c] + v2.c0[c] - v1.c0[c];
++                v3.c1[c] = v0.c1[c] + v2.c1[c] - v1.c1[c];
++            }
++            for (int c = 0; c < 3; c++) {
++                v3.tc[c][0] = v0.tc[c][0] + v2.tc[c][0] - v1.tc[c][0];
++                v3.tc[c][1] = v0.tc[c][1] + v2.tc[c][1] - v1.tc[c][1];
++                v3.tc[c][2] = v0.tc[c][2] + v2.tc[c][2] - v1.tc[c][2];
++            }
++            gl->vbuf[en++] = v0;
++            gl->vbuf[en++] = v1;
++            gl->vbuf[en++] = v2;
++            gl->vbuf[en++] = v0;
++            gl->vbuf[en++] = v2;
++            gl->vbuf[en++] = v3;
++            submitted += 2;
++        }
++        break;
++    case R100_VF_PRIM_QUAD_LIST:
++        glprim = GL_TRIANGLES;
++        for (unsigned int i = 0; i + 3 < count; i += 4) {
++            ATIVertex v0, v1, v2, v3;
++
++            r100_gl_pack_vertex(s, draw, &vertices[i], &v0);
++            r100_gl_pack_vertex(s, draw, &vertices[i + 1], &v1);
++            r100_gl_pack_vertex(s, draw, &vertices[i + 2], &v2);
++            r100_gl_pack_vertex(s, draw, &vertices[i + 3], &v3);
++            gl->vbuf[en++] = v0;
++            gl->vbuf[en++] = v1;
++            gl->vbuf[en++] = v2;
++            gl->vbuf[en++] = v0;
++            gl->vbuf[en++] = v2;
++            gl->vbuf[en++] = v3;
++            submitted += 2;
++        }
++        break;
++    case R100_VF_PRIM_POLYGON:
++        glprim = GL_TRIANGLE_FAN;
++        en = count;
++        for (unsigned int i = 0; i < en; i++) {
++            r100_gl_pack_vertex(s, draw, &vertices[i], &gl->vbuf[i]);
++        }
++        submitted = count >= 3 ? count - 2 : 0;
++        break;
++    default:
++        gl->fb_prim++;
++        gl->sw_fallbacks++;
++        r100_gl_fallback_sync(s, draw);
++        return false;
++    }
++
++    if (en) {
++        int vx0 = st.sc_x1 + 1, vy0 = st.sc_y1 + 1;
++        int vx1 = st.sc_x0 - 1, vy1 = st.sc_y0 - 1;
++        bool use_vbounds = primitive != R100_VF_PRIM_POINT_LIST;
++        ATIGLTrack *k;
++
++        for (unsigned int i = 0; i < en && use_vbounds; i++) {
++            float x = gl->vbuf[i].x, y = gl->vbuf[i].y;
++
++            if (!isfinite(x) || !isfinite(y) ||
++                fabsf(x) >= 16384.0f || fabsf(y) >= 16384.0f) {
++                use_vbounds = false;
++                break;
++            }
++            vx0 = MIN(vx0, (int)floorf(x) - 1);
++            vy0 = MIN(vy0, (int)floorf(y) - 1);
++            vx1 = MAX(vx1, (int)ceilf(x) + 1);
++            vy1 = MAX(vy1, (int)ceilf(y) + 1);
++        }
++        if (use_vbounds) {
++            vx0 = MAX(vx0, (int)st.sc_x0);
++            vy0 = MAX(vy0, (int)st.sc_y0);
++            vx1 = MIN(vx1, (int)st.sc_x1);
++            vy1 = MIN(vy1, (int)st.sc_y1);
++        } else {
++            vx0 = st.sc_x0;
++            vy0 = st.sc_y0;
++            vx1 = st.sc_x1;
++            vy1 = st.sc_y1;
++        }
++
++        qemu_mutex_lock(&gl->lock);
++        k = r100_gl_track_acquire(s, gl, &st.color, draw->color_pitch_reg);
++        k->gen++;
++        r100_gl_track_dirty(k, vx0, vy0, vx1, vy1);
++        gl->draws++;
++        gl->verts += en;
++        qemu_mutex_unlock(&gl->lock);
++        ati_glr_draw(gl->r, &st, glprim, gl->vbuf, en);
++        s->r100_3d.submitted_primitives += submitted;
++    }
++    return true;
++}
++
++static void r100_gl_clear_zmask(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++    ATI3DState *r = &s->r100_3d;
++    uint32_t rb3d = r100_context_read(r, R100_RB3D_CNTL);
++    uint32_t cpitch = r100_context_read(r, R100_RB3D_COLORPITCH);
++    uint8_t cf = r100_gl_color_fmt(extract32(rb3d, R100_RB3D_COLOR_FORMAT_SHIFT,
++                                             5));
++    unsigned int bpp = ati_fmt_bpp(cf);
++    uint32_t tl = r->re_top_left;
++    uint32_t wh = r100_context_read(r, R100_RE_WIDTH_HEIGHT);
++    ATIImage color = { 0 };
++    uint32_t zcntl = r100_context_read(r, R100_RB3D_ZSTENCILCNTL);
++    unsigned int zfmt = zcntl & 0xfU;
++    bool z16 = (zfmt == 0 || zfmt == 7);
++    bool z24 = (zfmt == 2 || zfmt == 3 || zfmt == 9);
++    uint32_t dcv = r->depth_clear_value;
++    float z = z16 ? (dcv & 0xffffU) / 65535.0f :
++              (z24 ? (dcv & 0xffffffU) / 16777215.0f :
++                     (float)((double)dcv / 4294967295.0));
++    int stencil = ((rb3d & R100_RB3D_STENCIL_ENABLE) && z24) ?
++                  (int)(dcv >> 24) : -1;
++    int x0 = tl & 0x7ffU;
++    int y0 = (tl >> 16) & 0x7ffU;
++    int w = (wh & 0x7ffU) + 1;
++    int h = ((wh >> 16) & 0x7ffU) + 1;
++
++    if (!gl || !gl->r || !bpp || !(cpitch & 0x1ff8U)) {
++        return;
++    }
++    color.mc = r100_context_read(r, R100_RB3D_COLOROFFSET) & ~15U;
++    color.w = cpitch & 0x1ff8U;
++    color.h = y0 + h;
++    color.pitch = color.w * bpp;
++    color.fmt = cf;
++    if (color.h > R100_GL_TARGET_H) {
++        return;
++    }
++
++    qemu_mutex_lock(&gl->lock);
++    r100_gl_track_acquire(s, gl, &color, cpitch)->gen++;
++    gl->zclears++;
++    qemu_mutex_unlock(&gl->lock);
++    ati_glr_depth_clear(gl->r, &color,
++                        r100_context_read(r, R100_RB3D_DEPTHOFFSET) & ~15U,
++                        z, stencil, x0, y0, w, h);
++}
++
++static void ati_3d_gl_sync_scratch(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++
++    if (!gl || !gl->r || !qatomic_read(&gl->any_cached)) {
++        return;
++    }
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++        ATIImage img;
++        uint32_t gen;
++        uint64_t off;
++        size_t len;
++        int x0, y0, w, h;
++
++        r100_gl_track_land_locked(s, gl, k);
++        if (!k->gl_owned || !k->dirty || k->reading) {
++            continue;
++        }
++        img = k->img;
++        len = (size_t)img.pitch * img.h;
++        if (k->tiled || !ati_r100_gpu_vram_offset(s, img.mc, len, &off)) {
++            if (r100_gl_readback_slot(s, gl, k)) {
++                gl->rb_why[ATI_3D_SYNC_STATUS]++;
++            }
++            continue;
++        }
++        x0 = k->dx0;
++        y0 = k->dy0;
++        w = k->dx1 - x0 + 1;
++        h = k->dy1 - y0 + 1;
++        gen = k->gen;
++        k->reading = true;
++        qemu_mutex_unlock(&gl->lock);
++
++        ati_glr_target_read_rect(gl->r, &img, x0, y0, w, h,
++                                 s->vga.vram_ptr + off);
++        memory_region_set_dirty(&s->vga.vram, off + (size_t)y0 * img.pitch,
++                                (size_t)h * img.pitch);
++
++        qemu_mutex_lock(&gl->lock);
++        k->reading = false;
++        r100_gl_track_land_locked(s, gl, k);
++        if (k->gl_owned && k->gen == gen) {
++            k->dirty = false;
++        }
++        gl->readbacks++;
++        gl->rb_why[ATI_3D_SYNC_STATUS]++;
++    }
++    qemu_mutex_unlock(&gl->lock);
++}
++
++void ati_3d_gl_sync(ATIVGAState *s, int why)
++{
++    ATI3DGL *gl = s->r100_gl;
++
++    if (!gl || !gl->r) {
++        return;
++    }
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++
++        r100_gl_track_land_locked(s, gl, k);
++        if (k->gl_owned && r100_gl_readback_slot(s, gl, k)) {
++            gl->rb_why[why]++;
++        }
++    }
++    qemu_mutex_unlock(&gl->lock);
++}
++
++void ati_3d_gl_sync_range(ATIVGAState *s, uint64_t addr, uint64_t len,
++                          bool is_write, int why)
++{
++    ATI3DGL *gl = s->r100_gl;
++
++    if (!gl || !gl->r || !len || !qatomic_read(&gl->any_cached)) {
++        return;
++    }
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++        uint64_t a, b;
++
++        r100_gl_track_land_locked(s, gl, k);
++        if (!k->img.w) {
++            continue;
++        }
++        a = k->img.mc;
++        b = a + r100_gl_target_span(k);
++        if (addr < b && addr + len > a) {
++            if (k->gl_owned && (is_write || k->dirty) &&
++                r100_gl_readback_slot(s, gl, k)) {
++                gl->rb_why[why]++;
++            }
++            if (is_write) {
++                k->gl_valid = false;
++            }
++        }
++    }
++    if (is_write) {
++        for (unsigned int i = 0; i < R100_GL_TEXC_N; i++) {
++            ATIGLTexCache *c = &gl->texc[i];
++
++            if (c->valid && addr < (uint64_t)c->mc + c->len &&
++                addr + len > c->mc) {
++                c->valid = false;
++            }
++        }
++        r100_gl_refresh_cached_locked(gl);
++    }
++    qemu_mutex_unlock(&gl->lock);
++}
++
++bool ati_3d_gl_fill(ATIVGAState *s, uint64_t dst_addr,
++                    uint32_t dst_pitch_bytes, unsigned int dst_tile,
++                    int x, int y, int w, int h, unsigned int bpp,
++                    uint32_t color, bool need_swap, bool write_mask_active,
++                    bool color_compare_active)
++{
++    ATI3DGL *gl = s->r100_gl;
++    ATIGLTrack *hit = NULL;
++    ATIImage img;
++    uint8_t px[4] = { 0 };
++    unsigned int bypp = bpp / 8;
++
++    if (!gl || !gl->r || dst_tile || need_swap || write_mask_active ||
++        color_compare_active || !bypp || bypp > 4 || bypp == 3 ||
++        w <= 0 || h <= 0) {
++        return false;
++    }
++
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++
++        if (k->gl_owned && !k->tiled && k->img.mc == dst_addr &&
++            k->img.pitch == dst_pitch_bytes &&
++            ati_fmt_bpp(k->img.fmt) == bypp &&
++            x >= 0 && y >= 0 && x + w <= k->img.w && y + h <= k->img.h) {
++            hit = k;
++            break;
++        }
++    }
++    if (!hit) {
++        qemu_mutex_unlock(&gl->lock);
++        return false;
++    }
++    hit->gen++;
++    hit->lru = ++gl->tick;
++    r100_gl_track_dirty(hit, x, y, x + w - 1, y + h - 1);
++    img = hit->img;
++    gl->gl_fills++;
++    qemu_mutex_unlock(&gl->lock);
++
++    stn_le_p(px, bypp, color);
++    ati_glr_fill(gl->r, &img, x, y, w, h, px);
++    return true;
++}
++
++void ati_3d_gl_vram_written(ATIVGAState *s, uint64_t offset, uint64_t len)
++{
++    ATI3DGL *gl = s->r100_gl;
++    uint64_t fb_start;
++    uint64_t mc_addr;
++
++    if (!gl || !len || !qatomic_read(&gl->any_cached)) {
++        return;
++    }
++    fb_start = (uint64_t)(s->r100_3d.mc_fb_location & 0xffffU) << 16;
++    mc_addr = fb_start + offset;
++
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++        uint64_t a, b;
++
++        if (!k->img.w) {
++            continue;
++        }
++        a = k->img.mc;
++        b = a + r100_gl_target_span(k);
++        if (mc_addr < b && mc_addr + len > a) {
++            if (k->gl_owned && r100_gl_readback_slot(s, gl, k)) {
++                gl->rb_why[ATI_3D_SYNC_2D]++;
++            }
++            k->gl_valid = false;
++        }
++    }
++    for (unsigned int i = 0; i < R100_GL_TEXC_N; i++) {
++        ATIGLTexCache *c = &gl->texc[i];
++
++        if (c->valid && c->in_vram && offset < c->vram_off + c->len &&
++            offset + len > c->vram_off) {
++            c->valid = false;
++        }
++    }
++    r100_gl_refresh_cached_locked(gl);
++    qemu_mutex_unlock(&gl->lock);
++}
++
++void ati_3d_gl_scanout_sync(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++    uint64_t fb_start, mc_scan, scan_len;
++
++    if (!gl || !gl->r || !qatomic_read(&gl->any_cached)) {
++        return;
++    }
++    if (ati_glr_waiting(gl->r)) {
++        return;
++    }
++    fb_start = (uint64_t)(s->r100_3d.mc_fb_location & 0xffffU) << 16;
++    mc_scan = fb_start + s->crtc_offset_active;
++    scan_len = (uint64_t)s->vga.params.line_offset *
++               MAX((uint32_t)s->vga.vbe_regs[VBE_DISPI_INDEX_YRES], 480U);
++    if (!scan_len) {
++        scan_len = 640U * 480U * 4U;
++    }
++
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        ATIGLTrack *k = &gl->track[i];
++        uint64_t a, b;
++
++        r100_gl_track_land_locked(s, gl, k);
++        if (!k->gl_owned || !k->dirty || k->pending || k->reading ||
++            k->tiled || k->gen == k->read_gen) {
++            continue;
++        }
++        a = k->img.mc;
++        b = a + r100_gl_target_span(k);
++        if (mc_scan < b && mc_scan + scan_len > a) {
++            k->pending = ati_glr_target_read_async(gl->r, &k->img);
++            k->read_gen = k->gen;
++            gl->rb_why[ATI_3D_SYNC_SCANOUT]++;
++            gl->readbacks++;
++        }
++    }
++    qemu_mutex_unlock(&gl->lock);
++}
++
++void ati_3d_gl_init(ATIVGAState *s)
++{
++    ATI3DGL *gl;
++
++    if (!ati_has_rv100_3d(s) || s->r100_gl) {
++        return;
++    }
++    gl = g_new0(ATI3DGL, 1);
++    qemu_mutex_init(&gl->lock);
++    s->r100_gl = gl;
++    if (s->gl == ON_OFF_AUTO_OFF) {
++        snprintf(gl->info, sizeof(gl->info), "disabled (gl=off)");
++        info_report("ati-vga: RV100 GL acceleration disabled (gl=off)");
++        return;
++    }
++    gl->r = ati_glr_new(gl->info, sizeof(gl->info));
++    if (gl->r) {
++        info_report("ati-vga: RV100 host GL active: %s", gl->info);
++    } else {
++        warn_report("ati-vga: RV100 host GL unavailable (%s); using software 3D",
++                    gl->info);
++    }
++}
++
++void ati_3d_gl_reset(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++
++    if (!gl) {
++        return;
++    }
++    if (gl->r) {
++        ati_glr_finish(gl->r);
++    }
++    qemu_mutex_lock(&gl->lock);
++    for (int i = 0; i < R100_GL_MAX_TRACK; i++) {
++        if (gl->track[i].pending) {
++            ati_glr_read_free(gl->track[i].pending);
++        }
++        memset(&gl->track[i], 0, sizeof(gl->track[i]));
++    }
++    memset(gl->texc, 0, sizeof(gl->texc));
++    qatomic_set(&gl->any_cached, 0);
++    qemu_mutex_unlock(&gl->lock);
++}
++
++void ati_3d_gl_fini(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++
++    if (!gl) {
++        return;
++    }
++    ati_3d_gl_reset(s);
++    if (gl->r) {
++        ati_glr_destroy(gl->r);
++        gl->r = NULL;
++    }
++    g_free(gl->vbuf);
++    gl->vbuf = NULL;
++    qemu_mutex_destroy(&gl->lock);
++    g_free(gl);
++    s->r100_gl = NULL;
++}
++
++char *ati_3d_gl_stats(ATIVGAState *s)
++{
++    ATI3DGL *gl = s->r100_gl;
++    uint64_t total_draws;
++    double pct = 0.0;
++
++    if (!gl) {
++        return g_strdup("gl=off (not RV100 3D)");
++    }
++    qemu_mutex_lock(&gl->lock);
++    total_draws = gl->draws + gl->sw_fallbacks + gl->fb_nogl;
++    if (total_draws) {
++        pct = 100.0 * (double)gl->draws / (double)total_draws;
++    }
++    snprintf(gl->stats, sizeof(gl->stats),
++             "gl=%s (%s) drawn=%" PRIu64 " fallback=%" PRIu64
++             " (%.2f%% offloaded; sw=%" PRIu64 " state=%" PRIu64
++             " tex=%" PRIu64 " prim=%" PRIu64 ") verts=%" PRIu64
++             " uploads=%" PRIu64 " skips=%" PRIu64
++             " readbacks=%" PRIu64 " joined=%" PRIu64
++             " (2d=%" PRIu64 " status=%" PRIu64 " scanout=%" PRIu64
++             " tex=%" PRIu64 ") tex_up=%" PRIu64 " tex_hit=%" PRIu64
++             " zclears=%" PRIu64 " gl_fills=%" PRIu64,
++             gl->r ? "on" : "off", gl->info[0] ? gl->info : "none",
++             gl->draws, gl->sw_fallbacks + gl->fb_nogl, pct,
++             gl->fb_nogl, gl->fb_state, gl->fb_tex, gl->fb_prim,
++             gl->verts, gl->uploads, gl->upload_skips, gl->readbacks,
++             gl->readbacks_joined, gl->rb_why[ATI_3D_SYNC_2D],
++             gl->rb_why[ATI_3D_SYNC_STATUS], gl->rb_why[ATI_3D_SYNC_SCANOUT],
++             gl->rb_why[ATI_3D_SYNC_TEX], gl->tex_uploads, gl->tex_hits,
++             gl->zclears, gl->gl_fills);
++    qemu_mutex_unlock(&gl->lock);
++    return g_strdup(gl->stats);
++}
++
+ static const VMStateDescription vmstate_ati_3d_vertex_array = {
+     .name = "ati-vga/r100-3d/vertex-array",
+     .version_id = 1,
+diff --git a/hw/display/ati_gl.c b/hw/display/ati_gl.c
+new file mode 100644
+index 0000000..eb57cd8
+--- /dev/null
++++ b/hw/display/ati_gl.c
+@@ -0,0 +1,332 @@
++/*
++ * QEMU ATI Radeon (R100) emulation: run-time EGL/GLES loader.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * This work is licensed under the GNU GPL license version 2 or later.
++ */
++
++#include <ctype.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "ati_gl.h"
++
++#ifdef __linux__
++
++#include <dlfcn.h>
++
++typedef void *EGLDisplay;
++typedef void *EGLContext;
++typedef void *EGLSurface;
++typedef void *EGLConfig;
++typedef void *EGLDeviceEXT;
++typedef int32_t EGLint;
++typedef unsigned int EGLBoolean;
++typedef unsigned int EGLenum;
++
++#define EGL_NONE                        0x3038
++#define EGL_VENDOR                      0x3053
++#define EGL_VERSION                     0x3054
++#define EGL_EXTENSIONS                  0x3055
++#define EGL_OPENGL_ES_API               0x30A0
++#define EGL_CONTEXT_MAJOR_VERSION       0x3098
++#define EGL_CONTEXT_MINOR_VERSION       0x30FB
++#define EGL_PLATFORM_DEVICE_EXT         0x313F
++#define EGL_PLATFORM_SURFACELESS_MESA   0x31DD
++#define EGL_DRM_DEVICE_FILE_EXT         0x3233
++#define EGL_DRM_RENDER_NODE_FILE_EXT    0x3377
++
++static struct {
++    void *lib_egl;
++    void *lib_gles;
++    EGLDisplay dpy;
++    EGLContext ctx;
++    void *(*GetProcAddress)(const char *);
++    EGLDisplay (*GetPlatformDisplay)(EGLenum, void *, const EGLint *);
++    EGLBoolean (*Initialize)(EGLDisplay, EGLint *, EGLint *);
++    EGLBoolean (*Terminate)(EGLDisplay);
++    EGLBoolean (*BindAPI)(EGLenum);
++    EGLContext (*CreateContext)(EGLDisplay, EGLConfig, EGLContext,
++                                const EGLint *);
++    EGLBoolean (*DestroyContext)(EGLDisplay, EGLContext);
++    EGLBoolean (*MakeCurrent)(EGLDisplay, EGLSurface, EGLSurface, EGLContext);
++    const char *(*QueryString)(EGLDisplay, EGLint);
++    EGLint (*GetError)(void);
++    EGLBoolean (*QueryDevicesEXT)(EGLint, EGLDeviceEXT *, EGLint *);
++    const char *(*QueryDeviceStringEXT)(EGLDeviceEXT, EGLint);
++} egl;
++
++static bool ati_gl_ext_has(const char *exts, const char *name)
++{
++    size_t len = strlen(name);
++    const char *p = exts;
++
++    if (!exts) {
++        return false;
++    }
++    while ((p = strstr(p, name)) != NULL) {
++        if ((p == exts || p[-1] == ' ') &&
++            (p[len] == '\0' || p[len] == ' ')) {
++            return true;
++        }
++        p += len;
++    }
++    return false;
++}
++
++static bool ati_gl_strcasestr(const char *hay, const char *needle)
++{
++    size_t i, nlen;
++
++    if (!hay || !needle) {
++        return false;
++    }
++    nlen = strlen(needle);
++    for (; *hay; hay++) {
++        for (i = 0; i < nlen && hay[i]; i++) {
++            if (tolower((unsigned char)hay[i]) !=
++                tolower((unsigned char)needle[i])) {
++                break;
++            }
++        }
++        if (i == nlen) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool ati_gl_renderer_is_sw(const char *rend)
++{
++    return ati_gl_strcasestr(rend, "llvmpipe") ||
++           ati_gl_strcasestr(rend, "softpipe") ||
++           ati_gl_strcasestr(rend, "swrast") ||
++           ati_gl_strcasestr(rend, "swiftshader") ||
++           ati_gl_strcasestr(rend, "lavapipe");
++}
++
++static void *ati_gl_sym(const char *name)
++{
++    void *p = NULL;
++
++    if (egl.lib_gles) {
++        p = dlsym(egl.lib_gles, name);
++    }
++    if (!p && egl.GetProcAddress) {
++        p = egl.GetProcAddress(name);
++    }
++    return p;
++}
++
++bool ati_gl_open(ATIGL *gl, char *info, size_t infolen)
++{
++    EGLint major = 0, minor = 0;
++    static const EGLint ctx_attr[] = {
++        EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 0, EGL_NONE
++    };
++    const char *ext, *want, *allow_sw, *rend;
++    const char *picked_node = "default";
++    bool sw_ok;
++
++    memset(gl, 0, sizeof(*gl));
++    egl.lib_egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
++    if (!egl.lib_egl) {
++        snprintf(info, infolen, "libEGL.so.1 not available");
++        return false;
++    }
++    egl.lib_gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
++    if (!egl.lib_gles) {
++        snprintf(info, infolen, "libGLESv2.so.2 not available");
++        goto fail;
++    }
++#define EGLSYM(n) (*(void **)&egl.n = dlsym(egl.lib_egl, "egl" #n))
++    EGLSYM(GetProcAddress);
++    EGLSYM(Initialize);
++    EGLSYM(Terminate);
++    EGLSYM(BindAPI);
++    EGLSYM(CreateContext);
++    EGLSYM(DestroyContext);
++    EGLSYM(MakeCurrent);
++    EGLSYM(QueryString);
++    EGLSYM(GetError);
++#undef EGLSYM
++    if (!egl.GetProcAddress || !egl.Initialize || !egl.CreateContext ||
++        !egl.MakeCurrent || !egl.QueryString || !egl.BindAPI) {
++        snprintf(info, infolen, "libEGL.so.1 lacks core entry points");
++        goto fail;
++    }
++
++    want = getenv("RETROBOOT_EGL_RENDER_NODE");
++    if (want && !*want) {
++        want = NULL;
++    }
++    allow_sw = getenv("RETROBOOT_ALLOW_SW_GL");
++    sw_ok = allow_sw && !strcmp(allow_sw, "1");
++
++    ext = egl.QueryString(NULL, EGL_EXTENSIONS);
++    *(void **)&egl.GetPlatformDisplay =
++        egl.GetProcAddress("eglGetPlatformDisplayEXT");
++
++    if (ati_gl_ext_has(ext, "EGL_EXT_platform_base") &&
++        ati_gl_ext_has(ext, "EGL_EXT_platform_device") &&
++        ati_gl_ext_has(ext, "EGL_EXT_device_enumeration") &&
++        egl.GetPlatformDisplay) {
++        EGLDeviceEXT devs[32], picked = NULL, sw_picked = NULL;
++        EGLint ndevs = 0, i;
++
++        *(void **)&egl.QueryDevicesEXT =
++            egl.GetProcAddress("eglQueryDevicesEXT");
++        *(void **)&egl.QueryDeviceStringEXT =
++            egl.GetProcAddress("eglQueryDeviceStringEXT");
++        if (!egl.QueryDevicesEXT || !egl.QueryDeviceStringEXT ||
++            !egl.QueryDevicesEXT(32, devs, &ndevs) || ndevs <= 0) {
++            snprintf(info, infolen, "eglQueryDevicesEXT returned no devices");
++            goto fail;
++        }
++        for (i = 0; i < ndevs; i++) {
++            const char *dext =
++                egl.QueryDeviceStringEXT(devs[i], EGL_EXTENSIONS);
++            const char *node = NULL;
++            bool is_sw;
++
++            if (!dext) {
++                continue;
++            }
++            is_sw = ati_gl_ext_has(dext, "EGL_MESA_device_software");
++            if (is_sw && !sw_ok) {
++                continue;
++            }
++            if (ati_gl_ext_has(dext, "EGL_EXT_device_drm_render_node")) {
++                node = egl.QueryDeviceStringEXT(devs[i],
++                                                EGL_DRM_RENDER_NODE_FILE_EXT);
++            }
++            if ((!node || !*node) &&
++                ati_gl_ext_has(dext, "EGL_EXT_device_drm")) {
++                node = egl.QueryDeviceStringEXT(devs[i],
++                                                EGL_DRM_DEVICE_FILE_EXT);
++            }
++            if (want) {
++                if (!is_sw && node && !strcmp(node, want)) {
++                    picked = devs[i];
++                    picked_node = node;
++                    break;
++                }
++            } else if (is_sw) {
++                if (!sw_picked) {
++                    sw_picked = devs[i];
++                }
++            } else if (node && *node) {
++                picked = devs[i];
++                picked_node = node;
++                break;
++            } else if (!picked) {
++                picked = devs[i];
++            }
++        }
++        if (!picked && !want && sw_ok && sw_picked) {
++            picked = sw_picked;
++            picked_node = "software";
++        }
++        if (!picked) {
++            if (want) {
++                snprintf(info, infolen, "EGL render node %.80s not found",
++                         want);
++            } else {
++                snprintf(info, infolen,
++                         "no hardware DRM render node EGL device found");
++            }
++            goto fail;
++        }
++        egl.dpy = egl.GetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, picked, NULL);
++    } else if (!want && ati_gl_ext_has(ext, "EGL_MESA_platform_surfaceless") &&
++               egl.GetPlatformDisplay) {
++        egl.dpy = egl.GetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,
++                                         NULL, NULL);
++        picked_node = "surfaceless";
++    } else {
++        snprintf(info, infolen,
++                 want ? "EGL lacks EGL_EXT_platform_device for %.80s"
++                      : "EGL has no device or surfaceless platform",
++                 want ? want : "");
++        goto fail;
++    }
++
++    if (!egl.dpy || !egl.Initialize(egl.dpy, &major, &minor)) {
++        snprintf(info, infolen, "eglInitialize failed (0x%x)",
++                 egl.GetError ? egl.GetError() : 0);
++        goto fail;
++    }
++    ext = egl.QueryString(egl.dpy, EGL_EXTENSIONS);
++    if (!ati_gl_ext_has(ext, "EGL_KHR_surfaceless_context") ||
++        !ati_gl_ext_has(ext, "EGL_KHR_no_config_context")) {
++        snprintf(info, infolen, "EGL lacks surfaceless/no-config contexts");
++        goto fail;
++    }
++    if (!egl.BindAPI(EGL_OPENGL_ES_API)) {
++        snprintf(info, infolen, "no OpenGL ES API");
++        goto fail;
++    }
++    egl.ctx = egl.CreateContext(egl.dpy, NULL, NULL, ctx_attr);
++    if (!egl.ctx) {
++        snprintf(info, infolen, "no OpenGL ES 3.0 context (0x%x)",
++                 egl.GetError());
++        goto fail;
++    }
++    if (!egl.MakeCurrent(egl.dpy, NULL, NULL, egl.ctx)) {
++        snprintf(info, infolen, "eglMakeCurrent failed (0x%x)", egl.GetError());
++        goto fail;
++    }
++#define ATI_GL_LOAD(ret, name, args) \
++    *(void **)&gl->name = ati_gl_sym("gl" #name); \
++    if (!gl->name) { \
++        snprintf(info, infolen, "missing gl" #name); \
++        goto fail; \
++    }
++    ATI_GL_FUNCS(ATI_GL_LOAD)
++#undef ATI_GL_LOAD
++    rend = (const char *)gl->GetString(GL_RENDERER);
++    if (rend && !sw_ok && ati_gl_renderer_is_sw(rend)) {
++        snprintf(info, infolen,
++                 "software GL renderer rejected (set RETROBOOT_ALLOW_SW_GL=1)");
++        goto fail;
++    }
++    snprintf(info, infolen, "EGL %d.%d (%s), GL %s; %s", major, minor,
++             picked_node, (const char *)gl->GetString(GL_VERSION),
++             rend ? rend : "?");
++    return true;
++
++fail:
++    ati_gl_close();
++    return false;
++}
++
++void ati_gl_close(void)
++{
++    if (egl.dpy && egl.MakeCurrent) {
++        egl.MakeCurrent(egl.dpy, NULL, NULL, NULL);
++    }
++    if (egl.ctx && egl.DestroyContext) {
++        egl.DestroyContext(egl.dpy, egl.ctx);
++    }
++    if (egl.dpy && egl.Terminate) {
++        egl.Terminate(egl.dpy);
++    }
++    egl.ctx = NULL;
++    egl.dpy = NULL;
++}
++
++#else /* !__linux__ */
++
++bool ati_gl_open(ATIGL *gl, char *info, size_t infolen)
++{
++    memset(gl, 0, sizeof(*gl));
++    snprintf(info, infolen, "RV100 EGL/GLES backend is only available on Linux");
++    return false;
++}
++
++void ati_gl_close(void)
++{
++}
++
++#endif
+diff --git a/hw/display/ati_gl.h b/hw/display/ati_gl.h
+new file mode 100644
+index 0000000..997cc45
+--- /dev/null
++++ b/hw/display/ati_gl.h
+@@ -0,0 +1,249 @@
++/*
++ * QEMU ATI Radeon (R100) emulation: host OpenGL ES 3.0 back end.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * This work is licensed under the GNU GPL license version 2 or later.
++ *
++ * libEGL/libGLESv2 are loaded at run time (dlopen), so the emulator has no
++ * link-time GL dependency and still runs (as a 2D card) where none exists.
++ * The context is surfaceless (EGL_MESA_platform_surfaceless): Mesa then uses
++ * the first render node with a hardware driver, else llvmpipe.  No window
++ * system is involved.
++ */
++#ifndef ATI_GL_H
++#define ATI_GL_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/* minimal GL ES 3.0 declarations (no GL headers needed at build time) */
++typedef unsigned int GLenum;
++typedef unsigned int GLuint;
++typedef int GLint;
++typedef int GLsizei;
++typedef unsigned char GLboolean;
++typedef unsigned int GLbitfield;
++typedef float GLfloat;
++typedef char GLchar;
++typedef intptr_t GLintptr;
++typedef intptr_t GLsizeiptr;
++typedef unsigned char GLubyte;
++typedef struct __GLsync *GLsync;
++typedef uint64_t GLuint64;
++
++#define GL_NO_ERROR                    0
++#define GL_FALSE                       0
++#define GL_TRUE                        1
++#define GL_POINTS                      0x0000
++#define GL_LINES                       0x0001
++#define GL_LINE_LOOP                   0x0002
++#define GL_LINE_STRIP                  0x0003
++#define GL_TRIANGLES                   0x0004
++#define GL_TRIANGLE_STRIP              0x0005
++#define GL_TRIANGLE_FAN                0x0006
++#define GL_NEVER                       0x0200
++#define GL_LESS                        0x0201
++#define GL_EQUAL                       0x0202
++#define GL_LEQUAL                      0x0203
++#define GL_GREATER                     0x0204
++#define GL_NOTEQUAL                    0x0205
++#define GL_GEQUAL                      0x0206
++#define GL_ALWAYS                      0x0207
++#define GL_ZERO                        0
++#define GL_ONE                         1
++#define GL_SRC_COLOR                   0x0300
++#define GL_ONE_MINUS_SRC_COLOR         0x0301
++#define GL_SRC_ALPHA                   0x0302
++#define GL_ONE_MINUS_SRC_ALPHA         0x0303
++#define GL_DST_ALPHA                   0x0304
++#define GL_ONE_MINUS_DST_ALPHA         0x0305
++#define GL_DST_COLOR                   0x0306
++#define GL_ONE_MINUS_DST_COLOR         0x0307
++#define GL_SRC_ALPHA_SATURATE          0x0308
++#define GL_CONSTANT_COLOR              0x8001
++#define GL_ONE_MINUS_CONSTANT_COLOR    0x8002
++#define GL_CONSTANT_ALPHA              0x8003
++#define GL_ONE_MINUS_CONSTANT_ALPHA    0x8004
++#define GL_FUNC_ADD                    0x8006
++#define GL_MIN                         0x8007
++#define GL_MAX                         0x8008
++#define GL_FUNC_SUBTRACT               0x800A
++#define GL_FUNC_REVERSE_SUBTRACT       0x800B
++#define GL_FRONT                       0x0404
++#define GL_BACK                        0x0405
++#define GL_FRONT_AND_BACK              0x0408
++#define GL_CULL_FACE                   0x0B44
++#define GL_DEPTH_TEST                  0x0B71
++#define GL_STENCIL_TEST                0x0B90
++#define GL_BLEND                       0x0BE2
++#define GL_SCISSOR_TEST                0x0C11
++#define GL_DITHER                      0x0BD0
++#define GL_POLYGON_OFFSET_FILL         0x8037
++#define GL_CW                          0x0900
++#define GL_CCW                         0x0901
++#define GL_KEEP                        0x1E00
++#define GL_REPLACE                     0x1E01
++#define GL_INCR                        0x1E02
++#define GL_DECR                        0x1E03
++#define GL_INVERT                      0x150A
++#define GL_INCR_WRAP                   0x8507
++#define GL_DECR_WRAP                   0x8508
++#define GL_TEXTURE_2D                  0x0DE1
++#define GL_TEXTURE0                    0x84C0
++#define GL_TEXTURE_MAG_FILTER          0x2800
++#define GL_TEXTURE_MIN_FILTER          0x2801
++#define GL_TEXTURE_WRAP_S              0x2802
++#define GL_TEXTURE_WRAP_T              0x2803
++#define GL_TEXTURE_MAX_LEVEL           0x813D
++#define GL_TEXTURE_BASE_LEVEL          0x813C
++#define GL_NEAREST                     0x2600
++#define GL_LINEAR                      0x2601
++#define GL_NEAREST_MIPMAP_NEAREST      0x2700
++#define GL_LINEAR_MIPMAP_NEAREST       0x2701
++#define GL_NEAREST_MIPMAP_LINEAR       0x2702
++#define GL_LINEAR_MIPMAP_LINEAR        0x2703
++#define GL_REPEAT                      0x2901
++#define GL_CLAMP_TO_EDGE               0x812F
++#define GL_MIRRORED_REPEAT             0x8370
++#define GL_RGBA                        0x1908
++#define GL_RGBA8                       0x8058
++#define GL_UNSIGNED_BYTE               0x1401
++#define GL_UNSIGNED_SHORT              0x1403
++#define GL_UNSIGNED_INT                0x1405
++#define GL_FLOAT                       0x1406
++#define GL_DEPTH_COMPONENT             0x1902
++#define GL_DEPTH24_STENCIL8            0x88F0
++#define GL_DEPTH_STENCIL               0x84F9
++#define GL_UNSIGNED_INT_24_8           0x84FA
++#define GL_FRAMEBUFFER                 0x8D40
++#define GL_READ_FRAMEBUFFER            0x8CA8
++#define GL_DRAW_FRAMEBUFFER            0x8CA9
++#define GL_RENDERBUFFER                0x8D41
++#define GL_COLOR_ATTACHMENT0           0x8CE0
++#define GL_DEPTH_STENCIL_ATTACHMENT    0x821A
++#define GL_FRAMEBUFFER_COMPLETE        0x8CD5
++#define GL_COLOR_BUFFER_BIT            0x00004000
++#define GL_DEPTH_BUFFER_BIT            0x00000100
++#define GL_STENCIL_BUFFER_BIT          0x00000400
++#define GL_ARRAY_BUFFER                0x8892
++#define GL_ELEMENT_ARRAY_BUFFER        0x8893
++#define GL_PIXEL_PACK_BUFFER           0x88EB
++#define GL_STREAM_DRAW                 0x88E0
++#define GL_STREAM_READ                 0x88E1
++#define GL_VERTEX_SHADER               0x8B31
++#define GL_FRAGMENT_SHADER             0x8B30
++#define GL_COMPILE_STATUS              0x8B81
++#define GL_LINK_STATUS                 0x8B82
++#define GL_INFO_LOG_LENGTH             0x8B84
++#define GL_UNPACK_ALIGNMENT            0x0CF5
++#define GL_PACK_ALIGNMENT              0x0D05
++#define GL_UNPACK_ROW_LENGTH           0x0CF2
++#define GL_PACK_ROW_LENGTH             0x0D02
++#define GL_VENDOR                      0x1F00
++#define GL_RENDERER                    0x1F01
++#define GL_VERSION                     0x1F02
++#define GL_MAP_READ_BIT                0x0001
++#define GL_SYNC_GPU_COMMANDS_COMPLETE  0x9117
++#define GL_SYNC_FLUSH_COMMANDS_BIT     0x00000001
++#define GL_NEAREST_                    GL_NEAREST
++
++#define ATI_GL_FUNCS(X) \
++    X(const GLubyte *, GetString, (GLenum)) \
++    X(GLenum, GetError, (void)) \
++    X(void, Viewport, (GLint, GLint, GLsizei, GLsizei)) \
++    X(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
++    X(void, Enable, (GLenum)) \
++    X(void, Disable, (GLenum)) \
++    X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, ClearDepthf, (GLfloat)) \
++    X(void, ClearStencil, (GLint)) \
++    X(void, Clear, (GLbitfield)) \
++    X(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) \
++    X(void, DepthMask, (GLboolean)) \
++    X(void, DepthFunc, (GLenum)) \
++    X(void, DepthRangef, (GLfloat, GLfloat)) \
++    X(void, StencilFunc, (GLenum, GLint, GLuint)) \
++    X(void, StencilOp, (GLenum, GLenum, GLenum)) \
++    X(void, StencilMask, (GLuint)) \
++    X(void, BlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
++    X(void, BlendEquationSeparate, (GLenum, GLenum)) \
++    X(void, BlendColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, CullFace, (GLenum)) \
++    X(void, FrontFace, (GLenum)) \
++    X(void, PolygonOffset, (GLfloat, GLfloat)) \
++    X(void, LineWidth, (GLfloat)) \
++    X(void, GenTextures, (GLsizei, GLuint *)) \
++    X(void, DeleteTextures, (GLsizei, const GLuint *)) \
++    X(void, BindTexture, (GLenum, GLuint)) \
++    X(void, TexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, \
++                         GLenum, GLenum, const void *)) \
++    X(void, TexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, \
++                            GLenum, GLenum, const void *)) \
++    X(void, TexParameteri, (GLenum, GLenum, GLint)) \
++    X(void, PixelStorei, (GLenum, GLint)) \
++    X(void, ActiveTexture, (GLenum)) \
++    X(void, GenFramebuffers, (GLsizei, GLuint *)) \
++    X(void, DeleteFramebuffers, (GLsizei, const GLuint *)) \
++    X(void, BindFramebuffer, (GLenum, GLuint)) \
++    X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
++    X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
++    X(GLenum, CheckFramebufferStatus, (GLenum)) \
++    X(void, GenRenderbuffers, (GLsizei, GLuint *)) \
++    X(void, DeleteRenderbuffers, (GLsizei, const GLuint *)) \
++    X(void, BindRenderbuffer, (GLenum, GLuint)) \
++    X(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
++    X(void, BlitFramebuffer, (GLint, GLint, GLint, GLint, GLint, GLint, \
++                              GLint, GLint, GLbitfield, GLenum)) \
++    X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, \
++                         void *)) \
++    X(GLuint, CreateShader, (GLenum)) \
++    X(void, ShaderSource, (GLuint, GLsizei, const GLchar *const *, \
++                           const GLint *)) \
++    X(void, CompileShader, (GLuint)) \
++    X(void, GetShaderiv, (GLuint, GLenum, GLint *)) \
++    X(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *)) \
++    X(GLuint, CreateProgram, (void)) \
++    X(void, AttachShader, (GLuint, GLuint)) \
++    X(void, LinkProgram, (GLuint)) \
++    X(void, GetProgramiv, (GLuint, GLenum, GLint *)) \
++    X(void, GetProgramInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *)) \
++    X(void, UseProgram, (GLuint)) \
++    X(GLint, GetUniformLocation, (GLuint, const GLchar *)) \
++    X(void, BindAttribLocation, (GLuint, GLuint, const GLchar *)) \
++    X(void, Uniform1i, (GLint, GLint)) \
++    X(void, Uniform1f, (GLint, GLfloat)) \
++    X(void, Uniform2f, (GLint, GLfloat, GLfloat)) \
++    X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, Uniform4fv, (GLint, GLsizei, const GLfloat *)) \
++    X(void, Uniform1iv, (GLint, GLsizei, const GLint *)) \
++    X(void, Uniform4iv, (GLint, GLsizei, const GLint *)) \
++    X(void, DeleteShader, (GLuint)) \
++    X(void, DeleteProgram, (GLuint)) \
++    X(void, GenBuffers, (GLsizei, GLuint *)) \
++    X(void, DeleteBuffers, (GLsizei, const GLuint *)) \
++    X(void, BindBuffer, (GLenum, GLuint)) \
++    X(void, BufferData, (GLenum, GLsizeiptr, const void *, GLenum)) \
++    X(void, VertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, \
++                                  const void *)) \
++    X(void, EnableVertexAttribArray, (GLuint)) \
++    X(void, DisableVertexAttribArray, (GLuint)) \
++    X(void, VertexAttrib4f, (GLuint, GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, GenVertexArrays, (GLsizei, GLuint *)) \
++    X(void, BindVertexArray, (GLuint)) \
++    X(void, DrawArrays, (GLenum, GLint, GLsizei)) \
++    X(void, DrawElements, (GLenum, GLsizei, GLenum, const void *)) \
++    X(void, Finish, (void)) \
++    X(void, Flush, (void))
++
++typedef struct ATIGL {
++#define ATI_GL_PTR(ret, name, args) ret (*name) args;
++    ATI_GL_FUNCS(ATI_GL_PTR)
++#undef ATI_GL_PTR
++} ATIGL;
++
++/* loads EGL/GLES and makes a context current in the calling thread */
++bool ati_gl_open(ATIGL *gl, char *info, size_t infolen);
++void ati_gl_close(void);
++
++#endif
+diff --git a/hw/display/ati_gl_if.h b/hw/display/ati_gl_if.h
+new file mode 100644
+index 0000000..cc33de4
+--- /dev/null
++++ b/hw/display/ati_gl_if.h
+@@ -0,0 +1,157 @@
++/*
++ * QEMU ATI Radeon (R100) emulation: interface between the 3D state decoder
++ * (vCPU thread) and the GL renderer (its own thread).
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * This work is licensed under the GNU GPL license version 2 or later.
++ */
++#ifndef ATI_3D_H
++#define ATI_3D_H
++
++#include <stdbool.h>
++#include <stdint.h>
++
++/* canonical vertex: window-space position plus everything interpolated */
++typedef struct ATIVertex {
++    float x, y, z, rhw;        /* window x/y in pixels, z in [0,1], 1/w */
++    float c0[4];               /* diffuse RGBA */
++    float c1[4];               /* specular RGB, fog factor in [3] */
++    float tc[3][4];            /* s, t, q (r unused) per unit, already /w */
++} ATIVertex;
++
++enum {
++    ATI_FMT_NONE = 0,
++    ATI_FMT_ARGB1555, ATI_FMT_RGB565, ATI_FMT_ARGB8888, ATI_FMT_RGB332,
++    ATI_FMT_ARGB4444, ATI_FMT_I8, ATI_FMT_AI88, ATI_FMT_RGBA8888,
++    ATI_FMT_Y8, ATI_FMT_VYUY422, ATI_FMT_YVYU422, ATI_FMT_DXT1,
++    ATI_FMT_DXT23, ATI_FMT_DXT45, ATI_FMT_AI44,
++};
++
++/* a block of guest memory interpreted as a 2D image */
++typedef struct ATIImage {
++    uint32_t mc;               /* card address of texel/pixel (0,0) */
++    uint32_t pitch;            /* bytes per row */
++    uint16_t w, h;
++    uint8_t fmt;               /* ATI_FMT_* */
++    uint8_t swap;              /* 0 none, 1 16-bit, 2 32-bit, 3 half-dword */
++} ATIImage;
++
++typedef struct ATITexUnit {
++    bool enabled;
++    ATIImage img;              /* level 0 */
++    uint8_t levels;            /* mip levels present (1 = base only) */
++    uint32_t level_offs[12];   /* byte offset of each level from mc */
++    uint16_t level_w[12], level_h[12];
++    uint32_t level_pitch[12];
++    uint16_t min_filter, mag_filter;   /* GL enums */
++    uint16_t wrap_s, wrap_t;           /* GL enums */
++    float lod_bias;
++    float border[4];
++    uint64_t key;              /* identity of the uploaded texture */
++    uint32_t gen;              /* content generation */
++    bool chroma_key;
++    bool alpha_in_map;
++} ATITexUnit;
++
++typedef struct ATIStage {
++    uint32_t cblend, ablend;
++    float tfactor[4];
++} ATIStage;
++
++typedef struct ATIDrawState {
++    ATIImage color;            /* render target */
++    uint32_t depth_mc, depth_pitch;
++    uint8_t depth_fmt;         /* 16, 24 (with stencil), 32 */
++    bool z_test, z_write, stencil;
++    uint16_t z_func;
++    uint16_t st_func, st_fail, st_zfail, st_zpass;
++    uint8_t st_ref, st_mask, st_wmask;
++    bool blend;
++    uint16_t blend_src, blend_dst, blend_eq;
++    bool rop_enable;
++    uint8_t rop;
++    uint32_t plane_mask;
++    uint8_t color_mask;        /* bit 0 R, 1 G, 2 B, 3 A written */
++    bool scissor;
++    int16_t sc_x0, sc_y0, sc_x1, sc_y1;     /* inclusive */
++    uint8_t cull;              /* 0 none, 1 cull CW-front?, see renderer */
++    bool cull_enable;
++    uint16_t cull_face;        /* GL_FRONT/GL_BACK in screen winding */
++    bool front_ccw;
++    bool flat;                 /* flat shading of colours */
++    uint8_t flat_vtx;          /* provoking vertex */
++    bool alpha_test;
++    uint16_t alpha_func;
++    float alpha_ref;
++    bool fog;
++    float fog_color[4];
++    uint8_t fog_src;           /* 0 vertex fog factor (c1.a), 1 from z */
++    bool specular;
++    uint8_t tex_enable;        /* bit per unit */
++    uint8_t stage_enable;      /* bit per combiner stage */
++    ATITexUnit tex[3];
++    ATIStage stage[3];
++    bool persp_tex;
++    float solid[4];            /* RE_SOLID_COLOR */
++    bool solid_color;          /* diffuse shade solid */
++    float line_width;
++    float zbias_factor, zbias_const;
++    bool zbias;
++} ATIDrawState;
++
++/* render thread API (ati_glr.c) */
++typedef struct ATIRenderer ATIRenderer;
++ATIRenderer *ati_glr_new(char *info, size_t infolen);
++void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
++                  const ATIVertex *v, unsigned nv);
++/* make the texture identified by key current with these bytes (copied) */
++void ati_glr_texture(ATIRenderer *r, uint64_t key, uint32_t gen,
++                     const ATITexUnit *t, const uint8_t *data, size_t len);
++/* render-target content from guest memory (bytes in guest layout) */
++void ati_glr_target_upload(ATIRenderer *r, const ATIImage *img,
++                           const uint8_t *data);
++/* the same, taking ownership of data (g_malloc()ed, pitch * h bytes) */
++void ati_glr_target_upload_take(ATIRenderer *r, const ATIImage *img,
++                                uint8_t *data);
++/* fill [x, x+w) x [y, y+h) of a target with one pixel (px: guest bytes) */
++void ati_glr_fill(ATIRenderer *r, const ATIImage *img, int x, int y, int w,
++                  int h, const uint8_t px[4]);
++void ati_glr_depth_clear(ATIRenderer *r, const ATIImage *color,
++                         uint32_t depth_mc, float z, int stencil,
++                         int x, int y, int w, int h);
++/*
++ * Read the render target back into guest layout; waits.  Returns
++ * ati_vram_hash() of the pitch * h bytes at out once written.
++ */
++uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out);
++/* Read only [x, x+w) x [y, y+h) back into guest-layout buffer out; waits. */
++void ati_glr_target_read_rect(ATIRenderer *r, const ATIImage *img,
++                              int x, int y, int w, int h, uint8_t *out);
++typedef struct ATIReadJob {
++    ATIImage img;
++    uint8_t *buf;
++    size_t len;
++    uint64_t hash;              /* ati_vram_hash(buf, len), set before done */
++    int done;                   /* set by the render thread (atomic) */
++} ATIReadJob;
++/*
++ * True while the vCPU waits for the render thread with the BQL released
++ * (glr_push_wait): the device's 3D state is mid-operation, so other threads
++ * holding the BQL (the vblank timer) leave it alone.
++ */
++bool ati_glr_waiting(ATIRenderer *r);
++/* content hash of guest bytes (render-target change detection) */
++uint64_t ati_vram_hash(const uint8_t *p, size_t len);
++ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img);
++bool ati_glr_read_done(ATIReadJob *j);
++void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j);
++void ati_glr_read_free(ATIReadJob *j);
++void ati_glr_finish(ATIRenderer *r);
++void ati_glr_destroy(ATIRenderer *r);
++const char *ati_glr_info(ATIRenderer *r);
++
++/* pixel conversion helpers shared by both sides */
++unsigned ati_fmt_bpp(uint8_t fmt);
++
++#endif
+diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
+new file mode 100644
+index 0000000..4dbeba6
+--- /dev/null
++++ b/hw/display/ati_glr.c
+@@ -0,0 +1,1406 @@
++/*
++ * QEMU ATI Radeon (R100) emulation: OpenGL ES 3.0 renderer thread.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ *
++ * This work is licensed under the GNU GPL license version 2 or later.
++ *
++ * All GL calls happen on one thread that owns the context.  The device
++ * (vCPU thread) queues commands; reads wait for completion.  Guest memory is
++ * never touched here: uploads arrive as copies and readbacks are returned to
++ * the caller, which writes guest memory itself.
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/thread.h"
++#include "qemu/atomic.h"
++#include "qemu/log.h"
++#include "qemu/bswap.h"
++#include "qemu/main-loop.h"
++#include "hw/core/cpu.h"
++#include "ati_gl.h"
++#include "ati_gl_if.h"
++
++#define MAX_TARGETS 32
++#define MAX_TEXTURES 1024
++#define TARGET_H 2048
++
++typedef struct GLRTarget {
++    bool used;
++    uint32_t mc, pitch;
++    uint8_t fmt;
++    uint16_t w, h;
++    GLuint tex, fbo;
++    uint32_t depth_mc;         /* depth buffer attached, 0 = none yet */
++    GLuint depth_rb;
++    uint64_t lru;
++} GLRTarget;
++
++typedef struct GLRTexture {
++    bool used;
++    uint64_t key;
++    uint32_t gen;
++    GLuint tex;
++    uint16_t w, h;
++    uint64_t lru;
++    /* sampler state last applied */
++    uint16_t min, mag, ws, wt;
++} GLRTexture;
++
++enum { CMD_DRAW, CMD_TEX, CMD_UPLOAD, CMD_READ, CMD_CLEARZ, CMD_FINISH, CMD_READ_ASYNC,
++       CMD_FILL, CMD_QUIT };
++
++typedef struct GLRCmd {
++    int kind;
++    struct GLRCmd *next;
++    ATIDrawState st;
++    uint16_t prim;
++    unsigned nv;
++    ATIVertex *v;
++    ATIImage img;
++    ATITexUnit tu;
++    uint64_t key;
++    uint32_t gen;
++    uint8_t *data;
++    size_t len;
++    float z;
++    int stencil, x, y, w, h;
++    uint32_t depth_mc;
++    QemuEvent *done;
++    ATIReadJob *job;
++    uint64_t hash;              /* CMD_READ: ati_vram_hash of the result */
++    uint8_t px[4];              /* CMD_FILL: the pixel, guest bytes */
++} GLRCmd;
++
++struct ATIRenderer {
++    QemuThread thread;
++    QemuMutex lock;
++    QemuCond cond;
++    GLRCmd *head, *tail;
++    bool ok;
++    char info[256];
++    QemuEvent ready;
++    bool waiting;               /* vCPU waits with the BQL released (BQL) */
++
++    /* render thread only */
++    uint8_t *scratch;           /* RGBA8 rows for uploads and readbacks */
++    size_t scratch_len;
++    ATIGL gl;
++    GLuint prog, vao, vbo;
++    GLint u_fbsize, u_stage_c, u_stage_a, u_tfactor, u_stage_en, u_tex_en,
++          u_tex[3], u_alpha, u_alpharef, u_fog, u_fogcol, u_flags, u_solid;
++    GLRTarget targets[MAX_TARGETS];
++    GLRTexture texs[MAX_TEXTURES];
++    uint64_t tick;
++    GLRTarget *bound;
++    uint32_t bound_depth;
++};
++
++/* ---------------------------------------------------------------------
++ * Pixel formats.  Guest bytes are first permuted by the swap code
++ * (group: 0 none, 1 swap bytes in 16-bit units, 2 swap 16-bit halves,
++ * 3 = 1 then 2 = full 32-bit swap) and then read little-endian, as the chip
++ * would after its own byte swapper.
++ */
++
++unsigned ati_fmt_bpp(uint8_t fmt)
++{
++    switch (fmt) {
++    case ATI_FMT_I8: case ATI_FMT_RGB332: case ATI_FMT_Y8: case ATI_FMT_AI44:
++        return 1;
++    case ATI_FMT_ARGB1555: case ATI_FMT_RGB565: case ATI_FMT_ARGB4444:
++    case ATI_FMT_AI88: case ATI_FMT_VYUY422: case ATI_FMT_YVYU422:
++        return 2;
++    case ATI_FMT_ARGB8888: case ATI_FMT_RGBA8888:
++        return 4;
++    default:
++        return 0;
++    }
++}
++
++static inline uint32_t perm_byte_index(unsigned i, uint8_t code)
++{
++    /* byte i of the little-endian view comes from byte perm(i) in memory */
++    if (code & 1) {
++        i ^= 1;
++    }
++    if (code & 2) {
++        i ^= 2;
++    }
++    return i;
++}
++
++static inline uint8_t ex5(uint32_t v) { return (v << 3) | (v >> 2); }
++static inline uint8_t ex6(uint32_t v) { return (v << 2) | (v >> 4); }
++static inline uint8_t ex4(uint32_t v) { return (v << 4) | v; }
++
++static uint8_t clamp255(int v)
++{
++    return v < 0 ? 0 : v > 255 ? 255 : v;
++}
++
++static void yuv_to_rgba(int y, int u, int v, uint8_t *o)
++{
++    int c = y - 16, d = u - 128, e = v - 128;
++    o[0] = clamp255((298 * c + 409 * e + 128) >> 8);
++    o[1] = clamp255((298 * c - 100 * d - 208 * e + 128) >> 8);
++    o[2] = clamp255((298 * c + 516 * d + 128) >> 8);
++    o[3] = 255;
++}
++
++/*
++ * RetroBoot: fast paths for the per-frame conversions.  A game at 1920x1080
++ * converts every frame twice (the cleared back buffer up, the finished frame
++ * back), 2 M pixels each way; byte by byte that was most of a frame's time.
++ *
++ * With the row on a 32-bit boundary, byte b of pixel x's little-endian value
++ * is at (bpp * x + b) ^ swap (perm_byte_index), so a 16-bit pixel is a 16-bit
++ * load at (2x ^ (swap & 2)), big-endian when swap & 1, and a 32-bit pixel is a
++ * little- (swap 0) or big-endian (swap 3) load.  Results equal the generic
++ * loops below, which keep every other case.
++ */
++static uint32_t *dec16_lut[3];      /* render thread only */
++
++static int dec16_index(uint8_t fmt)
++{
++    switch (fmt) {
++    case ATI_FMT_ARGB1555: return 0;
++    case ATI_FMT_RGB565: return 1;
++    case ATI_FMT_ARGB4444: return 2;
++    default: return -1;
++    }
++}
++
++/* RGBA8 bytes of every 16-bit value, in memory order */
++static const uint32_t *dec16_table(int i)
++{
++    if (!dec16_lut[i]) {
++        uint32_t *t = g_new(uint32_t, 65536);
++        for (uint32_t v = 0; v < 65536; v++) {
++            uint8_t o[4];
++            switch (i) {
++            case 0:
++                o[0] = ex5((v >> 10) & 31); o[1] = ex5((v >> 5) & 31);
++                o[2] = ex5(v & 31); o[3] = (v & 0x8000) ? 255 : 0;
++                break;
++            case 1:
++                o[0] = ex5((v >> 11) & 31); o[1] = ex6((v >> 5) & 63);
++                o[2] = ex5(v & 31); o[3] = 255;
++                break;
++            default:
++                o[0] = ex4((v >> 8) & 15); o[1] = ex4((v >> 4) & 15);
++                o[2] = ex4(v & 15); o[3] = ex4(v >> 12);
++                break;
++            }
++            memcpy(&t[v], o, 4);
++        }
++        dec16_lut[i] = t;
++    }
++    return dec16_lut[i];
++}
++
++static bool decode_row_fast(const uint8_t *src, uint8_t *dst, unsigned w,
++                            uint8_t fmt, uint8_t swap, uint32_t row_base)
++{
++    int li = dec16_index(fmt);
++
++    if (row_base & 3) {
++        return false;
++    }
++    if (li >= 0) {
++        const uint32_t *lut = dec16_table(li);
++        unsigned xo = swap & 2;
++        if (swap & 1) {
++            for (unsigned x = 0; x < w; x++) {
++                memcpy(dst + 4 * x, &lut[lduw_be_p(src + ((2 * x) ^ xo))], 4);
++            }
++        } else {
++            for (unsigned x = 0; x < w; x++) {
++                memcpy(dst + 4 * x, &lut[lduw_le_p(src + ((2 * x) ^ xo))], 4);
++            }
++        }
++        return true;
++    }
++    if ((fmt == ATI_FMT_ARGB8888 || fmt == ATI_FMT_RGBA8888) &&
++        (swap == 0 || swap == 3)) {
++        for (unsigned x = 0; x < w; x++) {
++            uint32_t v = swap ? ldl_be_p(src + 4 * x) : ldl_le_p(src + 4 * x);
++            uint8_t *o = dst + 4 * x;
++            if (fmt == ATI_FMT_ARGB8888) {
++                o[0] = v >> 16; o[1] = v >> 8; o[2] = v; o[3] = v >> 24;
++            } else {
++                o[0] = v >> 24; o[1] = v >> 16; o[2] = v >> 8; o[3] = v;
++            }
++        }
++        return true;
++    }
++    return false;
++}
++
++static inline void enc16_store(uint8_t *dst, unsigned x, unsigned xo, bool be,
++                               uint32_t v)
++{
++    uint8_t *p = dst + ((2 * x) ^ xo);
++    if (be) {
++        stw_be_p(p, v);
++    } else {
++        stw_le_p(p, v);
++    }
++}
++
++static bool encode_row_fast(const uint8_t *src, uint8_t *dst, unsigned w,
++                            uint8_t fmt, uint8_t swap, uint32_t row_base)
++{
++    unsigned xo = swap & 2;
++    bool be = swap & 1;
++
++    if (row_base & 3) {
++        return false;
++    }
++    switch (fmt) {
++    case ATI_FMT_ARGB1555:
++        for (unsigned x = 0; x < w; x++) {
++            const uint8_t *p = src + 4 * x;
++            enc16_store(dst, x, xo, be, ((p[3] >= 128) << 15) |
++                        ((p[0] >> 3) << 10) | ((p[1] >> 3) << 5) | (p[2] >> 3));
++        }
++        return true;
++    case ATI_FMT_RGB565:
++        for (unsigned x = 0; x < w; x++) {
++            const uint8_t *p = src + 4 * x;
++            enc16_store(dst, x, xo, be, ((p[0] >> 3) << 11) |
++                        ((p[1] >> 2) << 5) | (p[2] >> 3));
++        }
++        return true;
++    case ATI_FMT_ARGB4444:
++        for (unsigned x = 0; x < w; x++) {
++            const uint8_t *p = src + 4 * x;
++            enc16_store(dst, x, xo, be, ((p[3] >> 4) << 12) |
++                        ((p[0] >> 4) << 8) | ((p[1] >> 4) << 4) | (p[2] >> 4));
++        }
++        return true;
++    case ATI_FMT_ARGB8888:
++    case ATI_FMT_RGBA8888:
++        if (swap == 1 || swap == 2) {
++            return false;
++        }
++        for (unsigned x = 0; x < w; x++) {
++            const uint8_t *p = src + 4 * x;
++            uint32_t v = fmt == ATI_FMT_ARGB8888 ?
++                ((uint32_t)p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2] :
++                ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
++            if (swap) {
++                stl_be_p(dst + 4 * x, v);
++            } else {
++                stl_le_p(dst + 4 * x, v);
++            }
++        }
++        return true;
++    default:
++        return false;
++    }
++}
++
++/* decode one row of w guest pixels into RGBA8 */
++static void decode_row(const uint8_t *src, uint8_t *dst, unsigned w,
++                       uint8_t fmt, uint8_t swap, uint32_t row_base)
++{
++    unsigned bpp = ati_fmt_bpp(fmt);
++
++    if (decode_row_fast(src, dst, w, fmt, swap, row_base)) {
++        return;
++    }
++    for (unsigned x = 0; x < w; x++) {
++        uint32_t off = x * bpp, v = 0;
++        for (unsigned b = 0; b < bpp; b++) {
++            uint32_t a = row_base + off + b;
++            uint32_t pa = (a & ~3u) | perm_byte_index(a & 3, swap);
++            v |= (uint32_t)src[pa - row_base] << (8 * b);
++        }
++        uint8_t *o = dst + 4 * x;
++        switch (fmt) {
++        case ATI_FMT_ARGB1555:
++            o[0] = ex5((v >> 10) & 31); o[1] = ex5((v >> 5) & 31);
++            o[2] = ex5(v & 31); o[3] = (v & 0x8000) ? 255 : 0;
++            break;
++        case ATI_FMT_RGB565:
++            o[0] = ex5((v >> 11) & 31); o[1] = ex6((v >> 5) & 63);
++            o[2] = ex5(v & 31); o[3] = 255;
++            break;
++        case ATI_FMT_ARGB4444:
++            o[0] = ex4((v >> 8) & 15); o[1] = ex4((v >> 4) & 15);
++            o[2] = ex4(v & 15); o[3] = ex4(v >> 12);
++            break;
++        case ATI_FMT_ARGB8888:
++            o[0] = v >> 16; o[1] = v >> 8; o[2] = v; o[3] = v >> 24;
++            break;
++        case ATI_FMT_RGBA8888:
++            o[0] = v >> 24; o[1] = v >> 16; o[2] = v >> 8; o[3] = v;
++            break;
++        case ATI_FMT_RGB332:
++            o[0] = ((v >> 5) & 7) * 255 / 7; o[1] = ((v >> 2) & 7) * 255 / 7;
++            o[2] = (v & 3) * 85; o[3] = 255;
++            break;
++        case ATI_FMT_I8:
++            o[0] = o[1] = o[2] = o[3] = v;
++            break;
++        case ATI_FMT_Y8:
++            o[0] = o[1] = o[2] = v; o[3] = 255;
++            break;
++        case ATI_FMT_AI88:
++            o[0] = o[1] = o[2] = v & 0xff; o[3] = v >> 8;
++            break;
++        case ATI_FMT_AI44:
++            o[0] = o[1] = o[2] = ex4(v & 15); o[3] = ex4(v >> 4);
++            break;
++        case ATI_FMT_VYUY422:
++        case ATI_FMT_YVYU422:
++        {
++            /* pairs of pixels share chroma; this pixel's byte 0/1 */
++            uint32_t pair = x & ~1u, w2 = 0;
++            for (unsigned b = 0; b < 4; b++) {
++                uint32_t a = row_base + pair * 2 + b;
++                uint32_t pa = (a & ~3u) | perm_byte_index(a & 3, swap);
++                w2 |= (uint32_t)src[pa - row_base] << (8 * b);
++            }
++            int y0, y1, u, vv;
++            if (fmt == ATI_FMT_VYUY422) {   /* V Y1 U Y0 from msb */
++                y0 = (w2 >> 8) & 0xff; u = w2 & 0xff;
++                y1 = (w2 >> 24) & 0xff; vv = (w2 >> 16) & 0xff;
++            } else {                        /* Y V Y U */
++                y0 = w2 & 0xff; vv = (w2 >> 8) & 0xff;
++                y1 = (w2 >> 16) & 0xff; u = (w2 >> 24) & 0xff;
++            }
++            yuv_to_rgba(x & 1 ? y1 : y0, u, vv, o);
++            break;
++        }
++        default:
++            o[0] = 255; o[1] = 0; o[2] = 255; o[3] = 255;
++            break;
++        }
++    }
++}
++
++static void encode_row(const uint8_t *src, uint8_t *dst, unsigned w,
++                       uint8_t fmt, uint8_t swap, uint32_t row_base)
++{
++    unsigned bpp = ati_fmt_bpp(fmt);
++
++    if (encode_row_fast(src, dst, w, fmt, swap, row_base)) {
++        return;
++    }
++    for (unsigned x = 0; x < w; x++) {
++        const uint8_t *p = src + 4 * x;
++        uint32_t v;
++        switch (fmt) {
++        case ATI_FMT_ARGB1555:
++            v = ((p[3] >= 128) << 15) | ((p[0] >> 3) << 10) |
++                ((p[1] >> 3) << 5) | (p[2] >> 3);
++            break;
++        case ATI_FMT_RGB565:
++            v = ((p[0] >> 3) << 11) | ((p[1] >> 2) << 5) | (p[2] >> 3);
++            break;
++        case ATI_FMT_ARGB4444:
++            v = ((p[3] >> 4) << 12) | ((p[0] >> 4) << 8) | ((p[1] >> 4) << 4) |
++                (p[2] >> 4);
++            break;
++        case ATI_FMT_ARGB8888:
++            v = ((uint32_t)p[3] << 24) | (p[0] << 16) | (p[1] << 8) | p[2];
++            break;
++        case ATI_FMT_RGBA8888:
++            v = ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
++            break;
++        case ATI_FMT_RGB332:
++            v = (p[0] & 0xe0) | ((p[1] >> 3) & 0x1c) | (p[2] >> 6);
++            break;
++        case ATI_FMT_Y8:
++        case ATI_FMT_I8:
++            v = p[0];
++            break;
++        default:
++            v = 0;
++            break;
++        }
++        uint32_t off = x * bpp;
++        for (unsigned b = 0; b < bpp; b++) {
++            uint32_t a = row_base + off + b;
++            uint32_t pa = (a & ~3u) | perm_byte_index(a & 3, swap);
++            dst[pa - row_base] = v >> (8 * b);
++        }
++    }
++}
++
++/* ---------------------------------------------------------------------
++ * Shaders.  One program; the R100 pixel pipeline (three combiner stages,
++ * alpha test, fog) is selected by uniforms.
++ */
++
++static const char *vs_src =
++    "#version 300 es\n"
++    "uniform vec2 fbsize;\n"
++    "in vec4 a_pos;\n"            /* x, y (pixels), z (0..1), rhw */
++    "in vec4 a_c0;\n"
++    "in vec4 a_c1;\n"
++    "in vec4 a_t0;\n"
++    "in vec4 a_t1;\n"
++    "in vec4 a_t2;\n"
++    "out vec4 v_c0;\n"
++    "out vec4 v_c1;\n"
++    "flat out vec4 f_c0;\n"
++    "flat out vec4 f_c1;\n"
++    "out vec4 v_t0;\n"
++    "out vec4 v_t1;\n"
++    "out vec4 v_t2;\n"
++    "out float v_z;\n"
++    "void main() {\n"
++    "  float w = a_pos.w > 0.0 ? 1.0 / a_pos.w : 1.0;\n"
++    "  vec2 ndc = vec2(a_pos.x / fbsize.x * 2.0 - 1.0,\n"
++    "                  a_pos.y / fbsize.y * 2.0 - 1.0);\n"
++    "  float z = clamp(a_pos.z, 0.0, 1.0) * 2.0 - 1.0;\n"
++    "  gl_Position = vec4(ndc * w, z * w, w);\n"
++    "  v_c0 = a_c0; v_c1 = a_c1; f_c0 = a_c0; f_c1 = a_c1;\n"
++    "  v_t0 = a_t0; v_t1 = a_t1; v_t2 = a_t2; v_z = a_pos.z;\n"
++    "}\n";
++
++static const char *fs_src =
++    "#version 300 es\n"
++    "precision highp float;\n"
++    "uniform sampler2D tex0;\n"
++    "uniform sampler2D tex1;\n"
++    "uniform sampler2D tex2;\n"
++    "uniform ivec4 stage_c[3];\n"   /* argA, argB, argC, op|comp<<4|scale<<8|clamp<<12 */
++    "uniform ivec4 stage_a[3];\n"
++    "uniform vec4 tfactor[3];\n"
++    "uniform int stage_en;\n"
++    "uniform int tex_en;\n"
++    "uniform ivec4 alpha;\n"        /* func (0..7), enabled */
++    "uniform vec4 alpha_ref;\n"
++    "uniform ivec4 fog;\n"          /* enabled, source */
++    "uniform vec4 fogcol;\n"
++    "uniform ivec4 flags;\n"        /* flat, specular, solid, persp */
++    "uniform vec4 solid;\n"
++    "in vec4 v_c0;\n"
++    "in vec4 v_c1;\n"
++    "flat in vec4 f_c0;\n"
++    "flat in vec4 f_c1;\n"
++    "in vec4 v_t0;\n"
++    "in vec4 v_t1;\n"
++    "in vec4 v_t2;\n"
++    "in float v_z;\n"
++    "out vec4 o_c;\n"
++    "vec4 T[4];\n"
++    "vec4 cur; vec4 dif; vec4 spec;\n"
++    "vec3 carg(int a, int s) {\n"
++    "  if (a == 0) return vec3(0.0);\n"
++    "  if (a == 2) return cur.rgb;\n"
++    "  if (a == 3) return vec3(cur.a);\n"
++    "  if (a == 4) return dif.rgb;\n"
++    "  if (a == 5) return vec3(dif.a);\n"
++    "  if (a == 6) return spec.rgb;\n"
++    "  if (a == 7) return vec3(spec.a);\n"
++    "  if (a == 8) return tfactor[s].rgb;\n"
++    "  if (a == 9) return vec3(tfactor[s].a);\n"
++    "  if (a >= 10 && a <= 17) {\n"
++    "    vec4 t = T[(a - 10) / 2];\n"
++    "    return ((a & 1) == 0) ? t.rgb : vec3(t.a);\n"
++    "  }\n"
++    "  return vec3(0.0);\n"
++    "}\n"
++    "float aarg(int a, int s) {\n"
++    "  if (a == 0) return 0.0;\n"
++    "  if (a == 1) return cur.a;\n"
++    "  if (a == 2) return dif.a;\n"
++    "  if (a == 3) return spec.a;\n"
++    "  if (a == 4) return tfactor[s].a;\n"
++    "  if (a >= 5 && a <= 8) return T[a - 5].a;\n"
++    "  return 0.0;\n"
++    "}\n"
++    "vec4 sampleu(int u, vec4 tc) {\n"
++    "  vec2 st = (flags.w != 0 && tc.z != 0.0) ? tc.xy / tc.z : tc.xy;\n"
++    "  if (u == 0) return texture(tex0, st);\n"
++    "  if (u == 1) return texture(tex1, st);\n"
++    "  return texture(tex2, st);\n"
++    "}\n"
++    "bool atest(int f, float a, float r) {\n"
++    "  if (f == 0) return false;\n"
++    "  if (f == 1) return a < r;\n"
++    "  if (f == 2) return a <= r;\n"
++    "  if (f == 3) return abs(a - r) < 0.5 / 255.0;\n"
++    "  if (f == 4) return a >= r;\n"
++    "  if (f == 5) return a > r;\n"
++    "  if (f == 6) return abs(a - r) >= 0.5 / 255.0;\n"
++    "  return true;\n"
++    "}\n"
++    "void main() {\n"
++    "  dif = flags.x != 0 ? f_c0 : v_c0;\n"
++    "  spec = flags.x != 0 ? f_c1 : v_c1;\n"
++    "  if (flags.z != 0) dif = solid;\n"
++    "  T[0] = (tex_en & 1) != 0 ? sampleu(0, v_t0) : vec4(0.0);\n"
++    "  T[1] = (tex_en & 2) != 0 ? sampleu(1, v_t1) : vec4(0.0);\n"
++    "  T[2] = (tex_en & 4) != 0 ? sampleu(2, v_t2) : vec4(0.0);\n"
++    "  T[3] = vec4(0.0);\n"
++    "  cur = dif;\n"
++    "  for (int s = 0; s < 3; s++) {\n"
++    "    if ((stage_en & (1 << s)) == 0) continue;\n"
++    "    ivec4 c = stage_c[s]; ivec4 a = stage_a[s];\n"
++    "    vec3 A = carg(c.x, s), B = carg(c.y, s), C = carg(c.z, s);\n"
++    "    int op = c.w & 15, comp = (c.w >> 4) & 7;\n"
++    "    if ((comp & 1) != 0) A = 1.0 - A;\n"
++    "    if ((comp & 2) != 0) B = 1.0 - B;\n"
++    "    if ((comp & 4) != 0) C = 1.0 - C;\n"
++    "    vec3 r;\n"
++    "    if (op == 0) r = A * B + C;\n"
++    "    else if (op == 1) r = A * B - C;\n"
++    "    else if (op == 2) r = A * B + C - 0.5;\n"
++    "    else if (op == 3) r = A * C + B * (1.0 - C);\n"
++    "    else r = vec3(clamp(4.0 * dot(A - 0.5, B - 0.5), 0.0, 1.0));\n"
++    "    r *= float(1 << ((c.w >> 8) & 3));\n"
++    "    float aA = aarg(a.x, s), aB = aarg(a.y, s), aC = aarg(a.z, s);\n"
++    "    int aop = a.w & 15, acomp = (a.w >> 4) & 7;\n"
++    "    if ((acomp & 1) != 0) aA = 1.0 - aA;\n"
++    "    if ((acomp & 2) != 0) aB = 1.0 - aB;\n"
++    "    if ((acomp & 4) != 0) aC = 1.0 - aC;\n"
++    "    float ra;\n"
++    "    if (aop == 0) ra = aA * aB + aC;\n"
++    "    else if (aop == 1) ra = aA * aB - aC;\n"
++    "    else if (aop == 2) ra = aA * aB + aC - 0.5;\n"
++    "    else if (aop == 3) ra = aA * aC + aB * (1.0 - aC);\n"
++    "    else ra = r.r;\n"
++    "    ra *= float(1 << ((a.w >> 8) & 3));\n"
++    "    cur = clamp(vec4(r, ra), 0.0, 1.0);\n"
++    "  }\n"
++    "  if (flags.y != 0) cur.rgb = clamp(cur.rgb + spec.rgb, 0.0, 1.0);\n"
++    "  if (alpha.y != 0 && !atest(alpha.x, cur.a, alpha_ref.x)) discard;\n"
++    "  if (fog.x != 0) {\n"
++    "    float f = fog.y == 0 ? spec.a : (fog.y == 1 ? 1.0 - v_z : dif.a);\n"
++    "    cur.rgb = mix(fogcol.rgb, cur.rgb, clamp(f, 0.0, 1.0));\n"
++    "  }\n"
++    "  o_c = cur;\n"
++    "}\n";
++
++static GLuint glr_shader(ATIRenderer *r, GLenum type, const char *src)
++{
++    ATIGL *gl = &r->gl;
++    GLuint s = gl->CreateShader(type);
++    GLint ok = 0;
++
++    gl->ShaderSource(s, 1, &src, NULL);
++    gl->CompileShader(s);
++    gl->GetShaderiv(s, GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        char log[2048];
++        gl->GetShaderInfoLog(s, sizeof(log), NULL, log);
++        qemu_log_mask(LOG_UNIMP, "ati: shader compile failed: %s\n", log);
++    }
++    return s;
++}
++
++static bool glr_program(ATIRenderer *r)
++{
++    ATIGL *gl = &r->gl;
++    GLint ok = 0;
++    static const char *attrs[] = { "a_pos", "a_c0", "a_c1", "a_t0", "a_t1", "a_t2" };
++
++    r->prog = gl->CreateProgram();
++    gl->AttachShader(r->prog, glr_shader(r, GL_VERTEX_SHADER, vs_src));
++    gl->AttachShader(r->prog, glr_shader(r, GL_FRAGMENT_SHADER, fs_src));
++    for (int i = 0; i < 6; i++) {
++        gl->BindAttribLocation(r->prog, i, attrs[i]);
++    }
++    gl->LinkProgram(r->prog);
++    gl->GetProgramiv(r->prog, GL_LINK_STATUS, &ok);
++    if (!ok) {
++        char log[2048];
++        gl->GetProgramInfoLog(r->prog, sizeof(log), NULL, log);
++        snprintf(r->info, sizeof(r->info), "shader link failed: %.200s", log);
++        return false;
++    }
++    gl->UseProgram(r->prog);
++    r->u_fbsize = gl->GetUniformLocation(r->prog, "fbsize");
++    r->u_stage_c = gl->GetUniformLocation(r->prog, "stage_c");
++    r->u_stage_a = gl->GetUniformLocation(r->prog, "stage_a");
++    r->u_tfactor = gl->GetUniformLocation(r->prog, "tfactor");
++    r->u_stage_en = gl->GetUniformLocation(r->prog, "stage_en");
++    r->u_tex_en = gl->GetUniformLocation(r->prog, "tex_en");
++    r->u_alpha = gl->GetUniformLocation(r->prog, "alpha");
++    r->u_alpharef = gl->GetUniformLocation(r->prog, "alpha_ref");
++    r->u_fog = gl->GetUniformLocation(r->prog, "fog");
++    r->u_fogcol = gl->GetUniformLocation(r->prog, "fogcol");
++    r->u_flags = gl->GetUniformLocation(r->prog, "flags");
++    r->u_solid = gl->GetUniformLocation(r->prog, "solid");
++    gl->Uniform1i(gl->GetUniformLocation(r->prog, "tex0"), 0);
++    gl->Uniform1i(gl->GetUniformLocation(r->prog, "tex1"), 1);
++    gl->Uniform1i(gl->GetUniformLocation(r->prog, "tex2"), 2);
++    gl->GenVertexArrays(1, &r->vao);
++    gl->BindVertexArray(r->vao);
++    gl->GenBuffers(1, &r->vbo);
++    gl->BindBuffer(GL_ARRAY_BUFFER, r->vbo);
++    for (int i = 0; i < 6; i++) {
++        static const int offs[] = { 0, 4, 8, 12, 16, 20 };
++        gl->VertexAttribPointer(i, 4, GL_FLOAT, GL_FALSE, sizeof(ATIVertex),
++                                (const void *)(uintptr_t)(offs[i] * 4));
++        gl->EnableVertexAttribArray(i);
++    }
++    return true;
++}
++
++/* ---------------------------------------------------------------------
++ * Render targets
++ */
++
++static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
++{
++    ATIGL *gl = &r->gl;
++    GLRTarget *t, *victim = NULL;
++
++    for (int i = 0; i < MAX_TARGETS; i++) {
++        t = &r->targets[i];
++        if (t->used && t->mc == img->mc && t->pitch == img->pitch &&
++            t->fmt == img->fmt) {
++            t->lru = ++r->tick;
++            return t;
++        }
++        if (!t->used) {
++            victim = victim && !victim->used ? victim : t;
++        } else if (!victim || (victim->used && t->lru < victim->lru)) {
++            victim = t;
++        }
++    }
++    if (!create) {
++        return NULL;
++    }
++    t = victim;
++    if (t->used) {
++        gl->DeleteFramebuffers(1, &t->fbo);
++        gl->DeleteTextures(1, &t->tex);
++        if (t->depth_rb) {
++            gl->DeleteRenderbuffers(1, &t->depth_rb);
++        }
++    }
++    memset(t, 0, sizeof(*t));
++    t->used = true;
++    t->mc = img->mc;
++    t->pitch = img->pitch;
++    t->fmt = img->fmt;
++    t->w = MIN(img->pitch / MAX(ati_fmt_bpp(img->fmt), 1), 2048);
++    t->h = TARGET_H;
++    t->lru = ++r->tick;
++    gl->GenTextures(1, &t->tex);
++    gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->w, t->h, 0, GL_RGBA,
++                   GL_UNSIGNED_BYTE, NULL);
++    gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++    gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++    gl->GenFramebuffers(1, &t->fbo);
++    gl->BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
++    gl->FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                             GL_TEXTURE_2D, t->tex, 0);
++    r->bound = NULL;
++    return t;
++}
++
++static void glr_bind(ATIRenderer *r, GLRTarget *t, uint32_t depth_mc)
++{
++    ATIGL *gl = &r->gl;
++
++    if (depth_mc && t->depth_mc != depth_mc) {
++        if (!t->depth_rb) {
++            gl->GenRenderbuffers(1, &t->depth_rb);
++            gl->BindRenderbuffer(GL_RENDERBUFFER, t->depth_rb);
++            gl->RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8,
++                                    t->w, t->h);
++        }
++        gl->BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
++        gl->FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
++                                    GL_RENDERBUFFER, t->depth_rb);
++        t->depth_mc = depth_mc;
++        r->bound = NULL;
++    }
++    if (r->bound != t) {
++        gl->BindFramebuffer(GL_FRAMEBUFFER, t->fbo);
++        r->bound = t;
++    }
++}
++
++/*
++ * RGBA8 staging for a whole target, kept between frames: a fresh 8 MB buffer
++ * per conversion (1920x1080) cost page faults and kernel zeroing every frame.
++ */
++static uint8_t *glr_scratch(ATIRenderer *r, size_t len)
++{
++    if (r->scratch_len < len) {
++        g_free(r->scratch);
++        r->scratch = g_malloc(len);
++        r->scratch_len = len;
++    }
++    return r->scratch;
++}
++
++static void glr_upload(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    GLRTarget *t = glr_target(r, &c->img, true);
++    unsigned w = MIN(c->img.w, t->w), h = MIN(c->img.h, t->h);
++    uint8_t *rgba = glr_scratch(r, (size_t)w * 4 * h);
++
++    for (unsigned y = 0; y < h; y++) {
++        decode_row(c->data + y * c->img.pitch, rgba + (size_t)y * w * 4, w,
++                   c->img.fmt, c->img.swap, c->img.mc + y * c->img.pitch);
++    }
++    gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    gl->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
++    gl->TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE,
++                      rgba);
++}
++
++static void glr_read(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    GLRTarget *t = glr_target(r, &c->img, false);
++    bool rect = (c->w > 0 && c->h > 0);
++    unsigned w, h;
++    uint8_t *rgba;
++
++    if (t) {
++        w = MIN(c->img.w, t->w);
++        h = MIN(c->img.h, t->h);
++        if (rect) {
++            int x0 = MAX(c->x, 0) & ~3;
++            int y0 = MAX(c->y, 0);
++            int x1 = MIN(c->x + c->w, (int)w);
++            int y1 = MIN(c->y + c->h, (int)h);
++
++            if (x1 > x0 && y1 > y0) {
++                unsigned rw = x1 - x0;
++                unsigned rh = y1 - y0;
++                unsigned bpp = ati_fmt_bpp(c->img.fmt);
++
++                rgba = glr_scratch(r, (size_t)rw * 4 * rh);
++                glr_bind(r, t, t->depth_mc);
++                gl->PixelStorei(GL_PACK_ALIGNMENT, 1);
++                gl->ReadPixels(x0, y0, rw, rh, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
++                for (unsigned y = 0; y < rh; y++) {
++                    size_t off = (size_t)(y0 + y) * c->img.pitch +
++                                 (size_t)x0 * bpp;
++                    encode_row(rgba + (size_t)y * rw * 4, c->data + off, rw,
++                               c->img.fmt, c->img.swap, c->img.mc + off);
++                }
++            }
++            return;
++        }
++        rgba = glr_scratch(r, (size_t)w * 4 * h);
++        glr_bind(r, t, t->depth_mc);
++        gl->PixelStorei(GL_PACK_ALIGNMENT, 1);
++        gl->ReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
++        for (unsigned y = 0; y < h; y++) {
++            encode_row(rgba + (size_t)y * w * 4, c->data + y * c->img.pitch, w,
++                       c->img.fmt, c->img.swap, c->img.mc + y * c->img.pitch);
++        }
++    }
++    if (!rect) {
++        /* the caller's change detection, here rather than on the vCPU */
++        c->hash = ati_vram_hash(c->data, (size_t)c->img.pitch * c->img.h);
++    }
++}
++
++/*
++ * A solid 2D fill on a target (ati_3d_fill).  The pixel is decoded the way an
++ * upload decodes VRAM (the 2D engine stores the same value in both halves of
++ * a 16-bit word pair, so its position in the word doesn't matter).  Draws set
++ * their own scissor and colour mask, as the depth clear relies on too.
++ */
++static void glr_fill(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    GLRTarget *t = glr_target(r, &c->img, true);
++    uint8_t rgba[4];
++
++    decode_row(c->px, rgba, 1, c->img.fmt, c->img.swap, 0);
++    glr_bind(r, t, t->depth_mc);
++    gl->Enable(GL_SCISSOR_TEST);
++    gl->Scissor(c->x, c->y, c->w, c->h);
++    gl->ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    gl->ClearColor(rgba[0] / 255.0f, rgba[1] / 255.0f, rgba[2] / 255.0f,
++                   rgba[3] / 255.0f);
++    gl->Clear(GL_COLOR_BUFFER_BIT);
++}
++
++static void glr_clearz(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    GLRTarget *t = glr_target(r, &c->img, true);
++
++    glr_bind(r, t, c->depth_mc);
++    gl->Enable(GL_SCISSOR_TEST);
++    gl->Scissor(c->x, c->y, c->w, c->h);
++    gl->DepthMask(GL_TRUE);
++    gl->StencilMask(0xff);
++    gl->ClearDepthf(c->z);
++    gl->ClearStencil(c->stencil);
++    gl->Clear(GL_DEPTH_BUFFER_BIT | (c->stencil >= 0 ? GL_STENCIL_BUFFER_BIT : 0));
++}
++
++/* ---------------------------------------------------------------------
++ * Textures
++ */
++
++static GLRTexture *glr_tex_find(ATIRenderer *r, uint64_t key)
++{
++    for (int i = 0; i < MAX_TEXTURES; i++) {
++        if (r->texs[i].used && r->texs[i].key == key) {
++            r->texs[i].lru = ++r->tick;
++            return &r->texs[i];
++        }
++    }
++    return NULL;
++}
++
++static void glr_tex(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    GLRTexture *t = glr_tex_find(r, c->key);
++    const ATITexUnit *u = &c->tu;
++
++    if (!t) {
++        GLRTexture *victim = &r->texs[0];
++        for (int i = 0; i < MAX_TEXTURES; i++) {
++            if (!r->texs[i].used) {
++                victim = &r->texs[i];
++                break;
++            }
++            if (r->texs[i].lru < victim->lru) {
++                victim = &r->texs[i];
++            }
++        }
++        t = victim;
++        if (t->used) {
++            gl->DeleteTextures(1, &t->tex);
++        }
++        memset(t, 0, sizeof(*t));
++        t->used = true;
++        t->key = c->key;
++        gl->GenTextures(1, &t->tex);
++    }
++    t->gen = c->gen;
++    t->lru = ++r->tick;
++    t->w = u->img.w;
++    t->h = u->img.h;
++    gl->ActiveTexture(GL_TEXTURE0);
++    gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    gl->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
++    for (unsigned l = 0; l < u->levels; l++) {
++        unsigned w = u->level_w[l], h = u->level_h[l];
++        uint8_t *rgba = g_malloc((size_t)w * 4 * h);
++        for (unsigned y = 0; y < h; y++) {
++            size_t off = u->level_offs[l] + (size_t)y * u->level_pitch[l];
++            if (off + (size_t)w * ati_fmt_bpp(u->img.fmt) <= c->len) {
++                decode_row(c->data + off, rgba + y * w * 4, w, u->img.fmt,
++                           u->img.swap, u->img.mc + off);
++                if (!u->alpha_in_map) {
++                    for (unsigned x = 0; x < w; x++) {
++                        rgba[y * w * 4 + x * 4 + 3] = 255;
++                    }
++                }
++            } else {
++                memset(rgba + y * w * 4, 0, w * 4);
++            }
++        }
++        gl->TexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA,
++                       GL_UNSIGNED_BYTE, rgba);
++        g_free(rgba);
++    }
++    gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
++    gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, u->levels - 1);
++    t->min = t->mag = t->ws = t->wt = 0;
++}
++
++static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
++{
++    ATIGL *gl = &r->gl;
++    GLRTexture *t = glr_tex_find(r, u->key);
++    uint16_t min = u->min_filter;
++
++    gl->ActiveTexture(GL_TEXTURE0 + unit);
++    if (!t) {
++        gl->BindTexture(GL_TEXTURE_2D, 0);
++        return;
++    }
++    gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    if (u->levels <= 1 && min != GL_NEAREST && min != GL_LINEAR) {
++        min = (min == GL_NEAREST_MIPMAP_NEAREST || min == GL_NEAREST_MIPMAP_LINEAR)
++              ? GL_NEAREST : GL_LINEAR;
++    }
++    if (t->min != min) {
++        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
++        t->min = min;
++    }
++    if (t->mag != u->mag_filter) {
++        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, u->mag_filter);
++        t->mag = u->mag_filter;
++    }
++    if (t->ws != u->wrap_s) {
++        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, u->wrap_s);
++        t->ws = u->wrap_s;
++    }
++    if (t->wt != u->wrap_t) {
++        gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, u->wrap_t);
++        t->wt = u->wrap_t;
++    }
++}
++
++/* ---------------------------------------------------------------------
++ * Drawing
++ */
++
++static void glr_draw(ATIRenderer *r, GLRCmd *c)
++{
++    ATIGL *gl = &r->gl;
++    const ATIDrawState *st = &c->st;
++    GLRTarget *t = glr_target(r, &st->color, true);
++    GLint sc[12], sa[12];
++    float tf[12];
++
++    glr_bind(r, t, st->depth_mc);
++    gl->UseProgram(r->prog);
++    gl->BindVertexArray(r->vao);
++    gl->Viewport(0, 0, t->w, t->h);
++    gl->Uniform2f(r->u_fbsize, t->w, t->h);
++
++    if (st->scissor) {
++        gl->Enable(GL_SCISSOR_TEST);
++        gl->Scissor(st->sc_x0, st->sc_y0, MAX(st->sc_x1 - st->sc_x0 + 1, 0),
++                    MAX(st->sc_y1 - st->sc_y0 + 1, 0));
++    } else {
++        gl->Disable(GL_SCISSOR_TEST);
++    }
++    if (st->depth_mc && (st->z_test || st->z_write)) {
++        gl->Enable(GL_DEPTH_TEST);
++        gl->DepthFunc(st->z_test ? st->z_func : GL_ALWAYS);
++        gl->DepthMask(st->z_write);
++    } else {
++        gl->Disable(GL_DEPTH_TEST);
++    }
++    if (st->depth_mc && st->stencil) {
++        gl->Enable(GL_STENCIL_TEST);
++        gl->StencilFunc(st->st_func, st->st_ref, st->st_mask);
++        gl->StencilOp(st->st_fail, st->st_zfail, st->st_zpass);
++        gl->StencilMask(st->st_wmask);
++    } else {
++        gl->Disable(GL_STENCIL_TEST);
++    }
++    if (st->blend) {
++        gl->Enable(GL_BLEND);
++        gl->BlendFuncSeparate(st->blend_src, st->blend_dst, st->blend_src,
++                              st->blend_dst);
++        gl->BlendEquationSeparate(st->blend_eq, st->blend_eq);
++    } else {
++        gl->Disable(GL_BLEND);
++    }
++    gl->ColorMask(st->color_mask & 1, (st->color_mask >> 1) & 1,
++                  (st->color_mask >> 2) & 1, (st->color_mask >> 3) & 1);
++    if (st->cull_enable) {
++        gl->Enable(GL_CULL_FACE);
++        gl->CullFace(st->cull_face);
++        gl->FrontFace(st->front_ccw ? GL_CCW : GL_CW);
++    } else {
++        gl->Disable(GL_CULL_FACE);
++    }
++    if (st->zbias) {
++        gl->Enable(GL_POLYGON_OFFSET_FILL);
++        gl->PolygonOffset(st->zbias_factor, st->zbias_const);
++    } else {
++        gl->Disable(GL_POLYGON_OFFSET_FILL);
++    }
++
++    for (int s = 0; s < 3; s++) {
++        uint32_t cb = st->stage[s].cblend, ab = st->stage[s].ablend;
++        sc[s * 4 + 0] = cb & 0x1f;
++        sc[s * 4 + 1] = (cb >> 5) & 0x1f;
++        sc[s * 4 + 2] = (cb >> 10) & 0x1f;
++        sc[s * 4 + 3] = ((cb >> 18) & 7) | (((cb >> 15) & 7) << 4) |
++                        (((cb >> 21) & 3) << 8);
++        sa[s * 4 + 0] = ab & 0xf;
++        sa[s * 4 + 1] = (ab >> 4) & 0xf;
++        sa[s * 4 + 2] = (ab >> 8) & 0xf;
++        sa[s * 4 + 3] = ((ab >> 18) & 7) | (((ab >> 15) & 7) << 4) |
++                        (((ab >> 21) & 3) << 8);
++        memcpy(&tf[s * 4], st->stage[s].tfactor, 16);
++        if (st->tex_enable & (1 << s)) {
++            glr_tex_bind(r, s, &st->tex[s]);
++        }
++    }
++    gl->Uniform4iv(r->u_stage_c, 3, sc);
++    gl->Uniform4iv(r->u_stage_a, 3, sa);
++    gl->Uniform4fv(r->u_tfactor, 3, tf);
++    gl->Uniform1i(r->u_stage_en, st->stage_enable);
++    gl->Uniform1i(r->u_tex_en, st->tex_enable);
++    {
++        GLint av[4] = { st->alpha_func, st->alpha_test, 0, 0 };
++        GLint fg[4] = { st->fog, st->fog_src, 0, 0 };
++        GLint fl[4] = { st->flat, st->specular, st->solid_color, st->persp_tex };
++        gl->Uniform4iv(r->u_alpha, 1, av);
++        gl->Uniform4f(r->u_alpharef, st->alpha_ref, 0, 0, 0);
++        gl->Uniform4iv(r->u_fog, 1, fg);
++        gl->Uniform4fv(r->u_fogcol, 1, st->fog_color);
++        gl->Uniform4iv(r->u_flags, 1, fl);
++        gl->Uniform4fv(r->u_solid, 1, st->solid);
++    }
++    gl->BindBuffer(GL_ARRAY_BUFFER, r->vbo);
++    gl->BufferData(GL_ARRAY_BUFFER, c->nv * sizeof(ATIVertex), c->v,
++                   GL_STREAM_DRAW);
++    gl->DrawArrays(c->prim, 0, c->nv);
++}
++
++/* ---------------------------------------------------------------------
++ * Thread and queue
++ */
++
++static void *glr_thread(void *opaque)
++{
++    ATIRenderer *r = opaque;
++
++    r->ok = ati_gl_open(&r->gl, r->info, sizeof(r->info)) && glr_program(r);
++    qemu_event_set(&r->ready);
++    if (!r->ok) {
++        return NULL;
++    }
++    for (;;) {
++        GLRCmd *c;
++        qemu_mutex_lock(&r->lock);
++        while (!r->head) {
++            qemu_cond_wait(&r->cond, &r->lock);
++        }
++        c = r->head;
++        r->head = c->next;
++        if (!r->head) {
++            r->tail = NULL;
++        }
++        qemu_mutex_unlock(&r->lock);
++        switch (c->kind) {
++        case CMD_DRAW:
++            glr_draw(r, c);
++            break;
++        case CMD_TEX:
++            glr_tex(r, c);
++            break;
++        case CMD_UPLOAD:
++            glr_upload(r, c);
++            break;
++        case CMD_READ:
++            glr_read(r, c);
++            break;
++        case CMD_READ_ASYNC:
++            glr_read(r, c);
++            c->job->hash = c->hash;
++            qatomic_store_release(&c->job->done, 1);
++            break;
++        case CMD_CLEARZ:
++            glr_clearz(r, c);
++            break;
++        case CMD_FILL:
++            glr_fill(r, c);
++            break;
++        case CMD_FINISH:
++            r->gl.Finish();
++            break;
++        case CMD_QUIT:
++            for (int i = 0; i < MAX_TARGETS; i++) {
++                GLRTarget *t = &r->targets[i];
++                if (t->used) {
++                    r->gl.DeleteFramebuffers(1, &t->fbo);
++                    r->gl.DeleteTextures(1, &t->tex);
++                    if (t->depth_rb) {
++                        r->gl.DeleteRenderbuffers(1, &t->depth_rb);
++                    }
++                }
++            }
++            for (int i = 0; i < MAX_TEXTURES; i++) {
++                if (r->texs[i].used) {
++                    r->gl.DeleteTextures(1, &r->texs[i].tex);
++                }
++            }
++            if (r->prog) {
++                r->gl.DeleteProgram(r->prog);
++            }
++            if (r->vbo) {
++                r->gl.DeleteBuffers(1, &r->vbo);
++            }
++            g_free(r->scratch);
++            r->scratch = NULL;
++            ati_gl_close();
++            g_free(c);
++            return NULL;
++        }
++        if (c->done) {
++            qemu_event_set(c->done);
++        } else {
++            g_free(c->v);
++            if (c->kind != CMD_READ && c->kind != CMD_READ_ASYNC) {
++                g_free(c->data);
++            }
++            g_free(c);
++        }
++    }
++    return NULL;
++}
++
++static void glr_push(ATIRenderer *r, GLRCmd *c)
++{
++    qemu_mutex_lock(&r->lock);
++    c->next = NULL;
++    if (r->tail) {
++        r->tail->next = c;
++    } else {
++        r->head = c;
++    }
++    r->tail = c;
++    qemu_cond_signal(&r->cond);
++    qemu_mutex_unlock(&r->lock);
++}
++
++/*
++ * Wait for the render thread.  The vCPU calls this from MMIO with the BQL
++ * held; waiting for a frame at 1920x1080 took ~10 ms, during which the main
++ * loop could not run its timers: the Screamer's 1 ms output DMA commands fell
++ * behind (Cro-Mag Rally: 43 % of its sound reached the host), and the vblank
++ * slipped to 52 Hz.  So a vCPU releases the BQL for the wait.  r->waiting
++ * tells the device's other BQL holders (the vblank timer) that the 3D state
++ * is mid-operation; the vCPU itself cannot touch the device until it
++ * returns.  Any other thread (none waits today) keeps the BQL, so no vCPU can
++ * enter the device under it.
++ */
++static void glr_push_wait(ATIRenderer *r, GLRCmd *c)
++{
++    QemuEvent ev;
++    bool unlock = current_cpu && bql_locked();
++
++    qemu_event_init(&ev, false);
++    c->done = &ev;
++    glr_push(r, c);
++    if (unlock) {
++        r->waiting = true;
++        bql_unlock();
++    }
++    qemu_event_wait(&ev);
++    if (unlock) {
++        bql_lock();
++        r->waiting = false;
++    }
++    qemu_event_destroy(&ev);
++}
++
++bool ati_glr_waiting(ATIRenderer *r)
++{
++    return r && r->waiting;
++}
++
++uint64_t ati_vram_hash(const uint8_t *p, size_t len)
++{
++    /* fast 64-bit content hash (4 lanes, 8 bytes per step) */
++    uint64_t h[4] = { 0x9E3779B97F4A7C15ULL, 0xC2B2AE3D27D4EB4FULL,
++                      0x165667B19E3779F9ULL, 0x27D4EB2F165667C5ULL };
++    size_t i = 0;
++
++    for (; i + 32 <= len; i += 32) {
++        for (int l = 0; l < 4; l++) {
++            h[l] = (h[l] ^ ldq_he_p(p + i + 8 * l)) * 0x100000001B3ULL;
++            h[l] ^= h[l] >> 29;
++        }
++    }
++    for (; i < len; i++) {
++        h[0] = (h[0] ^ p[i]) * 0x100000001B3ULL;
++    }
++    return h[0] ^ (h[1] * 3) ^ (h[2] * 5) ^ (h[3] * 7) ^ len;
++}
++
++ATIRenderer *ati_glr_new(char *info, size_t infolen)
++{
++    ATIRenderer *r = g_new0(ATIRenderer, 1);
++
++    qemu_mutex_init(&r->lock);
++    qemu_cond_init(&r->cond);
++    qemu_event_init(&r->ready, false);
++    qemu_thread_create(&r->thread, "ati-gl", glr_thread, r,
++                       QEMU_THREAD_JOINABLE);
++    qemu_event_wait(&r->ready);
++    snprintf(info, infolen, "%s", r->info);
++    if (!r->ok) {
++        qemu_thread_join(&r->thread);
++        qemu_event_destroy(&r->ready);
++        qemu_cond_destroy(&r->cond);
++        qemu_mutex_destroy(&r->lock);
++        g_free(r);
++        return NULL;
++    }
++    return r;
++}
++
++void ati_glr_destroy(ATIRenderer *r)
++{
++    GLRCmd *c;
++
++    if (!r) {
++        return;
++    }
++    c = g_new0(GLRCmd, 1);
++    c->kind = CMD_QUIT;
++    glr_push(r, c);
++    qemu_thread_join(&r->thread);
++    qemu_event_destroy(&r->ready);
++    qemu_cond_destroy(&r->cond);
++    qemu_mutex_destroy(&r->lock);
++    g_free(r);
++}
++
++const char *ati_glr_info(ATIRenderer *r)
++{
++    return r->info;
++}
++
++void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
++                  const ATIVertex *v, unsigned nv)
++{
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    c->kind = CMD_DRAW;
++    c->st = *st;
++    c->prim = prim;
++    c->nv = nv;
++    c->v = g_memdup2(v, nv * sizeof(*v));
++    glr_push(r, c);
++}
++
++void ati_glr_texture(ATIRenderer *r, uint64_t key, uint32_t gen,
++                     const ATITexUnit *t, const uint8_t *data, size_t len)
++{
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    c->kind = CMD_TEX;
++    c->key = key;
++    c->gen = gen;
++    c->tu = *t;
++    c->data = g_memdup2(data, len);
++    c->len = len;
++    glr_push(r, c);
++}
++
++void ati_glr_target_upload_take(ATIRenderer *r, const ATIImage *img,
++                                uint8_t *data)
++{
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    c->kind = CMD_UPLOAD;
++    c->img = *img;
++    c->data = data;             /* freed by the render thread */
++    glr_push(r, c);
++}
++
++void ati_glr_target_upload(ATIRenderer *r, const ATIImage *img,
++                           const uint8_t *data)
++{
++    ati_glr_target_upload_take(r, img,
++                               g_memdup2(data, (size_t)img->pitch * img->h));
++}
++
++void ati_glr_fill(ATIRenderer *r, const ATIImage *img, int x, int y, int w,
++                  int h, const uint8_t px[4])
++{
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    c->kind = CMD_FILL;
++    c->img = *img;
++    c->x = x;
++    c->y = y;
++    c->w = w;
++    c->h = h;
++    memcpy(c->px, px, 4);
++    glr_push(r, c);
++}
++
++void ati_glr_depth_clear(ATIRenderer *r, const ATIImage *color,
++                         uint32_t depth_mc, float z, int stencil,
++                         int x, int y, int w, int h)
++{
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    c->kind = CMD_CLEARZ;
++    c->img = *color;
++    c->depth_mc = depth_mc;
++    c->z = z;
++    c->stencil = stencil;
++    c->x = x;
++    c->y = y;
++    c->w = w;
++    c->h = h;
++    glr_push(r, c);
++}
++
++uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
++{
++    GLRCmd c = { .kind = CMD_READ, .img = *img, .data = out };
++
++    glr_push_wait(r, &c);
++    return c.hash;
++}
++
++void ati_glr_target_read_rect(ATIRenderer *r, const ATIImage *img,
++                              int x, int y, int w, int h, uint8_t *out)
++{
++    GLRCmd c = {
++        .kind = CMD_READ, .img = *img, .data = out,
++        .x = x, .y = y, .w = w, .h = h,
++    };
++
++    if (w > 0 && h > 0) {
++        glr_push_wait(r, &c);
++    }
++}
++
++/*
++ * Asynchronous readback for scanout: the render thread reads the target after
++ * every command queued before it into job->buf (encoded like VRAM) and sets
++ * job->done; the caller copies it into VRAM later (one frame of latency, no
++ * wait for the host GPU or llvmpipe at the vblank).
++ */
++ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img)
++{
++    ATIReadJob *j = g_new0(ATIReadJob, 1);
++    GLRCmd *c = g_new0(GLRCmd, 1);
++
++    j->img = *img;
++    j->len = (size_t)img->pitch * img->h;
++    j->buf = g_malloc0(j->len);
++    c->kind = CMD_READ_ASYNC;
++    c->img = *img;
++    c->data = j->buf;
++    c->job = j;
++    glr_push(r, c);
++    return j;
++}
++
++bool ati_glr_read_done(ATIReadJob *j)
++{
++    return qatomic_load_acquire(&j->done);
++}
++
++void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j)
++{
++    if (!ati_glr_read_done(j)) {
++        ati_glr_finish(r);          /* commands run in order: j is done after it */
++    }
++}
++
++void ati_glr_read_free(ATIReadJob *j)
++{
++    if (j) {
++        g_free(j->buf);
++        g_free(j);
++    }
++}
++
++void ati_glr_finish(ATIRenderer *r)
++{
++    GLRCmd c = { .kind = CMD_FINISH };
++
++    glr_push_wait(r, &c);
++}
+diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
+index 7d193db..231b95c 100644
+--- a/hw/display/ati_int.h
++++ b/hw/display/ati_int.h
+@@ -296,6 +296,8 @@ struct ATIVGAState {
+     bool blt_row_buffer_busy;
+     ATI3DState r100_3d;
+     uint64_t r100_state_generation;
++    OnOffAuto gl;
++    struct ATI3DGL *r100_gl;
+     bool default_rom;
+     /* triangle rows drawn on several threads; 0 = half the host's cores */
+     uint32_t raster_threads;
+@@ -390,6 +392,30 @@ bool ati_r100_gpu_write(ATIVGAState *s, uint64_t address, const void *buf,
+                         uint64_t length, bool dirty);
+ void ati_mmio_write(ATIVGAState *s, hwaddr addr, uint64_t data,
+                     unsigned int size);
++
++enum {
++    ATI_3D_SYNC_2D = 0,
++    ATI_3D_SYNC_STATUS = 1,
++    ATI_3D_SYNC_SCANOUT = 2,
++    ATI_3D_SYNC_TEX = 3,
++    ATI_3D_SYNC_N
++};
++
++void ati_3d_gl_init(ATIVGAState *s);
++void ati_3d_gl_fini(ATIVGAState *s);
++void ati_3d_gl_reset(ATIVGAState *s);
++void ati_3d_gl_sync(ATIVGAState *s, int why);
++void ati_3d_gl_sync_range(ATIVGAState *s, uint64_t addr, uint64_t len,
++                          bool is_write, int why);
++bool ati_3d_gl_fill(ATIVGAState *s, uint64_t dst_addr,
++                    uint32_t dst_pitch_bytes, unsigned int dst_tile,
++                    int x, int y, int w, int h, unsigned int bpp,
++                    uint32_t color, bool need_swap, bool write_mask_active,
++                    bool color_compare_active);
++void ati_3d_gl_vram_written(ATIVGAState *s, uint64_t offset, uint64_t len);
++void ati_3d_gl_scanout_sync(ATIVGAState *s);
++char *ati_3d_gl_stats(ATIVGAState *s);
++
+ extern const VMStateDescription vmstate_ati_3d;
+ 
+ #endif /* ATI_INT_H */
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index 0042719..9269646 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -60,7 +60,7 @@ system_ss.add(when: 'CONFIG_XLNX_DISPLAYPORT', if_true: files('xlnx_dp.c'))
+ 
+ system_ss.add(when: 'CONFIG_ARTIST', if_true: files('artist.c'))
+ 
+-system_ss.add(when: 'CONFIG_ATI_VGA', if_true: [files('ati.c', 'ati_2d.c', 'ati_3d.c', 'ati_dbg.c'), pixman])
++system_ss.add(when: 'CONFIG_ATI_VGA', if_true: [files('ati.c', 'ati_2d.c', 'ati_3d.c', 'ati_dbg.c', 'ati_gl.c', 'ati_glr.c'), pixman])
+ 
+ # ati_r350_gl.c is the host-GPU rendering backend (phase 2): desktop GL
+ # 3.3 core, offscreen -- no window, no QEMU display backend, and

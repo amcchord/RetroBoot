@@ -219,14 +219,15 @@ export async function openG5ImportModal(c) {
   });
   if (choice !== 'ok') return null;
   if (family === 'powermac-g5') {
+    const settings = {
+      g5_cpus: 2,
+      g5_ram_mb: 2048,
+      g5_graphics: g5Graphics,
+    };
+    if (glReady) settings.g5_gl_mode = 'on';
     return {
       family: 'powermac-g5',
-      settings: {
-        g5_cpus: 2,
-        g5_ram_mb: 2048,
-        g5_graphics: g5Graphics,
-        g5_gl_mode: glReady ? 'fast' : 'off',
-      },
+      settings,
     };
   }
   return { family: 'powermac', settings: { osx_ram_mb: 1024, graphics: 'standard' } };

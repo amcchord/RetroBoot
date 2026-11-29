@@ -110,7 +110,7 @@ class PackagesTest(unittest.TestCase):
         rpi = packages('packages.common')
         x86_only = {'linux-image-amd64', 'firmware-intel-graphics', 'firmware-iwlwifi', 'firmware-sof-signed',
                     'intel-microcode', 'firmware-amd-graphics', 'amd64-microcode', 'firmware-atheros',
-                    'firmware-cirrus', 'grub-efi-amd64-bin', 'grub-pc-bin', 'efibootmgr'}
+                    'firmware-cirrus', 'grub-efi-amd64-bin', 'grub-pc-bin', 'efibootmgr', 'libopengl0'}
         self.assertEqual(sorted(x86 - x86_only - rpi), [])
 
     def test_raspberry_pi_archive_is_pinned_to_boot_pieces(self):

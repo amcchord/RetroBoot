@@ -1,4 +1,4 @@
-# Upgrade to RetroBoot 4.0.1
+# Upgrade to RetroBoot 5.1.0
 
 Choose the method for the computer running RetroBoot. Shut down your Macs cleanly before moving storage or updating the system.
 
@@ -11,8 +11,8 @@ Choose the method for the computer running RetroBoot. Shut down your Macs cleanl
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `4.0.1` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-4.0.1-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `5.1.0` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-5.1.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Click **Restart to Update** when staging finishes. Your Macs, checkpoints, Wi-Fi profiles, and settings remain safe on `RBDATA`.
 
 ## Raspberry Pi
@@ -24,7 +24,7 @@ Choose the method for the computer running RetroBoot. Shut down your Macs cleanl
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-4.0.1-rpi-zero2w-product.img.xz` (or `retroboot-4.0.1-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-5.1.0-rpi-zero2w-product.img.xz` (or `retroboot-5.1.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -36,10 +36,10 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-Extract `retroboot-4.0.1-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+Extract `retroboot-5.1.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-4.0.1-gemini
+cd retroboot-5.1.0-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

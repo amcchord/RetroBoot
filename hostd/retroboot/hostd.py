@@ -133,7 +133,6 @@ class Hostd:
         self.package_m68k = PackageCache(self.paths.qemu_m68k_package, files=quadra.PACKAGE_FILES)
         self.roms = roms.RomManager(self.paths.rom_store)
         self.pippin_catalog = pippin_catalog.PippinCatalog(self.paths.pippin_games_dir, self.paths.downloads / "pippin")
-        self._g5_gl_task: asyncio.Task | None = None
         self.jobs = JobManager()
         self.presenter = PresenterClient(self.paths.presenter_sock)
         self.network = NetworkAdapter(enabled=cfg.allow_network_tools, hostname_cmd=cfg.hostname_cmd,
@@ -1464,6 +1463,7 @@ class Hostd:
                         if isinstance(m.meta.get("template"), dict) else None)
                 )
                 if m.g5:
+                    await self.graphics.wait_probe()
                     gl_avail = g5_graphics.hardware_ready()
                 else:
                     try:
@@ -1770,6 +1770,13 @@ class Hostd:
                     merged["ram_mb"] = a[k]
             if not m.pippin and not m.g5 and a.get("display.graphics") in ("vga", "ati-radeon"):
                 merged["graphics"] = a["display.graphics"]
+        if m.g5 and "g5_gl_mode" not in merged:
+            desired_gl = self.settings.desired.get("display.g5_gl_mode")
+            merged["g5_gl_mode"] = (
+                desired_gl
+                if self.settings.desired.get("machine.active") == m.id and desired_gl in ("fast", "on", "off")
+                else "on"
+            )
         return merged
 
     async def update_machine_settings(self, machine_id: str, changes: dict, *, origin: str = "web") -> dict:
@@ -2015,12 +2022,7 @@ class Hostd:
         # in a worker thread while the steps below run; the launch waits for it. A PCI
         # sound card still being set up early in the boot is waited for first.
         audio_out = self.loop.create_task(self.choose_audio_output_when_ready())
-        self.graphics.begin()                # host GL probe for the ATI Radeon card (graphics.py)
-        if g5.package_present(self.paths):
-            self._g5_gl_task = self.loop.create_task(
-                asyncio.to_thread(g5_graphics.probe_host_gl, run_as=self.cfg.run_as_user),
-                name="g5-graphics-probe",
-            )
+        self.graphics.begin()                # host GL probe for R100 / OS X / G5 ATI Radeon (graphics.py)
         try:
             await self.updates.start()
         except Exception:   # never keep Mac OS from starting over Software Update

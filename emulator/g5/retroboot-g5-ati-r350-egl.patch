@@ -1,5 +1,5 @@
 diff --git a/hw/display/ati_r350_gl.c b/hw/display/ati_r350_gl.c
-index 5183a8e..4c6ed79 100644
+index 5183a8e..fcae636 100644
 --- a/hw/display/ati_r350_gl.c
 +++ b/hw/display/ati_r350_gl.c
 @@ -85,7 +85,7 @@
@@ -39,7 +39,16 @@ index 5183a8e..4c6ed79 100644
  typedef unsigned int GLenum;
  typedef unsigned char GLboolean;
  typedef int GLint;
-@@ -508,6 +516,8 @@ static const struct {
+@@ -303,6 +311,8 @@ typedef ptrdiff_t GLsizeiptr;
+ #define GL_DEPTH_STENCIL_ATTACHMENT     0x821A
+ #define GL_DEPTH32F_STENCIL8            0x8CAD
+ #define GL_FLOAT_32_UNSIGNED_INT_24_8_REV 0x8DAD
++#define GL_VENDOR                       0x1F00
++#define GL_RENDERER                     0x1F01
+ #define GL_VERSION                      0x1F02
+ #define GL_EXTENSIONS                   0x1F03
+ #define GL_NEAREST                      0x2600
+@@ -508,6 +518,8 @@ static const struct {
      R350_GL_PROC(glGetQueryObjectuiv),
  };
  
@@ -48,7 +57,7 @@ index 5183a8e..4c6ed79 100644
  /*
   * wglGetProcAddress answers for entry points newer than 1.1 and, on
   * several drivers, returns 1, 2, 3 or -1 rather than NULL when it has no
-@@ -821,6 +831,435 @@ static inline void r350_gl_barrier(void)
+@@ -821,6 +833,505 @@ static inline void r350_gl_barrier(void)
      r350_gl_texbar();
  }
  
@@ -88,6 +97,8 @@ index 5183a8e..4c6ed79 100644
 +    void *lib_egl;
 +    void *lib_gl;
 +    EGLDisplay dpy;
++    EGLContext share_ctx;
++    char node[96];
 +    bool ready;
 +    R350GlProc (*get_proc)(const char *name);
 +    const char *(*query_string)(EGLDisplay dpy, EGLint name);
@@ -193,14 +204,41 @@ index 5183a8e..4c6ed79 100644
 +    return false;
 +}
 +
++static bool r350_strcasestr_ascii(const char *hay, const char *needle)
++{
++    size_t nlen;
++
++    if (!hay || !needle) {
++        return false;
++    }
++    nlen = strlen(needle);
++    for (; *hay; hay++) {
++        if (!g_ascii_strncasecmp(hay, needle, nlen)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool r350_gl_renderer_is_sw(const char *rend)
++{
++    return r350_strcasestr_ascii(rend, "llvmpipe") ||
++           r350_strcasestr_ascii(rend, "softpipe") ||
++           r350_strcasestr_ascii(rend, "swrast") ||
++           r350_strcasestr_ascii(rend, "swiftshader") ||
++           r350_strcasestr_ascii(rend, "lavapipe");
++}
++
 +static bool r350_egl_ensure(const char **err)
 +{
 +    static char egl_err[128];
-+    const char *client_ext, *dpy_ext, *want;
++    const char *client_ext, *dpy_ext, *want, *allow_sw;
++    const char *picked_node = NULL;
 +    EGLDeviceEXT devs[32];
-+    EGLDeviceEXT picked = NULL;
++    EGLDeviceEXT picked = NULL, sw_picked = NULL;
 +    EGLint ndevs = 0, i, maj = 0, min = 0;
 +    EGLDisplay dpy;
++    bool sw_ok;
 +
 +    if (r350_egl.ready) {
 +        return true;
@@ -213,7 +251,10 @@ index 5183a8e..4c6ed79 100644
 +        }
 +    }
 +    if (!r350_egl.lib_gl) {
-+        r350_egl.lib_gl = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
++        r350_egl.lib_gl = dlopen("libOpenGL.so.0", RTLD_NOW | RTLD_LOCAL);
++        if (!r350_egl.lib_gl) {
++            r350_egl.lib_gl = dlopen("libGL.so.1", RTLD_NOW | RTLD_LOCAL);
++        }
 +    }
 +
 +    {
@@ -271,12 +312,19 @@ index 5183a8e..4c6ed79 100644
 +    if (want && !*want) {
 +        want = NULL;
 +    }
++    allow_sw = getenv("RETROBOOT_ALLOW_SW_GL");
++    sw_ok = allow_sw && !strcmp(allow_sw, "1");
 +    for (i = 0; i < ndevs; i++) {
 +        const char *dev_ext =
 +            r350_egl.query_device_string_ext(devs[i], EGL_EXTENSIONS);
 +        const char *node = NULL;
++        bool is_sw;
 +
-+        if (!dev_ext || r350_egl_ext_has(dev_ext, "EGL_MESA_device_software")) {
++        if (!dev_ext) {
++            continue;
++        }
++        is_sw = r350_egl_ext_has(dev_ext, "EGL_MESA_device_software");
++        if (is_sw && !sw_ok) {
 +            continue;
 +        }
 +        if (r350_egl_ext_has(dev_ext, "EGL_EXT_device_drm_render_node")) {
@@ -288,16 +336,26 @@ index 5183a8e..4c6ed79 100644
 +                                                    EGL_DRM_DEVICE_FILE_EXT);
 +        }
 +        if (want) {
-+            if (node && !strcmp(node, want)) {
++            if (!is_sw && node && !strcmp(node, want)) {
 +                picked = devs[i];
++                picked_node = node;
 +                break;
++            }
++        } else if (is_sw) {
++            if (!sw_picked) {
++                sw_picked = devs[i];
 +            }
 +        } else if (node && *node) {
 +            picked = devs[i];
++            picked_node = node;
 +            break;
 +        } else if (!picked) {
 +            picked = devs[i];
 +        }
++    }
++    if (!picked && !want && sw_ok && sw_picked) {
++        picked = sw_picked;
++        picked_node = "software";
 +    }
 +    if (!picked) {
 +        if (want) {
@@ -326,10 +384,17 @@ index 5183a8e..4c6ed79 100644
 +        *err = "EGL host rejected OpenGL API binding";
 +        return false;
 +    }
++    snprintf(r350_egl.node, sizeof(r350_egl.node), "%s",
++             picked_node && *picked_node ? picked_node : "default");
 +    r350_egl_api_bound = true;
 +    r350_egl.dpy = dpy;
 +    r350_egl.ready = true;
 +    return true;
++}
++
++static const char *r350_gl_plat_node(void)
++{
++    return r350_egl.node[0] ? r350_egl.node : "default";
 +}
 +
 +static void r350_gl_plat_close(R350GlPlat *pl)
@@ -341,6 +406,9 @@ index 5183a8e..4c6ed79 100644
 +                                  EGL_NO_CONTEXT);
 +            r350_gl_cur = NULL;
 +        }
++        if (r350_egl.share_ctx == pl->ctx) {
++            r350_egl.share_ctx = EGL_NO_CONTEXT;
++        }
 +        r350_egl.destroy_context(r350_egl.dpy, pl->ctx);
 +        pl->ctx = EGL_NO_CONTEXT;
 +    }
@@ -349,13 +417,16 @@ index 5183a8e..4c6ed79 100644
 +static bool r350_gl_plat_open_any(R350GlPlat *pl, bool second,
 +                                  const char **err)
 +{
-+    static const int ver[][2] = { { 4, 1 }, { 3, 3 } };
++    static const int ver[][2] = { { 4, 5 }, { 4, 3 }, { 4, 1 }, { 3, 3 } };
++    EGLContext share;
++    const char *rend, *allow_sw;
 +    unsigned k;
 +
 +    if (!r350_egl_ensure(err)) {
 +        return false;
 +    }
 +    r350_egl_bind_api();
++    share = second ? r350_egl.share_ctx : EGL_NO_CONTEXT;
 +    for (k = 0; k < ARRAY_SIZE(ver) && pl->ctx == EGL_NO_CONTEXT; k++) {
 +        const EGLint attr[] = {
 +            EGL_CONTEXT_MAJOR_VERSION, ver[k][0],
@@ -365,7 +436,7 @@ index 5183a8e..4c6ed79 100644
 +        };
 +
 +        pl->ctx = r350_egl.create_context(r350_egl.dpy, EGL_NO_CONFIG_KHR,
-+                                          EGL_NO_CONTEXT, attr);
++                                          share, attr);
 +    }
 +    if (pl->ctx == EGL_NO_CONTEXT) {
 +        *err = "host EGL offers no 3.3 core profile context";
@@ -383,6 +454,14 @@ index 5183a8e..4c6ed79 100644
 +    if (!r350_gl_load(err)) {
 +        goto fail;
 +    }
++    rend = (const char *)glGetString(GL_RENDERER);
++    allow_sw = getenv("RETROBOOT_ALLOW_SW_GL");
++    if (rend && !(allow_sw && !strcmp(allow_sw, "1")) &&
++        r350_gl_renderer_is_sw(rend)) {
++        *err = "software GL renderer rejected (set RETROBOOT_ALLOW_SW_GL=1 to allow)";
++        goto fail;
++    }
++    r350_egl.share_ctx = pl->ctx;
 +    return true;
 +
 +fail:
@@ -484,7 +563,40 @@ index 5183a8e..4c6ed79 100644
  #endif /* CONFIG_DARWIN */
  
  /*
-@@ -4115,4 +4554,4 @@ void ati_r350_gl_unbind(R350GlCtx *g)
+@@ -985,7 +1496,7 @@ struct R350GlCtx {
+     uint64_t zq_issued, zq_done, zq_sum;
+     GLuint zq_one;
+     unsigned q_zq;
+-    char desc[128];
++    char desc[256];
+ };
+ 
+ static void gl_flush_queue(R350GlCtx *g);
+@@ -2679,12 +3190,23 @@ R350GlCtx *ati_r350_gl_open(const char **err, unsigned workers)
+ 
+         g->async = gl_worker_start(g, workers, &werr);
+     }
++#ifdef __linux__
++    snprintf(g->desc, sizeof(g->desc),
++             R350_GL_BACKEND_NAME " (%s), %s / %s / GLSL %s%s%s",
++             r350_gl_plat_node(),
++             (const char *)glGetString(GL_RENDERER),
++             (const char *)glGetString(GL_VERSION),
++             (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION),
++             g->barrier ? ", texture barrier" : "",
++             g->async ? ", program workers" : "");
++#else
+     snprintf(g->desc, sizeof(g->desc),
+              R350_GL_BACKEND_NAME ", %s / GLSL %s%s%s",
+              (const char *)glGetString(GL_VERSION),
+              (const char *)glGetString(GL_SHADING_LANGUAGE_VERSION),
+              g->barrier ? ", texture barrier" : "",
+              g->async ? ", program workers" : "");
++#endif
+     r350_gl_done(&g->plat);
+     return g;
+ }
+@@ -4115,4 +4637,4 @@ void ati_r350_gl_unbind(R350GlCtx *g)
  {
  }
  

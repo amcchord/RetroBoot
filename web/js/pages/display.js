@@ -106,15 +106,32 @@ function graphicsInfo(onInstall) {
   const isG5 = g.family === 'powermac-g5' || fam === 'powermac-g5' || (g5 && activeChoice && isG5CompatibleOsx({ id: activeChoice.value, name: activeChoice.label, guest_os: activeChoice.guest_os }));
   if (isG5 && g5) {
     const card = currentValue('display.g5_graphics') || g5.default_graphics || 'ati-radeon9800';
-    const glMode = currentValue('display.g5_gl_mode') || g5.default_gl_mode || 'fast';
+    const glMode = currentValue('display.g5_gl_mode') || g5.default_gl_mode || 'on';
     const r9800 = g5.radeon9800_rom ? 'Installed (SHA-256 verified)' : 'Not installed';
     const r7000 = g5.radeon7000_rom ? 'Installed (SHA-256 verified)' : 'Not installed';
-    const cardLabel = card === 'ati-radeon9800' ? 'ATI Radeon 9800 (3D)' : card === 'ati-radeon7000' ? 'ATI Radeon 7000 (3D)' : 'Standard VGA';
+    const formatCard = (c) => (c === 'ati-radeon9800' ? 'ATI Radeon 9800 (3D)' : c === 'ati-radeon7000' ? 'ATI Radeon 7000 (3D)' : 'Standard VGA');
+    const formatGl = (c, mode) => (c === 'standard' ? 'Off (Standard VGA)' : mode === 'fast' ? 'Fast (OpenGL)' : mode === 'on' ? 'Full GL (OpenGL)' : 'Off (Software)');
+    const cardLabel = formatCard(card);
+    const effCard = g5.effective_card || card;
+    const effGl = g5.effective_gl_mode || (effCard === 'standard' ? 'off' : glMode);
+    const activeCard = g5.running_card;
+    const activeGl = g5.running_gl_mode;
     const romKind = card === 'ati-radeon7000' ? 'ati-radeon-7000' : 'ati-radeon-9800';
+    const activeText = activeCard
+      ? `${formatCard(activeCard)}${activeCard !== 'standard' ? ` · gl=${activeGl || 'off'}` : ''}`
+      : 'Not running';
+    const glFallbackWhy = g5.reason || (effCard === 'ati-radeon7000' && g5.hardware_ready && g5.rv100_hardware_ready === false ? 'OpenGL ES 3.0 unavailable' : 'host GL unavailable');
+    const effNote = (effCard !== card)
+      ? `Next launch falls back to ${formatCard(effCard)} (${g5.fallback || 'missing ROM'})`
+      : (effGl !== glMode && effCard !== 'standard')
+        ? `Next launch falls back to gl=off (${glFallbackWhy})`
+        : null;
     return h('div', null,
       kv([
+        ['Mac OS uses', activeText],
         ['G5 graphics card', cardLabel],
-        ['3D GL mode', card === 'standard' ? 'Off (Standard VGA)' : glMode],
+        ['3D GL mode', formatGl(card, glMode)],
+        effNote ? ['Effective next start', effNote] : null,
         ['Host GPU acceleration', g5.hardware_ready ? `Ready (${g5.renderer || 'OpenGL 3.3 Core'})` : `Unavailable (${g5.reason || 'software fallback'})`],
         ['Radeon 9800 ROM', r9800],
         ['Radeon 7000 ROM', r7000],

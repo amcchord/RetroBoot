@@ -505,8 +505,7 @@ class Supervisor:
         if getattr(machine, "osx", False):
             # OS X owns its HFS+/journal recovery and native drivers. The classic
             # preparation library must never mount, repair or personalize its volume.
-            if not getattr(machine, "g5", False):
-                await self.app.graphics.prepare_launch(machine)
+            await self.app.graphics.prepare_launch(machine)
             await self.app.ensure_guest_isolation()
             return None
         if no_system:
@@ -1201,8 +1200,16 @@ class Supervisor:
         self.family = machine.family
         self.app.battery.launched(session, power_socket is not None)
         self.app.keys.launched(session, buttons, ndrv)
-        self.app.graphics.launched("ati-radeon" if any("ati-vga" in a or a.startswith("ati-radeon") for a in argv)
-                                   else "standard")
+        if g5_m:
+            from . import g5 as g5_mod
+            g5_gfx = g5_mod.resolve_graphics(machine, settings, self.paths, boot_cd=bool(boot), stage_rom=False)
+            self.app.graphics.launched(
+                "ati-radeon" if g5_gfx["card"] != g5_mod.STANDARD else "standard",
+                g5_state={k: v for k, v in g5_gfx.items() if k != "rom"},
+            )
+        else:
+            self.app.graphics.launched("ati-radeon" if any("ati-vga" in a or a.startswith("ati-radeon") for a in argv)
+                                       else "standard")
         self.cd_session = {"boot": boot, "drive": str(plan["drive"]) if plan["drive"] else None}
         if boot:
             self.log.event("guest_cd_start", session=session, machine=machine.id, why=plan["why"],

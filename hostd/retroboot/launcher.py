@@ -129,7 +129,7 @@ def valid_osx_egl_selection(spec: dict) -> bool:
 
 
 def valid_g5_egl_selection(spec: dict) -> bool:
-    """Recheck Power Mac G5 Radeon 9800 EGL render-node selection at the launcher boundary."""
+    """Recheck Power Mac G5 Radeon 9800/7000 EGL render-node selection at the launcher boundary."""
     from . import g5, g5_graphics
     from .graphics import package_features
 
@@ -139,16 +139,22 @@ def valid_g5_egl_selection(spec: dict) -> bool:
     features = package_features(package)
     if not g5_graphics.node_path(spec.get("egl_render_node")) or not g5.package_capable(package):
         return False
-    if g5_graphics.FEATURE not in features:
-        return False
     argv = spec["argv"]
     if [argv[i + 1] for i, value in enumerate(argv[:-1]) if value == "-boot"] != ["c"]:
         return False
-    devices = [value.split(",") for value in argv if value.startswith("ati-radeon9800,")]
-    if len(devices) != 1:
+    r9800_devs = [value.split(",") for value in argv if value.startswith("ati-radeon9800,")]
+    rv100_devs = [value.split(",") for value in argv if value.startswith("ati-vga,")]
+    if len(r9800_devs) + len(rv100_devs) != 1:
         return False
-    options = devices[0][1:]
-    return any(x in ("gl=fast", "gl=on") for x in options)
+    if r9800_devs:
+        if g5_graphics.FEATURE not in features:
+            return False
+        options = r9800_devs[0][1:]
+        return "gl=off" not in options and any(x in ("gl=fast", "gl=on") for x in options)
+    if g5.RV100_GL_FEATURE not in features:
+        return False
+    options = rv100_devs[0][1:]
+    return "model=rv100" in options and "gl=off" not in options and any(x in ("gl=fast", "gl=on") for x in options)
 
 
 class Launcher:

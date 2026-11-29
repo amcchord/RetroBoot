@@ -61,17 +61,77 @@ class G5Sources(unittest.TestCase):
         text = (ROOT / 'emulator/g5/retroboot-g5-ati-r350-egl.patch').read_text()
         for sym in (
             'libEGL.so.1',
+            'libOpenGL.so.0',
             'libGL.so.1',
             'EGL_PLATFORM_DEVICE_EXT',
             'RETROBOOT_EGL_RENDER_NODE',
+            'RETROBOOT_ALLOW_SW_GL',
             'EGL_MESA_device_software',
             'EGL_OPENGL_API',
             'GL_ARB_texture_barrier',
             'GL_NV_texture_barrier',
+            'share_ctx',
             'r350_gl_plat_open_any',
             'r350_gl_makecurrent',
             'r350_gl_done',
             'r350_gl_plat_release',
+        ):
+            self.assertIn(sym, text, sym)
+
+    def test_r350_ati_fixes_edid_preservation_and_1280x800(self):
+        text = (ROOT / 'emulator/g5/classicmac-g5-ati-fixes.patch').read_text()
+        for sym in (
+            'ati_r350_edid_write_dtd',
+            'ati_r350_edid_update_range',
+            '0x0c, 0x09, 0x01, 0x03',
+            '0x31, 0x6b, 0x80, 0x81, 0x00',
+            '0x78, 0x11, 0x00, 0x0a',
+            '0xd8, 0x1b, 0x00, 0xa0',
+            'std_modes',
+            '{ 1280, 800, 0 }',
+            's->edid[20] = 0x80;',
+        ):
+            self.assertIn(sym, text, sym)
+
+    def test_r350_perf_patch_fixes_and_guards(self):
+        text = (ROOT / 'emulator/g5/retroboot-g5-ati-r350-perf.patch').read_text()
+        for sym in (
+            'R350_GL_PROGSLOTS 128',
+            'gl-color-resident',
+            'ati_r350_cguard_arm',
+            'ati_r350_gl_clear',
+            'R300_PM4_OPCODE_CLEAR_CMASK',
+            'R300_RB3D_COLOR_CLEAR_VALUE',
+            'ati_r350_crtc_span',
+            'gl_flush_acc',
+            'R350_GLCB_ARGB8888',
+            'R350_GLCB_RGB565',
+            'R350_GLCB_ARGB1555',
+            'R350_GLCB_ARGB4444',
+            'r300_gl_cbfmt',
+            'gl_res_fmt',
+            'gl_res_bpp',
+        ):
+            self.assertIn(sym, text, sym)
+
+    def test_rv100_egl_patch_se_and_cli_contract(self):
+        text = (ROOT / 'emulator/g5/retroboot-g5-ati-rv100-egl.patch').read_text()
+        for sym in (
+            'libEGL.so.1',
+            'libGLESv2.so.2',
+            'RETROBOOT_EGL_RENDER_NODE',
+            'RETROBOOT_ALLOW_SW_GL',
+            'ati_glr_new',
+            'ati_3d_gl_init',
+            'ati_3d_gl_stats',
+            'ati_3d_gl_fill',
+            'gl-stats',
+            'x-accel-stats',
+            'ON_OFF_AUTO_OFF',
+            '0x0c, 0x09, 0x01, 0x03',
+            '0x31, 0x6b, 0x80, 0x81, 0x00',
+            '0x78, 0x11, 0x00, 0x0a',
+            '0xd8, 0x1b, 0x00, 0xa0',
         ):
             self.assertIn(sym, text, sym)
 
@@ -81,10 +141,14 @@ class G5Sources(unittest.TestCase):
             'g5-qemu-11.1-1',
             'g5-firmware-1',
             'g5-ati-r350-egl-1',
+            'g5-ati-rv100-egl-1',
             'display-retroboot',
             'display-cursor-1',
         ):
             self.assertIn(feat, LOCK['features'])
+        self.assertEqual(LOCK.get('package_revision'), 'r3')
+        build_sh = (ROOT / 'emulator/scripts/build-g5-linux.sh').read_text()
+        self.assertIn('linux-ppc64-g5-r3', build_sh)
 
 
 if __name__ == '__main__':

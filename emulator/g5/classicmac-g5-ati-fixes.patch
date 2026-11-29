@@ -1,20 +1,80 @@
 diff --git a/hw/display/ati_r350.c b/hw/display/ati_r350.c
-index f7e0b1b..9dd343b 100644
+index f7e0b1b..d7ba421 100644
 --- a/hw/display/ati_r350.c
 +++ b/hw/display/ati_r350.c
-@@ -1371,8 +1371,97 @@ static bool ati_r350_update_display(void *opaque)
+@@ -1371,8 +1371,171 @@ static bool ati_r350_update_display(void *opaque)
      return true;
  }
  
 +static void ati_r350_update_irq(ATIR350State *s);
 +
-+static void ati_r350_host_resize_request(ATIR350State *s, uint32_t w, uint32_t h)
++static void ati_r350_edid_write_dtd(uint8_t *d, uint32_t w, uint32_t h)
 +{
 +    uint32_t hblank = 160, hfront = 48, hsync = 32;
-+    uint32_t vblank, vfront = 3, vsync = 4;
-+    uint32_t pclk_10khz, xmm, ymm, sum = 0;
-+    uint8_t *d;
-+    int i;
++    uint32_t vblank = MAX(23u, h / 32), vfront = 3, vsync = 4;
++    uint32_t pclk_10khz, xmm, ymm;
++
++    pclk_10khz = (uint32_t)(((uint64_t)60 * (w + hblank) * (h + vblank)) /
++                            10000);
++    xmm = (w * 254 + 450) / 900;
++    ymm = (h * 254 + 450) / 900;
++
++    stw_le_p(d, pclk_10khz);
++    d[2] = w & 0xff;
++    d[3] = hblank & 0xff;
++    d[4] = ((w & 0xf00) >> 4) | ((hblank & 0xf00) >> 8);
++    d[5] = h & 0xff;
++    d[6] = vblank & 0xff;
++    d[7] = ((h & 0xf00) >> 4) | ((vblank & 0xf00) >> 8);
++    d[8] = hfront & 0xff;
++    d[9] = hsync & 0xff;
++    d[10] = ((vfront & 0x0f) << 4) | (vsync & 0x0f);
++    d[11] = ((hfront & 0x300) >> 2) | ((hsync & 0x300) >> 4) |
++            ((vfront & 0x30) >> 2) | ((vsync & 0x30) >> 4);
++    d[12] = xmm & 0xff;
++    d[13] = ymm & 0xff;
++    d[14] = ((xmm & 0xf00) >> 4) | ((ymm & 0xf00) >> 8);
++    d[15] = 0;
++    d[16] = 0;
++    d[17] = 0x18;
++}
++
++static void ati_r350_edid_update_range(uint8_t *edid, uint32_t w, uint32_t h)
++{
++    uint32_t hblank = 160;
++    uint32_t vblank = MAX(23u, h / 32);
++    uint32_t htotal = w + hblank;
++    uint64_t pclk_hz = (uint64_t)60 * htotal * (h + vblank);
++    uint32_t hfreq_khz = (60u * (h + vblank) + 999u) / 1000u;
++    uint32_t pclk_mhz = (uint32_t)((pclk_hz + 999999ull) / 1000000ull);
++    uint32_t hmax = MAX(120u, hfreq_khz + 10u);
++    uint32_t max_pclk = MIN(255u, MAX(17u, (pclk_mhz + 19u) / 10u));
++
++    if (edid[72] == 0 && edid[73] == 0 && edid[74] == 0 &&
++        edid[75] == 0xfd) {
++        edid[80] = (uint8_t)MIN(255u, hmax);
++        edid[81] = (uint8_t)max_pclk;
++    }
++}
++
++static void ati_r350_host_resize_request(ATIR350State *s, uint32_t w, uint32_t h)
++{
++    static const struct {
++        uint16_t w;
++        uint16_t h;
++        uint8_t aspect;
++    } std_modes[] = {
++        { 1280, 800, 0 },
++        { 1280, 720, 3 },
++        { 1280, 960, 1 },
++        { 1280, 1024, 2 },
++        { 1152, 864, 1 },
++        { 1440, 900, 0 },
++        { 1600, 1200, 1 },
++        { 1680, 1050, 0 },
++    };
++    uint32_t sum = 0;
++    int i, slot = 38;
 +
 +    if (w == 0 || h == 0) {
 +        return;
@@ -35,43 +95,57 @@ index f7e0b1b..9dd343b 100644
 +    s->host_req_height = h;
 +    s->edid_resize_seq++;
 +    /*
-+     * Bump Product ID + Serial and replace legacy Established/Standard timings
-+     * with only the requested DTD so CoreGraphics treats it as a newly
-+     * attached display whose preferred (and sole) resolution is w x h.
++     * Bump Product ID + Serial, advertise EDID 1.3 with preferred timing
++     * w x h in DTD #1, raise range limits to cover w x h, and preserve
++     * standard/established timings <= w x h (including 1280x800@60).
 +     */
 +    s->edid[10] = (uint8_t)(((w >> 3) ^ s->edid_resize_seq) & 0xff);
 +    s->edid[11] = (uint8_t)(((h >> 3) ^ (s->edid_resize_seq >> 8)) & 0xff);
 +    stl_le_p(&s->edid[12], s->edid_resize_seq);
++    s->edid[18] = 1;
++    s->edid[19] = 3;
++    s->edid[20] = 0x80;
++    s->edid[24] |= 0x02;
++
 +    memset(&s->edid[35], 0x00, 3);
-+    for (i = 38; i < 54; i += 2) {
-+        s->edid[i] = 0x01;
-+        s->edid[i + 1] = 0x01;
++    if (w >= 640 && h >= 480) {
++        s->edid[35] |= 0x20;
++    }
++    if (w >= 800 && h >= 600) {
++        s->edid[35] |= 0x01;
++    }
++    if (w >= 1024 && h >= 768) {
++        s->edid[36] |= 0x08;
++    }
++    if (w >= 1280 && h >= 1024) {
++        s->edid[36] |= 0x01;
++    }
++    if (w >= 1152 && h >= 870) {
++        s->edid[37] |= 0x80;
 +    }
 +
-+    vblank = MAX(23u, h / 32);
-+    pclk_10khz = ((uint64_t)60 * (w + hblank) * (h + vblank)) / 10000;
-+    xmm = (w * 254 + 450) / 900;
-+    ymm = (h * 254 + 450) / 900;
++    for (size_t m = 0; m < ARRAY_SIZE(std_modes) && slot < 54; m++) {
++        uint32_t mw = std_modes[m].w;
++        uint32_t mh = std_modes[m].h;
 +
-+    d = &s->edid[54];
-+    stw_le_p(d, pclk_10khz);
-+    d[2] = w & 0xff;
-+    d[3] = hblank & 0xff;
-+    d[4] = ((w & 0xf00) >> 4) | ((hblank & 0xf00) >> 8);
-+    d[5] = h & 0xff;
-+    d[6] = vblank & 0xff;
-+    d[7] = ((h & 0xf00) >> 4) | ((vblank & 0xf00) >> 8);
-+    d[8] = hfront & 0xff;
-+    d[9] = hsync & 0xff;
-+    d[10] = ((vfront & 0x0f) << 4) | (vsync & 0x0f);
-+    d[11] = ((hfront & 0x300) >> 2) | ((hsync & 0x300) >> 4) |
-+            ((vfront & 0x30) >> 2) | ((vsync & 0x30) >> 4);
-+    d[12] = xmm & 0xff;
-+    d[13] = ymm & 0xff;
-+    d[14] = ((xmm & 0xf00) >> 4) | ((ymm & 0xf00) >> 8);
-+    d[15] = 0;
-+    d[16] = 0;
-+    d[17] = 0x18;
++        if (mw <= w && mh <= h && !(mw == w && mh == h)) {
++            s->edid[slot++] = (uint8_t)(mw / 8 - 31);
++            s->edid[slot++] = (uint8_t)(std_modes[m].aspect << 6);
++        }
++    }
++    while (slot < 54) {
++        s->edid[slot++] = 0x01;
++        s->edid[slot++] = 0x01;
++    }
++
++    ati_r350_edid_write_dtd(&s->edid[54], w, h);
++    ati_r350_edid_update_range(s->edid, w, h);
++    if (w >= 1280 && h >= 800 && !(w == 1280 && h == 800)) {
++        ati_r350_edid_write_dtd(&s->edid[108], 1280, 800);
++    } else {
++        memset(&s->edid[108], 0x00, 18);
++        s->edid[111] = 0x10;
++    }
 +
 +    for (i = 0; i < 127; i++) {
 +        sum += s->edid[i];
@@ -100,7 +174,7 @@ index f7e0b1b..9dd343b 100644
  };
  
  /* ---------------------------------------------------------------- */
-@@ -5089,8 +5178,7 @@ static void ati_r350_cursor_apply(ATIR350State *s)
+@@ -5089,8 +5251,7 @@ static void ati_r350_cursor_apply(ATIR350State *s)
              } else if (argb) {
                  uint32_t p = ati_r350_vram_ld32(s, vram_off +
                                                  row * row_bytes + px * 4);
@@ -110,7 +184,34 @@ index f7e0b1b..9dd343b 100644
  
                  if (cur_mode == R350_CUR_MODE_ARGB_CODED) {
                      /*
-@@ -6350,12 +6438,27 @@ static void ati_r350_instance_init(Object *obj)
+@@ -5501,20 +5662,20 @@ static void ati_r350_realize(PCIDevice *dev, Error **errp)
+     static const uint8_t rage128_default_edid[128] = {
+         0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x00,
+         0x06, 0x10, 0x75, 0x01, 0x00, 0x00, 0x00, 0x00,
+-        0x0c, 0x09, 0x01, 0x01, 0x08, 0x20, 0x18, 0x78,
++        0x0c, 0x09, 0x01, 0x03, 0x08, 0x20, 0x18, 0x78,
+         0x0a, 0xee, 0x91, 0xa3, 0x54, 0x4c, 0x99, 0x26,
+-        0x0f, 0x50, 0x54, 0x31, 0x6b, 0x80, 0x01, 0x01,
++        0x0f, 0x50, 0x54, 0x31, 0x6b, 0x80, 0x81, 0x00,
+         0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+         0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x10, 0x27,
+         0x80, 0x30, 0x41, 0x66, 0x2d, 0x30, 0x40, 0x80,
+         0x13, 0x00, 0x40, 0xf0, 0x10, 0x00, 0x00, 0x1e,
+         0x00, 0x00, 0x00, 0xfd, 0x00, 0x32, 0x4b, 0x1e,
+-        0x46, 0x0a, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20,
++        0x78, 0x11, 0x00, 0x0a, 0x20, 0x20, 0x20, 0x20,
+         0x20, 0x20, 0x00, 0x00, 0x00, 0xfc, 0x00, 0x4d,
+         0x75, 0x6c, 0x74, 0x69, 0x70, 0x6c, 0x65, 0x20,
+-        0x53, 0x63, 0x61, 0x6e, 0x00, 0x00, 0x00, 0x10,
+-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x76,
++        0x53, 0x63, 0x61, 0x6e, 0xd8, 0x1b, 0x00, 0xa0,
++        0x50, 0x20, 0x19, 0x30, 0x30, 0x20, 0x34, 0x00,
++        0x69, 0xe2, 0x10, 0x00, 0x00, 0x18, 0x00, 0x89,
+     };
+ 
+     memcpy(s->edid, rage128_default_edid, sizeof(s->edid));
+@@ -6350,12 +6511,27 @@ static void ati_r350_instance_init(Object *obj)
      ATI_R350(obj)->cap_arm = true;
  }
  

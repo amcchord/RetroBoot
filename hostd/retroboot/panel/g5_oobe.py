@@ -293,13 +293,14 @@ class G5HardwareGraphicsScreen(Screen):
     def _build_settings(self) -> dict[str, Any]:
         if self.family == "powermac-g5":
             gl_st = g5_host_gl_status(self.app)
-            gl_mode = "fast" if gl_st.get("hardware_ready") else "off"
-            return {
+            settings: dict[str, Any] = {
                 "g5_cpus": self.g5_cpus,
                 "g5_ram_mb": self.g5_ram_mb,
                 "g5_graphics": self.g5_graphics,
-                "g5_gl_mode": gl_mode,
             }
+            if gl_st.get("hardware_ready"):
+                settings["g5_gl_mode"] = "on"
+            return settings
         return {"osx_ram_mb": 1024, "graphics": "standard"}
 
     def doc(self) -> dict:

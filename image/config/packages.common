@@ -105,11 +105,12 @@ libasound2t64
 zlib1g
 libfdt1
 libzstd1
-# Emulated ATI Radeon (display.graphics = ati-radeon, experimental): QEMU dlopen()s
-# EGL/GLES to draw the card's 3D on the host GPU through Mesa (render node, EGL
-# surfaceless). About 2 MB beside the Mesa libraries the image already carries.
+# Emulated ATI Radeon (R100 EGL/GLES3 and G5 Radeon 9800/7000 EGL/Desktop OpenGL
+# 3.3 Core): QEMU dlopen()s libEGL/libGLESv2/libOpenGL to draw 3D on the host GPU
+# through Mesa (render node, EGL surfaceless). libopengl0 adds ~220 KB without X11.
 libegl1
 libegl-mesa0
 libgles2
+libopengl0
 libglvnd0
 libgl1-mesa-dri

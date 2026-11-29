@@ -539,10 +539,10 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
         gfx = rs.get("g5_graphics") or tpl.get("graphicsCard")
         out["g5_graphics"] = gfx if gfx in _VALID_G5_GRAPHICS else "ati-radeon9800"
         gl_mode = rs.get("g5_gl_mode") or tpl.get("g5GraphicsGLMode")
-        if gl_mode in _VALID_G5_GL_MODES:
-            out["g5_gl_mode"] = gl_mode if g5_gl_available else "off"
-        else:
-            out["g5_gl_mode"] = "fast" if g5_gl_available else "off"
+        if gl_mode == "off" or (gl_mode in _VALID_G5_GL_MODES and g5_gl_available):
+            out["g5_gl_mode"] = gl_mode
+        elif g5_gl_available:
+            out["g5_gl_mode"] = "on"
         out["guest_adapter"] = "ethernet"
         return out
     if machine.osx:
@@ -1330,11 +1330,23 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
     if machine.g5:
         spec["guest_os"] = machine.guest_os
         spec["os_build"] = machine.meta.get("os_build")
-        if any(a.startswith("ati-radeon9800,") and ",gl=off," not in a for a in argv):
-            from . import g5_graphics
-            if g5_graphics.hardware_ready():
-                spec["egl_render_node"] = g5_graphics.host_gl()["render_node"]
-                spec["shader_cache"] = str(paths.data / "cache" / "mesa-g5")
+        from . import g5, g5_graphics
+        r9800_gl = any(
+            a.startswith("ati-radeon9800,")
+            and any(opt in ("gl=fast", "gl=on") for opt in a.split(",")[1:])
+            for a in argv
+        )
+        rv100_gl = any(
+            a.startswith("ati-vga,")
+            and "model=rv100" in a.split(",")[1:]
+            and any(opt in ("gl=fast", "gl=on") for opt in a.split(",")[1:])
+            for a in argv
+        )
+        if (r9800_gl and g5_graphics.hardware_ready()) or (
+            rv100_gl and g5.rv100_gl_capable(paths.qemu_g5_package) and g5_graphics.rv100_hardware_ready()
+        ):
+            spec["egl_render_node"] = g5_graphics.host_gl()["render_node"]
+            spec["shader_cache"] = str(paths.data / "cache" / "mesa-g5")
     elif machine.osx:
         spec["guest_os"] = machine.guest_os
         spec["os_build"] = machine.meta.get("os_build")

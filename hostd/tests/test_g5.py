@@ -94,7 +94,7 @@ class G5GraphicsTests(unittest.TestCase):
             self.assertTrue(st["emulator_present"])
             self.assertTrue(st["hardware_ready"])
             self.assertFalse(st["radeon9800_rom"])
-            self.assertEqual(st["default_gl_mode"], "fast")
+            self.assertEqual(st["default_gl_mode"], "on")
 
             rm.add_bytes(b"\x55\xAA" + b"\x00" * 131_070, kind=roms.RADEON_9800_KIND)
             st2 = g5_graphics.ui_status(paths, rm)
@@ -426,6 +426,376 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
             [c.args for c in sup.qmp.send_key.await_args_list],
             [("s",), ("h",), ("u",), ("ret",), ("ret",)],
         )
+
+
+class G5ProbeRaceAndNoticeTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        helpers.make_package(self.root)
+        _make_g5_package(self.root)
+        self.paths = Paths(self.root)
+        self.paths.ensure()
+        self.dri = self.root / "dri"
+        self.dri.mkdir()
+        self.cfg = helpers.make_config(self.root)
+        self.cfg.graphics_dri_dir = str(self.dri)
+        g5_graphics.set_host_gl(None)
+
+    def tearDown(self) -> None:
+        g5_graphics.set_host_gl(None)
+        from retroboot import graphics, osx_graphics
+        graphics.set_host_gl(None)
+        osx_graphics.set_host_gl(None)
+        self._tmp.cleanup()
+
+    def test_probe_script_prefers_libopengl0_with_libgl1_fallback(self):
+        self.assertIn('"libOpenGL.so.0"', g5_graphics.PROBE)
+        self.assertIn('"libGL.so.1"', g5_graphics.PROBE)
+        self.assertLess(g5_graphics.PROBE.index('"libOpenGL.so.0"'), g5_graphics.PROBE.index('"libGL.so.1"'))
+
+    async def test_graphics_start_waits_for_render_node_and_reprobes_for_g5(self):
+        import asyncio
+        from types import SimpleNamespace
+        from retroboot import graphics
+
+        calls = []
+
+        def fake_classic(run_as, allow_software, dev):
+            nodes = graphics.render_nodes(dev)
+            if not nodes:
+                return {"ok": False, "reason": "no-render-node", "render_nodes": [], "renderer": "llvmpipe"}
+            return {"ok": True, "renderer": "AMD Radeon 890M", "render_nodes": nodes, "software": False}
+
+        def fake_g5(run_as=None, dev="/dev/dri"):
+            nodes = graphics.render_nodes(dev)
+            calls.append(list(nodes))
+            if not nodes:
+                res = {"ok": False, "reason": "no-render-node", "render_nodes": [], "attempts": []}
+            else:
+                res = {
+                    "ok": True,
+                    "render_node": "/dev/dri/renderD128",
+                    "render_nodes": nodes,
+                    "renderer": "AMD Radeon 890M (radeonsi, gfx1150)",
+                    "version": "3.3 (Core Profile) Mesa 25.0.7",
+                    "software": False,
+                    "reason": None,
+                }
+            g5_graphics.set_host_gl(res)
+            return res
+
+        events = []
+        app = SimpleNamespace(
+            paths=self.paths,
+            cfg=self.cfg,
+            lifecycle=SimpleNamespace(event=lambda kind, **f: events.append((kind, f))),
+        )
+        g = graphics.Graphics(app)
+
+        async def late_driver():
+            await asyncio.sleep(0.25)
+            (self.dri / "renderD128").touch()
+
+        with mock.patch("retroboot.graphics.probe_host_gl", side_effect=fake_classic):
+            with mock.patch("retroboot.g5_graphics.probe_host_gl", side_effect=fake_g5):
+                t = asyncio.get_running_loop().create_task(late_driver())
+                await g.start()
+                await t
+
+        # G5 probe ran AFTER the RENDER_NODE_WAIT_S wait saw renderD128.
+        self.assertEqual(calls, [[str(self.dri / "renderD128")]])
+        self.assertTrue(g5_graphics.hardware_ready())
+        g5_ev = [f for k, f in events if k == "g5_graphics_host_gl"]
+        self.assertEqual(len(g5_ev), 1)
+        self.assertTrue(g5_ev[0]["ok"])
+        self.assertEqual(g5_ev[0]["render_node"], "/dev/dri/renderD128")
+
+        # Hot-plug / late render node scenario via reprobe_if_changed()
+        (self.dri / "renderD128").unlink()
+        g5_graphics.set_host_gl({"ok": False, "reason": "no-render-node", "render_nodes": []})
+        graphics.set_host_gl({"ok": True, "render_nodes": [str(self.dri / "renderD128")]})
+        (self.dri / "renderD128").touch()
+        with mock.patch("retroboot.g5_graphics.probe_host_gl", side_effect=fake_g5):
+            await g.reprobe_if_changed()
+        self.assertTrue(g5_graphics.hardware_ready())
+        self.assertEqual(len([k for k, _ in events if k == "g5_graphics_host_gl"]), 2)
+
+    async def test_begin_runs_when_only_g5_package_is_capable(self):
+        import shutil
+        from types import SimpleNamespace
+        from retroboot import graphics
+
+        shutil.rmtree(self.paths.qemu_package, ignore_errors=True)
+        events = []
+        app = SimpleNamespace(
+            paths=self.paths,
+            cfg=self.cfg,
+            lifecycle=SimpleNamespace(event=lambda kind, **f: events.append((kind, f))),
+        )
+        g = graphics.Graphics(app)
+        with mock.patch("retroboot.graphics.probe_host_gl", return_value={"ok": False, "reason": "no-render-node", "render_nodes": ["x"]}):
+            with mock.patch("retroboot.g5_graphics.probe_host_gl", return_value={"ok": False, "reason": "no-render-node", "render_nodes": []}):
+                g.begin()
+                self.assertIsNotNone(g._probe_task)
+                await g.wait_probe(timeout=5.0)
+        self.assertIn("g5_graphics_host_gl", [k for k, _ in events])
+
+    async def test_prepare_launch_and_supervisor_prepare_disk_wait_for_g5_probe(self):
+        import asyncio
+        from types import SimpleNamespace
+        from retroboot import graphics, schema
+        from retroboot.supervisor import Supervisor
+
+        m = _make_g5_machine(self.paths, mid="g5-wait")
+        g5.prepare(m)
+        roms.RomManager(self.paths.roms_dir).add_bytes(b"\x55\xAA" + b"\x00" * 131_070, kind=roms.RADEON_9800_KIND)
+        events = []
+        applied = {**schema.defaults(), "machine.active": "g5-wait", "display.g5_graphics": "ati-radeon9800", "display.g5_gl_mode": "fast"}
+        app = SimpleNamespace(
+            paths=self.paths,
+            cfg=self.cfg,
+            roms=roms.RomManager(self.paths.roms_dir),
+            settings=SimpleNamespace(applied=applied, desired=applied),
+            lifecycle=SimpleNamespace(event=lambda kind, **f: events.append((kind, f))),
+            supervisor=SimpleNamespace(active_machine=lambda: m, active=False, manual_resize_notice=None),
+            apply_engine=SimpleNamespace(update_boot_display=mock.AsyncMock(), push_display=mock.AsyncMock()),
+            presenter=SimpleNamespace(display={"mode": [1920, 1080, 60]}),
+            startup=SimpleNamespace(push_config=mock.AsyncMock()),
+            ensure_guest_isolation=mock.AsyncMock(),
+        )
+        g = graphics.Graphics(app)
+        app.graphics = g
+
+        async def slow_probe():
+            await asyncio.sleep(0.1)
+            g5_graphics.set_host_gl({
+                "ok": True,
+                "software": False,
+                "renderer": "AMD Radeon 890M",
+                "version": "3.3 Core",
+                "render_node": "/dev/dri/renderD128",
+                "render_nodes": ["/dev/dri/renderD128"],
+            })
+
+        g._probe_task = asyncio.get_running_loop().create_task(slow_probe())
+        # Supervisor.prepare_disk must call prepare_launch even for G5!
+        sup = Supervisor.__new__(Supervisor)
+        sup.app = app
+        await Supervisor.prepare_disk(sup, m)
+        self.assertTrue(g5_graphics.hardware_ready())
+        argv = g5.build_argv(m, applied, self.paths, {"mode": [1920, 1080]}, LaunchOptions())
+        dev_str = next(a for a in argv if a.startswith("ati-radeon9800"))
+        self.assertIn("gl=fast", dev_str)
+
+    def test_g5_notices_and_status_diagnostics_report_gl_fallback_and_active_renderer(self):
+        from types import SimpleNamespace
+        from retroboot import graphics, schema
+
+        m = _make_g5_machine(self.paths, mid="g5-diag")
+        rm = roms.RomManager(self.paths.roms_dir)
+        applied = {**schema.defaults(), "machine.active": "g5-diag", "display.g5_graphics": "ati-radeon9800", "display.g5_gl_mode": "fast"}
+        app = SimpleNamespace(
+            paths=self.paths,
+            cfg=self.cfg,
+            roms=rm,
+            settings=SimpleNamespace(applied=applied, desired=applied),
+            lifecycle=SimpleNamespace(event=mock.Mock()),
+            supervisor=SimpleNamespace(active_machine=lambda: m, active=False, manual_resize_notice=None),
+            presenter=SimpleNamespace(display={"mode": [1920, 1080, 60]}),
+        )
+        g = graphics.Graphics(app)
+
+        # 1. Still checking (host_gl is None): no warning notice yet.
+        g5_graphics.set_host_gl(None)
+        rm.add_bytes(b"\x55\xAA" + b"\x00" * 131_070, kind=roms.RADEON_9800_KIND)
+        self.assertEqual(g.notices(), [])
+
+        # 2. Host GL probe failed (no-libgl) with gl=fast requested -> warning notice + accurate status.
+        g5_graphics.set_host_gl({"ok": False, "reason": "no-libgl", "render_nodes": []})
+        notices = g.notices()
+        self.assertEqual(len(notices), 1)
+        self.assertEqual(notices[0]["level"], "warning")
+        self.assertIn("gl=off", notices[0]["message"])
+        self.assertIn("libOpenGL.so.0", notices[0]["message"])
+        pub = g.public()
+        self.assertEqual(pub["g5"]["requested_card"], "ati-radeon9800")
+        self.assertEqual(pub["g5"]["requested_gl_mode"], "fast")
+        self.assertEqual(pub["g5"]["effective_card"], "ati-radeon9800")
+        self.assertEqual(pub["g5"]["effective_gl_mode"], "off")
+        self.assertEqual(pub["g5"]["gl_fallback"], "host-gl")
+
+        # 3. User explicitly sets g5_gl_mode=off -> no warning notice.
+        applied["display.g5_gl_mode"] = "off"
+        self.assertEqual(g.notices(), [])
+
+        # 4. Host GL ready & running session tracked -> clean active diagnostics & zero fallback notices.
+        applied["display.g5_gl_mode"] = "fast"
+        g5_graphics.set_host_gl({
+            "ok": True,
+            "software": False,
+            "renderer": "AMD Radeon 890M",
+            "version": "3.3 Core",
+            "render_node": "/dev/dri/renderD128",
+            "render_nodes": ["/dev/dri/renderD128"],
+        })
+        app.supervisor.active = True
+        g.launched("ati-radeon", g5_state={
+            "requested": "ati-radeon9800",
+            "requested_gl_mode": "fast",
+            "card": "ati-radeon9800",
+            "gl_mode": "fast",
+            "fallback": None,
+            "gl_fallback": None,
+        })
+        self.assertEqual(g.notices(), [])
+        pub2 = g.public()
+        self.assertEqual(pub2["g5"]["running_card"], "ati-radeon9800")
+        self.assertEqual(pub2["g5"]["running_gl_mode"], "fast")
+        self.assertEqual(pub2["g5"]["renderer"], "AMD Radeon 890M")
+        self.assertEqual(pub2["g5"]["version"], "3.3 Core")
+
+        # 5. Missing ROM when stopped -> Standard VGA fallback warning notice.
+        app.supervisor.active = False
+        rm.remove_kind(roms.RADEON_9800_KIND)
+        notices_rom = g.notices()
+        self.assertEqual(len(notices_rom), 1)
+        self.assertIn("ROM is missing", notices_rom[0]["message"])
+        self.assertEqual(g.public()["g5"]["fallback"], "missing-rom")
+
+    def test_radeon7000_gl_contract_and_launcher_egl_validation(self):
+        from retroboot import launcher, schema
+
+        m = _make_g5_machine(self.paths, mid="g5-r7000")
+        g5.prepare(m)
+        roms.RomManager(self.paths.roms_dir).add_bytes(b"\x55\xAA" + b"\x00" * 131_070, kind=roms.RADEON_9800_KIND)
+        roms.RomManager(self.paths.roms_dir).add_bytes(b"\x55\xAA" + b"\x01" * 131_070, kind=roms.RADEON_7000_KIND)
+        settings = {
+            **schema.defaults(),
+            "display.g5_graphics": "ati-radeon7000",
+            "display.g5_gl_mode": "fast",
+            "system.timezone": "UTC",
+        }
+        g5_graphics.set_host_gl({
+            "ok": True,
+            "software": False,
+            "renderer": "AMD Radeon 890M",
+            "render_node": "/dev/dri/renderD128",
+            "gles_ok": True,
+        })
+
+        # Without g5-ati-rv100-egl-1 feature -> legacy ati-vga without gl= or EGL selection
+        self.assertFalse(g5.rv100_gl_capable(self.paths.qemu_g5_package))
+        argv_legacy = machines.build_argv(m, settings, self.paths, {"mode": [1280, 1024]}, LaunchOptions())
+        dev_legacy = next(a for a in argv_legacy if a.startswith("ati-vga,model=rv100,"))
+        self.assertNotIn("gl=", dev_legacy)
+        spec_legacy = machines.launch_spec(m, argv_legacy, self.paths, "s-r7k-legacy", settings, None, "retroboot")
+        self.assertNotIn("egl_render_node", spec_legacy)
+
+        # With g5-ati-rv100-egl-1 feature -> gl=on + EGL render node + shader cache + valid_g5_egl_selection
+        _make_g5_package(
+            self.root,
+            features=(g5.FEATURE, g5.QEMU_FEATURE, g5.FIRMWARE_FEATURE, "display-retroboot", g5_graphics.FEATURE, g5.RV100_GL_FEATURE),
+        )
+        self.assertTrue(g5.rv100_gl_capable(self.paths.qemu_g5_package))
+        argv_gl = machines.build_argv(m, settings, self.paths, {"mode": [1280, 1024]}, LaunchOptions())
+        dev_gl = next(a for a in argv_gl if a.startswith("ati-vga,model=rv100,"))
+        self.assertIn("gl=on", dev_gl)
+        spec_gl = machines.launch_spec(m, argv_gl, self.paths, "s-r7k-gl", settings, None, "retroboot")
+        self.assertEqual(spec_gl["egl_render_node"], "/dev/dri/renderD128")
+        self.assertTrue(spec_gl["shader_cache"].endswith("mesa-g5"))
+        self.assertTrue(launcher.valid_g5_egl_selection(spec_gl))
+
+        # Reject invalid launcher boundary specs for Radeon 7000 & 9800
+        self.assertFalse(launcher.valid_g5_egl_selection({**spec_gl, "egl_render_node": "/dev/dri/card0"}))
+        boot_cd_argv = [*argv_gl]
+        boot_cd_argv[boot_cd_argv.index("-boot") + 1] = "d"
+        self.assertFalse(launcher.valid_g5_egl_selection({**spec_gl, "argv": boot_cd_argv}))
+
+        # If gles_ok is False -> Radeon 7000 falls back to gl=off without egl_render_node
+        g5_graphics.set_host_gl({
+            "ok": True,
+            "software": False,
+            "renderer": "AMD Radeon 890M",
+            "render_node": "/dev/dri/renderD128",
+            "gles_ok": False,
+        })
+        argv_nogles = machines.build_argv(m, settings, self.paths, {"mode": [1280, 1024]}, LaunchOptions())
+        dev_nogles = next(a for a in argv_nogles if a.startswith("ati-vga,model=rv100,"))
+        self.assertIn("gl=off", dev_nogles)
+        spec_nogles = machines.launch_spec(m, argv_nogles, self.paths, "s-r7k-nogles", settings, None, "retroboot")
+        self.assertNotIn("egl_render_node", spec_nogles)
+        self.assertFalse(launcher.valid_g5_egl_selection({**spec_nogles, "egl_render_node": "/dev/dri/renderD128"}))
+
+        # Radeon 9800 valid_g5_egl_selection accepts gl=fast/on and rejects gl=off
+        settings["display.g5_graphics"] = "ati-radeon9800"
+        argv_9800 = machines.build_argv(m, settings, self.paths, {"mode": [1920, 1080]}, LaunchOptions())
+        spec_9800 = machines.launch_spec(m, argv_9800, self.paths, "s-r98-gl", settings, None, "retroboot")
+        self.assertTrue(launcher.valid_g5_egl_selection(spec_9800))
+        settings["display.g5_gl_mode"] = "off"
+        argv_9800_off = machines.build_argv(m, settings, self.paths, {"mode": [1920, 1080]}, LaunchOptions())
+        self.assertFalse(launcher.valid_g5_egl_selection({**spec_9800, "argv": argv_9800_off}))
+
+    def test_g5_import_and_oobe_omit_gl_mode_when_host_gl_unavailable(self):
+        from types import SimpleNamespace
+        from retroboot import schema
+        from retroboot.panel.g5_oobe import G5HardwareGraphicsScreen
+
+        m = _make_g5_machine(self.paths, mid="g5-oobe-gl")
+        g5.prepare(m)
+        roms.RomManager(self.paths.roms_dir).add_bytes(b"\x55\xAA" + b"\x00" * 131_070, kind=roms.RADEON_9800_KIND)
+
+        # 1. default_machine_settings(g5_gl_available=False) omits g5_gl_mode instead of freezing "off"
+        seeded_nogl = machines.default_machine_settings(m, host_ram_mb=8192, g5_gl_available=False)
+        self.assertNotIn("g5_gl_mode", seeded_nogl)
+        self.assertEqual(seeded_nogl["g5_graphics"], "ati-radeon9800")
+
+        # Explicit recommended_settings={"g5_gl_mode": "off"} is still preserved
+        seeded_rec_off = machines.default_machine_settings(
+            m, recommended_settings={"g5_gl_mode": "off"}, host_ram_mb=8192, g5_gl_available=False,
+        )
+        self.assertEqual(seeded_rec_off.get("g5_gl_mode"), "off")
+
+        # When GL is ready, default_machine_settings sets "on"
+        seeded_gl = machines.default_machine_settings(m, host_ram_mb=8192, g5_gl_available=True)
+        self.assertEqual(seeded_gl.get("g5_gl_mode"), "on")
+
+        # 2. G5HardwareGraphicsScreen._build_settings omits g5_gl_mode when hardware_ready is False
+        app_nogl = SimpleNamespace(g5_graphics=SimpleNamespace(hardware_ready=lambda: False, status=lambda: {"hardware_ready": False, "reason": "no-libgl"}))
+        panel_nogl = SimpleNamespace(app=app_nogl)
+        wiz_nogl = G5HardwareGraphicsScreen(panel_nogl, "Tiger", back=lambda: None, on_selected=lambda *a: None)
+        built_nogl = wiz_nogl._build_settings()
+        self.assertNotIn("g5_gl_mode", built_nogl)
+
+        app_gl = SimpleNamespace(g5_graphics=SimpleNamespace(hardware_ready=lambda: True, status=lambda: {"hardware_ready": True, "renderer": "AMD Radeon"}))
+        panel_gl = SimpleNamespace(app=app_gl)
+        wiz_gl = G5HardwareGraphicsScreen(panel_gl, "Tiger", back=lambda: None, on_selected=lambda *a: None)
+        built_gl = wiz_gl._build_settings()
+        self.assertEqual(built_gl.get("g5_gl_mode"), "on")
+
+        # 3. Updating machine.json with built_nogl allows automatic GL activation once hardware_ready() becomes True
+        updated = machines.validate_machine_settings(m, built_nogl, host_ram_mb=8192, g5_gl_available=False)
+        m.update_meta(settings=updated)
+        self.assertNotIn("g5_gl_mode", m.settings())
+
+        settings = {**schema.defaults(), "display.g5_graphics": "ati-radeon9800"}
+        self.assertEqual(settings["display.g5_gl_mode"], "on")
+        g5_graphics.set_host_gl({"ok": False, "reason": "no-libgl", "render_nodes": []})
+        res_before = g5.resolve_graphics(m, settings, self.paths)
+        self.assertEqual(res_before["gl_mode"], "off")
+        self.assertEqual(res_before["gl_fallback"], "host-gl")
+
+        g5_graphics.set_host_gl({"ok": True, "software": False, "renderer": "AMD Radeon", "render_node": "/dev/dri/renderD128"})
+        res_after = g5.resolve_graphics(m, settings, self.paths)
+        self.assertEqual(res_after["gl_mode"], "on")
+        self.assertIsNone(res_after["gl_fallback"])
+
+        # 4. Explicit user "off" when GL is ready persists and stays "off"
+        explicit_off = machines.validate_machine_settings(m, {"g5_gl_mode": "off"}, host_ram_mb=8192, g5_gl_available=True)
+        m.update_meta(settings=explicit_off)
+        res_explicit_off = g5.resolve_graphics(m, settings, self.paths)
+        self.assertEqual(res_explicit_off["gl_mode"], "off")
+        self.assertIsNone(res_explicit_off["gl_fallback"])
 
 
 if __name__ == "__main__":

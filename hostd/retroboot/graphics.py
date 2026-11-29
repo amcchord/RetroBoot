@@ -512,13 +512,16 @@ class Graphics:
         self.app = app
         self._probe_task: asyncio.Task | None = None
         self.running: str | None = None          # the card of the running session
+        self.running_g5: dict | None = None      # resolved G5 card/GL state of the running session
         self._pushed_startup: tuple | None = None
 
     def begin(self) -> None:
         """Start the host GL probe beside hostd's start (only with a capable package)."""
-        from . import osx_graphics
-        native = osx_graphics.EGL_FEATURE in package_features(getattr(getattr(self.app, "paths", None), "qemu_osx_package", None))
-        if self._probe_task is None and (package_capable(self.app.paths.qemu_package) or native):
+        from . import g5, osx_graphics
+        paths = getattr(self.app, "paths", None)
+        native = osx_graphics.EGL_FEATURE in package_features(getattr(paths, "qemu_osx_package", None))
+        g5_cap = g5.package_capable(getattr(paths, "qemu_g5_package", None))
+        if self._probe_task is None and (package_capable(getattr(paths, "qemu_package", None)) or native or g5_cap):
             self._probe_task = asyncio.get_running_loop().create_task(self.start(), name="graphics-probe")
 
     async def wait_probe(self, timeout: float = 30.0) -> None:
@@ -555,8 +558,9 @@ class Graphics:
                                  renderer=info.get("renderer"), render_nodes=len(info.get("render_nodes") or []))
         if not info.get("ok"):
             log.info("ATI Radeon card unavailable: host GL %s", info.get("reason"))
-        from . import osx_graphics
-        osx_package = getattr(getattr(self.app, "paths", None), "qemu_osx_package", None)
+        from . import g5, g5_graphics, osx_graphics
+        paths = getattr(self.app, "paths", None)
+        osx_package = getattr(paths, "qemu_osx_package", None)
         if osx_graphics.EGL_FEATURE in package_features(osx_package):
             native = await asyncio.to_thread(osx_graphics.probe_host_gl,
                                             getattr(cfg, "run_as_user", None), dev)
@@ -564,25 +568,51 @@ class Graphics:
             self.app.lifecycle.event("osx_graphics_host_gl", ok=native.get("ok"),
                                      reason=native.get("reason"), renderer=native.get("renderer"),
                                      render_node=native.get("render_node"))
+        g5_package = getattr(paths, "qemu_g5_package", None)
+        if g5.package_capable(g5_package):
+            g5_gl = await asyncio.to_thread(g5_graphics.probe_host_gl,
+                                            getattr(cfg, "run_as_user", None), dev)
+            g5_graphics.set_host_gl(g5_gl)
+            self.app.lifecycle.event("g5_graphics_host_gl", ok=g5_gl.get("ok"),
+                                     reason=g5_gl.get("reason"), renderer=g5_gl.get("renderer"),
+                                     render_node=g5_gl.get("render_node"))
+            if not g5_gl.get("ok"):
+                log.info("G5 ATI Radeon 3D unavailable: host GL %s", g5_gl.get("reason"))
 
     async def reprobe_if_changed(self) -> None:
         """Before a launch: probe again when the last probe failed and the render nodes
         changed since (a GPU driver that came up late, a hot-plugged eGPU)."""
-        from . import osx_graphics
-        native = osx_graphics.host_gl()
+        if self._probe_task is not None and not self._probe_task.done():
+            return
+        from . import g5, g5_graphics, osx_graphics
         cfg = getattr(self.app, "cfg", None)
         dev = getattr(cfg, "graphics_dri_dir", None) or "/dev/dri"
-        if osx_graphics.EGL_FEATURE in package_features(getattr(getattr(self.app, "paths", None), "qemu_osx_package", None)) \
-                and not osx_graphics.hardware_ready() \
-                and render_nodes(dev) != list((native or {}).get("render_nodes") or []):
-            osx_graphics.set_host_gl(await asyncio.to_thread(osx_graphics.probe_host_gl,
-                                                           getattr(cfg, "run_as_user", None), dev))
+        paths = getattr(self.app, "paths", None)
         gl = host_gl()
-        if gl is None or gl.get("ok") or (self._probe_task is not None and not self._probe_task.done()):
-            return
-        dev = getattr(self.app.cfg, "graphics_dri_dir", None) or "/dev/dri"
-        if render_nodes(dev) and render_nodes(dev) != list(gl.get("render_nodes") or []):
+        nodes = render_nodes(dev)
+        if gl is not None and not gl.get("ok") and nodes and nodes != list(gl.get("render_nodes") or []):
             await self.start()
+            return
+        native = osx_graphics.host_gl()
+        if osx_graphics.EGL_FEATURE in package_features(getattr(paths, "qemu_osx_package", None)) \
+                and not osx_graphics.hardware_ready() \
+                and (native is None or nodes != list((native or {}).get("render_nodes") or [])):
+            native_gl = await asyncio.to_thread(osx_graphics.probe_host_gl,
+                                                getattr(cfg, "run_as_user", None), dev)
+            osx_graphics.set_host_gl(native_gl)
+            self.app.lifecycle.event("osx_graphics_host_gl", ok=native_gl.get("ok"),
+                                     reason=native_gl.get("reason"), renderer=native_gl.get("renderer"),
+                                     render_node=native_gl.get("render_node"))
+        g5_gl_cur = g5_graphics.host_gl()
+        if g5.package_capable(getattr(paths, "qemu_g5_package", None)) \
+                and not g5_graphics.hardware_ready() \
+                and (g5_gl_cur is None or nodes != list((g5_gl_cur or {}).get("render_nodes") or [])):
+            g5_gl = await asyncio.to_thread(g5_graphics.probe_host_gl,
+                                            getattr(cfg, "run_as_user", None), dev)
+            g5_graphics.set_host_gl(g5_gl)
+            self.app.lifecycle.event("g5_graphics_host_gl", ok=g5_gl.get("ok"),
+                                     reason=g5_gl.get("reason"), renderer=g5_gl.get("renderer"),
+                                     render_node=g5_gl.get("render_node"))
 
     def capable(self) -> bool:
         m = self.app.supervisor.active_machine()
@@ -777,12 +807,25 @@ class Graphics:
         if res.get("result") not in ("unchanged", "missing", "no-settings", "unavailable"):
             self.app.lifecycle.event("control_strip", machine=machine.id, screen="%dx%d" % tuple(size), **res)
 
+    def _g5_effective_settings(self, machine, settings: dict) -> dict:
+        from . import g5
+        out = dict(settings or {})
+        if machine is not None and hasattr(machine, "settings"):
+            ms = machine.settings()
+            if ms.get("g5_graphics") in g5.GRAPHICS_CARDS:
+                out["display.g5_graphics"] = ms["g5_graphics"]
+            if ms.get("g5_gl_mode") in g5.GL_MODES:
+                out["display.g5_gl_mode"] = ms["g5_gl_mode"]
+        return out
+
     def public(self) -> dict[str, Any]:
-        from . import g5_graphics, osx_graphics
+        from . import g5, g5_graphics, osx_graphics
         m = self.app.supervisor.active_machine()
         pkg = self._pkg_for(m)
         settings = machine_settings(self.app.settings.applied, m, pkg)
         gl = host_gl() or {}
+        g5_running = self.running_g5 if self.app.supervisor.active else None
+        g5_eff_settings = self._g5_effective_settings(m, settings) if getattr(m, "g5", False) else settings
         if getattr(m, "g5", False):
             gl = g5_graphics.host_gl() or {}
         elif getattr(m, "osx", False):
@@ -798,9 +841,18 @@ class Graphics:
         guest_scale = self._guest_scale(display, cur, settings)
         checked_gl = (g5_graphics.host_gl() if getattr(m, "g5", False)
                       else osx_graphics.host_gl() if getattr(m, "osx", False) else host_gl())
-        return {"capable": self.capable(), "requested": requested(settings, m),
+        g5_status = g5_graphics.ui_status(
+            self.app.paths,
+            getattr(self.app, "roms", None),
+            machine=m if getattr(m, "g5", False) else None,
+            settings=g5_eff_settings if getattr(m, "g5", False) else None,
+            running=g5_running if getattr(m, "g5", False) else None,
+        )
+        req_card = g5_status.get("requested_card") if getattr(m, "g5", False) else requested(settings, m)
+        eff_card = g5_status.get("effective_card") if getattr(m, "g5", False) else effective(settings, m, pkg)
+        return {"capable": self.capable(), "requested": req_card,
                 "family": m.family if m is not None else None,
-                "effective": effective(settings, m, pkg), "running": self.running if self.app.supervisor.active
+                "effective": eff_card, "running": self.running if self.app.supervisor.active
                 else None, "guest_software": guest_software(m),
                 "helper": (m.meta.get("graphics") or {}).get("helper") if m else None,
                 "reason": why_not(settings, m, pkg), "available": avail["available"],
@@ -812,7 +864,7 @@ class Graphics:
                 "host_scale": display.get("scale") if display else None,
                 "auto_floor": list(AUTO_FLOOR),
                 "experimental": bool(getattr(m, "osx", False)),
-                "g5": g5_graphics.ui_status(self.app.paths, getattr(self.app, "roms", None)),
+                "g5": g5_status,
                 "host_gl": {"ok": bool(gl.get("ok")), "reason": gl.get("reason"),
                             "renderer": gl.get("renderer"), "software": gl.get("software"),
                             "render_nodes": len(gl.get("render_nodes") or []),
@@ -823,7 +875,42 @@ class Graphics:
         """The card was asked for but Mac OS gets the standard one, or Monitors blocks live resize."""
         m = self.app.supervisor.active_machine()
         out = []
-        if not getattr(m, "g5", False) and not getattr(m, "pippin", False):
+        if getattr(m, "g5", False):
+            from . import g5, g5_graphics
+            eff_settings = self._g5_effective_settings(m, self.app.settings.applied)
+            res = (self.running_g5 if (self.app.supervisor.active and self.running_g5)
+                   else g5.resolve_graphics(m, eff_settings, self.app.paths, stage_rom=False))
+            g5_gl = g5_graphics.host_gl()
+            if res.get("fallback") == "missing-rom":
+                card_name = "ATI Radeon 9800" if res.get("requested") == g5.RADEON_9800 else "ATI Radeon 7000"
+                out.append({
+                    "id": "graphics-fallback",
+                    "level": "warning",
+                    "message": f"Power Mac G5 uses Standard VGA because the {card_name} G5 FCode ROM is missing.",
+                })
+            elif res.get("gl_fallback") == "host-gl" and g5_gl is not None:
+                if res.get("card") == g5.RADEON_7000 and g5_gl.get("ok") and g5_gl.get("gles_ok") is False:
+                    detail = "OpenGL ES 3.0 (libGLESv2.so.2) could not be initialized on the GPU"
+                else:
+                    reason = g5_gl.get("reason") or "host-gl"
+                    detail = {
+                        "no-libgl": "the host OpenGL library (libOpenGL.so.0) is missing",
+                        "no-libegl": "the host EGL library is missing",
+                        "no-render-node": "no hardware GPU render device was found",
+                        "software-only": "only software rendering is available",
+                        "gl-context": "OpenGL 3.3 Core could not be initialized on the GPU",
+                        "egl-init": "EGL could not be initialized on the GPU",
+                        "egl-device-api": "EGL device selection is unsupported",
+                        "egl-device-match": "no matching hardware GPU render device was found",
+                        "egl-device-identity": "GPU device identity check failed",
+                    }.get(reason, f"host OpenGL acceleration is unavailable ({reason})")
+                card_name = "ATI Radeon 9800" if res.get("card") == g5.RADEON_9800 else "ATI Radeon 7000"
+                out.append({
+                    "id": "graphics-fallback",
+                    "level": "warning",
+                    "message": f"{card_name} runs without 3D acceleration (gl=off) because {detail}.",
+                })
+        elif not getattr(m, "pippin", False):
             pkg = self._pkg_for(m)
             settings = machine_settings(self.app.settings.applied, m, pkg)
             why = why_not(settings, m, pkg)
@@ -854,9 +941,14 @@ class Graphics:
         disk and remember the answer (also when the card is not requested, so the
         panel and the web know whether to offer it); then make the presenter's and
         GRUB's startup geometry match the card this launch will use."""
-        if machine is None or getattr(machine, "g5", False) or getattr(machine, "pippin", False):
+        if machine is None or getattr(machine, "pippin", False):
             return
-        if requested(machine_settings(self.app.settings.applied, machine, self._pkg_for(machine)), machine) == ATI:
+        if getattr(machine, "g5", False):
+            await self.wait_probe()
+            await self.reprobe_if_changed()
+            await self.sync_startup(machine)
+            return
+        if getattr(machine, "osx", False) or requested(machine_settings(self.app.settings.applied, machine, self._pkg_for(machine)), machine) == ATI:
             await self.wait_probe()          # the first launch may come before the probe ends
             await self.reprobe_if_changed()
         if getattr(machine, "osx", False):
@@ -904,8 +996,9 @@ class Graphics:
                 await self.app.startup.push_config()
             await self.app.apply_engine.push_display()
 
-    def launched(self, card: str) -> None:
+    def launched(self, card: str, *, g5_state: dict | None = None) -> None:
         self.running = card
+        self.running_g5 = g5_state
 
     # --- installing ATI's software (rbguestprep.ati) ---------------------------------
     def _ati_module(self):

@@ -1,0 +1,2014 @@
+diff --git a/hw/display/ati_r350.c b/hw/display/ati_r350.c
+index d7ba421..618d464 100644
+--- a/hw/display/ati_r350.c
++++ b/hw/display/ati_r350.c
+@@ -1217,6 +1217,27 @@ static void ati_r350_disp_post(ATIR350State *s, const ATIR350Mode *mode)
+     qemu_mutex_unlock(&s->disp_lock);
+ }
+ 
++bool ati_r350_crtc_span(ATIR350State *s, uint32_t *lo, uint32_t *hi)
++{
++    ATIR350Mode m;
++    uint64_t end;
++
++    ati_r350_get_mode(s, &m);
++    if (!ati_r350_mode_valid(s, &m)) {
++        if (!s->have_valid_mode) {
++            return false;
++        }
++        m = s->crtc_mode;
++    }
++    if (!m.pitch || !m.height) {
++        return false;
++    }
++    end = (uint64_t)m.fb_offset + (uint64_t)m.pitch * m.height;
++    *lo = m.fb_offset;
++    *hi = end > ATI_R350_VRAM_SIZE ? ATI_R350_VRAM_SIZE : (uint32_t)end;
++    return *hi > *lo;
++}
++
+ static bool ati_r350_update_async(ATIR350State *s)
+ {
+     ATIR350Mode mode;
+@@ -3990,6 +4011,18 @@ static void ati_r350_pm4_parse(ATIR350State *s,
+             }
+             p->p3_param_idx++;
+             break;
++        case R300_PM4_OPCODE_CLEAR_CMASK:
++            /* (first, n, val) or single value dword */
++            if (p->p3_param_idx < ARRAY_SIZE(p->p3_params)) {
++                p->p3_params[p->p3_param_idx] = val;
++            }
++            if (p->p3_param_idx + 1 == p->p3_total) {
++                uint32_t cval = p->p3_total >= 3 ? p->p3_params[2] : val;
++
++                ati_r350_r300_clear_cmask(s, cval);
++            }
++            p->p3_param_idx++;
++            break;
+         case R300_PM4_OPCODE_INDX_BUFFER:
+             /* port register, card address, dword count */
+             if (p->p3_param_idx < 3) {
+@@ -4314,6 +4347,7 @@ static void ati_r350_engine_take(ATIR350State *s)
+     s->engine_claims++;
+     qatomic_store_release(&s->engine_busy, true);
+     ati_r350_claim_depth = 1;
++    ati_r350_gl_hold(true);
+ }
+ 
+ /*
+@@ -4383,6 +4417,8 @@ static void ati_r350_engine_unclaim(ATIR350State *s, bool kick)
+         ati_r350_claim_kick |= kick;
+         return;
+     }
++    ati_r350_gl_hold(false);
++    ati_r350_gl_unbind(s->gl_ctx);
+     kick |= ati_r350_claim_kick;
+     ati_r350_claim_kick = false;
+     qemu_mutex_lock(&s->engine_lock);
+@@ -4883,11 +4919,172 @@ bool ati_r350_zguard_arm(ATIR350State *s, uint32_t lo, uint32_t hi,
+     return true;
+ }
+ 
++static void ati_r350_cguard_set(ATIR350State *s, uint32_t lo, uint32_t hi,
++                                uint32_t clo, uint32_t chi);
++
++static void ati_r350_cguard_hit(ATIR350State *s, uint32_t off, unsigned len)
++{
++    bool lift;
++
++    if (!s->cg_on || off + len <= s->cg_clo || off >= s->cg_chi) {
++        return;
++    }
++    if (s->lockless) {
++        ati_r350_engine_claim(s);
++    } else {
++        ati_r350_engine_wait(s);
++    }
++    lift = ati_r350_gl_cguard(s, off, len);
++    if (lift && s->cg_on) {
++        ati_r350_cguard_set(s, 0, 0, 0, 0);
++    }
++    if (s->lockless) {
++        ati_r350_engine_unclaim(s, false);
++    }
++}
++
++static void ati_r350_cguard_set(ATIR350State *s, uint32_t lo, uint32_t hi,
++                                uint32_t clo, uint32_t chi)
++{
++    uint32_t a1base = ati_r350_aper1_base(s);
++    uint64_t a1end = (uint64_t)a1base + ATI_R350_APER_SIZE;
++    bool on1 = hi > lo && hi > a1base && lo < a1end;
++
++    memory_region_transaction_begin();
++    if (hi > lo) {
++        memory_region_set_enabled(&s->cg_win, false);
++        memory_region_set_alias_offset(&s->cg_win, lo);
++        memory_region_set_size(&s->cg_win, hi - lo);
++        memory_region_set_address(&s->cg_win, lo);
++    }
++    memory_region_set_enabled(&s->cg_win, hi > lo);
++    if (on1) {
++        uint32_t lo1 = MAX(lo, a1base) - a1base;
++        uint32_t hi1 = (uint32_t)(MIN((uint64_t)hi, a1end) - a1base);
++
++        memory_region_set_enabled(&s->cg_win1, false);
++        memory_region_set_alias_offset(&s->cg_win1, lo1);
++        memory_region_set_size(&s->cg_win1, hi1 - lo1);
++        memory_region_set_address(&s->cg_win1, lo1);
++    }
++    memory_region_set_enabled(&s->cg_win1, on1);
++    memory_region_transaction_commit();
++    s->cg_on = hi > lo;
++    s->cg_lo = lo;
++    s->cg_hi = hi;
++    s->cg_clo = clo;
++    s->cg_chi = chi;
++}
++
++bool ati_r350_cguard_arm(ATIR350State *s, uint32_t lo, uint32_t hi,
++                         uint32_t clo, uint32_t chi)
++{
++    bool bql = !bql_locked();
++
++    if (!s->cg_ready || hi > ATI_R350_VRAM_SIZE ||
++        (hi > lo && clo >= chi)) {
++        return false;
++    }
++    if (bql) {
++        bql_lock();
++    }
++    ati_r350_cguard_set(s, lo, hi, clo, chi);
++    if (bql) {
++        bql_unlock();
++    }
++    return true;
++}
++
++static uint64_t ati_r350_cguard_read(void *opaque, hwaddr addr,
++                                     unsigned size)
++{
++    ATIR350State *s = opaque;
++
++    if (addr + size > ATI_R350_VRAM_SIZE) {
++        return 0;
++    }
++    ati_r350_cguard_hit(s, addr, size);
++    return ati_r350_aper_ld(s, addr, size, ati_r350_aper_xor(s, addr));
++}
++
++static void ati_r350_cguard_write(void *opaque, hwaddr addr,
++                                  uint64_t data, unsigned size)
++{
++    ATIR350State *s = opaque;
++
++    if (addr + size > ATI_R350_VRAM_SIZE) {
++        return;
++    }
++    ati_r350_cguard_hit(s, addr, size);
++    ati_r350_aper_st(s, addr, data, size, ati_r350_aper_xor(s, addr));
++}
++
++static uint64_t ati_r350_cguard1_read(void *opaque, hwaddr addr,
++                                      unsigned size)
++{
++    ATIR350State *s = opaque;
++    uint32_t base = ati_r350_aper1_base(s) + (uint32_t)addr;
++
++    if (base + size > ATI_R350_VRAM_SIZE) {
++        return 0;
++    }
++    ati_r350_cguard_hit(s, base, size);
++    return ati_r350_aper_ld(s, base, size, ati_r350_aper1_xor(s, addr));
++}
++
++static void ati_r350_cguard1_write(void *opaque, hwaddr addr,
++                                   uint64_t data, unsigned size)
++{
++    ATIR350State *s = opaque;
++    uint32_t base = ati_r350_aper1_base(s) + (uint32_t)addr;
++
++    if (base + size > ATI_R350_VRAM_SIZE) {
++        return;
++    }
++    ati_r350_cguard_hit(s, base, size);
++    ati_r350_aper_st(s, base, data, size, ati_r350_aper1_xor(s, addr));
++}
++
++static const MemoryRegionOps ati_r350_cguard_ops = {
++    .read = ati_r350_cguard_read,
++    .write = ati_r350_cguard_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++        .unaligned = true,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++        .unaligned = true,
++    },
++};
++
++static const MemoryRegionOps ati_r350_cguard1_ops = {
++    .read = ati_r350_cguard1_read,
++    .write = ati_r350_cguard1_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++        .unaligned = true,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 8,
++        .unaligned = true,
++    },
++};
++
+ /* the BQL is held: this is an ordinary MMIO region */
+ static void ati_r350_zguard_hit(ATIR350State *s, uint32_t off, unsigned len)
+ {
+     bool lift;
+ 
++    if (s->cg_on && off + len > s->cg_clo && off < s->cg_chi) {
++        ati_r350_cguard_hit(s, off, len);
++    }
+     if (!s->zg_on || off + len <= s->zg_zlo || off >= s->zg_zhi) {
+         return;
+     }
+@@ -4960,9 +5157,13 @@ static void ati_r350_reset_hold(Object *obj, ResetType type)
+     ati_r350_gl_reset(s);
+     ati_r350_zpass_drop(s);
+     s->zclr_pend = false;
++    s->cclr_pend = false;
+     if (s->zg_on) {
+         ati_r350_zguard_set(s, 0, 0, 0, 0);
+     }
++    if (s->cg_on) {
++        ati_r350_cguard_set(s, 0, 0, 0, 0);
++    }
+     memset(s->regs, 0, sizeof(s->regs));
+     memset(s->plls, 0, sizeof(s->plls));
+     ati_r350_palette_reset(s);
+@@ -5527,9 +5728,12 @@ static void ati_r350_realize(PCIDevice *dev, Error **errp)
+             return;
+         }
+         if (!s->gl_ctx) {
++            warn_report("ati-radeon9800: gl=%s failed: %s", s->gl_path, why);
+             error_setg(errp, "gl=%s: %s", s->gl_path, why);
+             return;
+         }
++        info_report("ati-radeon9800: gl=%s (%s)", s->gl_path,
++                    ati_r350_gl_describe(s->gl_ctx));
+         trace_ati_r350_gl_open(ati_r350_gl_describe(s->gl_ctx));
+     }
+     s->gl_pgbits = qemu_target_page_bits();
+@@ -5570,9 +5774,18 @@ static void ati_r350_realize(PCIDevice *dev, Error **errp)
+         memory_region_init_alias(&s->zg_win, obj, "ati-r350-zguard-win",
+                                  &s->zg_io, 0, qemu_target_page_size());
+         memory_region_set_enabled(&s->zg_win, false);
+-        memory_region_add_subregion_overlap(&s->aper, 0, &s->zg_win, 2);
++        memory_region_add_subregion_overlap(&s->aper, 0, &s->zg_win, 3);
+         s->zg_ready = true;
+     }
++    if (s->gl_ctx && s->gl_clazy) {
++        memory_region_init_io(&s->cg_io, obj, &ati_r350_cguard_ops, s,
++                              "ati-r350-cguard", ATI_R350_VRAM_SIZE);
++        memory_region_init_alias(&s->cg_win, obj, "ati-r350-cguard-win",
++                                 &s->cg_io, 0, qemu_target_page_size());
++        memory_region_set_enabled(&s->cg_win, false);
++        memory_region_add_subregion_overlap(&s->aper, 0, &s->cg_win, 2);
++        s->cg_ready = true;
++    }
+ 
+     memory_region_init_io(&s->mmio, obj, &ati_r350_mmio_ops, s,
+                           "ati-r350-mmio", ATI_R350_MMIO_SIZE);
+@@ -5603,6 +5816,14 @@ static void ati_r350_realize(PCIDevice *dev, Error **errp)
+                           "ati-r350-aper1-swap", ATI_R350_APER_SIZE);
+     memory_region_set_enabled(&s->aper1_swap, false);
+     memory_region_add_subregion_overlap(&s->aper1, 0, &s->aper1_swap, 1);
++    if (s->cg_ready) {
++        memory_region_init_io(&s->cg_io1, obj, &ati_r350_cguard1_ops, s,
++                              "ati-r350-cguard1", ATI_R350_APER_SIZE);
++        memory_region_init_alias(&s->cg_win1, obj, "ati-r350-cguard1-win",
++                                 &s->cg_io1, 0, qemu_target_page_size());
++        memory_region_set_enabled(&s->cg_win1, false);
++        memory_region_add_subregion_overlap(&s->aper1, 0, &s->cg_win1, 2);
++    }
+     memory_region_add_subregion(&s->bar0, ATI_R350_APER_SIZE, &s->aper1);
+     pci_register_bar(dev, 0, PCI_BASE_ADDRESS_SPACE_MEMORY |
+                      PCI_BASE_ADDRESS_MEM_PREFETCH, &s->bar0);
+@@ -5873,6 +6094,7 @@ static const Property ati_r350_properties[] = {
+      * when something reads it; off writes it back at every release.
+      */
+     DEFINE_PROP_BOOL("gl-depth-resident", ATIR350State, gl_zlazy, true),
++    DEFINE_PROP_BOOL("gl-color-resident", ATIR350State, gl_clazy, true),
+     /* threads a draw's rows are split across: 0 = auto, 1 = serial */
+     DEFINE_PROP_UINT32("raster-threads", ATIR350State, raster_threads, 0),
+     DEFINE_PROP_UINT64("x-raster-split", ATIR350State, raster_tri_split, 0),
+@@ -6003,7 +6225,7 @@ static const char *const ati_r350_gl_fb_names[R350_GLF_MAX] = {
+     [R350_GLF_SURFACE]  = "render target size",
+     [R350_GLF_BACKEND]  = "backend declined",
+     [R350_GLF_FSPROG]   = "fragment program refused",
+-    [R350_GLF_CBFMT]    = "16bpp or GART colour buffer",
++    [R350_GLF_CBFMT]    = "unsupported or GART colour buffer",
+     [R350_GLF_ZTEST]    = "depth or stencil test",
+     [R350_GLF_ZPASS]    = "occlusion query (gl-zpass=off)",
+     [R350_GLF_PROGWAIT] = "program still being built",
+@@ -6168,9 +6390,12 @@ static char *ati_r350_get_gl(Object *obj, Error **errp)
+                            ? 100.0 * s->gl_drawn / (s->gl_drawn + fb) : 0.0);
+     g_string_append_printf(out, "\nview volume: %" PRIu64 " draws clipped, %"
+                            PRIu64 " triangles cut, %" PRIu64
+-                           " primitives dropped, %" PRIu64
+-                           " draws with user planes", s->clip_draws,
+-                           s->clip_tris, s->clip_drop, s->clip_ucp);
++                           " primitives dropped (far=%" PRIu64 " near=%" PRIu64
++                           " w=%" PRIu64 " disc=%" PRIu64 "), %" PRIu64
++                           " draws with user planes, untex_fetch=%" PRIu64,
++                           s->clip_draws, s->clip_tris, s->clip_drop,
++                           s->clip_far_drop, s->clip_near_drop, s->clip_w_drop,
++                           s->clip_disc_drop, s->clip_ucp, s->no_tex_fetches);
+     if (s->gl_nowork) {
+         /*
+          * The share of the fallbacks that were proved to paint nothing
+@@ -6193,12 +6418,22 @@ static char *ati_r350_get_gl(Object *obj, Error **errp)
+      */
+     g_string_append_printf(out, "\nresident target: %" PRIu64 " flushes, %"
+                            PRIu64 " px out, %" PRIu64 " px in"
++                           "\n  color resident %s: kept across %" PRIu64
++                           " releases, guard laid %" PRIu64
++                           ", CPU accesses trapped %" PRIu64 " (%" PRIu64
++                           " wrote back), scanouts skipped %" PRIu64
++                           ", cmask clears %" PRIu64 " (%" PRIu64 " px, %" PRIu64
++                           " skipped)"
+                            "\ntexture cache: %" PRIu64 " hits, %" PRIu64
+                            " decodes (%.1f%%), life %s"
+                            "\n  missed by: %" PRIu64 " not admitted (range "
+                            "dirty), %" PRIu64 " stale, %" PRIu64 " written, %"
+                            PRIu64 " drawn over, %" PRIu64 " evicted",
+                            s->gl_flushes, s->gl_flush_px, s->gl_seed_px,
++                           s->gl_clazy ? "on" : "off", s->gl_clazy_rel,
++                           s->gl_cg_arms, s->gl_cg_traps, s->gl_cg_back,
++                           s->gl_scan_skip, s->gl_cclears, s->gl_cclr_px,
++                           s->gl_cclear_skip,
+                            s->gl_tex_hit, s->gl_tex_miss,
+                            s->gl_tex_hit + s->gl_tex_miss
+                            ? 100.0 * s->gl_tex_hit /
+diff --git a/hw/display/ati_r350_3d.c b/hw/display/ati_r350_3d.c
+index bc5b3ae..4aed837 100644
+--- a/hw/display/ati_r350_3d.c
++++ b/hw/display/ati_r350_3d.c
+@@ -4172,6 +4172,9 @@ static void r300_tex_filter_setup(ATIR350State *s, R300TexUnit *u,
+         u->lw[l] = w;
+         u->lh[l] = h;
+         u->loff[l] = a;
++        if (l == 0 && !(txfmt0 & R300_TX_PITCH_EN)) {
++            u->pitch = ROUND_UP(w, aw) * bytes;
++        }
+         u->lpitch[l] = l ? ROUND_UP(w, aw) * bytes : u->pitch;
+         u->fsz[l] = ROUND_UP(w, aw) * bytes * ROUND_UP(h, ah);
+         /* a cube map's six faces follow one another (R5xx guide 4.6) */
+@@ -4653,7 +4656,7 @@ static bool r300_setup_draw(ATIR350State *s, R300DrawState *d,
+      * coordinate: four of Beach.saver's draws would change and there is
+      * no evidence they should.
+      */
+-    d->textured = (s->regs[R300_TX_ENABLE >> 2] & 1) &&
++    d->textured = (s->regs[R300_TX_ENABLE >> 2] & ((1u << R300_TEX_UNITS) - 1)) &&
+                   (vsize >= 8 || r300_pvs_computes(&d->vs, first_tex) ||
+                    r300_bypass_tc_loc(s, 0) >= 0 ||
+                    r300_forwards_split_tc(d, first_tex));
+@@ -4746,6 +4749,9 @@ static bool r300_setup_draw(ATIR350State *s, R300DrawState *d,
+     if (!r300_fs_setup(s, d)) {
+         return false;
+     }
++    if (r300_draw_fetches(d) && !d->textured) {
++        s->no_tex_fetches++;
++    }
+     /*
+      * Position transform: unless the draw bypasses the vertex program
+      * (VAP_CNTL_STATUS bit 8 -- the point-sprite composites do),
+@@ -5519,7 +5525,8 @@ static void r300_raster_prims(ATIR350State *s, R300DrawState *d,
+          * r300_draw_fetches() while the enables keep following
+          * TX_ENABLE.
+          */
+-        d->textured = s->regs[R300_TX_ENABLE >> 2] & 1;
++        d->textured = (s->regs[R300_TX_ENABLE >> 2] &
++                       ((1u << R300_TEX_UNITS) - 1)) != 0;
+         for (u = 0; u < R300_TEX_UNITS; u++) {
+             d->tex[u].en = d->textured &&
+                            (s->regs[R300_TX_ENABLE >> 2] & (1u << u));
+@@ -5756,8 +5763,8 @@ static bool r300_cap_rect(ATIR350State *s, const R300DrawState *d,
+     }
+     /* every byte of the rectangle has to be inside VRAM to be captured */
+     while (y1 > y0 &&
+-           d->dst_off + (uint32_t)(y1 - 1) * d->dst_pitch +
+-           (uint32_t)x1 * 4 > ATI_R350_VRAM_SIZE) {
++           (uint64_t)d->dst_off + (uint64_t)(y1 - 1) * d->dst_pitch +
++           (uint64_t)x1 * d->cb_bpp > ATI_R350_VRAM_SIZE) {
+         y1--;
+     }
+     if (y1 <= y0) {
+@@ -6035,32 +6042,125 @@ static bool r300_gl_span(ATIR350State *s, uint32_t *lo, uint32_t *hi)
+     return true;
+ }
+ 
++static void r300_gl_dirty_add(ATIR350State *s, int x0, int y0, int x1, int y1)
++{
++    unsigned k, best = 0;
++    uint64_t best_add = UINT64_MAX;
++
++    if (x1 <= x0 || y1 <= y0) {
++        return;
++    }
++    if (s->gl_dx1 <= s->gl_dx0 || s->gl_dy1 <= s->gl_dy0) {
++        s->gl_dx0 = x0; s->gl_dy0 = y0;
++        s->gl_dx1 = x1; s->gl_dy1 = y1;
++    } else {
++        s->gl_dx0 = MIN(s->gl_dx0, x0); s->gl_dy0 = MIN(s->gl_dy0, y0);
++        s->gl_dx1 = MAX(s->gl_dx1, x1); s->gl_dy1 = MAX(s->gl_dy1, y1);
++    }
++    for (k = 0; k < s->gl_ndrect; k++) {
++        int rx0 = s->gl_drect[k].x0, ry0 = s->gl_drect[k].y0;
++        int rx1 = s->gl_drect[k].x1, ry1 = s->gl_drect[k].y1;
++        int ux0 = MIN(rx0, x0), uy0 = MIN(ry0, y0);
++        int ux1 = MAX(rx1, x1), uy1 = MAX(ry1, y1);
++        uint64_t uarea = (uint64_t)(ux1 - ux0) * (uint64_t)(uy1 - uy0);
++        uint64_t cur = (uint64_t)(rx1 - rx0) * (uint64_t)(ry1 - ry0);
++        uint64_t add = (uint64_t)(x1 - x0) * (uint64_t)(y1 - y0);
++
++        if (x0 <= rx1 && x1 >= rx0 && y0 <= ry1 && y1 >= ry0) {
++            s->gl_drect[k].x0 = ux0; s->gl_drect[k].y0 = uy0;
++            s->gl_drect[k].x1 = ux1; s->gl_drect[k].y1 = uy1;
++            return;
++        }
++        if (uarea - cur - add < best_add) {
++            best_add = uarea - cur - add;
++            best = k;
++        }
++    }
++    if (s->gl_ndrect < R350_GL_DRETS) {
++        k = s->gl_ndrect++;
++        s->gl_drect[k].x0 = x0; s->gl_drect[k].y0 = y0;
++        s->gl_drect[k].x1 = x1; s->gl_drect[k].y1 = y1;
++        return;
++    }
++    s->gl_drect[best].x0 = MIN(s->gl_drect[best].x0, x0);
++    s->gl_drect[best].y0 = MIN(s->gl_drect[best].y0, y0);
++    s->gl_drect[best].x1 = MAX(s->gl_drect[best].x1, x1);
++    s->gl_drect[best].y1 = MAX(s->gl_drect[best].y1, y1);
++}
++
++static bool r300_gl_cbfmt(unsigned cb_fmt, R350GlCbFmt *out)
++{
++    R350GlCbFmt f;
++
++    switch (cb_fmt) {
++    case R300_COLORFORMAT_ARGB8888:
++        f = R350_GLCB_ARGB8888;
++        break;
++    case R300_COLORFORMAT_RGB565:
++        f = R350_GLCB_RGB565;
++        break;
++    case R300_COLORFORMAT_ARGB1555:
++        f = R350_GLCB_ARGB1555;
++        break;
++    case R300_COLORFORMAT_ARGB4444:
++        f = R350_GLCB_ARGB4444;
++        break;
++    default:
++        return false;
++    }
++    if (out) {
++        *out = f;
++    }
++    return true;
++}
++
+ /* the host GPU's newer bytes, back into VRAM, and marked for the display */
+ static void r300_gl_flush(ATIR350State *s)
+ {
+     uint8_t *vram;
+-    int y, w, h;
++    bool flushed = false;
++    R350GlCbFmt gl_fmt;
++    unsigned bpp, k, n;
+ 
+     if (!s->gl_res || s->gl_dx1 <= s->gl_dx0 || s->gl_dy1 <= s->gl_dy0) {
+         return;
+     }
+-    w = s->gl_dx1 - s->gl_dx0;
+-    h = s->gl_dy1 - s->gl_dy0;
++    if (!r300_gl_cbfmt(s->gl_res_fmt, &gl_fmt)) {
++        return;
++    }
++    bpp = s->gl_res_bpp ? s->gl_res_bpp : 4;
+     vram = memory_region_get_ram_ptr(&s->vram);
+-    if (ati_r350_gl_fetch(s->gl_ctx, s->gl_dx0, s->gl_dy0, w, h,
+-                          vram + s->gl_res_off, s->gl_res_pitch,
+-                          s->gl_res_xr)) {
+-        for (y = s->gl_dy0; y < s->gl_dy1; y++) {
+-            uint64_t lo = s->gl_res_off + (uint32_t)y * s->gl_res_pitch +
+-                          (uint32_t)s->gl_dx0 * 4;
+-            uint64_t hi = (lo + (uint32_t)w * 4 + 7) & ~7ull;
++    n = s->gl_ndrect;
++    for (k = 0; k < (n ? n : 1u); k++) {
++        int x0 = n ? s->gl_drect[k].x0 : s->gl_dx0;
++        int y0 = n ? s->gl_drect[k].y0 : s->gl_dy0;
++        int x1 = n ? s->gl_drect[k].x1 : s->gl_dx1;
++        int y1 = n ? s->gl_drect[k].y1 : s->gl_dy1;
++        int y, w = x1 - x0, h = y1 - y0;
++
++        if (w <= 0 || h <= 0) {
++            continue;
++        }
++        if (ati_r350_gl_fetch(s->gl_ctx, x0, y0, w, h,
++                              vram + s->gl_res_off, s->gl_res_pitch,
++                              s->gl_res_xr, gl_fmt)) {
++            for (y = y0; y < y1; y++) {
++                uint64_t lo = s->gl_res_off + (uint32_t)y * s->gl_res_pitch +
++                              (uint32_t)x0 * bpp;
++                uint64_t hi = (lo + (uint32_t)w * bpp + 7) & ~7ull;
+ 
+-            memory_region_set_dirty(&s->vram, lo & ~7ull, hi - (lo & ~7ull));
++                memory_region_set_dirty(&s->vram, lo & ~7ull,
++                                        hi - (lo & ~7ull));
++            }
++            s->gl_flush_px += (uint64_t)w * h;
++            flushed = true;
+         }
++    }
++    if (flushed) {
+         s->gl_flushes++;
+-        s->gl_flush_px += (uint64_t)w * h;
+     }
+     s->gl_dx0 = s->gl_dx1 = s->gl_dy0 = s->gl_dy1 = 0;
++    s->gl_ndrect = 0;
+ }
+ 
+ /* stop trusting the GPU copy, WITHOUT writing it back */
+@@ -6068,6 +6168,7 @@ static void r300_gl_discard(ATIR350State *s)
+ {
+     s->gl_dx0 = s->gl_dx1 = s->gl_dy0 = s->gl_dy1 = 0;
+     s->gl_vx0 = s->gl_vx1 = s->gl_vy0 = s->gl_vy1 = 0;
++    s->gl_ndrect = 0;
+ }
+ 
+ /*
+@@ -7004,26 +7105,121 @@ void ati_r350_gl_epoch_apply(ATIR350State *s)
+     bitmap_zero(pages, ATI_R350_VRAM_SIZE >> s->gl_pgbits);
+ }
+ 
++static void r300_cclear_flush(ATIR350State *s);
++
++static bool r300_gl_cguarded(const ATIR350State *s, uint32_t lo, uint32_t hi)
++{
++    return s->cg_on && s->cg_clo <= lo && hi <= s->cg_chi;
++}
++
++static bool r300_gl_ckeep(ATIR350State *s, ATIR350GlRel why)
++{
++    uint64_t pg = (uint64_t)1 << s->gl_pgbits;
++    uint32_t lo, hi;
++
++    if (!s->gl_clazy || s->gl_mode == R350_GL_VERIFY ||
++        !s->cg_ready || !r300_gl_span(s, &lo, &hi)) {
++        return false;
++    }
++    if (!r300_gl_rel_guest(why)) {
++        return false;
++    }
++    if (r300_gl_cguarded(s, lo, hi)) {
++        if (why == R350_GLR_SCANOUT) {
++            r300_gl_flush(s);
++        }
++        s->gl_clazy_rel++;
++        return true;
++    }
++    r300_gl_flush(s);
++    if (!s->gl_res ||
++        !ati_r350_cguard_arm(s, lo & ~(pg - 1), ROUND_UP((uint64_t)hi, pg),
++                             lo, hi)) {
++        return false;
++    }
++    s->gl_cg_arms++;
++    return true;
++}
++
++bool ati_r350_gl_cguard(ATIR350State *s, uint32_t off, unsigned len)
++{
++    uint32_t lo, hi;
++
++    s->gl_cg_traps++;
++    if (!s->gl_res) {
++        return true;
++    }
++    if (r300_gl_span(s, &lo, &hi) && off + len > lo && off < hi) {
++        uint64_t px = s->gl_flush_px;
++
++        r300_gl_zback(s, R350_GLZD_GUARD);
++        r300_gl_flush(s);
++        r300_gl_discard(s);
++        s->gl_res = false;
++        s->gl_cg_back += (s->gl_flush_px > px);
++        return true;
++    }
++    return false;
++}
++
+ void ati_r350_gl_release(ATIR350State *s, ATIR350GlRel why)
+ {
+     uint64_t px;
+     bool claimed;
+ 
+-    if (s->lockless && !qatomic_read(&s->gl_res) &&
++    if (s->lockless && !qatomic_read(&s->gl_res) && !s->cclr_pend &&
+         s->gl_texlife != R350_TEXLIFE_BURST) {
+         return;         /* nothing to give back; only an owner sets it */
+     }
+     if (!ati_r350_gl_enter(s, &claimed)) {
+         return;         /* the command processor's until it finishes */
+     }
++    if (s->cclr_pend && why != R350_GLR_TARGET) {
++        uint32_t clo, chi, coff;
++        bool need = (why != R350_GLR_SCANOUT);
++
++        if (!need && ati_r350_crtc_span(s, &clo, &chi) &&
++            ati_r350_mc_to_vram(s, s->cclr_coff, &coff)) {
++            uint32_t cp = s->regs[R300_RB3D_COLORPITCH0 >> 2];
++            unsigned fmt = (cp >> R300_COLORFORMAT_SHIFT) &
++                           R300_COLORFORMAT_MASK;
++            unsigned bpp = r300_cb_bytes(fmt);
++            uint32_t pitch = (cp & 0x3fff) * (bpp ? bpp : 4);
++            uint64_t end = (uint64_t)coff + (uint64_t)pitch * 2048;
++
++            need = (coff < chi && end > clo);
++        }
++        if (need) {
++            r300_cclear_flush(s);
++        }
++    }
++    if (why == R350_GLR_SCANOUT && s->gl_res &&
++        !s->auto_fb_overriding && s->gl_texlife != R350_TEXLIFE_BURST) {
++        uint32_t lo, hi, clo, chi;
++
++        if (r300_gl_span(s, &lo, &hi) &&
++            ati_r350_crtc_span(s, &clo, &chi) &&
++            (hi <= clo || lo >= chi)) {
++            s->gl_scan_skip++;
++            ati_r350_gl_leave(s, claimed);
++            return;
++        }
++    }
+     if (s->gl_texlife == R350_TEXLIFE_BURST) {
+         r300_gl_texdrop(s);
+     }
+     if (s->gl_res) {
+         r300_gl_zrelease(s, why);
++        if (r300_gl_ckeep(s, why)) {
++            ati_r350_gl_leave(s, claimed);
++            return;
++        }
+         px = s->gl_flush_px;
+         r300_gl_flush(s);
+         r300_gl_discard(s);
++        if (s->cg_on) {
++            ati_r350_cguard_arm(s, 0, 0, 0, 0);
++        }
+         s->gl_res = false;
+         s->gl_rel[why]++;
+         s->gl_rel_px[why] += s->gl_flush_px - px;
+@@ -7043,6 +7239,11 @@ void ati_r350_gl_release(ATIR350State *s, ATIR350GlRel why)
+ void ati_r350_gl_reset(ATIR350State *s)
+ {
+     ati_r350_gl_release(s, R350_GLR_RESET);
++    s->gl_res_off = 0;
++    s->gl_res_pitch = 0;
++    s->gl_res_xr = 0;
++    s->gl_res_fmt = 0;
++    s->gl_res_bpp = 0;
+     r300_gl_texdrop(s);
+     r300_gl_zdrop(s, R350_GLZD_RESET);
+ }
+@@ -7063,6 +7264,14 @@ void ati_r350_gl_sync(ATIR350State *s, uint32_t off, uint32_t len)
+     if (!ati_r350_gl_enter(s, &claimed)) {
+         return;
+     }
++    if (s->cclr_pend) {
++        uint32_t coff;
++
++        if (ati_r350_mc_to_vram(s, s->cclr_coff, &coff) &&
++            coff < off + len) {
++            r300_cclear_flush(s);
++        }
++    }
+     if ((r300_gl_span(s, &lo, &hi) && off + len > lo && off < hi) ||
+         (!s->gl_zlazy && s->gl_res && r300_gl_zspan(s, &lo, &hi) &&
+          off + len > lo && off < hi)) {
+@@ -7318,7 +7527,8 @@ void ati_r350_zpass_drop(ATIR350State *s)
+  * to VRAM before that happens.
+  */
+ static bool r300_gl_bind(ATIR350State *s, const R300DrawState *d,
+-                         unsigned xr, int x0, int y0, int x1, int y1)
++                         unsigned xr, R350GlCbFmt gl_fmt,
++                         int x0, int y0, int x1, int y1)
+ {
+     bool lost = false;
+     unsigned i;
+@@ -7329,7 +7539,8 @@ static bool r300_gl_bind(ATIR350State *s, const R300DrawState *d,
+     }
+     if (s->gl_res && (s->gl_res_off != d->dst_off ||
+                       s->gl_res_pitch != d->dst_pitch ||
+-                      s->gl_res_xr != xr)) {
++                      s->gl_res_xr != xr ||
++                      s->gl_res_fmt != d->cb_fmt)) {
+         /* a different target entirely */
+         ati_r350_gl_release(s, R350_GLR_TARGET);
+     }
+@@ -7373,6 +7584,8 @@ static bool r300_gl_bind(ATIR350State *s, const R300DrawState *d,
+     s->gl_res_off = d->dst_off;
+     s->gl_res_pitch = d->dst_pitch;
+     s->gl_res_xr = xr;
++    s->gl_res_fmt = d->cb_fmt;
++    s->gl_res_bpp = d->cb_bpp;
+ 
+     if (s->gl_vx1 > s->gl_vx0 && x0 >= s->gl_vx0 && y0 >= s->gl_vy0 &&
+         x1 <= s->gl_vx1 && y1 <= s->gl_vy1) {
+@@ -7416,7 +7629,7 @@ static bool r300_gl_bind(ATIR350State *s, const R300DrawState *d,
+                 continue;
+             }
+             if (!ati_r350_gl_seed(s->gl_ctx, strip[k].x0, strip[k].y0,
+-                                  sw, sh, base, d->dst_pitch, xr)) {
++                                  sw, sh, base, d->dst_pitch, xr, gl_fmt)) {
+                 ati_r350_gl_release(s, R350_GLR_BACKEND);
+                 return false;
+             }
+@@ -7428,6 +7641,196 @@ static bool r300_gl_bind(ATIR350State *s, const R300DrawState *d,
+     return true;
+ }
+ 
++static uint32_t r300_clr_swap(uint32_t clr, unsigned xr)
++{
++    uint8_t b = clr & 0xffu;
++    uint8_t g = (clr >> 8) & 0xffu;
++    uint8_t r = (clr >> 16) & 0xffu;
++    uint8_t a = (clr >> 24) & 0xffu;
++    uint8_t out[4];
++
++    out[2 ^ xr] = r;
++    out[1 ^ xr] = g;
++    out[0 ^ xr] = b;
++    out[3 ^ xr] = a;
++    return (uint32_t)out[0] | ((uint32_t)out[1] << 8) |
++           ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
++}
++
++static void r300_cclear_run(ATIR350State *s, uint32_t mcoff)
++{
++    static const uint8_t endian_xr[4] = { 0, 1, 3, 2 };
++    uint32_t cp = s->regs[R300_RB3D_COLORPITCH0 >> 2];
++    unsigned fmt = (cp >> R300_COLORFORMAT_SHIFT) & R300_COLORFORMAT_MASK;
++    unsigned bpp = r300_cb_bytes(fmt);
++    uint32_t pitch = (cp & 0x3fff) * bpp;
++    unsigned xr = endian_xr[(cp >> R300_COLORENDIAN_SHIFT) & 3];
++    uint32_t sc0 = s->regs[R300_SC_SCISSOR0 >> 2];
++    uint32_t sc1 = s->regs[R300_SC_SCISSOR1 >> 2];
++    uint32_t clr = s->regs[R300_RB3D_COLOR_CLEAR_VALUE >> 2];
++    uint32_t off, i;
++    int x0 = 0, y0 = 0, x1 = (int)(cp & 0x3fff), y1 = 0, y, x;
++    bool used_gl = false;
++
++    if (!r300_gl_cbfmt(fmt, NULL) || !pitch ||
++        !ati_r350_mc_to_vram(s, mcoff, &off)) {
++        return;
++    }
++    if (sc1) {
++        x0 = MAX(0, (int)(sc0 & 0x1fff) - R300_SCISSOR_OFFSET);
++        y0 = MAX(0, (int)((sc0 >> 13) & 0x1fff) - R300_SCISSOR_OFFSET);
++        x1 = MIN(R300_GL_SURF_MAX,
++                 (int)(sc1 & 0x1fff) - R300_SCISSOR_OFFSET + 1);
++        y1 = MIN(R300_GL_SURF_MAX,
++                 (int)((sc1 >> 13) & 0x1fff) - R300_SCISSOR_OFFSET + 1);
++    }
++    if (x1 <= x0 || y1 <= y0 ||
++        (uint64_t)off + (uint64_t)y1 * pitch > ATI_R350_VRAM_SIZE) {
++        return;
++    }
++    if (s->gl_ctx && s->gl_mode != R350_GL_VERIFY &&
++        x1 <= R300_GL_SURF_MAX && y1 <= R300_GL_SURF_MAX &&
++        (!s->cap_fp || !s->cap_arm)) {
++        uint32_t gl_clr = fmt == R300_COLORFORMAT_RGB565
++                          ? (clr | 0xff000000u) : clr;
++        bool lost = false;
++
++        if (s->gl_res && (s->gl_res_off != off || s->gl_res_pitch != pitch ||
++                          s->gl_res_xr != xr || s->gl_res_fmt != fmt)) {
++            ati_r350_gl_release(s, R350_GLR_TARGET);
++        }
++        if (x1 > s->gl_tex_w || y1 > s->gl_tex_h) {
++            r300_gl_flush(s);
++            r300_gl_zflush(s);
++        }
++        if (ati_r350_gl_target(s->gl_ctx, x1, y1, &lost)) {
++            if (lost) {
++                s->gl_tex_w = MAX(x1, s->gl_tex_w);
++                s->gl_tex_h = MAX(y1, s->gl_tex_h);
++                r300_gl_discard(s);
++                r300_gl_zdrop(s, R350_GLZD_RESET);
++            }
++            if ((s->gl_vx1 <= s->gl_vx0 ||
++                 (x0 <= s->gl_vx0 && y0 <= s->gl_vy0 &&
++                  x1 >= s->gl_vx1 && y1 >= s->gl_vy1) ||
++                 (x0 >= s->gl_vx0 && y0 >= s->gl_vy0 &&
++                  x1 <= s->gl_vx1 && y1 <= s->gl_vy1)) &&
++                ati_r350_gl_clear(s->gl_ctx, x0, y0, x1 - x0, y1 - y0,
++                                  gl_clr, xr)) {
++                s->gl_res = true;
++                s->gl_res_off = off;
++                s->gl_res_pitch = pitch;
++                s->gl_res_xr = xr;
++                s->gl_res_fmt = fmt;
++                s->gl_res_bpp = bpp;
++                if (s->gl_vx1 <= s->gl_vx0 ||
++                    (x0 <= s->gl_vx0 && y0 <= s->gl_vy0 &&
++                     x1 >= s->gl_vx1 && y1 >= s->gl_vy1)) {
++                    s->gl_vx0 = x0; s->gl_vy0 = y0;
++                    s->gl_vx1 = x1; s->gl_vy1 = y1;
++                }
++                r300_gl_dirty_add(s, x0, y0, x1, y1);
++                used_gl = true;
++            }
++        }
++    }
++    qemu_rec_mutex_lock(&s->gl_tex_lock);
++    for (i = 0; s->gl_texlife != R350_TEXLIFE_NEVER &&
++                i < s->gl_tex_n; i++) {
++        if (s->gl_tex[i].live &&
++            off + (uint32_t)y0 * pitch < s->gl_tex[i].off + s->gl_tex[i].len &&
++            off + (uint32_t)y1 * pitch > s->gl_tex[i].off) {
++            s->gl_tex_over++;
++            s->gl_tex[i].live = false;
++            s->gl_tex[i].up = false;
++        }
++    }
++    qemu_rec_mutex_unlock(&s->gl_tex_lock);
++    s->gl_cclears++;
++    s->gl_cclr_px += (uint64_t)(x1 - x0) * (y1 - y0);
++    if (used_gl) {
++        return;
++    }
++    if (s->gl_res) {
++        ati_r350_gl_release(s, R350_GLR_FALLBACK);
++    }
++    {
++        uint8_t *vram = memory_region_get_ram_ptr(&s->vram);
++
++        if (bpp == 2) {
++            uint16_t px16 = (uint16_t)r300_cb_pack16(fmt, clr);
++            uint8_t b0 = px16 & 0xffu;
++            uint8_t b1 = (px16 >> 8) & 0xffu;
++
++            for (y = y0; y < y1; y++) {
++                uint64_t row_off = (uint64_t)off + (uint64_t)y * pitch +
++                                   (uint64_t)x0 * 2;
++                uint8_t *dst = vram + row_off;
++
++                for (x = 0; x < x1 - x0; x++) {
++                    dst[x * 2 + (0 ^ (xr & 1))] = b0;
++                    dst[x * 2 + (1 ^ (xr & 1))] = b1;
++                }
++                memory_region_set_dirty(&s->vram, row_off & ~7ull,
++                                        (((row_off +
++                                           (uint64_t)(x1 - x0) * 2 + 7) &
++                                          ~7ull) - (row_off & ~7ull)));
++            }
++        } else {
++            uint32_t pxw = r300_clr_swap(clr, xr);
++
++            for (y = y0; y < y1; y++) {
++                uint64_t row_off = (uint64_t)off + (uint64_t)y * pitch +
++                                   (uint64_t)x0 * 4;
++                uint32_t *dst = (uint32_t *)(vram + row_off);
++
++                for (x = 0; x < x1 - x0; x++) {
++                    stl_le_p(dst + x, pxw);
++                }
++                memory_region_set_dirty(&s->vram, row_off & ~7ull,
++                                        (((row_off +
++                                           (uint64_t)(x1 - x0) * 4 + 7) &
++                                          ~7ull) - (row_off & ~7ull)));
++            }
++        }
++    }
++}
++
++static void r300_cclear_flush(ATIR350State *s)
++{
++    if (!s->cclr_pend) {
++        return;
++    }
++    s->cclr_pend = false;
++    r300_cclear_run(s, s->cclr_coff);
++}
++
++static void r300_cclear_draw(ATIR350State *s)
++{
++    uint32_t mcoff = s->regs[R300_RB3D_COLOROFFSET0 >> 2] & ~0x1fu;
++
++    if (!s->cclr_pend || mcoff != s->cclr_coff) {
++        return;
++    }
++    s->cclr_pend = false;
++    r300_cclear_run(s, s->cclr_coff);
++}
++
++void ati_r350_r300_clear_cmask(ATIR350State *s, uint32_t val)
++{
++    uint32_t mcoff = s->regs[R300_RB3D_COLOROFFSET0 >> 2] & ~0x1fu;
++
++    if (val) {
++        s->gl_cclear_skip++;
++        return;
++    }
++    if (s->cclr_pend && s->cclr_coff != mcoff) {
++        r300_cclear_flush(s);
++    }
++    s->cclr_pend = true;
++    s->cclr_coff = mcoff;
++}
++
+ /*
+  * What r300_gl_prims() did with a draw, and what the caller therefore
+  * owes the resident render target.
+@@ -7565,7 +7968,8 @@ static unsigned r300_gl_point_list(ATIR350State *s, R300DrawState *d,
+      * The sprite path re-derives this from TX_ENABLE alone -- a trap the
+      * ledger names, because the setup flag is not the sprite's state.
+      */
+-    d->textured = s->regs[R300_TX_ENABLE >> 2] & 1;
++    d->textured = (s->regs[R300_TX_ENABLE >> 2] &
++                   ((1u << R300_TEX_UNITS) - 1)) != 0;
+     for (u = 0; u < R300_TEX_UNITS; u++) {
+         d->tex[u].en = d->textured &&
+                        (s->regs[R300_TX_ENABLE >> 2] & (1u << u));
+@@ -7968,6 +8372,26 @@ static void r300_gl_rd_rect(const R300DrawState *d, unsigned xr,
+ {
+     int x, y;
+ 
++    if (d->cb_bpp == 2) {
++        for (y = 0; y < h; y++) {
++            const uint8_t *p = d->vram + d->dst_off +
++                               (uint32_t)(y0 + y) * d->dst_pitch +
++                               (uint32_t)x0 * 2;
++            uint8_t *o = rgba + (size_t)y * w * 4;
++
++            for (x = 0; x < w; x++, p += 2, o += 4) {
++                uint32_t v = (uint32_t)p[0 ^ (xr & 1)] |
++                             ((uint32_t)p[1 ^ (xr & 1)] << 8);
++                uint32_t argb = r300_cb_unpack16(d->cb_fmt, v);
++
++                o[0] = (argb >> 16) & 0xff;
++                o[1] = (argb >> 8) & 0xff;
++                o[2] = argb & 0xff;
++                o[3] = (argb >> 24) & 0xff;
++            }
++        }
++        return;
++    }
+     for (y = 0; y < h; y++) {
+         const uint8_t *p = d->vram + d->dst_off +
+                            (uint32_t)(y0 + y) * d->dst_pitch +
+@@ -8731,6 +9155,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+     int x0, y0, x1, y1, w, h;
+     size_t rect_sz, texels = 0;
+     bool sc_empty = false, gen;
++    R350GlCbFmt gl_fmt;
+     unsigned tcs = 0;
+     uint32_t zq_gl = 0;
+     /*
+@@ -8740,6 +9165,8 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+      */
+     bool gpuz = s->zb.z_en && r300_gl_zok(s);
+     bool zonly = !d->wmask;
++    uint32_t gl_wmask = d->cb_fmt == R300_COLORFORMAT_RGB565
++                        ? (d->wmask & ~0xff000000u) : d->wmask;
+     bool twoside = gpuz && s->zb.s_en && s->zb.s_fb && !s->zb.z16;
+     bool dkeep;
+     unsigned cullw = (prim >= 4 && prim <= 7) || (prim >= 13 && prim <= 15)
+@@ -8829,6 +9256,11 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+         ntri = r300_gl_tris(prim, nvtx, idx, nvtx * 3 + 3);
+     }
+     if (!ntri) {
++        if (prim == 1 || prim == 4 || prim == 5 || prim == 6 ||
++            prim == 7 || prim == 8 || prim == 13 || prim == 14 ||
++            prim == 15) {
++            return R300_GL_NOWORK;
++        }
+         return r300_gl_fallback(s, R350_GLF_PRIM, prim, nvtx);
+     }
+     if (prim != 8 && prim != 1 &&
+@@ -8886,10 +9318,10 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+      * the draw capture uses -- the bounding box widened by a pixel and
+      * clipped exactly the way r300_raster_tri() clips its scan.
+      */
+-    if (d->cb_bpp != 4 || d->cb_host) {
++    if (d->cb_host || !r300_gl_cbfmt(d->cb_fmt, &gl_fmt)) {
+         return r300_gl_fallback(s, R350_GLF_CBFMT, prim, nvtx);
+     }
+-    if ((d->dst_off | d->dst_pitch) & 3) {
++    if ((d->dst_off | d->dst_pitch) & (d->cb_bpp - 1)) {
+         return r300_gl_fallback(s, R350_GLF_ALIGN, prim, nvtx);
+     }
+     if (!r300_cap_rect(s, d, vb, nvtx, prim, &x0, &y0, &x1, &y1, &sc_empty)) {
+@@ -8926,7 +9358,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+      * than silently rendered short.
+      */
+     if ((uint64_t)d->dst_off + (uint64_t)y1 * d->dst_pitch +
+-        (uint64_t)x1 * 4 > ATI_R350_VRAM_SIZE) {
++        (uint64_t)x1 * d->cb_bpp > ATI_R350_VRAM_SIZE) {
+         return r300_gl_fallback(s, R350_GLF_VRAMEND, prim, nvtx);
+     }
+     for (i = 0; i < R300_TEX_UNITS; i++) {
+@@ -8998,21 +9430,11 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+             r300_gl_tcx(s->gl_tcx + (size_t)i * tcs * 4, d->ntc, t0, t1, t2);
+         }
+     }
+-    s->gl_tex_pin = s->gl_tex_seq;
+-    for (i = 0; i < R300_TEX_UNITS; i++) {
+-        if (d->tex[i].en && !zonly) {
+-            texbuf[i] = r300_gl_texture(s, d, i, &texslot[i], &texfresh[i]);
+-        }
+-    }
+     /*
+      * The target becomes resident here, and this is the last point at
+      * which the draw can still be refused: everything above it is pure
+-     * inspection, nothing has been seeded, and a fallback costs nothing.
+-     */
+-    /*
+-     * The program's first draw is the worker's, not this thread's (see
+-     * "THE PROGRAM WORKER" in ati_r350_gl.c); until it has drawn with
+-     * this program and write mask the draw stays on the software path.
++     * inspection, nothing has been seeded or uploaded, and a fallback
++     * costs nothing.
+      */
+     {
+         const char *glsl = s->us_glsl;
+@@ -9027,7 +9449,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+             key = s->us_glsl_gen_key;
+         }
+         ready = ati_r350_gl_prog_ready(s->gl_ctx, key, req.add_blend, glsl,
+-                                       d->wmask);
++                                       gl_wmask);
+         if (ready < 0) {
+             return r300_gl_fallback(s, R350_GLF_FSPROG, prim, nvtx);
+         }
+@@ -9035,13 +9457,19 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+             return r300_gl_fallback(s, R350_GLF_PROGWAIT, prim, nvtx);
+         }
+     }
+-    if (!r300_gl_bind(s, d, xr, x0, y0, x1, y1)) {
++    if (!r300_gl_bind(s, d, xr, gl_fmt, x0, y0, x1, y1)) {
+         return r300_gl_fallback(s, R350_GLF_SURFACE, prim, nvtx);
+     }
+     if (gpuz && !r300_gl_zbind(s, x0, y0, x1, y1)) {
+         ati_r350_gl_release(s, R350_GLR_BACKEND);
+         return r300_gl_fallback(s, R350_GLF_BACKEND, prim, nvtx);
+     }
++    s->gl_tex_pin = s->gl_tex_seq;
++    for (i = 0; i < R300_TEX_UNITS; i++) {
++        if (d->tex[i].en && !zonly) {
++            texbuf[i] = r300_gl_texture(s, d, i, &texslot[i], &texfresh[i]);
++        }
++    }
+ 
+     req.x0 = x0; req.y0 = y0; req.w = w; req.h = h;
+     req.surf_w = s->gl_tex_w;
+@@ -9062,7 +9490,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+         req.cube[i] = d->tex[i].en && d->tex[i].cube;
+         req.textured |= d->tex[i].en ? (1u << i) : 0;
+     }
+-    req.wmask = d->wmask;
++    req.wmask = gl_wmask;
+     req.alpha_test = d->alpha_test;
+     req.af_func = d->af_func;
+     req.af_ref = d->af_ref;
+@@ -9198,12 +9626,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+         return R300_GL_DRAWN;           /* every colour channel masked */
+     }
+     /* the GPU now holds bytes VRAM does not, over this rectangle */
+-    if (s->gl_dx1 <= s->gl_dx0) {
+-        s->gl_dx0 = x0; s->gl_dy0 = y0; s->gl_dx1 = x1; s->gl_dy1 = y1;
+-    } else {
+-        s->gl_dx0 = MIN(s->gl_dx0, x0); s->gl_dy0 = MIN(s->gl_dy0, y0);
+-        s->gl_dx1 = MAX(s->gl_dx1, x1); s->gl_dy1 = MAX(s->gl_dy1, y1);
+-    }
++    r300_gl_dirty_add(s, x0, y0, x1, y1);
+     return R300_GL_DRAWN;
+ }
+ 
+@@ -9465,6 +9888,11 @@ static void r300_clip_tri(ATIR350State *s, const R300DrawState *d,
+ 
+     if (all || (any & R300_CLIP_NAN)) {
+         s->clip_drop++;
++        s->clip_far_drop += !!(all & R300_CLIP_FAR);
++        s->clip_near_drop += !!(all & R300_CLIP_NEAR);
++        s->clip_w_drop += !!(all & R300_CLIP_W);
++        s->clip_disc_drop += !!(all & (R300_CLIP_DXL | R300_CLIP_DXR |
++                                       R300_CLIP_DYB | R300_CLIP_DYT));
+         return;
+     }
+     any &= c->cut;
+@@ -9745,6 +10173,9 @@ static void r300_run_prims(ATIR350State *s, R300DrawState *d,
+     if (s->zclr_pend && s->zb.z_en) {
+         r300_zclear_draw(s);
+     }
++    if (s->cclr_pend && !d->cb_host) {
++        r300_cclear_draw(s);
++    }
+     nvtx = r300_clip_draw(s, d, vb, cp, nvtx, &prim, &cv);
+     if (cv) {
+         if (!nvtx) {
+@@ -10088,7 +10519,7 @@ static void r300_draw_aos(ATIR350State *s, uint32_t vf, const uint16_t *idx)
+     split = r300_psc_elements(s) > d.attr_count;
+     r300_stream_route(s, d.attr_size, &d.attr_count, split ? vsize : 0, &fmt);
+     pos = split ? d.attr_size[0] : size[0];
+-    d.psc_split = split && fmt.valid;
++    d.psc_split = fmt.valid && (split || narr >= 2);
+ 
+     if (!r300_setup_draw(s, &d, vsize)) {
+         trace_ati_r350_3d_skip(vf, vsize, s->regs[R300_RB3D_COLOROFFSET0 >> 2]);
+diff --git a/hw/display/ati_r350_gl.c b/hw/display/ati_r350_gl.c
+index fcae636..67d77f8 100644
+--- a/hw/display/ati_r350_gl.c
++++ b/hw/display/ati_r350_gl.c
+@@ -311,6 +311,7 @@ typedef ptrdiff_t GLsizeiptr;
+ #define GL_DEPTH_STENCIL_ATTACHMENT     0x821A
+ #define GL_DEPTH32F_STENCIL8            0x8CAD
+ #define GL_FLOAT_32_UNSIGNED_INT_24_8_REV 0x8DAD
++#define GL_COLOR                        0x1800
+ #define GL_VENDOR                       0x1F00
+ #define GL_RENDERER                     0x1F01
+ #define GL_VERSION                      0x1F02
+@@ -387,6 +388,7 @@ static void (APIENTRY *glBufferData)(GLenum, GLsizeiptr, const void *,
+                                      GLenum);
+ static GLenum (APIENTRY *glCheckFramebufferStatus)(GLenum);
+ static void (APIENTRY *glClearBufferfi)(GLenum, GLint, GLfloat, GLint);
++static void (APIENTRY *glClearBufferuiv)(GLenum, GLint, const GLuint *);
+ static void (APIENTRY *glCompileShader)(GLuint);
+ static GLuint (APIENTRY *glCreateProgram)(void);
+ static GLuint (APIENTRY *glCreateShader)(GLenum);
+@@ -476,6 +478,7 @@ static const struct {
+     R350_GL_PROC(glBufferData),
+     R350_GL_PROC(glCheckFramebufferStatus),
+     R350_GL_PROC(glClearBufferfi),
++    R350_GL_PROC(glClearBufferuiv),
+     R350_GL_PROC(glCompileShader),
+     R350_GL_PROC(glCreateProgram),
+     R350_GL_PROC(glCreateShader),
+@@ -1381,10 +1384,11 @@ static inline unsigned gl_txunit(unsigned un)
+  * keyed on the translation's signature keeps the link count at the
+  * number of programs rather than the number of draws.
+  */
+-#define R350_GL_PROGSLOTS 16
++#define R350_GL_PROGSLOTS 128
+ 
+ typedef struct R350GlProgSlot {
+     uint64_t key;               /* 0 = empty */
++    uint64_t last_use;          /* LRU generation */
+     bool add;                   /* which blend variant this is */
+     bool tried;                 /* a link was attempted; prog 0 = refused */
+     unsigned pending;           /* worker jobs in flight for this slot */
+@@ -1398,8 +1402,10 @@ typedef struct R350GlJob {
+     QSIMPLEQ_ENTRY(R350GlJob) next;
+     unsigned slot;              /* R350_GL_PROGSLOTS: a blit program */
+     unsigned kind;              /* R350_GL_WARM_* */
++    uint64_t key;               /* program key when slot < R350_GL_PROGSLOTS */
+     uint16_t mask;              /* the colour-mask variant to draw once */
+     char *glsl;                 /* the guest fragment program, or NULL */
++    GLuint prog;                /* linked program returned by shared worker */
+     bool failed;                /* it would not link */
+ } R350GlJob;
+ 
+@@ -1421,7 +1427,8 @@ struct R350GlWorker {
+ struct R350GlCtx {
+     R350GlPlat plat;
+     R350GlProgSlot prog[R350_GL_PROGSLOTS];
+-    unsigned prog_next;         /* round-robin victim */
++    unsigned prog_next;         /* round-robin tie-breaker */
++    uint64_t prog_seq;          /* LRU generation counter */
+     uint64_t prog_hits, prog_links, prog_failed;
+     /* the program worker */
+     bool async;
+@@ -1437,6 +1444,9 @@ struct R350GlCtx {
+     GLuint vao, vbo, fbo, cbuf, dst;
+     /* the normalized colour buffer GL's own blender can write into */
+     GLuint acc;
++    bool acc_live;
++    int acc_x0, acc_y0, acc_x1, acc_y1;
++    int acc_sw, acc_sh;
+     /*
+      * The depth/stencil buffer, GL_DEPTH32F_STENCIL8 beside the colour
+      * buffer. A Z value z is stored as z * 2^-24, which the float format
+@@ -1499,6 +1509,7 @@ struct R350GlCtx {
+     char desc[256];
+ };
+ 
++static void gl_flush_acc(R350GlCtx *g);
+ static void gl_flush_queue(R350GlCtx *g);
+ 
+ /* begin an occlusion query that adds to the running count */
+@@ -2813,7 +2824,16 @@ static void gl_worker_run(R350GlWorker *w, R350GlJob *j)
+     glUseProgram(prog);
+     glDrawArrays(GL_TRIANGLES, 0, 3);
+     glFinish();
++    glUseProgram(0);
++#ifdef __linux__
++    if (j->kind == R350_GL_WARM_MAIN || j->kind == R350_GL_WARM_ADD) {
++        j->prog = prog;
++    } else {
++        glDeleteProgram(prog);
++    }
++#else
+     glDeleteProgram(prog);
++#endif
+     while (glGetError() != GL_NO_ERROR) {
+         /* a warm draw that failed costs the main context one slow draw */
+     }
+@@ -2848,12 +2868,13 @@ static void *gl_worker(void *arg)
+ }
+ 
+ static void gl_worker_submit(R350GlCtx *g, unsigned slot, unsigned kind,
+-                             uint16_t mask, char *glsl)
++                             uint64_t key, uint16_t mask, char *glsl)
+ {
+     R350GlJob *j = g_new0(R350GlJob, 1);
+ 
+     j->slot = slot;
+     j->kind = kind;
++    j->key = key;
+     j->mask = mask;
+     j->glsl = glsl;
+     if (slot < R350_GL_PROGSLOTS) {
+@@ -2877,17 +2898,35 @@ static void gl_worker_drain(R350GlCtx *g)
+     QSIMPLEQ_FOREACH_SAFE(j, &done, next, n) {
+         if (j->slot < R350_GL_PROGSLOTS) {
+             R350GlProgSlot *sl = &g->prog[j->slot];
++            bool same = sl->key == j->key &&
++                        sl->add == (j->kind == R350_GL_WARM_ADD);
+ 
+             sl->pending--;
+             if (j->failed) {
+                 /* the main context's link would fail the same way */
+-                sl->tried = true;
++                if (same) {
++                    sl->tried = true;
++                }
+                 g->prog_failed++;
+                 g->w_failed++;
+             } else {
+-                sl->warm |= j->mask;
++                if (j->prog) {
++                    if (same && !sl->p.prog) {
++                        sl->p.prog = j->prog;
++                        sl->tried = true;
++                        g->prog_links++;
++                        gl_prog_locs(&sl->p);
++                    } else {
++                        glDeleteProgram(j->prog);
++                    }
++                }
++                if (same) {
++                    sl->warm |= j->mask;
++                }
+                 g->w_warms++;
+             }
++        } else if (j->prog) {
++            glDeleteProgram(j->prog);
+         }
+         g_free(j);
+     }
+@@ -2919,9 +2958,9 @@ static bool gl_worker_start(R350GlCtx *g, unsigned n, const char **err)
+         return false;
+     }
+     /* the add path's two conversions, before it first needs them */
+-    gl_worker_submit(g, R350_GL_PROGSLOTS, R350_GL_WARM_UI2N,
++    gl_worker_submit(g, R350_GL_PROGSLOTS, R350_GL_WARM_UI2N, 0,
+                      gl_mask_bit(0xffffffff), NULL);
+-    gl_worker_submit(g, R350_GL_PROGSLOTS, R350_GL_WARM_N2UI,
++    gl_worker_submit(g, R350_GL_PROGSLOTS, R350_GL_WARM_N2UI, 0,
+                      gl_mask_bit(0xffffffff), NULL);
+     return true;
+ }
+@@ -2947,6 +2986,9 @@ static void gl_worker_stop(R350GlCtx *g)
+     g->nworkers = 0;
+     QSIMPLEQ_CONCAT(&g->wdone, &g->wpending);
+     QSIMPLEQ_FOREACH_SAFE(j, &g->wdone, next, n) {
++        if (j->prog) {
++            glDeleteProgram(j->prog);
++        }
+         g_free(j->glsl);
+         g_free(j);
+     }
+@@ -2955,6 +2997,26 @@ static void gl_worker_stop(R350GlCtx *g)
+     qemu_mutex_destroy(&g->wlock);
+ }
+ 
++static int gl_prog_victim(R350GlCtx *g)
++{
++    int best = -1;
++    uint64_t best_use = UINT64_MAX;
++    unsigned k;
++
++    for (k = 0; k < R350_GL_PROGSLOTS; k++) {
++        unsigned idx = (g->prog_next + k) % R350_GL_PROGSLOTS;
++
++        if (!g->prog[idx].pending && !g->prog[idx].key) {
++            return (int)idx;
++        }
++        if (!g->prog[idx].pending && g->prog[idx].last_use < best_use) {
++            best_use = g->prog[idx].last_use;
++            best = (int)idx;
++        }
++    }
++    return best;
++}
++
+ /*
+  * Whether a draw with this program and write mask would find its
+  * pipeline built: 1 yes, 0 not yet (the worker has it; draw in
+@@ -2966,7 +3028,8 @@ int ati_r350_gl_prog_ready(R350GlCtx *g, uint64_t key, bool add,
+ {
+     uint16_t m = gl_mask_bit(wmask);
+     R350GlProgSlot *sl = NULL;
+-    unsigned k, v = 0;
++    unsigned k;
++    int v = -1;
+     int ret = 0;
+ 
+     if (!g) {
+@@ -2980,11 +3043,12 @@ int ati_r350_gl_prog_ready(R350GlCtx *g, uint64_t key, bool add,
+     for (k = 0; k < R350_GL_PROGSLOTS; k++) {
+         if (g->prog[k].key == key && g->prog[k].add == add) {
+             sl = &g->prog[k];
+-            v = k;
++            v = (int)k;
+             break;
+         }
+     }
+     if (sl) {
++        sl->last_use = ++g->prog_seq;
+         if (sl->warm & m) {
+             ret = 1;
+         } else if (sl->pending) {
+@@ -2992,26 +3056,22 @@ int ati_r350_gl_prog_ready(R350GlCtx *g, uint64_t key, bool add,
+         } else if (sl->tried && !sl->p.prog) {
+             ret = -1;                   /* the link was refused */
+         } else {
+-            gl_worker_submit(g, v, add ? R350_GL_WARM_ADD : R350_GL_WARM_MAIN,
+-                             m, g_strdup(glsl));
++            gl_worker_submit(g, (unsigned)v,
++                             add ? R350_GL_WARM_ADD : R350_GL_WARM_MAIN,
++                             key, m, g_strdup(glsl));
+             g->w_waits++;
+         }
+         r350_gl_done(&g->plat);
+         return ret;
+     }
+-    /* a victim with no job in flight; none free means wait */
+-    for (k = 0; k < R350_GL_PROGSLOTS; k++) {
+-        v = (g->prog_next + k) % R350_GL_PROGSLOTS;
+-        if (!g->prog[v].pending) {
+-            break;
+-        }
+-    }
++    /* LRU victim with no job in flight; none free means wait */
++    v = gl_prog_victim(g);
+     g->w_waits++;
+-    if (k == R350_GL_PROGSLOTS) {
++    if (v < 0) {
+         r350_gl_done(&g->plat);
+         return 0;
+     }
+-    g->prog_next = (v + 1) % R350_GL_PROGSLOTS;
++    g->prog_next = ((unsigned)v + 1) % R350_GL_PROGSLOTS;
+     sl = &g->prog[v];
+     if (sl->p.prog) {
+         gl_flush_queue(g);              /* a queued draw may still use it */
+@@ -3020,8 +3080,10 @@ int ati_r350_gl_prog_ready(R350GlCtx *g, uint64_t key, bool add,
+     memset(sl, 0, sizeof(*sl));
+     sl->key = key;
+     sl->add = add;
+-    gl_worker_submit(g, v, add ? R350_GL_WARM_ADD : R350_GL_WARM_MAIN, m,
+-                     g_strdup(glsl));
++    sl->last_use = ++g->prog_seq;
++    gl_worker_submit(g, (unsigned)v,
++                     add ? R350_GL_WARM_ADD : R350_GL_WARM_MAIN,
++                     key, m, g_strdup(glsl));
+     r350_gl_done(&g->plat);
+     return 0;
+ }
+@@ -3056,13 +3118,15 @@ static bool gl_prog_cached(R350GlCtx *g, const R350GlReq *r, bool add)
+ static R350GlProg *gl_prog_for(R350GlCtx *g, const R350GlReq *r, bool add)
+ {
+     const char *err = NULL;
+-    R350GlProgSlot *sl;
++    R350GlProgSlot *sl = NULL;
+     unsigned k;
++    int v;
+     GLuint prog;
+ 
+     for (k = 0; k < R350_GL_PROGSLOTS; k++) {
+         sl = &g->prog[k];
+         if (sl->key == r->us_key && sl->add == add) {
++            sl->last_use = ++g->prog_seq;
+             if (sl->p.prog) {
+                 g->prog_hits++;
+                 return &sl->p;
+@@ -3074,22 +3138,19 @@ static R350GlProg *gl_prog_for(R350GlCtx *g, const R350GlReq *r, bool add)
+         }
+     }
+     if (k == R350_GL_PROGSLOTS) {
+-        /* a slot with a worker job in flight is never the victim */
+-        for (k = 0; k < R350_GL_PROGSLOTS && g->prog[g->prog_next].pending;
+-             k++) {
+-            g->prog_next = (g->prog_next + 1) % R350_GL_PROGSLOTS;
+-        }
+-        if (k == R350_GL_PROGSLOTS) {
++        v = gl_prog_victim(g);
++        if (v < 0) {
+             return NULL;
+         }
+-        sl = &g->prog[g->prog_next];
+-        g->prog_next = (g->prog_next + 1) % R350_GL_PROGSLOTS;
++        sl = &g->prog[v];
++        g->prog_next = ((unsigned)v + 1) % R350_GL_PROGSLOTS;
+         if (sl->p.prog) {
+             glDeleteProgram(sl->p.prog);
+         }
+         memset(sl, 0, sizeof(*sl));
+         sl->key = r->us_key;
+         sl->add = add;
++        sl->last_use = ++g->prog_seq;
+     }
+     prog = gl_link(vs_src, add ? fs_head_add : fs_head_main,
+                    r->us_glsl, fs_src, &err);
+@@ -3419,8 +3480,29 @@ bool ati_r350_gl_target(R350GlCtx *g, int w, int h, bool *lost)
+     return true;
+ }
+ 
++#if !HOST_BIG_ENDIAN
++static inline uint32_t gl_seed_px_le(uint32_t v, unsigned xr)
++{
++    if (xr == 0) {
++        return (v & 0xff00ff00u) | ((v & 0x000000ffu) << 16) |
++               ((v >> 16) & 0x000000ffu);
++    }
++    return (v >> 8) | (v << 24);
++}
++
++static inline uint32_t gl_fetch_px_le(uint32_t v, unsigned xr)
++{
++    if (xr == 0) {
++        return (v & 0xff00ff00u) | ((v & 0x000000ffu) << 16) |
++               ((v >> 16) & 0x000000ffu);
++    }
++    return (v << 8) | (v >> 24);
++}
++#endif
++
+ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+-                      const uint8_t *base, unsigned pitch, unsigned xr)
++                      const uint8_t *base, unsigned pitch, unsigned xr,
++                      R350GlCbFmt fmt)
+ {
+     uint8_t *st;
+     bool ok;
+@@ -3432,14 +3514,62 @@ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+     }
+     st = gl_stage(g, (size_t)w * h * 4);
+     for (y = 0; y < h; y++) {
+-        const uint8_t *p = base + (size_t)(y0 + y) * pitch + (size_t)x0 * 4;
+-        uint8_t *o = st + (size_t)y * w * 4;
+-
+-        for (x = 0; x < w; x++, p += 4, o += 4) {
+-            o[0] = p[2 ^ xr];           /* R */
+-            o[1] = p[1 ^ xr];           /* G */
+-            o[2] = p[0 ^ xr];           /* B */
+-            o[3] = p[3 ^ xr];           /* A */
++        if (fmt == R350_GLCB_ARGB8888) {
++            const uint8_t *p = base + (size_t)(y0 + y) * pitch +
++                               (size_t)x0 * 4;
++            uint8_t *o = st + (size_t)y * w * 4;
++
++#if !HOST_BIG_ENDIAN
++            if ((xr == 0 || xr == 3) && !(((uintptr_t)p | (uintptr_t)o) & 3)) {
++                const uint32_t *pw = (const uint32_t *)p;
++                uint32_t *ow = (uint32_t *)o;
++
++                for (x = 0; x < w; x++) {
++                    ow[x] = gl_seed_px_le(pw[x], xr);
++                }
++                continue;
++            }
++#endif
++            for (x = 0; x < w; x++, p += 4, o += 4) {
++                o[0] = p[2 ^ xr];           /* R */
++                o[1] = p[1 ^ xr];           /* G */
++                o[2] = p[0 ^ xr];           /* B */
++                o[3] = p[3 ^ xr];           /* A */
++            }
++        } else {
++            const uint8_t *p = base + (size_t)(y0 + y) * pitch +
++                               (size_t)x0 * 2;
++            uint8_t *o = st + (size_t)y * w * 4;
++
++            for (x = 0; x < w; x++, p += 2, o += 4) {
++                uint32_t v = (uint32_t)p[0 ^ (xr & 1)] |
++                             ((uint32_t)p[1 ^ (xr & 1)] << 8);
++
++                if (fmt == R350_GLCB_RGB565) {
++                    uint32_t c5r = (v >> 11) & 0x1f;
++                    uint32_t c6g = (v >> 5) & 0x3f;
++                    uint32_t c5b = v & 0x1f;
++
++                    o[0] = (uint8_t)((c5r << 3) | (c5r >> 2));
++                    o[1] = (uint8_t)((c6g << 2) | (c6g >> 4));
++                    o[2] = (uint8_t)((c5b << 3) | (c5b >> 2));
++                    o[3] = 0xff;
++                } else if (fmt == R350_GLCB_ARGB4444) {
++                    o[0] = (uint8_t)(((v >> 8) & 0xf) * 0x11);
++                    o[1] = (uint8_t)(((v >> 4) & 0xf) * 0x11);
++                    o[2] = (uint8_t)((v & 0xf) * 0x11);
++                    o[3] = (uint8_t)(((v >> 12) & 0xf) * 0x11);
++                } else {                /* R350_GLCB_ARGB1555 */
++                    uint32_t c5r = (v >> 10) & 0x1f;
++                    uint32_t c5g = (v >> 5) & 0x1f;
++                    uint32_t c5b = v & 0x1f;
++
++                    o[0] = (uint8_t)((c5r << 3) | (c5r >> 2));
++                    o[1] = (uint8_t)((c5g << 3) | (c5g >> 2));
++                    o[2] = (uint8_t)((c5b << 3) | (c5b >> 2));
++                    o[3] = ((v >> 15) & 1) ? 0xff : 0;
++                }
++            }
+         }
+     }
+     /*
+@@ -3447,6 +3577,7 @@ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+      * seeded before, and every queued draw lies inside that.
+      */
+     r350_gl_makecurrent(&g->plat);
++    gl_flush_acc(g);
+     glActiveTexture(GL_TEXTURE0);
+     glBindTexture(GL_TEXTURE_2D, g->cbuf);
+     glTexSubImage2D(GL_TEXTURE_2D, 0, x0, y0, w, h, GL_RGBA_INTEGER,
+@@ -3458,7 +3589,8 @@ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+ }
+ 
+ bool ati_r350_gl_fetch(R350GlCtx *g, int x0, int y0, int w, int h,
+-                       uint8_t *base, unsigned pitch, unsigned xr)
++                       uint8_t *base, unsigned pitch, unsigned xr,
++                       R350GlCbFmt fmt)
+ {
+     uint8_t *st;
+     bool ok;
+@@ -3474,14 +3606,52 @@ bool ati_r350_gl_fetch(R350GlCtx *g, int x0, int y0, int w, int h,
+     gl_attach(g, g->cbuf);
+     glReadPixels(x0, y0, w, h, GL_RGBA_INTEGER, GL_UNSIGNED_BYTE, st);
+     for (y = 0; y < h; y++) {
+-        uint8_t *p = base + (size_t)(y0 + y) * pitch + (size_t)x0 * 4;
+-        const uint8_t *i = st + (size_t)y * w * 4;
+-
+-        for (x = 0; x < w; x++, p += 4, i += 4) {
+-            p[2 ^ xr] = i[0];
+-            p[1 ^ xr] = i[1];
+-            p[0 ^ xr] = i[2];
+-            p[3 ^ xr] = i[3];
++        if (fmt == R350_GLCB_ARGB8888) {
++            uint8_t *p = base + (size_t)(y0 + y) * pitch + (size_t)x0 * 4;
++            const uint8_t *i = st + (size_t)y * w * 4;
++
++#if !HOST_BIG_ENDIAN
++            if ((xr == 0 || xr == 3) && !(((uintptr_t)p | (uintptr_t)i) & 3)) {
++                uint32_t *pw = (uint32_t *)p;
++                const uint32_t *iw = (const uint32_t *)i;
++
++                for (x = 0; x < w; x++) {
++                    pw[x] = gl_fetch_px_le(iw[x], xr);
++                }
++                continue;
++            }
++#endif
++            for (x = 0; x < w; x++, p += 4, i += 4) {
++                p[2 ^ xr] = i[0];
++                p[1 ^ xr] = i[1];
++                p[0 ^ xr] = i[2];
++                p[3 ^ xr] = i[3];
++            }
++        } else {
++            uint8_t *p = base + (size_t)(y0 + y) * pitch + (size_t)x0 * 2;
++            const uint8_t *i = st + (size_t)y * w * 4;
++
++            for (x = 0; x < w; x++, p += 2, i += 4) {
++                uint32_t v;
++
++                if (fmt == R350_GLCB_RGB565) {
++                    v = ((uint32_t)(i[0] >> 3) << 11) |
++                        ((uint32_t)(i[1] >> 2) << 5) |
++                        (uint32_t)(i[2] >> 3);
++                } else if (fmt == R350_GLCB_ARGB4444) {
++                    v = ((uint32_t)(i[3] >> 4) << 12) |
++                        ((uint32_t)(i[0] >> 4) << 8) |
++                        ((uint32_t)(i[1] >> 4) << 4) |
++                        (uint32_t)(i[2] >> 4);
++                } else {                /* R350_GLCB_ARGB1555 */
++                    v = ((uint32_t)(i[3] >> 7) << 15) |
++                        ((uint32_t)(i[0] >> 3) << 10) |
++                        ((uint32_t)(i[1] >> 3) << 5) |
++                        (uint32_t)(i[2] >> 3);
++                }
++                p[0 ^ (xr & 1)] = v & 0xff;
++                p[1 ^ (xr & 1)] = (v >> 8) & 0xff;
++            }
+         }
+     }
+     ok = glGetError() == GL_NO_ERROR;
+@@ -3489,6 +3659,35 @@ bool ati_r350_gl_fetch(R350GlCtx *g, int x0, int y0, int w, int h,
+     return ok;
+ }
+ 
++bool ati_r350_gl_clear(R350GlCtx *g, int x0, int y0, int w, int h,
++                       uint32_t color, unsigned xr)
++{
++    GLuint u[4];
++    bool ok;
++
++    (void)xr;
++    if (!g || w <= 0 || h <= 0 ||
++        x0 < 0 || y0 < 0 || x0 + w > g->fb_w || y0 + h > g->fb_h) {
++        return false;
++    }
++    u[0] = (color >> 16) & 0xffu;
++    u[1] = (color >> 8) & 0xffu;
++    u[2] = color & 0xffu;
++    u[3] = (color >> 24) & 0xffu;
++    r350_gl_makecurrent(&g->plat);
++    gl_flush_queue(g);
++    gl_attach(g, g->cbuf);
++    glEnable(GL_SCISSOR_TEST);
++    glScissor(x0, y0, w, h);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glClearBufferuiv(GL_COLOR, 0, u);
++    glDisable(GL_SCISSOR_TEST);
++    gl_wrote(g, x0, y0, x0 + w, y0 + h);
++    ok = glGetError() == GL_NO_ERROR;
++    r350_gl_done(&g->plat);
++    return ok;
++}
++
+ /*
+  * THE DRAW QUEUE.
+  *
+@@ -3814,12 +4013,44 @@ static void gl_emit(R350GlCtx *g, const R350GlUnit *u, const R350GlUnit *prev)
+     glDrawArrays(GL_TRIANGLES, (GLint)u->first, (GLsizei)u->count);
+ }
+ 
++static void gl_flush_acc(R350GlCtx *g)
++{
++    int w, h;
++
++    if (!g->acc_live) {
++        return;
++    }
++    g->acc_live = false;
++    w = g->acc_x1 - g->acc_x0;
++    h = g->acc_y1 - g->acc_y0;
++    if (w <= 0 || h <= 0) {
++        return;
++    }
++    gl_attach(g, g->cbuf);
++    gl_zstate(g, NULL);
++    glDisable(GL_BLEND);
++    glViewport(0, 0, g->acc_sw, g->acc_sh);
++    glEnable(GL_SCISSOR_TEST);
++    glScissor(g->acc_x0, g->acc_y0, w, h);
++    glUseProgram(g->n2ui);
++    glBindVertexArray(g->vao_blit);
++    glActiveTexture(GL_TEXTURE2);
++    glBindTexture(GL_TEXTURE_2D, g->acc);
++    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++    glDrawArrays(GL_TRIANGLES, 0, 3);
++    glBindVertexArray(g->vao);
++    glDisable(GL_SCISSOR_TEST);
++    glActiveTexture(GL_TEXTURE0);
++    gl_wrote(g, g->acc_x0, g->acc_y0, g->acc_x1, g->acc_y1);
++}
++
+ static void gl_flush_queue(R350GlCtx *g)
+ {
+     const R350GlUnit *prev = NULL;
+     int w, maxw = 0;
+     unsigned k;
+ 
++    gl_flush_acc(g);
+     if (!g->nq) {
+         return;
+     }
+@@ -4274,7 +4505,16 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+         r350_gl_done(&g->plat);
+         return ok;
+     }
+-    gl_flush_queue(g);
++    if (!r->add_blend) {
++        gl_flush_queue(g);
++    } else {
++        if (g->nq) {
++            gl_flush_queue(g);
++        }
++        if (g->acc_live && (r->surf_w != g->acc_sw || r->surf_h != g->acc_sh)) {
++            gl_flush_acc(g);
++        }
++    }
+ 
+     p = gl_prog_for(g, r, r->add_blend);
+     if (!p) {
+@@ -4282,11 +4522,9 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+         r350_gl_done(&g->plat);
+         return false;
+     }
+-    glUseProgram(p->prog);
+-    if (p->u_usk >= 0 && r->us_konst) {
+-        glUniform4fv(p->u_usk, R350_GL_USK, r->us_konst);
++    if (!r->add_blend) {
++        gl_attach(g, g->cbuf);
+     }
+-    gl_attach(g, g->cbuf);
+     /*
+      * The whole target, not the draw's rectangle. Device coordinates are
+      * therefore target coordinates throughout: u_rect maps them to NDC
+@@ -4296,6 +4534,31 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+      * cancelled itself; here the offsets are gone rather than paired.
+      */
+     glViewport(0, 0, r->surf_w, r->surf_h);
++    if (r->add_blend && !g->acc_live) {
++        gl_attach(g, g->acc);
++        gl_zstate(g, NULL);
++        glDisable(GL_SCISSOR_TEST);
++        glDisable(GL_BLEND);
++        glUseProgram(g->ui2n);
++        glBindVertexArray(g->vao_blit);
++        glActiveTexture(GL_TEXTURE2);
++        glBindTexture(GL_TEXTURE_2D, g->cbuf);
++        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++        glDrawArrays(GL_TRIANGLES, 0, 3);
++        glBindVertexArray(g->vao);
++        glActiveTexture(GL_TEXTURE0);
++        g->acc_live = true;
++        g->acc_sw = r->surf_w;
++        g->acc_sh = r->surf_h;
++        g->acc_x0 = r->surf_w;
++        g->acc_y0 = r->surf_h;
++        g->acc_x1 = 0;
++        g->acc_y1 = 0;
++    }
++    glUseProgram(p->prog);
++    if (p->u_usk >= 0 && r->us_konst) {
++        glUniform4fv(p->u_usk, R350_GL_USK, r->us_konst);
++    }
+ 
+     /*
+      * The blend samples the destination through an integer sampler
+@@ -4424,30 +4687,11 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+          * dst' = dst + f(src), in ONE pass, with GL's own blender doing
+          * the adding and keeping primitive order while it does. The
+          * blender cannot touch an integer attachment at all, so the
+-         * draw runs in the normalized twin: copy the colour buffer in,
+-         * blend, copy the result back. Both copies are exact (see the
+-         * conversion shaders) and both are GPU-side.
+-         *
+-         * The quantisation is what makes this a REPRODUCTION of the
+-         * device rather than an approximation of it. The device packs
+-         * every primitive with a truncation, so a pixel a ribbon
+-         * crosses twice is truncated twice; the shader hands GL
+-         * floor(255*f(src)) and GL adds it to a byte, which is the same
+-         * chain, one integer step per primitive.
++         * draw runs in the normalized twin (`g->acc`), keeping it live
++         * across consecutive add-blend draws until something else needs
++         * `g->cbuf`.
+          */
+         gl_attach(g, g->acc);
+-        gl_zstate(g, NULL);
+-        glUseProgram(g->ui2n);
+-        glBindVertexArray(g->vao_blit);
+-        glActiveTexture(GL_TEXTURE2);
+-        glBindTexture(GL_TEXTURE_2D, g->cbuf);
+-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+-        glDrawArrays(GL_TRIANGLES, 0, 3);
+-
+-        glUseProgram(p->prog);
+-        glBindVertexArray(g->vao);
+-        glColorMask(!!(r->wmask & 0x00ff0000), !!(r->wmask & 0x0000ff00),
+-                    !!(r->wmask & 0x000000ff), !!(r->wmask & 0xff000000));
+         glEnable(GL_BLEND);
+         glBlendEquation(GL_FUNC_ADD);
+         glBlendFunc(GL_ONE, GL_ONE);
+@@ -4457,20 +4701,12 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+         gl_zq_draw_end(g, r);
+         gl_zstate(g, NULL);
+         glDisable(GL_BLEND);
+-
+-        gl_attach(g, g->cbuf);
+-        glUseProgram(g->n2ui);
+-        glBindVertexArray(g->vao_blit);
+-        glActiveTexture(GL_TEXTURE2);
+-        glBindTexture(GL_TEXTURE_2D, g->acc);
+-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+-        glDrawArrays(GL_TRIANGLES, 0, 3);
+-
+-        glUseProgram(p->prog);
+-        glBindVertexArray(g->vao);
+-        glActiveTexture(GL_TEXTURE0);
+-        /* the copy back covers the whole viewport */
+-        gl_wrote(g, 0, 0, r->surf_w, r->surf_h);
++        if (sx1 > sx0 && sy1 > sy0) {
++            g->acc_x0 = MIN(g->acc_x0, sx0);
++            g->acc_y0 = MIN(g->acc_y0, sy0);
++            g->acc_x1 = MAX(g->acc_x1, sx1);
++            g->acc_y1 = MAX(g->acc_y1, sy1);
++        }
+     } else if (r->npass > 1) {
+         unsigned k;
+ 
+@@ -4503,6 +4739,7 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+     }
+     gl_zstate(g, NULL);
+     if (r->out) {
++        gl_flush_acc(g);
+         /* gl=verify only; the resident target keeps the pixels otherwise */
+         glReadPixels(r->x0, r->y0, r->w, r->h, GL_RGBA_INTEGER,
+                      GL_UNSIGNED_BYTE, r->out);
+@@ -4511,7 +4748,9 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+         gl_zread(g, r->x0, r->y0, r->w, r->h, r->zout, r->z.mode);
+     }
+ 
+-    gl_wrote(g, r->x0, r->y0, r->x0 + r->w, r->y0 + r->h);
++    if (!r->add_blend) {
++        gl_wrote(g, r->x0, r->y0, r->x0 + r->w, r->y0 + r->h);
++    }
+ 
+     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+     glDisable(GL_SCISSOR_TEST);
+@@ -4552,13 +4791,21 @@ bool ati_r350_gl_target(R350GlCtx *g, int w, int h, bool *lost)
+ }
+ 
+ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+-                      const uint8_t *base, unsigned pitch, unsigned xr)
++                      const uint8_t *base, unsigned pitch, unsigned xr,
++                      R350GlCbFmt fmt)
+ {
+     return false;
+ }
+ 
+ bool ati_r350_gl_fetch(R350GlCtx *g, int x0, int y0, int w, int h,
+-                       uint8_t *base, unsigned pitch, unsigned xr)
++                       uint8_t *base, unsigned pitch, unsigned xr,
++                       R350GlCbFmt fmt)
++{
++    return false;
++}
++
++bool ati_r350_gl_clear(R350GlCtx *g, int x0, int y0, int w, int h,
++                       uint32_t color, unsigned xr)
+ {
+     return false;
+ }
+diff --git a/hw/display/ati_r350_gl.h b/hw/display/ati_r350_gl.h
+index 71f8718..5692021 100644
+--- a/hw/display/ati_r350_gl.h
++++ b/hw/display/ati_r350_gl.h
+@@ -329,19 +329,30 @@ void ati_r350_gl_worker_stats(R350GlCtx *g, uint64_t *warms, uint64_t *failed,
+  */
+ bool ati_r350_gl_target(R350GlCtx *g, int w, int h, bool *lost);
+ 
++typedef enum R350GlCbFmt {
++    R350_GLCB_ARGB8888 = 0,
++    R350_GLCB_RGB565,
++    R350_GLCB_ARGB1555,
++    R350_GLCB_ARGB4444,
++} R350GlCbFmt;
++
+ /*
+  * Move one rectangle between emulated VRAM and the resident target.
+  * `base` addresses the target's own pixel (0,0) in VRAM, `pitch` is its
+- * bytes per row, and `xr` is the aperture swapper's byte-lane xor over
+- * it -- byte (2^xr) of a pixel is red, (1^xr) green, (0^xr) blue and
+- * (3^xr) alpha. GL can be asked for two of the four orders directly,
+- * and measurably should not be: see the comment above ati_r350_gl_seed()
+- * for the numbers.
++ * bytes per row, `xr` is the aperture swapper's byte-lane xor over it,
++ * and `fmt` identifies the colour buffer format (32bpp ARGB8888 or 16bpp
++ * RGB565/ARGB1555/ARGB4444). GL can be asked for two of the four orders
++ * directly, and measurably should not be: see the comment above
++ * ati_r350_gl_seed() for the numbers.
+  */
+ bool ati_r350_gl_seed(R350GlCtx *g, int x0, int y0, int w, int h,
+-                      const uint8_t *base, unsigned pitch, unsigned xr);
++                      const uint8_t *base, unsigned pitch, unsigned xr,
++                      R350GlCbFmt fmt);
+ bool ati_r350_gl_fetch(R350GlCtx *g, int x0, int y0, int w, int h,
+-                       uint8_t *base, unsigned pitch, unsigned xr);
++                       uint8_t *base, unsigned pitch, unsigned xr,
++                       R350GlCbFmt fmt);
++bool ati_r350_gl_clear(R350GlCtx *g, int x0, int y0, int w, int h,
++                       uint32_t color, unsigned xr);
+ 
+ /*
+  * The resident DEPTH buffer, the size of the colour target, attached
+diff --git a/hw/display/ati_r350_int.h b/hw/display/ati_r350_int.h
+index 2b0f2f6..ddd13d7 100644
+--- a/hw/display/ati_r350_int.h
++++ b/hw/display/ati_r350_int.h
+@@ -162,7 +162,7 @@ typedef enum ATIR350GlFallback {
+     R350_GLF_SURFACE,       /* target too large, or it would not resize */
+     R350_GLF_BACKEND,       /* the backend itself declined the request */
+     R350_GLF_FSPROG,        /* fragment program the translator refused */
+-    R350_GLF_CBFMT,         /* 16bpp or GART colour buffer */
++    R350_GLF_CBFMT,         /* unsupported or GART colour buffer */
+     R350_GLF_ZTEST,         /* depth or stencil test */
+     R350_GLF_ZPASS,         /* counted by an occlusion query, gl-zpass=off */
+     R350_GLF_PROGWAIT,      /* the program worker still has the program */
+@@ -747,6 +747,8 @@ struct ATIR350State {
+     uint64_t gl_nowork;
+     /* view-volume clipping: draws cut, triangles cut, primitives dropped */
+     uint64_t clip_draws, clip_tris, clip_drop, clip_ucp;
++    uint64_t clip_far_drop, clip_near_drop, clip_w_drop, clip_disc_drop;
++    uint64_t no_tex_fetches;
+     /* gl=verify: the per-pixel agreement between the two paths */
+     uint64_t gl_v_px, gl_v_hist[4];     /* delta 0, 1, 2-4, above 4 */
+     uint64_t gl_v_draws, gl_v_bad;      /* draws compared / with delta > 1 */
+@@ -787,16 +789,31 @@ struct ATIR350State {
+      * `gl_res` says a target is resident at all and is the ONLY thing
+      * the hot hooks test.
+      */
++#define R350_GL_DRETS 8
++
+     bool gl_res;
+     uint32_t gl_res_off, gl_res_pitch;
+-    unsigned gl_res_xr;
++    unsigned gl_res_xr, gl_res_fmt;
++    uint8_t gl_res_bpp;
+     int gl_tex_w, gl_tex_h;             /* the backend texture's extent */
+     int gl_vx0, gl_vy0, gl_vx1, gl_vy1; /* seeded: the GPU copy is good */
+-    int gl_dx0, gl_dy0, gl_dx1, gl_dy1; /* drawn: the GPU copy is NEWER */
++    int gl_dx0, gl_dy0, gl_dx1, gl_dy1; /* drawn: bounding union dirty */
++    struct { int x0, y0, x1, y1; } gl_drect[R350_GL_DRETS];
++    unsigned gl_ndrect;
+     uint64_t gl_flushes;                /* fetches back into VRAM */
+     uint64_t gl_flush_px, gl_seed_px;   /* ... and pixels moved each way */
+     uint64_t gl_rel[R350_GLR_MAX];      /* which hook ended a residency */
+     uint64_t gl_rel_px[R350_GLR_MAX];   /* ... and what it cost to */
++    /* Color guard ("gl-color-resident"): keeps target on GPU across FENCE/RING */
++    bool gl_clazy;
++    bool cg_ready, cg_on;
++    MemoryRegion cg_io, cg_io1, cg_win, cg_win1;
++    uint32_t cg_lo, cg_hi, cg_clo, cg_chi;
++    uint64_t gl_clazy_rel, gl_cg_arms, gl_cg_traps, gl_cg_back;
++    uint64_t gl_scan_skip, gl_cclears, gl_cclr_px, gl_cclear_skip;
++    /* deferred 3D_CLEAR_CMASK fast color clear */
++    bool cclr_pend;
++    uint32_t cclr_coff;
+     /* the same question one level finer for the 2D engine's three paths */
+     uint64_t gl_rel_2d[R350_GL2D_MAX];
+     uint64_t gl_rel_2d_px[R350_GL2D_MAX];
+@@ -1208,6 +1225,10 @@ bool ati_r350_gl_admit(ATIR350State *s, uint32_t off, uint32_t len);
+ bool ati_r350_zguard_arm(ATIR350State *s, uint32_t lo, uint32_t hi,
+                          uint32_t zlo, uint32_t zhi);
+ bool ati_r350_gl_zguard(ATIR350State *s, uint32_t off, unsigned len);
++bool ati_r350_cguard_arm(ATIR350State *s, uint32_t lo, uint32_t hi,
++                         uint32_t clo, uint32_t chi);
++bool ati_r350_gl_cguard(ATIR350State *s, uint32_t off, unsigned len);
++bool ati_r350_crtc_span(ATIR350State *s, uint32_t *lo, uint32_t *hi);
+ 
+ bool ati_r350_on_engine(void);
+ void ati_r350_engine_wait(ATIR350State *s);
+@@ -1249,6 +1270,7 @@ void ati_r350_r300_indx_buffer(ATIR350State *s, uint32_t port, uint32_t addr,
+                                uint32_t n);
+ void ati_r350_r300_clear_zmask(ATIR350State *s, uint32_t first, uint32_t n,
+                                uint32_t val);
++void ati_r350_r300_clear_cmask(ATIR350State *s, uint32_t val);
+ void ati_r350_raster_init(ATIR350State *s);
+ void ati_r350_raster_fini(ATIR350State *s);
+ 
+diff --git a/hw/display/ati_r350_regs.h b/hw/display/ati_r350_regs.h
+index 3e5fbb7..3c4e6b2 100644
+--- a/hw/display/ati_r350_regs.h
++++ b/hw/display/ati_r350_regs.h
+@@ -1100,6 +1100,7 @@
+  * and paints depth passes as if they were content.
+  */
+ #define R300_RB3D_COLOR_CHANNEL_MASK  0x4e0c
++#define R300_RB3D_COLOR_CLEAR_VALUE   0x4e14
+ #define R300_COLORMASK_BLUE           (1u << 0)
+ #define R300_COLORMASK_GREEN          (1u << 1)
+ #define R300_COLORMASK_RED            (1u << 2)

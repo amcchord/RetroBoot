@@ -19,6 +19,7 @@ log = logging.getLogger("retroboot.g5")
 FEATURE = "g5-runtime-1"
 QEMU_FEATURE = "g5-qemu-11.1-1"
 FIRMWARE_FEATURE = "g5-firmware-1"
+RV100_GL_FEATURE = "g5-ati-rv100-egl-1"
 PACKAGE_BIN = "bin/qemu-system-ppc64"
 FIRMWARE = "share/qemu/openbios-ppc64-g5"
 PACKAGE_FILES = (
@@ -61,6 +62,17 @@ def package_capable(root: Path | None) -> bool:
         return False
     features = set(manifest.get("features") or ())
     return {FEATURE, QEMU_FEATURE, FIRMWARE_FEATURE, "display-retroboot"}.issubset(features)
+
+
+def rv100_gl_capable(root: Path | None) -> bool:
+    """True when the G5 emulator package advertises Radeon 7000 (RV100) EGL/GLES 3D support."""
+    if not package_capable(root):
+        return False
+    try:
+        manifest = read_json(Path(root) / "manifest.json", 16 * 1024 * 1024)
+    except (OSError, ValueError):
+        return False
+    return RV100_GL_FEATURE in set(manifest.get("features") or ())
 
 
 def read_nvram(path: Path) -> bytes:
@@ -126,14 +138,7 @@ def effective_ram_mb(machine, settings: dict) -> int:
     return raw
 
 
-def supply_rom(machine, card: str, paths) -> Path | None:
-    """Stage a verified ATI FCode ROM into ``machine.dir`` (``0o644`` for ``rbguest``).
-
-    ``RomManager`` keeps ``/var/lib/retroboot/roms/`` at ``0o700`` (``root:root``),
-    so QEMU (running as ``rbguest``) cannot read from ``paths.roms_dir`` directly.
-    Mirroring ``quadra.supply_rom()``, copy verified ROM bytes into ``machine.dir``
-    with mode ``0o644`` while leaving ``paths.roms_dir`` private.
-    """
+def _locate_card_rom(machine, card: str, paths, *, stage: bool = True) -> Path | None:
     if card == RADEON_9800:
         names = ("ati-radeon-9800.rom", "radeon9800.rom")
         kind = rom_mod.RADEON_9800_KIND
@@ -149,7 +154,7 @@ def supply_rom(machine, card: str, paths) -> Path | None:
             if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= rom_mod.ATI_MAX_USER_BYTES:
                 data = read_regular(candidate, rom_mod.ATI_MAX_USER_BYTES)
                 rom_mod.validate_ati_rom_bytes(data, kind)
-                if stat.S_IMODE(st.st_mode) != 0o644:
+                if stage and stat.S_IMODE(st.st_mode) != 0o644:
                     os.chmod(candidate, 0o644)
                 return candidate
         except (OSError, ValueError, MachineError):
@@ -165,51 +170,103 @@ def supply_rom(machine, card: str, paths) -> Path | None:
         rom_mod.validate_ati_rom_bytes(data, kind)
     except (OSError, ValueError, MachineError):
         return None
+    if not stage:
+        return stored
     dest = machine.dir / names[0]
     write_new(machine.dir, dest, data, 0o644)
     return dest
 
 
-def resolve_card_rom(machine, card: str, paths) -> Path | None:
-    """Look up and stage a verified ATI FCode ROM in ``machine.dir`` (from local copy or ``paths.roms_dir``)."""
-    return supply_rom(machine, card, paths)
+def supply_rom(machine, card: str, paths) -> Path | None:
+    """Stage a verified ATI FCode ROM into ``machine.dir`` (``0o644`` for ``rbguest``).
+
+    ``RomManager`` keeps ``/var/lib/retroboot/roms/`` at ``0o700`` (``root:root``),
+    so QEMU (running as ``rbguest``) cannot read from ``paths.roms_dir`` directly.
+    Mirroring ``quadra.supply_rom()``, copy verified ROM bytes into ``machine.dir``
+    with mode ``0o644`` while leaving ``paths.roms_dir`` private.
+    """
+    return _locate_card_rom(machine, card, paths, stage=True)
 
 
-def resolve_graphics(machine, settings: dict, paths, *, boot_cd: bool = False) -> dict[str, Any]:
+def resolve_card_rom(machine, card: str, paths, *, stage: bool = True) -> Path | None:
+    """Look up and optionally stage a verified ATI FCode ROM in ``machine.dir``."""
+    return _locate_card_rom(machine, card, paths, stage=stage)
+
+
+def resolve_graphics(machine, settings: dict, paths, *, boot_cd: bool = False, stage_rom: bool = True) -> dict[str, Any]:
     """Resolve effective G5 graphics card, GL mode, and ROM path with Standard VGA fallback."""
     ms = machine.settings()
     requested = ms.get("g5_graphics") or settings.get("display.g5_graphics", RADEON_9800)
     if requested not in GRAPHICS_CARDS:
         requested = RADEON_9800
+    req_gl = ms.get("g5_gl_mode") or settings.get("display.g5_gl_mode", "on")
+    if req_gl not in GL_MODES:
+        req_gl = "on"
     if boot_cd:
-        return {"requested": requested, "card": STANDARD, "gl_mode": "off", "rom": None, "fallback": "boot-cd"}
+        return {
+            "requested": requested,
+            "requested_gl_mode": req_gl,
+            "card": STANDARD,
+            "gl_mode": "off",
+            "rom": None,
+            "fallback": "boot-cd",
+            "gl_fallback": None,
+        }
 
     gl_ready = g5_graphics.hardware_ready()
-    req_gl = ms.get("g5_gl_mode") or settings.get("display.g5_gl_mode", "fast")
-    if req_gl not in GL_MODES:
-        req_gl = "fast"
     eff_gl = req_gl if gl_ready else "off"
+    gl_fallback = "host-gl" if req_gl in ("fast", "on") and not gl_ready else None
 
     if requested in (RADEON_9800, RADEON_7000):
-        rom_path = resolve_card_rom(machine, requested, paths)
+        rom_path = resolve_card_rom(machine, requested, paths, stage=stage_rom)
         if rom_path is None:
             log.info("G5 %s ROM missing for %s; falling back to Standard VGA", requested, machine.id)
             return {
                 "requested": requested,
+                "requested_gl_mode": req_gl,
                 "card": STANDARD,
                 "gl_mode": "off",
                 "rom": None,
                 "fallback": "missing-rom",
+                "gl_fallback": None,
+            }
+        if requested == RADEON_7000:
+            pkg = getattr(paths, "qemu_g5_package", None) if paths is not None else None
+            if rv100_gl_capable(pkg):
+                rv100_ready = g5_graphics.rv100_hardware_ready()
+                rv100_gl = "on" if req_gl in ("fast", "on") and rv100_ready else "off"
+                rv100_fb = "host-gl" if req_gl in ("fast", "on") and not rv100_ready else None
+            else:
+                rv100_gl = "off"
+                rv100_fb = None
+            return {
+                "requested": requested,
+                "requested_gl_mode": req_gl,
+                "card": requested,
+                "gl_mode": rv100_gl,
+                "rom": rom_path,
+                "fallback": None,
+                "gl_fallback": rv100_fb,
             }
         return {
             "requested": requested,
+            "requested_gl_mode": req_gl,
             "card": requested,
-            "gl_mode": eff_gl if requested == RADEON_9800 else "off",
+            "gl_mode": eff_gl,
             "rom": rom_path,
             "fallback": None,
+            "gl_fallback": gl_fallback,
         }
 
-    return {"requested": requested, "card": STANDARD, "gl_mode": "off", "rom": None, "fallback": None}
+    return {
+        "requested": requested,
+        "requested_gl_mode": req_gl,
+        "card": STANDARD,
+        "gl_mode": "off",
+        "rom": None,
+        "fallback": None,
+        "gl_fallback": None,
+    }
 
 
 def build_argv(machine, settings: dict, paths, display: dict | None, options) -> list[str]:
@@ -278,9 +335,12 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
         ]
     elif gfx["card"] == RADEON_7000:
         rom = safe_path(gfx["rom"], "ATI Radeon 7000 ROM")
+        dev = f"ati-vga,model=rv100,bus=pci.0,addr=0x10,agp=on,romfile={rom}"
+        if rv100_gl_capable(package):
+            dev += f",gl={gfx['gl_mode']}"
         args += [
             "-vga", "none",
-            "-device", f"ati-vga,model=rv100,bus=pci.0,addr=0x10,agp=on,romfile={rom}",
+            "-device", dev,
         ]
     else:
         args += [

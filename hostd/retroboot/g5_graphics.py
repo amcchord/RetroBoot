@@ -73,6 +73,11 @@ def hardware_ready(info: dict | None = None) -> bool:
     )
 
 
+def rv100_hardware_ready(info: dict | None = None) -> bool:
+    info = host_gl() if info is None else info
+    return hardware_ready(info) and (info is not None and info.get("gles_ok") is not False)
+
+
 # Runs in an isolated child as the eventual guest user; never loads EGL/GL in hostd.
 PROBE = r'''
 import ctypes as C, json, sys
@@ -80,8 +85,14 @@ def fail(reason):
     print(json.dumps({"ok":False,"reason":reason}));sys.exit(0)
 try: egl=C.CDLL("libEGL.so.1")
 except OSError: fail("no-libegl")
-try: gl=C.CDLL("libGL.so.1")
-except OSError: fail("no-libgl")
+gl=None
+for _lib in ("libOpenGL.so.0","libGL.so.1"):
+    try:
+        gl=C.CDLL(_lib)
+        break
+    except OSError:
+        pass
+if gl is None: fail("no-libgl")
 P=C.c_void_p; I=C.c_int; U=C.c_uint
 egl.eglGetProcAddress.argtypes=[C.c_char_p];egl.eglGetProcAddress.restype=P
 def function(name,result,args):
@@ -128,9 +139,24 @@ if not ctx or not egl.eglMakeCurrent(dpy,None,None,ctx):fail("gl-context")
 gl.glGetString.argtypes=[U];gl.glGetString.restype=C.c_char_p
 r=gl.glGetString(0x1F01);v=gl.glGetString(0x1F02)
 if not r or not v:fail("gl-context")
-r=r.decode();v=v.decode()
+r=r.decode("latin-1");v=v.decode("latin-1")
 if any(x in r.lower() for x in ("llvmpipe","softpipe","swrast","lavapipe","software rasterizer")):fail("software-only")
-print(json.dumps({"ok":True,"render_node":sys.argv[1],"renderer":r,"version":v,"software":False}))
+gles_ok=False
+try:
+    gles=C.CDLL("libGLESv2.so.2")
+    if egl.eglBindAPI(0x30A0):
+        gattrs=(I*5)(0x3098,3,0x30FB,0,0x3038)
+        gctx=egl.eglCreateContext(dpy,None,None,gattrs)
+        if gctx and egl.eglMakeCurrent(dpy,None,None,gctx):
+            gles.glGetString.argtypes=[U];gles.glGetString.restype=C.c_char_p
+            gr=gles.glGetString(0x1F01);gv=gles.glGetString(0x1F02)
+            if gr and gv:
+                gr=gr.decode("latin-1")
+                if not any(x in gr.lower() for x in ("llvmpipe","softpipe","swrast","lavapipe","software rasterizer")):
+                    gles_ok=True
+except Exception:
+    gles_ok=False
+print(json.dumps({"ok":True,"render_node":sys.argv[1],"renderer":r,"version":v,"software":False,"gles_ok":gles_ok}))
 '''
 
 
@@ -189,7 +215,15 @@ def probe_host_gl(run_as: str | None = None, dev: str = "/dev/dri", timeout: flo
     return info
 
 
-def ui_status(paths, roms=None, package_present: bool | None = None) -> dict:
+def ui_status(
+    paths,
+    roms=None,
+    package_present: bool | None = None,
+    *,
+    machine=None,
+    settings: dict | None = None,
+    running: dict | None = None,
+) -> dict:
     """Return G5 graphics & ROM status summary for ``status.graphics.g5``."""
     from . import g5, roms as rom_mod
     info = host_gl()
@@ -197,14 +231,34 @@ def ui_status(paths, roms=None, package_present: bool | None = None) -> dict:
     r9800 = bool(roms.available(rom_mod.RADEON_9800_KIND)) if roms is not None else False
     r7000 = bool(roms.available(rom_mod.RADEON_7000_KIND)) if roms is not None else False
     pkg_ok = g5.package_capable(paths.qemu_g5_package) if package_present is None else bool(package_present)
-    return {
+    rv100_cap = g5.rv100_gl_capable(paths.qemu_g5_package) if package_present is not False else False
+    out = {
         "emulator_present": pkg_ok,
         "hardware_ready": ready,
+        "rv100_gl_capable": rv100_cap,
+        "rv100_hardware_ready": rv100_hardware_ready(info),
+        "checked": info is not None,
         "reason": None if ready else (info.get("reason") if info else "checking"),
         "renderer": info.get("renderer") if info else None,
+        "version": info.get("version") if info else None,
         "render_node": info.get("render_node") if info else None,
+        "render_nodes": len((info or {}).get("render_nodes") or []),
+        "software": info.get("software") if info else None,
         "radeon9800_rom": r9800,
         "radeon7000_rom": r7000,
         "default_graphics": g5.RADEON_9800,
-        "default_gl_mode": "fast" if ready else "off",
+        "default_gl_mode": "on" if ready else "off",
     }
+    if machine is not None and getattr(machine, "g5", False):
+        resolved = g5.resolve_graphics(machine, settings or {}, paths, stage_rom=False)
+        out.update({
+            "requested_card": resolved["requested"],
+            "requested_gl_mode": resolved["requested_gl_mode"],
+            "effective_card": resolved["card"],
+            "effective_gl_mode": resolved["gl_mode"],
+            "fallback": resolved.get("fallback"),
+            "gl_fallback": resolved.get("gl_fallback"),
+            "running_card": running.get("card") if running else None,
+            "running_gl_mode": running.get("gl_mode") if running else None,
+        })
+    return out

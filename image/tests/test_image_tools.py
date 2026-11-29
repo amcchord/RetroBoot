@@ -1258,7 +1258,7 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=4\.0\.1$')
+        self.assertRegex(image_conf, r'(?m)^version=5\.1\.0$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()
@@ -1393,3 +1393,15 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
             subprocess.run(['sh', str(lb_mid)], env=lb_env, check=True)
             self.assertEqual((root2 / 'etc/machine-id').read_text(), 'aaaaaaaabbbbccccddddeeeeeeeeeeee\n')
             self.assertFalse((root2 / 'var/lib/NetworkManager/secret_key').exists())
+
+    def test_packages_common_includes_x11_free_opengl_runtime(self):
+        pkgs = {
+            line.strip()
+            for line in (IMAGE / 'config/packages.common').read_text().splitlines()
+            if line.strip() and not line.strip().startswith('#')
+        }
+        for needed in ('libegl1', 'libegl-mesa0', 'libgles2', 'libopengl0', 'libglvnd0', 'libgl1-mesa-dri'):
+            self.assertIn(needed, pkgs)
+        # Keep the appliance free of X11/GLX packages.
+        for unwanted in ('libgl1', 'libglx0', 'libglx-mesa0', 'libx11-6'):
+            self.assertNotIn(unwanted, pkgs)

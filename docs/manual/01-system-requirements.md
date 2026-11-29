@@ -48,7 +48,7 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
   - **8 GiB absolute minimum:** `install-to-disk` and `list-disks` reject any target drive smaller than **8 GiB** because the fixed system partitions (`RBEFI` 256 MiB + `BIOSBOOT` 1 MiB + `RBROOT_A` 3 GiB + `RBROOT_B` 3 GiB) consume ~6.25 GiB before `RBDATA` and its mandatory 1 GiB free margin.
   - **16–32+ GiB (or 64+ GiB) recommended:** Required for **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (`4,254,239,361` B / `3.96 GiB` thin archive inside a 32 GiB sparse disk), **Mac OS X Period & Tiger Deluxe** editions, additional Mac installations, XFS reflink checkpoints, `RetroBoot Share` files, and uploaded CD images in `/var/lib/retroboot/media/`.
 - **Raspberry Pi microSD / USB SSD:** **16 GB minimum** microSD card (Class 10 / A1 / U1 or better) or USB SSD/NVMe; `RBDATA` automatically expands to fill the remaining card space on first boot.
-- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-4.0.1-product.iso` or `retroboot-installer-4.0.1-universal-product.img.xz`.
+- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-5.1.0-product.iso` or `retroboot-installer-5.1.0-universal-product.img.xz`.
 
 ### Firmware Settings
 
@@ -63,9 +63,9 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
 ### Display & GPU
 
 - **2D Classic & OS X Desktop (`standard` VGA):** Works on any PC/VM graphics adapter supported by Linux KMS (`i915`, `xe`, `amdgpu`, `bochs-drm`, `virtio-gpu`, `qxl`), Raspberry Pi `vc4`/`RP1`, or Gemini `geminipda-drm`.
-- **3D Acceleration (`ati-radeon` on Power Mac G4 & `ati-radeon9800` on Power Mac G5):**
-  - **Power Mac G4 (`ati-radeon` R100):** Requires a host GPU exposing `/dev/dri/renderD*` with **hardware-accelerated OpenGL ES 3.0 via EGL surfaceless** (`libEGL.so.1` + `libGLESv2.so.2`, non-software Mesa renderer).
-  - **Power Mac G5 (`ati-radeon9800` R350):** Requires an `x86_64` host GPU exposing `/dev/dri/renderD*` with **Desktop OpenGL 3.3 Core** via `EGL_EXT_platform_device` (`EGL_OPENGL_API`, `EGL_KHR_surfaceless_context`, rejecting Mesa software rasterizers). Both `ati-radeon9800` and `ati-radeon7000` also require a verified 128 KB Mac FCode ROM (guided download or USB import). If unavailable, G5 falls back cleanly to **Standard VGA** (`VGA.host-resize=on`).
+- **3D Acceleration (`ati-radeon` on Power Mac G4; `ati-radeon9800` & `ati-radeon7000` on Power Mac G5):**
+  - **Power Mac G4 (`ati-radeon` R100) & Power Mac G5 (`ati-radeon7000` RV100):** Require a host GPU exposing `/dev/dri/renderD*` with **hardware-accelerated OpenGL ES 3.0 via EGL surfaceless** (`libEGL.so.1` + `libGLESv2.so.2`, non-software Mesa renderer).
+  - **Power Mac G5 (`ati-radeon9800` R350):** Requires an `x86_64` host GPU exposing `/dev/dri/renderD*` with **Desktop OpenGL 3.3 Core** via `libOpenGL.so.0` (`libopengl0`) / `EGL_EXT_platform_device` (`EGL_OPENGL_API`, `EGL_KHR_surfaceless_context`, rejecting Mesa software rasterizers). Both `ati-radeon9800` and `ati-radeon7000` also require a verified 128 KB Mac FCode ROM (guided download or USB import). If unavailable, G5 falls back cleanly to **Standard VGA** (`VGA.host-resize=on`).
 - **Raspberry Pi Displays:**
   - HDMI up to 1920×1080 (automatically capped at 1080p for software scaling performance unless overridden via `host_mode`).
   - Official Raspberry Pi Touch Display (7-inch 800×480) and Touch Display 2 (5-inch / 7-inch 720×1280) on Pi 4/5 (`CAM/DISP1` for explicit selection on Pi 5; automatic detection works on either port).

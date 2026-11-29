@@ -2408,14 +2408,14 @@ class DisplaySound(Screen):
                                         disabled=v.get("display.rotation", "auto") != "auto"))
         if is_g5:
             g5_card = str(v.get("display.g5_graphics", "ati-radeon9800"))
-            g5_gl = str(v.get("display.g5_gl_mode", "fast"))
+            g5_gl = str(v.get("display.g5_gl_mode", "on"))
             gl_st = g5_host_gl_status(app)
             rom_kind = CARD_TO_ROM_KIND.get(g5_card)
             rom_ok = rom_available(app, rom_kind) if rom_kind else True
             g5_note = (
                 f"Host GL: {gl_st.get('renderer') or 'Ready'}"
                 if gl_st.get("hardware_ready")
-                else f"Host GL unavailable ({gl_st.get('reason') or 'gl=off'})"
+                else f"Host GL unavailable ({gl_st.get('reason') or 'gl=off'}) — runs with gl=off"
             )
             graphics = ui.stack(
                 ui.popup("display.g5_graphics", "G5 Graphics:", [
@@ -2424,8 +2424,8 @@ class DisplaySound(Screen):
                     ("standard", "Standard VGA"),
                 ], g5_card),
                 ui.popup("display.g5_gl_mode", "3D Mode:", [
-                    ("fast", "Fast (Recommended)"),
-                    ("on", "Full GL"),
+                    ("on", "Full GL (Recommended)"),
+                    ("fast", "Fast"),
                     ("off", "Software (Off)"),
                 ], g5_gl, disabled=g5_card == "standard"),
                 ui.text(g5_note, "small"),
@@ -2950,7 +2950,7 @@ class MacOptions(Screen):
         self.g5_cpus = str(cur.get("g5_cpus") or self.app.settings.desired.get("machine.g5_cpus", 2))
         self.g5_ram_mb = str(cur.get("g5_ram_mb") or self.app.settings.desired.get("machine.g5_ram_mb", 2048))
         self.g5_graphics = str(cur.get("g5_graphics") or self.app.settings.desired.get("display.g5_graphics", "ati-radeon9800"))
-        self.g5_gl_mode = str(cur.get("g5_gl_mode") or self.app.settings.desired.get("display.g5_gl_mode", "fast"))
+        self.g5_gl_mode = str(cur.get("g5_gl_mode") or self.app.settings.desired.get("display.g5_gl_mode", "on"))
         self.pippin_ram_mb = str(cur.get("ram_mb") or self.app.settings.desired.get("pippin.ram_mb", 13))
         self.pippin_video = str(cur.get("video_out") or self.app.settings.desired.get("pippin.video_out", "ntsc"))
 
@@ -3046,14 +3046,14 @@ class MacOptions(Screen):
                     ("standard", "Standard VGA"),
                 ], self.g5_graphics),
                 ui.popup("g5_gl_mode", "3D Acceleration:", [
-                    ("fast", "Fast (Recommended)"),
-                    ("on", "Full GL"),
+                    ("on", "Full GL (Recommended)"),
+                    ("fast", "Fast"),
                     ("off", "Software (Off)"),
                 ], self.g5_gl_mode, disabled=self.g5_graphics == "standard"),
                 ui.text(
                     f"Host GPU: {gl_st.get('renderer') or 'Ready'}"
                     if gl_st.get("hardware_ready")
-                    else f"Host GPU unavailable ({gl_st.get('reason') or 'gl=off'})",
+                    else f"Host GPU unavailable ({gl_st.get('reason') or 'gl=off'}) — runs with gl=off",
                     "small",
                 ),
             ]
@@ -3144,12 +3144,20 @@ class MacOptions(Screen):
                         await self.panel.refresh()
                         return
             if target_family == "powermac-g5":
+                from .g5_oobe import g5_host_gl_status
+                gl_ready = bool(g5_host_gl_status(self.app).get("hardware_ready"))
+                cur_gl = (m.settings() or {}).get("g5_gl_mode")
+                chosen_gl = str(values.get("g5_gl_mode", self.g5_gl_mode))
                 changes = {
                     "g5_cpus": int(values.get("g5_cpus", self.g5_cpus)),
                     "g5_ram_mb": int(values.get("g5_ram_mb", self.g5_ram_mb)),
                     "g5_graphics": str(values.get("g5_graphics", self.g5_graphics)),
-                    "g5_gl_mode": str(values.get("g5_gl_mode", self.g5_gl_mode)),
                 }
+                if chosen_gl == "off":
+                    if gl_ready or cur_gl is not None or chosen_gl != self.g5_gl_mode:
+                        changes["g5_gl_mode"] = chosen_gl
+                elif gl_ready:
+                    changes["g5_gl_mode"] = chosen_gl
             else:
                 ram_str = str(values.get("ram", self.ram))
                 ram_val: Any = "auto" if ram_str == "auto" else (int(ram_str) if ram_str.isdecimal() else ram_str)
