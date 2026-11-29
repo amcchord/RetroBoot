@@ -39,7 +39,7 @@ This builds `rb-presenter`, `rb-splash`, the classic UI library and their tests.
 
 ## Build the emulator
 
-The lockfiles in `emulator/manifests/` pin QEMU, ClassicMac, OpenBIOS and the patch inputs. `emulator/scripts/build-linux.sh` builds the Classic PowerPC package on Linux x86-64. The 68k and PowerPC Mac OS X runtimes use separate builders and manifests. Prepare each package in its own build directory and verify its package manifest before staging it for an appliance build.
+The lockfiles in `emulator/manifests/` pin QEMU, ClassicMac, OpenBIOS and the patch inputs. `emulator/scripts/build-linux.sh` builds the Classic PowerPC package on Linux x86-64; the Power Mac G5 runtime (`emulator/manifests/g5.lock.json`) builds on **Howard Spoelstra (`@cat7`)**'s [`cat7/qemu`](https://github.com/cat7/qemu/tree/G5-openbios) and [`cat7/openbios`](https://github.com/cat7/openbios/tree/G5-openbios) `G5-openbios` forks, and the 68k and PowerPC Mac OS X runtimes use separate builders and manifests. Prepare each package in its own build directory and verify its package manifest before staging it for an appliance build.
 
 For a Classic PowerPC package, install the QEMU build prerequisites on the builder:
 

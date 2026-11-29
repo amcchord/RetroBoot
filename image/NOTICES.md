@@ -20,8 +20,9 @@ RetroBoot-built components:
   2.12-9+deb13u2 with `--enable-quiet-boot` and the patch in
   `image/grub/patches/` (cursor hidden at start, optional screen preservation).
   Corresponding source: the Debian source package plus that patch.
-- The QEMU emulator package (GPL-2.0) and other RetroBoot components carry
+- The QEMU emulator packages (GPL-2.0-or-later) and other RetroBoot components carry
   their own notices under `/usr/lib/retroboot/`.
+- **Power Mac G5 runtime (`qemu-g5`, `qemu-system-ppc64` & `openbios-ppc64-g5`, GPL-2.0-or-later):** Built from **Howard Spoelstra (`@cat7`)**'s [`cat7/qemu`](https://github.com/cat7/qemu/tree/G5-openbios) (`G5-openbios` branch, commit `8aae3e17`) and [`cat7/openbios`](https://github.com/cat7/openbios/tree/G5-openbios) (`G5-openbios` branch, commit `de698b8e`), with RetroBoot's display backend and Linux DRM/EGL OpenGL 3.3 Core ATI Radeon 9800 adapter in `emulator/g5/`.
 
 Guest operating system software (Mac OS ROMs, disks, applications) is never part
 of a distributable image. Private lab images that embed a guest fixture stay in
