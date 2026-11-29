@@ -1,6 +1,6 @@
 # RetroBoot for families and kids
 
-RetroBoot **4.0.0** is built to turn any spare laptop, mini PC, or Raspberry Pi into an approachable, joyful classic Macintosh or **Apple / Bandai Pippin** console that kids and families can explore right away.
+RetroBoot **4.0.1** is built to turn any spare laptop, mini PC, or Raspberry Pi into an approachable, joyful classic Macintosh or **Apple / Bandai Pippin** console that kids and families can explore right away.
 
 ## Recommended first pick: Mega Deluxe v7 vs. Clean Mac OS 9.2.2
 

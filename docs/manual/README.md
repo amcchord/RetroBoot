@@ -1,6 +1,6 @@
-# RetroBoot 4.0.0 User Manual
+# RetroBoot 4.0.1 User Manual
 
-Welcome to the complete **RetroBoot 4.0.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 4.0.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>

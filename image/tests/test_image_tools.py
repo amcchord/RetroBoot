@@ -1258,7 +1258,7 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=4\.0\.0$')
+        self.assertRegex(image_conf, r'(?m)^version=4\.0\.1$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()

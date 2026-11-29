@@ -547,7 +547,7 @@ async def _https_get(session, url: str, headers: dict[str, str] | None = None):
     from yarl import URL
 
     current = url
-    req_headers = {"User-Agent": "RetroBoot/4.0.0", **(headers or {})}
+    req_headers = {"User-Agent": "RetroBoot/4.0.1", **(headers or {})}
     for _ in range(8):
         resp = await session.get(current, headers=req_headers, allow_redirects=False)
         if resp.status in (301, 302, 303, 307, 308):
