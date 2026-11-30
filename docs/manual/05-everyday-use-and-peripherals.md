@@ -2,7 +2,7 @@
 
 # Chapter 5: Everyday Use, Input & Peripherals
 
-In day-to-day use, RetroBoot behaves like a dedicated classic Macintosh: press power to boot directly to the Finder, use your keyboard, mouse, game controller, speakers, or laptop hardware naturally, and choose **Special ▸ Shut Down** when finished. This chapter covers startup chimes, boot progress, clean shutdown and power-button behavior, keyboard and Legacy mouse tracking, game controllers, ALSA `softvol` audio, Bluetooth pairing, and laptop, touchscreen, and stylus support.
+In day-to-day use, RetroBoot behaves like a dedicated classic Macintosh: press power to boot directly to the Finder, use your keyboard, mouse, game controller, speakers, or laptop hardware naturally, cap emulator CPU usage live via **Speed Limit** when needed, and choose **Special ▸ Shut Down** when finished. This chapter covers startup chimes, boot progress, clean shutdown and power-button behavior, keyboard and Legacy mouse tracking, game controllers, ALSA `softvol` audio, Bluetooth pairing, live CPU speed limiting, and laptop, touchscreen, and stylus support.
 
 ---
 
@@ -187,6 +187,28 @@ If you start RetroBoot without a wired keyboard attached, RetroBoot never interr
 - **Not available in pre-boot firmware:** Bluetooth keyboards connect once RetroBoot's kernel and checkerboard are running (they cannot open PC BIOS/UEFI menus, though **Escape** on the checkerboard works once connected).
 - **Audio vs. HID:** RetroBoot's Bluetooth manager pairs HID input devices; Bluetooth audio sinks are only usable when a PipeWire/Pulse `bluez` sink is present on the host.
 - **Unsupported pairing mode:** Devices that ask you to type a code shown on the *device's own screen* onto the computer are not supported.
+
+---
+
+## Live CPU Speed Limit (`Speed Limit`)
+
+Classic Macintosh games and busy applications often spin the emulated CPU continuously, which can make laptops run warm, spin up fans, or drain battery faster than needed. Starting in RetroBoot **5.2.0**, you can throttle emulator processor time live without restarting Mac OS:
+
+<img src="../images/manual/panel-speed-limit.png" width="564" alt="Speed Limit window showing Mac OS and host processor meters, Emulator CPU limit popup set to 75% CPU, and active quota notice">
+
+1. Press **Ctrl+Alt+Delete** (or **Home** / **Select+Start** on a game controller) and open **Speed Limit** (or open **Machine & Startup → CPU speed limit** in the paired Web UI).
+2. The **Speed Limit** window shows live **Mac OS** and host **Processor** activity meters alongside the **Emulator CPU limit** selector (`machine.cpu_limit`, applies live across Classic PowerPC, 68k Quadra 800, Power Mac G4/G5 OS X, and Apple Pippin):
+   - **Full speed (no limit)** (`100`, default)
+   - **75% CPU** (`75`)
+   - **50% CPU** (`50`)
+   - **25% CPU** (`25`)
+   - **10% CPU** (`10`)
+
+### How the Live CPU Quota Works
+
+- **Startup always stays at full speed:** Whenever Mac OS, Mac OS X, or an Apple Pippin disc starts, `hostd` temporarily clears the limit (`CPUQuota=`) until startup finishes (Finder menu bar or first Pippin content visible), so booting never slows down. While Mac OS is still starting, **Speed Limit** notes *"Mac OS is starting at full speed. The CPU limit engages after startup."*
+- **Cgroup v2 enforcement (`hostd/retroboot/cpulimit.py`):** On systemd Linux appliances with the cgroup v2 `cpu` controller (`CPUAccounting=yes` on `retroboot-guest.service`), `hostd` applies a runtime `CPUQuota` with a responsive `20 ms` period (`CPUQuotaPeriodSec=20ms`) directly to the guest unit. On multi-vCPU **Power Mac G5** guests, the quota scales automatically by active virtual CPUs (`limit_pct × vcpus`, e.g., `50%` on a 2-CPU G5 sets `100%` total quota across both virtual cores).
+- **Clean teardown:** Exiting or failing to start Mac OS clears the runtime quota automatically.
 
 ---
 

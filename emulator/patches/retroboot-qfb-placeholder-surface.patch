@@ -1,0 +1,26 @@
+RetroBoot: replace QEMU's 640x480 placeholder DisplaySurface on nubus-qfb startup (m68k series).
+
+QEMU's graphic_console_init() creates a 640x480 placeholder DisplaySurface
+(surface_is_placeholder(surface) == true).  When nubus-qfb is started at
+640x480 (e.g. VirtualBox 6.0 VMSVGA or display.guest_size="640x480"),
+s->width == surface_width(surface) and s->height == surface_height(surface),
+so qfb_update_display() skipped qemu_console_resize() and left the console on
+the placeholder surface forever.  ui/retroboot.c treats placeholder surfaces
+as black, so Mac OS 8.1 rendered into the placeholder surface while the
+presenter saw solid black until guest_content_timeout.  Check
+surface_is_placeholder(surface) first (matching ClassicMac 8a62172).
+
+diff --git a/hw/display/mac_qfb.c b/hw/display/mac_qfb.c
+index 70ccc2d..29e8788 100644
+--- a/hw/display/mac_qfb.c
++++ b/hw/display/mac_qfb.c
+@@ -515,7 +515,8 @@ static void qfb_update_display(void *opaque)
+         return;
+     }
+ 
+-    if (s->width != surface_width(surface) ||
++    if (surface_is_placeholder(surface) ||
++        s->width != surface_width(surface) ||
+         s->height != surface_height(surface)) {
+         qemu_console_resize(s->con, s->width, s->height);
+         qfb_invalidate_display(s);

@@ -496,6 +496,12 @@ class RetroBootWindow(Screen):
             return f"Mac OS started in {t['finder_detected']:.0f} s"
         return f"RetroBoot {__version__}"
 
+    def _speed_summary(self) -> str:
+        val = self.app.settings.applied.get("machine.cpu_limit", 100)
+        if not isinstance(val, int) or isinstance(val, bool) or val >= 100:
+            return "Full speed"
+        return f"{val}% CPU"
+
     def _printer_summary(self) -> str:
         s = self.app.settings.applied
         if not s.get("printer.enabled", False):
@@ -542,6 +548,7 @@ class RetroBootWindow(Screen):
                 ui.row("pippin-settings", "Pippin Settings…", "NTSC / PAL / VGA · RAM", "pippin"),
                 ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
+                ui.row("speed", "Speed Limit", self._speed_summary(), "chip"),
                 ui.row("network", "Network & Web Access", self._network_summary(), "network"),
                 ui.row("update", "Software Update", self._update_summary(), "update"),
                 ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
@@ -553,6 +560,7 @@ class RetroBootWindow(Screen):
         rows = [ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
                 ui.row("keyboard", "Keyboard & Mouse", self._keyboard_summary(), "keyboard"),
+                ui.row("speed", "Speed Limit", self._speed_summary(), "chip"),
                 ui.row("network", "Network & Web Access", self._network_summary(), "network"),
                 ui.row("printers", "Printers…", self._printer_summary(), "printer")]
         if webproxy and webproxy.available():
@@ -697,6 +705,8 @@ class RetroBootWindow(Screen):
             await p.show(DisplaySound(p))
         elif pane == "keyboard":
             await p.show(DisplaySound(p, page="keyboard"))
+        elif pane == "speed":
+            await p.show(SpeedLimit(p, back=p.show_recovery))
         elif pane == "bluetooth":
             from .bluetooth import BluetoothDevices
             await p.show(BluetoothDevices(p))
@@ -730,7 +740,7 @@ class RetroBootWindow(Screen):
             await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
 
 
-PANES = ("disk", "display", "keyboard", "network", "printers", "webhelper", "bluetooth", "download", "update",
+PANES = ("disk", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
          "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 
@@ -1199,6 +1209,88 @@ class Diagnostics(Screen):
         else:
             await self.panel.message("caution", "Evidence could not be captured.", job.message,
                                      then=lambda: self.panel.show(Diagnostics(self.panel)))
+
+
+class SpeedLimit(Screen):
+    """Live emulator CPU speed limiter (cpulimit.py)."""
+
+    doc_id = "speed-limit"
+    tick = 1.0
+
+    def __init__(self, panel, back=None):
+        super().__init__(panel)
+        self.back = back
+        self.cpu = hostinfo.HostCpu()
+        self.cpu.sample()
+        self.error: str | None = None
+
+    def doc(self):
+        app, sup = self.app, self.app.supervisor
+        s = schema.BY_KEY["machine.cpu_limit"]
+        cap_avail = bool(app.capabilities().get("cpu_limit"))
+        cur = app.settings.desired.get("machine.cpu_limit", s.default)
+        opts = [(str(c), s.choice_labels[c]) for c in s.choices]
+        cores = os.cpu_count()
+        mac = None
+        if sup.active and not sup.paused:
+            try:
+                mac = sup._guest_load().busy(mono(), 2.0)
+            except Exception:  # noqa: BLE001 -- a bar only
+                mac = None
+        host = self.cpu.sample()
+        m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
+        idle = "Paused" if sup.paused else "Not running" if not sup.active else None
+        items: list = [
+            ui.text(s.help, "small"),
+            ui.meters(
+                ui.meter(m.name if m else "Mac OS", f"{round(mac * 100)}%" if mac is not None else idle, mac, "mac"),
+                ui.meter(
+                    f"All {cores} processors" if cores and cores > 1 else "Processor",
+                    f"{round(host * 100)}%" if host is not None else None,
+                    host,
+                    "chip",
+                ),
+            ),
+            ui.popup("machine.cpu_limit", "Emulator CPU limit:", opts, str(cur), disabled=not cap_avail),
+        ]
+        if not cap_avail:
+            items.append(ui.text("CPU speed limiting is not available on this RetroBoot.", "small"))
+        else:
+            cpulim = getattr(app, "cpulimit", None)
+            info = cpulim.public() if cpulim is not None and callable(getattr(cpulim, "public", None)) else {}
+            if info.get("waiting_for_boot"):
+                items.append(ui.text("Mac OS is starting at full speed. The CPU limit engages after startup.", "small"))
+            elif info.get("active") and info.get("effective_quota"):
+                items.append(ui.text(f"Currently limiting emulator to {info['effective_quota']} CPU quota.", "small"))
+        if self.error:
+            items.append(ui.text(self.error, "emphasis"))
+        items.append(ui.buttons(ui.btn("done", "Done", default=True)))
+        return ui.window(self.doc_id, "Speed Limit", items, width=500)
+
+    async def change(self, id, value):
+        if id != "machine.cpu_limit":
+            return
+        if not self.app.capabilities().get("cpu_limit"):
+            return
+        try:
+            pct = int(value)
+        except (TypeError, ValueError):
+            return
+        self.error = None
+        if pct != self.app.settings.desired.get("machine.cpu_limit"):
+            try:
+                await self.app.apply_engine.change_and_apply({"machine.cpu_limit": pct}, origin="panel")
+            except schema.ValidationError as exc:
+                self.error = "; ".join(exc.fields.values())
+        if self.panel.screen is self:
+            await self.panel.refresh()
+
+    async def action(self, id, values):
+        if "machine.cpu_limit" in (values or {}):
+            await self.change("machine.cpu_limit", values["machine.cpu_limit"])
+        if id in ("done", "cancel", "ok"):
+            back = self.back or self.panel.show_recovery
+            await back()
 
 
 class NetworkWeb(Screen):

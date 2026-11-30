@@ -234,14 +234,14 @@ class Platform:
     def setting_defaults(self) -> dict:
         """Settings defaults for this board, below the image's defaults.json."""
         return {**dict(self.profile.get("setting_defaults") or {}),
-                **({"machine.quadra_ram_mb": 64} if self.is_zero2w else {})}
+                **({"machine.quadra_ram_mb": 64} if self.is_zero2w or self.small_memory else {})}
 
     @property
     def tcg_tb_size_mb(self) -> int:
         """QEMU's TCG translation buffer (``-accel tcg,tb-size=``).  Its pages are committed
         as code is translated, so a long session can grow toward the whole buffer beside the
-        guest's RAM: 32 MB on the 68040-only Zero 2 W image, 256 MB on a Raspberry Pi
-        with 2 GB or less, 128 MB with 1 GB or less; 512 MB elsewhere (PCs unchanged).
+        guest's RAM: 32 MB on the 68040-only Zero 2 W image, 128 MB on hosts with 1 GB or less,
+        256 MB on hosts with 2 GB or less, and 512 MB elsewhere (ram_mb unknown or > 2048).
         The Quadra launcher falls back to 64 MB on a Zero if the installed emulator lacks
         the m68k package's code-region eviction
         (retroboot-m68k-tb-evict.patch, package r7): a full buffer reuses its oldest
@@ -250,7 +250,7 @@ class Platform:
         ~5 % slower (emulator/reports/zero2w-performance-2026-11-28.md)."""
         if self.is_zero2w:
             return 32
-        if not self.is_raspberry_pi or not self.ram_mb:
+        if not self.ram_mb:
             return 512
         if self.ram_mb <= 1024:
             return 128
@@ -260,8 +260,8 @@ class Platform:
 
     @property
     def small_memory(self) -> bool:
-        """A Raspberry Pi with 1 GB or less (the Zero has a separate 68040 budget)."""
-        return self.is_raspberry_pi and bool(self.ram_mb) and self.ram_mb <= 1024
+        """A host with 1 GB or less (the Zero has a separate 68040 budget)."""
+        return not self.is_zero2w and bool(self.ram_mb) and self.ram_mb <= 1024
 
     @property
     def has_grub(self) -> bool:
@@ -273,7 +273,7 @@ class Platform:
     def public(self) -> dict:
         out = {"family": self.family, "board": self.board, "model": self.model, "soc": self.soc,
                "machine": self.machine, "ram_mb": self.ram_mb, "features": dict(self.features)}
-        if self.is_raspberry_pi or self.is_gemini:
+        if self.is_raspberry_pi or self.is_gemini or self.tcg_tb_size_mb != 512:
             out["tcg_tb_size_mb"] = self.tcg_tb_size_mb
         if self.image_model:
             out["image_model"] = self.image_model

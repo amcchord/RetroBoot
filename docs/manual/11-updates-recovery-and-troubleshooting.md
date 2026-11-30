@@ -19,7 +19,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-5.1.0-product.rbu` (x86-64 PC), `retroboot-update-5.1.0-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-5.1.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-5.2.0-product.rbu` (x86-64 PC), `retroboot-update-5.2.0-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-5.2.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -217,7 +217,13 @@ No. Product builds mask `getty@tty1` and hide GRUB (`timeout=0`) so Linux stays 
 Always choose **DD Image mode** when Rufus prompts. ISO mode alters the partition layout and breaks dual UEFI/BIOS boot and the `RBINSTEFI` partition.
 
 **Why does VirtualBox fail to boot the raw `.img` or stop at `UEFI Interactive Shell`?**
-Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-5.1.0-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-5.2.0-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+
+**Why did Mac OS 8.1 fail on `640 × 480` VirtualBox 6.0+ displays or 1 GB VMs in earlier releases (`5.2.0` fix)?**
+In RetroBoot `4.0.1`–`5.1.0`, booting a 68k Quadra 800 guest (such as **Mac OS 8.1**) on a `640 × 480` outer display (common on VirtualBox 6.0+ VMSVGA or when `display.guest_size` is `640x480`) could trigger three issues fixed in **5.2.0**:
+1. **`nubus-qfb` `640 × 480` placeholder surface (`qemu-m68k`):** QEMU initializes consoles with a `640 × 480` placeholder `DisplaySurface`; when `mac_qfb` matched `640 × 480`, it skipped `qemu_console_resize()` and stayed black until startup timed out. `5.2.0` checks `surface_is_placeholder()` first so `640 × 480` 68k displays hand off immediately.
+2. **Low-RAM TCG cache & Quadra memory defaults (`<= 1 GB` / `<= 2 GB` hosts and VMs):** `5.2.0` sizes `-accel tcg,tb-size=` to `128 MB` on `<= 1 GB` hosts/VMs (`256 MB` at `<= 2 GB`) and defaults `machine.quadra_ram_mb` to `64 MB` on `<= 1 GB` hosts/VMs (we still recommend assigning **2048 MiB+** VM RAM for headroom).
+3. **Serial-less bootmark & startup alert messages:** `retroboot-bootmark.service` now ignores missing or unbacked `/dev/ttyS0` UARTs cleanly, and startup alerts preserve specific failure messages alongside the Evidence ID.
 
 **How do I reset a Mac OS disk if an extension or System Folder change breaks startup?**
 Shut down Mac OS (or force stop if stuck), open **Ctrl+Alt+Delete → Startup Disk → Checkpoints…**, and restore the automatic **Fresh Install** checkpoint or your latest manual checkpoint.

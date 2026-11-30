@@ -572,10 +572,11 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
     elif machine.quadra:
         req_ram = rs.get("ram_mb") or tpl.get("ramMB")
         choices = tuple(c for c in _QUADRA_RAM_CHOICES if quadra_max_mb is None or c <= quadra_max_mb) or (64,)
+        low_host = host_ram_mb is not None and host_ram_mb <= 1024
         if isinstance(req_ram, int) and not isinstance(req_ram, bool) and req_ram in choices:
-            out["ram_mb"] = req_ram
+            out["ram_mb"] = min(req_ram, 64) if low_host and 64 in choices else req_ram
         else:
-            out["ram_mb"] = 128 if 128 in choices and (host_ram_mb is None or host_ram_mb >= 1024) else choices[0]
+            out["ram_mb"] = 128 if 128 in choices and not low_host else choices[0]
     else:
         req_ram = rs.get("ram_mb") or tpl.get("ramMB")
         if isinstance(req_ram, int) and not isinstance(req_ram, bool):

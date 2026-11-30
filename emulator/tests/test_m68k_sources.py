@@ -110,7 +110,7 @@ class M68kLock(unittest.TestCase):
         features |= {'classicvirtio-68k'}
         for f in ('q800', 'nubus-qfb', 'nubus-qfb-resize', 'asc-idle-silence', 'classicvirtio-68k',
                   'display-retroboot', 'display-relative-pointer', 'q800-restart-reset',
-                  'nubus-qfb-snapshot-mode', 'q800-t2-hold-slow-host'):
+                  'nubus-qfb-snapshot-mode', 'nubus-qfb-placeholder-surface', 'q800-t2-hold-slow-host'):
             self.assertIn(f, features)
 
     def test_ppc_scripts_hand_m68k_packages_over(self):
@@ -176,6 +176,10 @@ class M68kPatches(unittest.TestCase):
         qfb = added('emulator/patches/retroboot-qfb-millions.patch', 'hw/display/mac_qfb.c')
         self.assertIn('        case 32:', qfb)
         self.assertIn('            s->depth = 24;', qfb)
+
+    def test_qfb_placeholder_surface(self):
+        qfb = added('emulator/patches/retroboot-qfb-placeholder-surface.patch', 'hw/display/mac_qfb.c')
+        self.assertIn('surface_is_placeholder(surface)', qfb)
 
     def test_t2_hold(self):
         p = 'emulator/patches/retroboot-q800-t2-hold.patch'

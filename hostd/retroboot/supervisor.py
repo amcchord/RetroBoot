@@ -389,6 +389,8 @@ class Supervisor:
         self.log.event("guest_adopted", session=self.session, pid=handle.pid)
         self._adopt_hardware(self.session)
         self._place(self.session, handle, None)
+        settled = self.finder_seen or bool(self.machine and getattr(self.machine, "pippin", False))
+        await self._sync_cpu_limit("ready" if settled else "adopt", force_unlimited=not settled)
         await self.app.show_scene("guest", reveal="first-content")
         self._spawn(self._monitor(handle), "guest-monitor")
         self._spawn(self._qmp_session(self.session), "qmp-session")
@@ -404,6 +406,16 @@ class Supervisor:
             self.app.cpuplace.guest_started(session, qemu_pid)
         except Exception:  # noqa: BLE001
             log.exception("board hooks at launch")
+
+    async def _sync_cpu_limit(self, reason: str, force_unlimited: bool = False) -> None:
+        sync = getattr(getattr(self, "app", None), "sync_cpu_limit", None)
+        if callable(sync):
+            try:
+                res = sync(reason=reason, force_unlimited=force_unlimited)
+                if inspect.isawaitable(res):
+                    await res
+            except Exception:  # noqa: BLE001
+                log.exception("cpu limit sync (%s)", reason)
 
     def _adopt_hardware(self, session: str) -> None:
         """After a hostd restart: the battery bridge and the keys follow what the
@@ -1233,10 +1245,12 @@ class Supervisor:
         self.started_wall = wall()
         self.probe_until = self.t_start + self.cfg.finder_wait_timeout
         await self._finish_startup_chime(chime_proc)
+        await self._sync_cpu_limit("start", force_unlimited=True)
         try:
             handle = await self.app.runner.start(session)
         except Exception as exc:
             self.state = STOPPED
+            await self._sync_cpu_limit("start-failed", force_unlimited=True)
             eid = await self.app.diagnostics.capture_evidence("launch_failed", str(exc))
             self.log.event("guest_start_failed", reason=reason, error=str(exc), evidence=eid)
             await self.app.panel.show_failure("Mac OS could not start.", "The emulator could not be started.", eid)
@@ -1502,6 +1516,8 @@ class Supervisor:
             except OSError as exc:
                 log.warning("content history not saved: %s", exc)
         self.content_event.set()
+        if self.machine and getattr(self.machine, "pippin", False):
+            await self._sync_cpu_limit("ready")
         self._watch_started()
         session = self.session
         if self._kg_timer:
@@ -1521,6 +1537,7 @@ class Supervisor:
         self.osx_finder_visible = True
         self.log.event("osx_finder_visible", session=self.session, reference=reference,
                        t_since_start=round(mono() - self.t_start, 3), frame=f"{w}x{h}")
+        await self._sync_cpu_limit("ready")
 
     async def on_finder(self, w: int, h: int, via: str = "platinum") -> None:
         if self.finder_seen:
@@ -1531,6 +1548,7 @@ class Supervisor:
                        frame=f"{w}x{h}", via=via)
         self.finder_event.set()
         self.up_event.set()
+        await self._sync_cpu_limit("ready")
         if self.boot_speed == "accelerated" and self.handoff is None:
             await self._handoff_status("finder")
 
@@ -1576,6 +1594,7 @@ class Supervisor:
                                    since_content_s=round(now - t_content, 1),
                                    t_since_start=round(now - self.t_start, 3))
                     self.up_event.set()
+                    await self._sync_cpu_limit("ready")
                     if self.boot_speed == "accelerated" and self.handoff is None:
                         await self._handoff_status("started")
                     return
@@ -1677,6 +1696,7 @@ class Supervisor:
         self.unresponsive_evidence = None
         self.freeze_check = None
         self.log.event("guest_exited", session=session, reason=reason, code=code, intent=intent, runtime_s=runtime)
+        await self._sync_cpu_limit("exit")
         await self._release_cd_drives()
         try:
             self.app.cpuplace.guest_stopped(session)
@@ -1885,8 +1905,10 @@ class Supervisor:
                 return {"session": self.session, "content_after_s": None if self.t_start is None
                         else round(mono() - self.t_start, 1)}
             if self.state == STOPPED and not self.relaunching and self.failure:
-                raise JobFailed(f"Mac OS could not start. Evidence {self.failure.get('evidence')}.",
-                                {"evidence": self.failure.get("evidence")}, "start_failed")
+                eid = self.failure.get("evidence")
+                msg = self.failure.get("message") or "Mac OS could not start."
+                detail = f"{msg} Evidence {eid}." if eid else msg
+                raise JobFailed(detail, {"evidence": eid}, "start_failed")
             if self.state == STOPPED and not self.relaunching and not self.launch_lock.locked():
                 raise JobFailed("Mac OS is not running.", None, "stopped")
             if job:
@@ -1907,7 +1929,8 @@ class Supervisor:
                                                   bool(machine and machine.osx)), None, "needs_cd")
                 if self.unavailable:
                     raise JobFailed(self.unavailable, None, "machine_unavailable")
-                raise JobFailed("Mac OS could not start.", {"evidence": (self.failure or {}).get("evidence")},
+                f = self.failure or {}
+                raise JobFailed(f.get("message") or "Mac OS could not start.", {"evidence": f.get("evidence")},
                                 "start_failed")
         job.update(0.2, "Starting Mac OS…")
         return await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)

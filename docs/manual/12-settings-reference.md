@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 66 Keys)
+## Settings Schema Reference (All 67 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 66 settings keys. Each setting has one of three apply policies:
+Both the local Platinum panel and the Web UI read and validate the exact same 67 settings keys. Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -21,11 +21,12 @@ Both the local Platinum panel and the Web UI read and validate the exact same 66
 | `machine.active` | Startup machine | `null` | Installed machine ID (`^[a-z0-9][a-z0-9-]{0,47}$`) or `null` | Mac OS Restart | Applies to all families. |
 | `machine.ram_mb` | Memory | `512` | `256`, `384`, `512`, `768`, `896` MB | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; capped at `768` MB when `machine.cpu` is `g3`. |
 | `machine.osx_ram_mb` | Memory | `"auto"` | `"auto"`, `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` MB | Mac OS Restart | PowerPC Mac OS X (`powermac`, `macosx-*`) only; `128` MB is disallowed on Tiger (`macosx-10.4`, min `256` MB). |
-| `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W. |
+| `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W, and defaults to `64` MB on Zero 2 W and hosts/VMs with `<= 1 GB` RAM. |
 | `machine.g5_cpus` | G5 processors | `2` | `1` to `16` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Mac OS X 10.3 is capped at `2`. |
 | `machine.g5_ram_mb` | G5 memory | `2048` | `512`, `1024`, `1536`, `2048`, `3072`, `4096`, `6144`, `8192`, `12288`, `16384` MB | Mac OS Restart | Power Mac G5 (`powermac-g5`) only (`1`–`16 GB`). |
 | `machine.cpu` | Processor | `"7400"` | `"7400"` (PowerPC G4), `"g3"` (PowerPC G3) | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always uses `7400`. |
 | `machine.boot_speed` | Startup speed | `"realtime"` | `"realtime"` *(hidden diagnostic option: `"accelerated"`)* | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always boots in real time. |
+| `machine.cpu_limit` | CPU speed limit | `100` | `100` (Full speed (no limit)), `75` (`75% CPU`), `50` (`50% CPU`), `25` (`25% CPU`), `10` (`10% CPU`) | Live | Requires `cpu_limit` capability (systemd cgroup v2 `cpu` controller); applies to all families (`families=None`), engaging after Mac OS starts so startup stays at full speed. |
 | `system.timezone` | Time zone | `"UTC"` | Valid IANA tzdb zone name (e.g., `America/New_York`, `Europe/Berlin`, `UTC`) | Mac OS Restart | Sets Classic/68k Mac OS RTC zone; on Mac OS X, change guest time zone in System Preferences. |
 | `system.battery_passthrough` | Show the battery in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `battery` capability; PowerPC Classic (`powermac`, `classic`) only (runs Mac OS 9 as a PowerBook). |
 | `startup.autostart` | Start Mac OS automatically | `true` | `true`, `false` | Live | When `false`, opens Startup Options instead of auto-starting Mac OS at boot. |

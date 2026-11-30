@@ -445,3 +445,56 @@ class Supervisor310IntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(timeline, ["chime_start", "chime_wait", "runner_start"])
             app.lifecycle.event("guest_start", machine=m.id)
             self.assertEqual(timeline, ["chime_start", "chime_wait", "runner_start"])
+
+    async def test_wait_started_failure_includes_message_without_repeating_headline(self):
+        from retroboot.jobs import Job, JobFailed
+        from retroboot.panel.controller import Installed
+        from retroboot.supervisor import STOPPED
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            helpers.make_package(root)
+            helpers.make_machine(root)
+            m = MachineRegistry(Paths(root)).get("mac-os-9")
+            app, _, _, _ = _fake_supervisor_app(root, m)
+            sup = Supervisor(app)
+            sup.state = STOPPED
+            sup.relaunching = False
+
+            # With a failure message + evidence ID, wait_started surfaces the cause instead of
+            # repeating "Mac OS could not start." beneath the alert headline.
+            sup.failure = {"evidence": "RB-20261129-000001-1234", "message": "Mac OS did not start in time."}
+            with self.assertRaises(JobFailed) as cm:
+                await sup.wait_started(None, 5.0)
+            self.assertEqual(cm.exception.message, "Mac OS did not start in time. Evidence RB-20261129-000001-1234.")
+            self.assertEqual(cm.exception.code, "start_failed")
+            self.assertEqual(cm.exception.result, {"evidence": "RB-20261129-000001-1234"})
+
+            # Missing message falls back cleanly; missing evidence omits "Evidence None.".
+            sup.failure = {"evidence": "RB-20261129-000001-5678"}
+            with self.assertRaises(JobFailed) as cm_fallback:
+                await sup.wait_started(None, 5.0)
+            self.assertEqual(cm_fallback.exception.message, "Mac OS could not start. Evidence RB-20261129-000001-5678.")
+
+            sup.failure = {"reason": "corrupt_disk_recovery",
+                           "message": "Mac OS's startup disk could not be repaired safely."}
+            with self.assertRaises(JobFailed) as cm_no_eid:
+                await sup.wait_started(None, 5.0)
+            self.assertEqual(cm_no_eid.exception.message, "Mac OS's startup disk could not be repaired safely.")
+
+            # Installed._after passes job.message as detail under the "Mac OS could not start." headline.
+            shown = []
+            panel = SimpleNamespace(
+                app=app,
+                message=AsyncMock(side_effect=lambda *a, **kw: shown.append((a, kw))),
+                show_recovery=AsyncMock(),
+                close=AsyncMock(),
+            )
+            scr = Installed(panel, "Mac OS 8.1")
+            failed_job = Job("j1", "guest.start", ("guest",))
+            failed_job.state = "failed"
+            failed_job.message = cm.exception.message
+            await scr._after(failed_job)
+            self.assertEqual(len(shown), 1)
+            self.assertEqual(shown[0][0][:3], ("stop", "Mac OS could not start.",
+                                               "Mac OS did not start in time. Evidence RB-20261129-000001-1234."))

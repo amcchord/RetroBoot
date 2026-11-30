@@ -172,6 +172,79 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(self.plat(None, None).tcg_tb_size_mb, 512)      # unknown: as before
         self.assertEqual(hostplatform.Platform().tcg_tb_size_mb, 512)    # PCs: unchanged
 
+    def test_low_memory_x86_pc_or_vm(self):
+        # VirtualBox / QEMU 1 GB (1024 MB) VM typically exposes ~950 MB (0.9 GB) MemTotal.
+        td, root = dmi(sys_vendor="innotek GmbH", product_name="VirtualBox")
+        self.addCleanup(td.cleanup)
+        (root / "proc").mkdir(exist_ok=True)
+        (root / "proc/meminfo").write_text(f"MemTotal:       {950 * 1024} kB\nMemFree:  100000 kB\n")
+        vm_1gb = hostplatform.detect(root / "proc/device-tree", root / "sys/class/dmi/id", root / "proc",
+                                     machine="x86_64")
+        self.assertEqual((vm_1gb.family, vm_1gb.ram_mb), ("pc", 950))
+        self.assertEqual(vm_1gb.tcg_tb_size_mb, 128)
+        self.assertTrue(vm_1gb.small_memory)
+        self.assertEqual(vm_1gb.public()["tcg_tb_size_mb"], 128)
+        self.assertEqual(vm_1gb.setting_defaults, {"machine.quadra_ram_mb": 64})
+
+        # A 2 GB PC/VM caps TB at 256 MB without flagging <= 1 GB small_memory.
+        (root / "proc/meminfo").write_text(f"MemTotal:       {1950 * 1024} kB\nMemFree:  100000 kB\n")
+        vm_2gb = hostplatform.detect(root / "proc/device-tree", root / "sys/class/dmi/id", root / "proc",
+                                     machine="x86_64")
+        self.assertEqual(vm_2gb.tcg_tb_size_mb, 256)
+        self.assertFalse(vm_2gb.small_memory)
+        self.assertEqual(vm_2gb.public()["tcg_tb_size_mb"], 256)
+        self.assertEqual(vm_2gb.setting_defaults, {})
+
+        # A 4 GB+ PC keeps 512 MB TB and omits tcg_tb_size_mb from public(), matching existing behavior.
+        (root / "proc/meminfo").write_text(f"MemTotal:       {4096 * 1024} kB\nMemFree:  100000 kB\n")
+        vm_4gb = hostplatform.detect(root / "proc/device-tree", root / "sys/class/dmi/id", root / "proc",
+                                     machine="x86_64")
+        self.assertEqual(vm_4gb.tcg_tb_size_mb, 512)
+        self.assertFalse(vm_4gb.small_memory)
+        self.assertNotIn("tcg_tb_size_mb", vm_4gb.public())
+        self.assertEqual(vm_4gb.setting_defaults, {})
+
+    def test_quadra_default_ram_and_computer_rows_on_1gb_x86(self):
+        from retroboot import graphics, machines
+        from retroboot.machines import MachineRegistry
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        helpers.make_m68k_package(root)
+        helpers.make_quadra_machine(root)
+        paths = Paths(root)
+        paths.ensure()
+        m = MachineRegistry(paths).get("mac-os-8-1")
+
+        # <= 1024 MB hosts default Quadra 800 RAM to 64 MB (even if template asks for 128 MB);
+        # > 1024 MB and unknown hosts keep 128 MB.
+        for low in (950, 1024):
+            self.assertEqual(machines.default_machine_settings(m, host_ram_mb=low)["ram_mb"], 64)
+            self.assertEqual(
+                machines.default_machine_settings(m, recommended_settings={"ram_mb": 128}, host_ram_mb=low)["ram_mb"],
+                64,
+            )
+        for normal in (None, 2048, 8192):
+            self.assertEqual(machines.default_machine_settings(m, host_ram_mb=normal)["ram_mb"], 128)
+            self.assertEqual(
+                machines.default_machine_settings(m, recommended_settings={"ram_mb": 128}, host_ram_mb=normal)["ram_mb"],
+                128,
+            )
+
+        # graphics.machine_settings maps Quadra per-machine ram_mb onto machine.quadra_ram_mb.
+        m.update_meta(settings={"ram_mb": 64})
+        eff = graphics.machine_settings({"machine.quadra_ram_mb": 128, "machine.ram_mb": 512}, m)
+        self.assertEqual(eff["machine.quadra_ram_mb"], 64)
+        self.assertEqual(eff["machine.ram_mb"], 512)
+
+        # Hostd.computer_rows() warns cleanly without mentioning Raspberry Pi on a 950 MB x86 PC/VM.
+        fake_app = type("_App", (), {
+            "platform": hostplatform.Platform(family="pc", model="VirtualBox", ram_mb=950, machine="x86_64"),
+            "health": None,
+        })()
+        rows = Hostd.computer_rows(fake_app)
+        self.assertIn("1 GB or less", rows["Memory"])
+        self.assertNotIn("Raspberry Pi", rows["Memory"])
+
     def test_argv(self):
         from retroboot.machines import LaunchOptions, MachineError, build_argv
         td, root = helpers.scratch()

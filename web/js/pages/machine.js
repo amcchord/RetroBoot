@@ -49,6 +49,15 @@ function summary() {
   } else {
     rows = [memory, cpuLabel ? ['Processor', cpuLabel] : row('machine.cpu'), row('machine.boot_speed')].filter(Boolean);
   }
+  const cpuLimitDef = m.defs.get('machine.cpu_limit');
+  const cpuLimitVal = m.applied['machine.cpu_limit'];
+  const cpuLimitCap = m.capabilities?.get('cpu_limit');
+  if (cpuLimitDef && ((cpuLimitVal != null && cpuLimitVal < 100) || (cpuLimitCap && cpuLimitCap.present))) {
+    const waiting = s?.cpu_limit?.waiting_for_boot;
+    const label = formatValue(cpuLimitDef, cpuLimitVal);
+    rows.push([cpuLimitDef.label, waiting ? `${label} (after startup)` : label]);
+  }
+  rows = rows.filter(Boolean);
   return [
     kv([
       ['Running now', g.machine_name || g.system || formatValue(m.defs.get('machine.active'), m.applied['machine.active'])],

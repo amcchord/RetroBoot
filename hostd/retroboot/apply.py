@@ -167,6 +167,8 @@ class ApplyEngine:
         if "remote.screen" in keys and getattr(self.app, "remote", None) is not None:
             await self.app.remote.apply_setting()
             results["remote"] = self.settings.applied["remote.screen"]
+        if "machine.cpu_limit" in keys and callable(getattr(self.app, "sync_cpu_limit", None)):
+            results["cpu_limit"] = await self.app.sync_cpu_limit("setting")
         return results
 
     async def update_boot_display(self, why: str = "display.pixel_scale") -> bool:

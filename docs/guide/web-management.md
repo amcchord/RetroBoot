@@ -4,7 +4,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 5.1.0 in RetroBoot's MIT Platinum theme.</sub>
+<sub>Rendered from RetroBoot 5.2.0 in RetroBoot's MIT Platinum theme.</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 
@@ -39,7 +39,7 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **Overview** | Whether Mac OS is running, its startup timeline, a live picture, the address and version |
 | **[Screen](screen.md)** | Seeing, hearing, and controlling Mac OS from a browser |
 | **[Files](files.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
-| **Machine & Startup** | Default Mac or Pippin console, per-Mac memory & G4/G5 hardware switch (`PowerMac7,3` + Radeon ROMs), processor, time zone, battery display, automatic start and startup indicator |
+| **Machine & Startup** | Default Mac or Pippin console, per-Mac memory & G4/G5 hardware switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit** (live post-startup quota), time zone, battery display, automatic start and startup indicator |
 | **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration & GL modes), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
 | **Printers** | Configure physical/network/USB **CUPS** printers, switch Mac output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
@@ -68,13 +68,13 @@ When RetroBoot decides Mac OS is frozen, the page says **Needs attention** and s
 
 ## Settings, and Apply and Restart
 
-<img src="../images/manual/web-machine.png" width="760" alt="Machine & Startup: Startup machine, Memory, Processor, Startup speed, Date & Time with Time zone and Show the battery in Mac OS, Startup with Start Mac OS automatically and Show startup progress">
+<img src="../images/manual/web-machine.png" width="760" alt="Machine & Startup: Startup machine, Memory, Processor, CPU speed limit, Startup speed, Date & Time with Time zone and Show the battery in Mac OS, Startup with Start Mac OS automatically and Show startup progress">
 
 Each setting says when it takes effect:
 
 | Kind | Examples | When it takes effect |
 | --- | --- | --- |
-| Live | Pixel size, Mac screen size, scaling, main display, rotation, swap Command/Option, recovery keys, pointer speed, volume, automatic start, startup indicator, web helper, remote screen | At once |
+| Live | CPU speed limit, pixel size, Mac screen size, scaling, main display, rotation, swap Command/Option, recovery keys, pointer speed, volume, automatic start, startup indicator, web helper, remote screen | At once |
 | Mac OS restart | Startup machine, memory, processor, time zone, the battery in Mac OS, Mac OS keys, the graphics card, sound on or off, Mac OS networking and adapter, the shared folder, the CD-ROM disc | At the next Mac OS start |
 | Timed | Display resolution | At once, and goes back after 15 s unless you keep it |
 
@@ -121,4 +121,4 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 - Wi-Fi passwords go to the computer's network manager and are never shown, logged or given to Mac OS.
 - Mac OS itself can't reach this page or any other service on the computer.
 
-<sub>Screenshots on this page are rendered from RetroBoot 5.1.0's MIT Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>
+<sub>Screenshots on this page are rendered from RetroBoot 5.2.0's MIT Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>

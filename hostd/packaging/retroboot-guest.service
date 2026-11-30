@@ -23,4 +23,5 @@ KillMode=mixed
 KillSignal=SIGTERM
 TimeoutStopSec=30
 Nice=-5
+CPUAccounting=yes
 SyslogIdentifier=retroboot-guest

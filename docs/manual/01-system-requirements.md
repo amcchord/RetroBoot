@@ -48,7 +48,7 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
   - **8 GiB absolute minimum:** `install-to-disk` and `list-disks` reject any target drive smaller than **8 GiB** because the fixed system partitions (`RBEFI` 256 MiB + `BIOSBOOT` 1 MiB + `RBROOT_A` 3 GiB + `RBROOT_B` 3 GiB) consume ~6.25 GiB before `RBDATA` and its mandatory 1 GiB free margin.
   - **16–32+ GiB (or 64+ GiB) recommended:** Required for **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (`4,254,239,361` B / `3.96 GiB` thin archive inside a 32 GiB sparse disk), **Mac OS X Period & Tiger Deluxe** editions, additional Mac installations, XFS reflink checkpoints, `RetroBoot Share` files, and uploaded CD images in `/var/lib/retroboot/media/`.
 - **Raspberry Pi microSD / USB SSD:** **16 GB minimum** microSD card (Class 10 / A1 / U1 or better) or USB SSD/NVMe; `RBDATA` automatically expands to fill the remaining card space on first boot.
-- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-5.1.0-product.iso` or `retroboot-installer-5.1.0-universal-product.img.xz`.
+- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-5.2.0-product.iso` or `retroboot-installer-5.2.0-universal-product.img.xz`.
 
 ### Firmware Settings
 
@@ -87,7 +87,7 @@ RetroBoot isolates its four Macintosh and Pippin architectures across dedicated 
 
 | Runtime | Package Path | Emulated Hardware | Supported OS / Software | Guest RAM Choices (MiB) | Platform Availability |
 | --- | --- | --- | --- | --- | --- |
-| **68040 Quadra 800** | `/usr/lib/retroboot/qemu-m68k` | Motorola 68040 (`q800`), `nubus-qfb`, SONIC Ethernet, Apple Sound Chip, SCSI HD/CD | System 7.5.5 – Mac OS 8.1 (HFS Standard; max 2 GB for 7.5.5, 4 GB for 7.6–8.1) | `64`, `128` (default on PC/Pi 4/5), `256` (max `128` on Zero 2 W; default `64`) | x86-64 PC, Intel Mac, Pi 4/5, Pi Zero 2 W, Gemini PDA, VMs |
+| **68040 Quadra 800** | `/usr/lib/retroboot/qemu-m68k` | Motorola 68040 (`q800`), `nubus-qfb`, SONIC Ethernet, Apple Sound Chip, SCSI HD/CD | System 7.5.5 – Mac OS 8.1 (HFS Standard; max 2 GB for 7.5.5, 4 GB for 7.6–8.1) | `64`, `128` (default on PC/Pi 4/5 > 1 GB), `256` (max `128` on Zero 2 W; default `64` on Zero 2 W and `<= 1 GB` hosts/VMs) | x86-64 PC, Intel Mac, Pi 4/5, Pi Zero 2 W, Gemini PDA, VMs |
 | **PowerPC Classic** | `/usr/lib/retroboot/qemu` | PowerPC `7400` (G4) or `g3`, `mac99` (Cuda or PMU), std-VGA / ATI R100, Sungem or AirPort, USB/ADB | Mac OS 8.5 – 9.2.2 (HFS+) | `256`, `384`, `512` (default), `768`, `896` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **Apple / Bandai Pippin** | `/usr/lib/retroboot/qemu` | `pippin` (`-M pippin`, PowerPC 603, Taos NTSC/PAL/VGA, AppleJack ADB, MESH SCSI CD, Flash/NVRAM/PRAM) | Pippin CD games (Archive.org Redump/non-Redump, `.iso`/`.bin`/`.cue`/`.zip`) | `5`, `6`, `8`, `13` (default), `16` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **PowerPC G4 Mac OS X** | `/usr/lib/retroboot/qemu-osx` | PowerPC `7400` (G4), `mac99` PMU, `openbios-ppc-osx`, 16 KiB `nvram.img`, std-VGA / ATI R100 AGP, Sungem | Mac OS X 10.2.8 Jaguar, 10.3.9 Panther, 10.4.11 Tiger | `128`–`2048` (`"auto"` supported; min `256` for 10.4) | x86-64 PC, Intel Mac, x86-64 VMs |
@@ -106,10 +106,9 @@ RetroBoot isolates its four Macintosh and Pippin architectures across dedicated 
 | Host Board / Memory Tier | TCG Translation Cache (`tb-size`) |
 | --- | --- |
 | **Raspberry Pi Zero 2 W** (512 MB profile) | `32 MB` with cache eviction, `64 MB` with older emulator packages |
-| **Raspberry Pi 4/5** (`<= 1024 MB` RAM) | `128 MB` |
-| **Raspberry Pi 4/5** (`<= 2048 MB` RAM) | `256 MB` |
-| **Raspberry Pi 4/5** (`> 2048 MB` RAM) | `512 MB` |
-| **Gemini PDA** & **x86-64 PC / Intel Mac / VMs** | `512 MB` |
+| **Any non-Zero 2 W host / VM** (`<= 1024 MB` RAM) | `128 MB` |
+| **Any non-Zero 2 W host / VM** (`<= 2048 MB` RAM) | `256 MB` |
+| **PCs, Intel Macs, Pi 4/5, Gemini PDA & VMs** (`> 2048 MB` or unknown RAM) | `512 MB` |
 
 ### Raspberry Pi Zero 2 W 512 MB Memory Budget
 

@@ -6,7 +6,7 @@ ConditionPathExists=/dev/ttyS0
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh -c 'printf "\\r\\nRBMARK multi-user uptime=%%s\\r\\n" "$(cut -d" " -f1 /proc/uptime)" > /dev/ttyS0'
+ExecStart=/bin/sh -c '{ printf "\\r\\nRBMARK multi-user uptime=%%s\\r\\n" "$(cut -d" " -f1 /proc/uptime)" > /dev/ttyS0; } 2>/dev/null || true'
 
 [Install]
 WantedBy=multi-user.target

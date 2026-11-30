@@ -17,6 +17,7 @@ import array
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
@@ -244,14 +245,18 @@ def main():
                 assert length == len(data) - 8
                 return mtype, data[8:], list(fds)
 
-            def handshake(conn):
+            def handshake(conn, pid=proc.pid, check_nonblack=False):
                 mtype, payload, _ = recv(conn)
-                assert mtype == 1 and struct.unpack_from('=II', payload) == (1, proc.pid)
+                assert mtype == 1 and struct.unpack_from('=II', payload) == (1, pid)
                 mtype, payload, fds = recv(conn)
                 assert mtype == 2 and len(fds) == 1
                 w, h, stride, fmt, size_ = struct.unpack_from('=IIIIQ', payload)
                 assert fmt == 0x34325258 and stride >= w * 4 and os.fstat(fds[0]).st_size == size_
                 assert fcntl.fcntl(fds[0], 1034) & 0x6 == 0x6
+                if check_nonblack:
+                    with mmap.mmap(fds[0], size_, mmap.PROT_READ, mmap.MAP_SHARED) as mm:
+                        pixel = struct.unpack_from('<I', mm, 0)[0] & 0x00ffffff
+                    assert pixel != 0, '640x480 surface stayed zeroed (placeholder DisplaySurface not replaced)'
                 os.close(fds[0])
                 events = []
                 for _ in range(2):
@@ -304,6 +309,44 @@ def main():
             except subprocess.TimeoutExpired:
                 proc.kill()
             listener.close()
+
+        # Issue #7 regression check: 640x480 must replace QEMU's 640x480 placeholder DisplaySurface
+        # so ui/retroboot.c copies real framebuffer pixels instead of keeping the screen black.
+        sock640 = tmp / 'display-640.sock'
+        qmp640 = tmp / 'qmp-640.sock'
+        listener640 = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        listener640.bind(str(sock640))
+        listener640.listen(1)
+        listener640.settimeout(10)
+        args640 = [
+            str(qemu), '-M', 'q800,fb=none,audiodev=snd0', '-m', '128', '-bios', str(tmp / 'rom.bin'),
+            '-L', str(share), '-drive', f'file={tmp}/pram.img,format=raw,if=mtd',
+            '-device', f'nubus-virtio-mmio,romfile={share}/classicvirtio-68k.rom',
+            '-device', 'nubus-qfb,width=640,height=480,depth=8,id=qfb0',
+            '-device', 'virtio-tablet-device',
+            '-nic', 'none', '-audiodev', 'none,id=snd0',
+            '-display', f'retroboot,socket={sock640}',
+            '-qmp', f'unix:{qmp640},server=on,wait=off',
+            '-action', 'reboot=shutdown', '-rtc', 'base=localtime', '-serial', 'null', '-S',
+        ]
+        proc640 = subprocess.Popen(args640, stderr=subprocess.PIPE, text=True,
+                                   env={**os.environ, 'RETROBOOT_SESSION': 'package-check-640'})
+        try:
+            q640 = QMP(qmp640)
+            assert q640('qom-get', path='/machine/peripheral/qfb0', property='mode') == '640x480x1'
+            conn640, _ = listener640.accept()
+            conn640.settimeout(10)
+            surface640 = handshake(conn640, pid=proc640.pid, check_nonblack=True)
+            assert surface640 == [640, 480], surface640
+            checks['surface_640x480'] = surface640
+            conn640.close()
+            q640('quit')
+        finally:
+            try:
+                proc640.wait(10)
+            except subprocess.TimeoutExpired:
+                proc640.kill()
+            listener640.close()
     checks['runtime_qualification'] = 'not run (lab: emulator/tools/rbd_quadra_lab.py)'
     print(json.dumps(checks, indent=2))
 

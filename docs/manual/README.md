@@ -1,6 +1,6 @@
-# RetroBoot 5.1.0 User Manual
+# RetroBoot 5.2.0 User Manual
 
-Welcome to the complete **RetroBoot 5.1.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 5.2.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -43,14 +43,14 @@ flowchart LR
 | 2 | [Architecture & How RetroBoot Works](02-architecture-how-it-works.md) | Invisible Debian 13 host, 4-engine QEMU architecture (`qemu`, `qemu-osx`, `qemu-m68k`, `qemu-g5`), hardware cursor compositing, EGL GL 3.3 Core, A/B slots, and `RBDATA` |
 | 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, unified 4.0 OOBE (`OobeWelcome` → `TimeZone` → `Mac vs Pippin`), and G5 Tiger ROM setup |
 | 4 | [First Start & The 14-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
-| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, AppleJack, panel navigation), Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
+| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, AppleJack, panel navigation), **Speed Limit** live CPU quota, Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
 | 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
 | 7 | [Networking, AirPort & Modern Web Helper](07-networking-airport-and-web-helper.md) | Wi-Fi, NAT Ethernet, native Apple AirPort emulation, HTTPS translation, search redirects, and whitelist passthrough |
 | 8 | [File Sharing, USB Drives & Printing](08-files-usb-and-printing.md) | `RetroBoot Share`, Web Files (`PICT`/PDF/ZIP/Move), USB thumb drives, Print-to-PDF, and CUPS LaserWriter printing |
-| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, and live Screen KVM |
+| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` CPU Speed Limit & G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, and live Screen KVM |
 | 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin metadata |
-| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, and Pi Zero 2 W QFB race fix |
-| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`66/66` keys) with types, defaults, apply policies, and capability gates |
+| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, and 68k `640×480` / low-RAM VM fixes |
+| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`67/67` keys) with types, defaults, apply policies, and capability gates |
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.

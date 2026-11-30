@@ -217,6 +217,15 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-qfb-placeholder-surface.patch",
+      "sha256": "b0f6a44dfa64578fd544e5e810edf0b8d9711b71f204b6dc301474623624cfc7",
+      "shared_with_ppc": false,
+      "purpose": "nubus-qfb replaces QEMU's 640x480 placeholder DisplaySurface at startup even when width=640,height=480 matches the placeholder geometry (ClassicMac 8a62172)",
+      "files": [
+        "hw/display/mac_qfb.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-m68k-asc-via-alsa-idle.patch",
       "sha256": "71e7333941f1035af077382decc59de7dd8766227a371ea3d30a22b6aec66f7c",
       "shared_with_ppc": false,
@@ -434,6 +443,7 @@
     "via-t2-one-shot": "retroboot-q800-via-t2-one-shot.patch",
     "tcg-relaxed-guest-order": "retroboot-m68k-relaxed-guest-order.patch",
     "tcg-tb-evict": "retroboot-m68k-tb-evict.patch",
-    "q800-scsi-disk-ibm": "classicmac-q800-scsi-disk.patch"
+    "q800-scsi-disk-ibm": "classicmac-q800-scsi-disk.patch",
+    "nubus-qfb-placeholder-surface": "retroboot-qfb-placeholder-surface.patch"
   }
 }

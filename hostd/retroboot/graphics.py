@@ -406,12 +406,14 @@ def machine_settings(settings: dict | None, machine, package_root: Path | None =
     ms = meta.get("settings") if isinstance(meta.get("settings"), dict) else {}
     tpl = meta.get("template") if isinstance(meta.get("template"), dict) else {}
 
+    ram_key = "machine.quadra_ram_mb" if getattr(machine, "quadra", False) else "machine.ram_mb"
     ram = ms.get("ram_mb")
     if isinstance(ram, int) and not isinstance(ram, bool):
-        out["machine.ram_mb"] = ram
+        out[ram_key] = ram
     elif ram in (None, "auto") and isinstance(tpl.get("ramMB"), int) and not isinstance(tpl.get("ramMB"), bool):
-        if out.get("machine.ram_mb") in (None, 512):
-            out["machine.ram_mb"] = tpl["ramMB"]
+        default_ram = 128 if getattr(machine, "quadra", False) else 512
+        if out.get(ram_key) in (None, default_ram):
+            out[ram_key] = tpl["ramMB"]
 
     osx_ram = ms.get("osx_ram_mb")
     if isinstance(osx_ram, int) and not isinstance(osx_ram, bool):

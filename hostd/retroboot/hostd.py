@@ -33,6 +33,7 @@ from .keys import FunctionKeys
 from .catalog import ArchiveSources, CatalogClient, ExtractLimits, ImportError_, download_of, install_machine
 from .checkpoints import CheckpointError, Checkpoints
 from .config import Config
+from .cpulimit import CpuLimiter
 from .diagnostics import Diagnostics
 from .guestrun import make_runner
 from .jobs import Job, JobFailed, JobManager
@@ -192,6 +193,7 @@ class Hostd:
         # ---------------------------------------------------------------------------
         self.diagnostics = Diagnostics(cfg, self.redactor)
         self.runner = make_runner(cfg)
+        self.cpulimit = CpuLimiter(cfg, lifecycle=self.lifecycle)
         from . import cpuplace
         self.cpuplace = cpuplace.from_app(self)   # QEMU's threads on the fast cores (Gemini PDA)
         self.supervisor = Supervisor(self)
@@ -667,6 +669,37 @@ class Hostd:
         except OSError:
             return False
 
+    async def sync_cpu_limit(self, reason: str = "setting", force_unlimited: bool = False) -> dict:
+        sup = self.supervisor
+        m = sup.machine or sup.active_machine()
+        applied = self.settings.applied
+        limit_pct = applied.get("machine.cpu_limit", 100)
+        vcpus = 1
+        if m is not None and getattr(m, "family", None) == POWERMAC_G5:
+            try:
+                vcpus = g5.effective_cpus(m, applied)
+            except MachineError:
+                raw = m.settings().get("g5_cpus") if hasattr(m, "settings") else None
+                if not isinstance(raw, int) or isinstance(raw, bool):
+                    raw = applied.get("machine.g5_cpus", 2)
+                vcpus = max(1, int(raw)) if isinstance(raw, int) and not isinstance(raw, bool) else 1
+        active = bool(sup.active)
+        if force_unlimited:
+            ready = False
+        elif m is not None and getattr(m, "pippin", False):
+            ready = bool(sup.content_seen)
+        elif m is not None and getattr(m, "osx", False):
+            ready = bool(sup.osx_finder_visible or sup.mac_os_up)
+        else:
+            ready = bool(sup.mac_os_up)
+        return await self.cpulimit.apply_quota(
+            limit_pct,
+            active=active,
+            ready=ready,
+            vcpus=vcpus,
+            reason=reason,
+        )
+
     def capabilities(self) -> dict:
         return {"display_modes": bool(self.host_modes()), "presenter": self.presenter.connected.is_set(),
                 "audio": self.mixer.available, "audio_output": self.audio_capable(), "share": True,
@@ -688,7 +721,8 @@ class Hostd:
                 "touch": bool((self.presenter.input or {}).get("touchscreens") or
                               (self.presenter.input or {}).get("pens")),
                 "accelerometer": self.rotation.capable,
-                "speaker_switch": self.speakers.enabled}
+                "speaker_switch": self.speakers.enabled,
+                "cpu_limit": self.cpulimit.available()}
 
     def display_mode(self) -> tuple[int, int] | None:
         """The presenter's current mode (pixel scales are offered for it)."""
@@ -774,8 +808,12 @@ class Hostd:
         if self.platform.is_zero2w:
             rows["Memory"] = "512 MB: 68040 Macs use 64 MB by default, with a maximum of 128 MB."
         elif self.platform.small_memory:
-            rows["Memory"] = ("1 GB or less: RetroBoot is untested on this Raspberry Pi and Mac OS may run out "
-                              "of memory. Use a Raspberry Pi with 2 GB or more.")
+            if self.platform.is_raspberry_pi:
+                rows["Memory"] = ("1 GB or less: RetroBoot is untested on this Raspberry Pi and Mac OS may run out "
+                                  "of memory. Use a Raspberry Pi with 2 GB or more.")
+            else:
+                rows["Memory"] = ("1 GB or less: Mac OS may run out of memory. Give this computer or virtual "
+                                  "machine 2 GB or more.")
         if self.health is not None:
             t = self.health.sample()["text"]
             if t:
@@ -923,6 +961,8 @@ class Hostd:
             "update": self.updates.public(),
             "rotation": self.rotation.public(),
             "printer": self.printer.public(),
+            "cpu_limit": {**self.cpulimit.public(),
+                          "limit_pct": applied.get("machine.cpu_limit", self.cpulimit.limit_pct)},
             "printed_pdf": self.last_printed_pdf,
             "corrupt_disk_recovery": getattr(self.supervisor, "corrupt_disk_recovery", None) or self.corrupt_disk_recovery,
             **({"pi_display": self.rpi_display.public()} if self.rpi_display.enabled else {}),

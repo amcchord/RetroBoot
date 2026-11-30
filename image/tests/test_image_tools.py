@@ -1258,7 +1258,7 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=5\.1\.0$')
+        self.assertRegex(image_conf, r'(?m)^version=5\.2\.0$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()
@@ -1405,3 +1405,49 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
         # Keep the appliance free of X11/GLX packages.
         for unwanted in ('libgl1', 'libglx0', 'libglx-mesa0', 'libx11-6'):
             self.assertNotIn(unwanted, pkgs)
+
+    def test_bootmark_service_tolerates_missing_uart(self):
+        import configparser
+        import shlex
+        import subprocess
+
+        unit = IMAGE / 'rootfs/usr/lib/systemd/system/retroboot-bootmark.service'
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read_string(unit.read_text())
+        self.assertEqual(cp.get('Unit', 'ConditionPathExists'), '/dev/ttyS0')
+        exec_start = cp.get('Service', 'ExecStart')
+        argv = shlex.split(exec_start)
+        self.assertEqual(argv[:2], ['/bin/sh', '-c'])
+        script = argv[2].replace('%%', '%')
+        self.assertIn('RBMARK multi-user uptime=', script)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            uptime = pathlib.Path(tmp, 'uptime')
+            uptime.write_text('42.75 80.10\n')
+            cmd = script.replace('/proc/uptime', str(uptime))
+
+            uart = pathlib.Path(tmp, 'ttyS0')
+            uart.write_text('')
+            proc_ok = subprocess.run(
+                ['/bin/sh', '-c', cmd.replace('/dev/ttyS0', str(uart))],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_ok.returncode, 0, proc_ok.stderr)
+            self.assertEqual(uart.read_bytes(), b'\r\nRBMARK multi-user uptime=42.75\r\n')
+
+            missing = pathlib.Path(tmp, 'missing/ttyS0')
+            proc_missing = subprocess.run(
+                ['/bin/sh', '-c', cmd.replace('/dev/ttyS0', str(missing))],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_missing.returncode, 0, proc_missing.stderr)
+            self.assertEqual(proc_missing.stderr, '')
+
+            bad_dir = pathlib.Path(tmp, 'dir_tty')
+            bad_dir.mkdir()
+            proc_dir = subprocess.run(
+                ['/bin/sh', '-c', cmd.replace('/dev/ttyS0', str(bad_dir))],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(proc_dir.returncode, 0, proc_dir.stderr)
+            self.assertEqual(proc_dir.stderr, '')
