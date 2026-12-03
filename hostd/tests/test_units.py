@@ -206,6 +206,50 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(dp.integer_factor(1280, 800, 1280, 1024, "1"), 0)
         self.assertEqual(guest_geometry({"mode": [3840, 2160, 60]}, "640x480", "2"), (640, 480))
 
+    def test_68k_display_policy(self):
+        """#10: a 68k Mac's smallest screen is 512 × 384, so 2× on 1024 × 768 gives it; the
+        presenter keeps its 640 × 480 grid and draws that fixed screen at 2×; any other Mac
+        falls back safely (640 × 480, the nearest pixel size it can use)."""
+        from retroboot import display as dp
+        q, disp = "quadra800", {"mode": [1024, 768, 60]}
+        got = {c["scale"]: (tuple(c["size"]), c["available"]) for c in dp.pixel_scale_choices(1024, 768, q)}
+        self.assertEqual(got, {1: ((1024, 768), True), 2: ((512, 384), True), 3: ((336, 256), False),
+                               4: ((256, 192), False)})
+        self.assertEqual(dp.unavailable_reason(1024, 768, 3, q),
+                         "3× needs a display of at least 1536 × 1152; this display is 1024 × 768.")
+        self.assertEqual(dp.unavailable_reason(1024, 768, 2),
+                         "2× needs a display of at least 1280 × 960; this display is 1024 × 768.")
+        self.assertEqual(dp.guest_geometry(disp, "auto", "2", q), (512, 384))
+        self.assertEqual(dp.guest_geometry(disp, "512x384", "2", q), (512, 384))
+        self.assertEqual(dp.guest_geometry(disp, "512x384", "auto", q), (512, 384))
+        # the presenter: its own grid ("auto": 1× here) and the Mac screen as a fixed size
+        self.assertEqual((dp.presenter_pixel_scale(1024, 768, "2", q), dp.presenter_guest_size(disp, "auto", "2", q)),
+                         ("auto", (512, 384)))
+        self.assertEqual((dp.presenter_pixel_scale(1024, 768, "2", q), dp.presenter_guest_size(disp, "512x384", "2", q)),
+                         ("auto", (512, 384)))
+        self.assertEqual(dp.integer_factor(1024, 768, 512, 384, "auto"), 2)      # what the presenter draws
+        self.assertEqual(dp.integer_factor(1024, 768, 512, 384, "2", None, q), 2)
+        self.assertEqual(dp.integer_factor(1366, 768, *dp.guest_geometry({"mode": [1366, 768]}, "auto", "2", q),
+                                           "auto"), 2)
+        big = {"mode": [1920, 1200, 60]}                 # 3×: 640 × 400 (68k only); the grid stays at 2×
+        self.assertEqual((dp.guest_geometry(big, "auto", "3", q), dp.presenter_pixel_scale(1920, 1200, "3", q)),
+                         ((640, 400), "auto"))
+        self.assertEqual(dp.suggested_scale(1920, 1200), 2)
+        self.assertEqual(dp.integer_factor(1920, 1200, 640, 400, "auto"), 3)
+        # sizes any Mac can use go to the presenter unchanged
+        self.assertEqual((dp.presenter_pixel_scale(1920, 1080, "2", q), dp.presenter_guest_size(
+            {"mode": [1920, 1080]}, "auto", "2", q)), ("2", None))
+        self.assertEqual(dp.presenter_guest_size(disp, "800x600", "1", q), (800, 600))
+        # the same stored settings under a PowerPC Mac: 640 × 480 and 1×
+        self.assertEqual(dp.resolved_guest_size("512x384", "powermac"), "640x480")
+        self.assertEqual(dp.guest_geometry(disp, "512x384", "2"), (640, 480))
+        self.assertEqual(dp.guest_geometry(disp, "auto", "2", "powermac"), (1024, 768))
+        self.assertEqual(dp.effective_scale(1024, 768, "2", "powermac"), 1)
+        self.assertEqual((dp.presenter_pixel_scale(1024, 768, "2", "powermac"),
+                          dp.presenter_guest_size(disp, "512x384", "2", "powermac")), ("2", (640, 480)))
+        # portrait displays keep their range
+        self.assertEqual(dp.guest_limits(768, 1024, q), (dp.GUEST_PMIN, dp.GUEST_PMAX))
+
     def test_display_policy(self):
         for (w, h), s in {(1024, 768): 1, (1366, 768): 1, (1920, 1080): 2, (2560, 1600): 2, (3840, 2160): 4}.items():
             self.assertEqual(suggested_scale(w, h), s, (w, h))

@@ -182,6 +182,13 @@ def effective_ram_mb(machine, settings: dict, options=None, graphics_card: str |
     return ram
 
 
+def relative_mouse_only(machine) -> bool:
+    """Mac OS X 10.2's qualified input is one relative USB mouse (no tablet), which takes no
+    absolute positions: hostd tells the presenter (``set_scene`` ``absolute_pointer``: false)
+    to turn tablets, touchscreens, a VM's integrated pointer and the web screen into moves."""
+    return not getattr(machine, "g5", False) and machine.guest_os == "macosx-10.2"
+
+
 def build_argv(machine, settings: dict, paths, display: dict | None, options) -> list[str]:
     """Conservative G4/PMU profile; native OS X drivers own USB and Ethernet.
 
@@ -330,7 +337,7 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     args += ["-nic", "user,model=sungem" if settings.get("network.guest", "nat") == "nat" else "none"]
     # mac99 otherwise creates its own keyboard + relative mouse. Own the USB
     # controller explicitly to avoid duplicate mice selecting the wrong pointer.
-    pointer = "usb-mouse" if machine.guest_os == "macosx-10.2" else "usb-tablet"
+    pointer = "usb-mouse" if relative_mouse_only(machine) else "usb-tablet"
     if machine.guest_os == "macosx-10.4" and machine.meta.get("os_build") == "8S165" \
             and TABLET_FEATURE in features:
         # Tiger's original HID driver trims 7.5% from each logical edge.

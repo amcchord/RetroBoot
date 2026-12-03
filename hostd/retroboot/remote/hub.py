@@ -682,7 +682,7 @@ class RemoteScreen:
                 v.swap = keymap.swap_for(v.platform, self.swap_setting(), v.swap_override)
                 chord_keys = keymap.combo_keys(
                     "recovery", self.app.settings.applied.get("input.recovery_chord", "ctrl+alt+delete"))
-                if (v.swap and chord_keys and len(chord_keys) == 3
+                if (v.swap and chord_keys and len(chord_keys) == 3 and keymap.EVDEV["LEFTALT"] in chord_keys
                         and keymap.to_evdev(name, False) == chord_keys[-1]
                         and any(k in v.keys for k in (keymap.EVDEV["LEFTCTRL"], keymap.EVDEV["RIGHTCTRL"]))
                         and any(h in v.held for h in ("AltLeft", "AltRight"))):

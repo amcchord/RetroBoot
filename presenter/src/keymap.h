@@ -38,10 +38,20 @@ int rb_qcode_swap_command_option(int qcode);
 const char *rb_qcode_name(int qcode);
 bool rb_evdev_is_modifier(unsigned code);
 
-/* Recovery chord: returns the evdev trigger key (KEY_DELETE, KEY_BACKSPACE,
- * KEY_ESC) for "ctrl+alt+delete" etc., or -1. */
+/* Recovery chord: an evdev trigger key plus the modifiers held with it, in one
+ * int. "ctrl+alt+delete" is KEY_DELETE | RB_CHORD_CTRL | RB_CHORD_ALT; a single
+ * key ("f12", "f13", "pause") has no modifier bits and opens RetroBoot whatever
+ * else is held, so that key never reaches Mac OS. */
+#define RB_CHORD_CTRL 0x10000
+#define RB_CHORD_ALT 0x20000
+#define RB_CHORD_SHIFT 0x40000
+#define RB_CHORD_KEY(chord) ((unsigned)(chord) & 0xffffu)
+/* The chord for "ctrl+alt+delete" etc., or -1. */
 int rb_chord_parse(const char *name);
-const char *rb_chord_name(int trigger);
+const char *rb_chord_name(int chord);
+/* Whether pressing evdev `code` with these modifiers held completes the chord
+ * (extra modifiers are allowed; F13's chord also takes a PC's Print Screen). */
+bool rb_chord_match(int chord, unsigned code, bool ctrl, bool alt, bool shift);
 
 /* Panel keys. keysym is an xkb keysym (uint32). Returns RBUI_KEY_* or 0. */
 int rb_keysym_to_rbui(uint32_t keysym);

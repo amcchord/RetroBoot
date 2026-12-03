@@ -36,8 +36,8 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
-| `display.pixel_scale` | Pixel size | `"auto"` | `"auto"`, `"1"`, `"2"`, `"3"`, `"4"` | Live | Integer pixel doubling (`1×`–`4×`). Scales whose resulting Mac screen falls below `640 × 480` are disabled. |
-| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | On Mac OS X, sets the early startup screen size (desktop size is chosen in Mac OS X Displays). |
+| `display.pixel_scale` | Pixel size | `"auto"` | `"auto"`, `"1"`, `"2"`, `"3"`, `"4"` | Live | Integer pixel doubling (`1×`–`4×`). Scales whose resulting Mac screen falls below `640 × 480` (`512 × 384` for a 68k startup Mac) are disabled, with the display size each one needs. A stored scale the display can't use falls back to the nearest one it can. |
+| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size (desktop size is chosen in Mac OS X Displays). |
 | `display.scaling` | Scaling | `"integer"` | `"integer"` (Sharp, whole pixels), `"fit"` (Fill the screen, smooth) | Live | Applies to all families. |
 | `display.primary` | Main display | `"internal"` | `"internal"` (Built-in display), `"external"` (External display when connected) | Live | Requires `internal_display` capability (laptops/portable panels). |
 | `display.rotation` | Rotation | `"auto"` | `"auto"`, `"0"`, `"90"`, `"180"`, `"270"` | Live | Rotates the primary display (`90`/`270` give Mac OS a portrait screen). |
@@ -61,7 +61,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
 | `input.swap_command_option` | Swap Command and Option | `false` | `true`, `false` | Live | Swaps Alt/Meta (`Option`/`Command`) across local keyboards and non-Mac browsers. |
-| `input.recovery_chord` | Recovery keys | `"ctrl+alt+delete"` | `"ctrl+alt+delete"`, `"ctrl+alt+backspace"`, `"ctrl+alt+escape"` | Live | Key chord intercepted by `rb-presenter` to open the RetroBoot window (never forwarded to Mac OS). |
+| `input.recovery_chord` | Recovery keys | `"ctrl+alt+delete"` | `"ctrl+alt+delete"`, `"ctrl+alt+backspace"`, `"ctrl+alt+escape"`, `"ctrl+shift+delete"`, `"f12"`, `"f13"` (also Print Screen), `"pause"` (Pause/Break) | Live | Keys intercepted by `rb-presenter` to open the RetroBoot window (never forwarded to Mac OS). A single-key choice (`f12`, `f13`, `pause`) takes that key away from Mac OS entirely. Control-Shift-Delete and the single keys suit VM windows and desktops that keep Control-Alt. Gemini PDA defaults to `"ctrl+alt+backspace"`. An older RetroBoot reads a choice it lacks as its default. |
 | `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. |
 | `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Used when `input.legacy_mouse` is active to normalize hardware DPI. |
@@ -127,7 +127,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 | **Windows / Super** | **Command (⌘)** | Reversed when `input.swap_command_option` is `true` |
 | **Alt** | **Option (⌥)** | Reversed when `input.swap_command_option` is `true` |
 | **Ctrl** | **Control** | — |
-| **Ctrl+Alt+Delete** | Open **RetroBoot** window | Intercepted by `rb-presenter`; configurable via `input.recovery_chord` (`Ctrl+Alt+Backspace` or `Ctrl+Alt+Escape`) |
+| **Ctrl+Alt+Delete** | Open **RetroBoot** window | Intercepted by `rb-presenter`; configurable via `input.recovery_chord` (`Ctrl+Alt+Backspace`, `Ctrl+Alt+Escape`, `Ctrl+Shift+Delete`, or the single keys `F12`, `F13`/Print Screen, `Pause`, which Mac OS then never receives) |
 | **Escape** *(on checkerboard)* | Open **Startup Details** | Press **Return** inside Startup Details to open **Startup Options** |
 | **Host Power Button** | Mac OS **Power Key** (Shut Down / Restart / Sleep dialog) | Held until Finder if pressed during startup; opens RetroBoot Shutdown alert if Mac OS is stopped |
 | **Right Mouse Button** | **Control-click** (Contextual Menu) | Powered by USB Overdrive on Mac OS 9 and native tablet/mouse mapping |

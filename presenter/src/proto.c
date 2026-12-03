@@ -115,6 +115,12 @@ int rb_parse_set_scene(const cJSON *req, struct rb_scene_req *out, char *err, si
         return -1;
     }
     out->classic_guest = out->scene == RB_SCENE_GUEST && cJSON_IsTrue(classic);
+    const cJSON *absolute = cJSON_GetObjectItemCaseSensitive(req, "absolute_pointer");
+    if (absolute && !cJSON_IsBool(absolute)) {
+        snprintf(err, errlen, "absolute_pointer must be a boolean");
+        return -1;
+    }
+    out->relative_only = out->scene == RB_SCENE_GUEST && cJSON_IsFalse(absolute);
     const cJSON *reveal = cJSON_GetObjectItemCaseSensitive(req, "reveal");
     out->reveal = RB_REVEAL_FIRST_CONTENT;
     if (reveal && !cJSON_IsNull(reveal)) {
@@ -324,7 +330,8 @@ int rb_parse_input_config(const cJSON *req, struct rb_input_req *out, char *err,
     if (chord) {
         int c = cJSON_IsString(chord) ? rb_chord_parse(chord->valuestring) : -1;
         if (c < 0) {
-            snprintf(err, errlen, "recovery_chord must be ctrl+alt+delete, ctrl+alt+backspace or ctrl+alt+escape");
+            snprintf(err, errlen, "recovery_chord must be ctrl+alt+delete, ctrl+alt+backspace, ctrl+alt+escape, "
+                     "ctrl+shift+delete, f12, f13 or pause");
             return -1;
         }
         out->has_chord = true;

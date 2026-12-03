@@ -37,7 +37,14 @@ machine.json says ``family: "quadra800"`` (``guestprep.MODULE_68K``):
    template, and never changes anything else.  The templates are the 7.5.5
    (Open Transport 1.1) and 8.1 (1.3) control panels' own files recorded on
    the emulated machine (guest/reports/quadra-guest-2026-10-24.md).
-6. Verifies with ``fsck.hfs -f -n``.
+6. Puts back two catalog facts the Linux driver gets wrong (``repair_catalog``,
+   also after every driver mount): file records whose flags carry bits Mac OS
+   never sets (the driver's 0x80, which Disk First Aid and Apple's installers
+   report as "Reserved fields in the catalog record have incorrect data"), and
+   a next catalog node ID at or below one already in use (``fsck.hfs``:
+   "invalid MDB drNxtCNID"; seen with the 7.0 kernel).  Disks prepared earlier
+   are repaired the same way when hostd re-runs ``apply`` for version 3.
+7. Verifies with ``fsck.hfs -f -n``.
 
 Files are created by the Linux ``hfs`` driver (module ``hfs``; Debian's
 generic kernel has it), which cannot write resource forks: as in ``prep``, a
@@ -68,7 +75,9 @@ from .prep import PrepError as _PrepError
 #   1  fsck, Shutdown Check removed, warning off, RetroBoot Idle, OT TCP/IP DHCP,
 #      AppleTalk inactive
 #   2  RetroBoot Idle 1.1 with an earlier wait for the Mac OS 8.1 Launcher
-PREP_VERSION = 2
+#   3  catalog repair: no reserved file-flag bits (Disk First Aid), next catalog
+#      node ID above every one in use
+PREP_VERSION = 3
 
 SHUTDOWN_CHECK = "Shutdown Check"
 SMRT_CHECK_DISK = 0x40
@@ -202,6 +211,8 @@ def mounted(image: str):
         finally:
             _run(["sync"])
             _run(["umount", mnt])
+    # Reached only when the body finished: undo what the driver writes that Mac OS rejects.
+    repair_catalog(image)
 
 
 def _mount_options(mnt: str) -> list[str]:
@@ -413,8 +424,39 @@ def inspect(image: str, tree: str | None = None) -> dict:
             "tcpip": _pref_state(vol, index, prefs, TCPIP_NAME, classify_tcpip),
             "appletalk": _pref_state(vol, index, prefs, APPLETALK_NAME, classify_appletalk),
             "free_bytes": vol.free_blocks * vol.block_size,
+            "catalog": _catalog_state(vol, index),
         }
     return report
+
+
+def _catalog_state(vol: hfs.Volume, index: dict) -> dict:
+    """{"reserved_file_flags": [file names], "next_cnid": "ok" | "in-use"} (read-only)."""
+    top = max([hfs.FIRST_USER_CNID - 1] + [r.cnid for r in index.values()])
+    return {"reserved_file_flags": sorted(r.name for r in index.values()
+                                          if r.is_file and r.data[hfs.F_FLAGS] & ~hfs.FILE_FLAGS_MAC),
+            "next_cnid": "ok" if vol.next_cnid > top else "in-use"}
+
+
+def repair_catalog(image: str) -> dict:
+    """Clear file-flag bits Mac OS never sets and raise drNxtCNID above every catalog
+    node ID in use (guest stopped; bytes rewritten in place, no record moves).
+    Idempotent: {"file_flags_cleared": [...], "next_cnid": None | [old, new]}."""
+    with hfs.Volume(image, writable=True) as vol:
+        index = vol.index()
+        cleared = []
+        for rec in index.values():
+            flags = rec.data[hfs.F_FLAGS] if rec.is_file else 0
+            if flags & ~hfs.FILE_FLAGS_MAC:
+                vol.set_file_flags(rec, flags & hfs.FILE_FLAGS_MAC)
+                cleared.append(f"{rec.name} (0x{flags:02x})")
+        top = max([hfs.FIRST_USER_CNID - 1] + [r.cnid for r in index.values()])
+        next_cnid = None
+        if vol.next_cnid <= top:
+            next_cnid = [vol.next_cnid, top + 1]
+            vol.set_next_cnid(top + 1)
+        if cleared or next_cnid:
+            vol.flush()
+    return {"file_flags_cleared": sorted(cleared), "next_cnid": next_cnid}
 
 
 # ---------------------------------------------------------------- changes
@@ -554,6 +596,7 @@ def apply(image: str, *, idle: bool = True, idle_tree_path: str | None = None, s
     if idle:
         report["retroboot_idle"] = install_idle(image, idle_tree_path)
     report.update(network(image, dhcp=dhcp, appletalk_off=appletalk_off))
+    report["catalog"] = repair_catalog(image)
     ok, out = fsck(image, repair=False)
     report["fsck_after"] = "ok" if ok else out.splitlines()[-1:]
     if not ok:

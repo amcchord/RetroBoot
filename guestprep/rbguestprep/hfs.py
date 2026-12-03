@@ -4,9 +4,10 @@ raw 68k Mac disk image.
 68k Macs cannot start up from HFS+, so RetroBoot's Quadra Macs (Mac OS 7.5.5
 and 8.1, D044) keep an HFS volume on an Apple Partition Map disk.  Like
 ``hfsplus``, this module only reads structures and rewrites fixed-size fields
-in place (fork bytes, catalog fork descriptors, Finder info, the volume
-attributes); creating or deleting catalog records is left to the Linux ``hfs``
-driver (``hfs68k``), so the B-tree shape never changes here.
+in place (fork bytes, catalog fork descriptors, Finder info, file flags, the
+volume attributes and next catalog node ID); creating or deleting catalog
+records is left to the Linux ``hfs`` driver (``hfs68k``), so the B-tree shape
+never changes here.
 
 Use it only while the guest is stopped and nothing else has the image open.
 
@@ -37,6 +38,13 @@ ATRB_SPARED = 0x0200
 ATRB_NO_CACHE = 0x0400
 ATRB_INCONSISTENT = 0x0800     # kHFSBootVolumeInconsistentBit (Mac OS 7.6+/8)
 ATRB_SW_LOCK = 0x8000
+
+# filFlags bits Mac OS uses on an HFS file record: locked, a file thread record
+# exists.  Mac OS never sets the others; Disk First Aid reports a file record
+# carrying any of them as "Reserved fields in the catalog record have incorrect
+# data" (the Linux driver sets 0x80, its HFS_FIL_USED).
+FILE_FLAGS_MAC = 0x03
+FIRST_USER_CNID = 16           # kHFSFirstUserCatalogNodeID
 
 # File record (cdrFilRec, 102 bytes) field offsets
 F_FLAGS, F_FINFO, F_CNID, F_STBLK, F_LGLEN, F_PYLEN = 2, 4, 20, 24, 26, 30
@@ -385,15 +393,29 @@ class Volume:
             raise HFSError("FInfo needs a file record and 16 bytes")
         self._write_record_field(rec, F_FINFO, finfo)
 
+    def set_file_flags(self, rec: CatalogRecord, flags: int) -> None:
+        """filFlags (one byte) of a file record."""
+        if not rec.is_file or not 0 <= flags <= 0xFF:
+            raise HFSError("file flags need a file record and one byte")
+        self._write_record_field(rec, F_FLAGS, bytes([flags]))
+
     # -- volume attributes ------------------------------------------------------
-    def set_attributes(self, value: int) -> None:
-        """drAtrb in the MDB and in the alternate MDB (second-to-last sector)."""
-        packed = struct.pack(">H", value)
-        self._write_abs(self.offset + 1024 + 0x0A, packed)
+    def _set_mdb_field(self, field_offset: int, packed: bytes) -> None:
+        """A field of the MDB and of the alternate MDB (second-to-last sector)."""
+        self._write_abs(self.offset + 1024 + field_offset, packed)
         alt = self.offset + self.length - 1024
         if self._read_abs(alt, 2) == b"BD":
-            self._write_abs(alt + 0x0A, packed)
+            self._write_abs(alt + field_offset, packed)
+
+    def set_attributes(self, value: int) -> None:
+        """drAtrb in the MDB and in the alternate MDB."""
+        self._set_mdb_field(0x0A, struct.pack(">H", value))
         self.attributes = value
+
+    def set_next_cnid(self, value: int) -> None:
+        """drNxtCNID (the next catalog node ID) in the MDB and in the alternate MDB."""
+        self._set_mdb_field(0x1E, struct.pack(">I", value))
+        self.next_cnid = value
 
 
 def resource_fork_of(vol: Volume, path: list[str]) -> bytes:

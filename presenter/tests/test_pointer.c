@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "guest.h"
 #include "pointer.h"
@@ -40,9 +41,135 @@ static void test_native_mouse(void)
     CHECK_EQ(y, -1);
 }
 
+/* #15: an absolute host pointer (VirtualBox Mouse Integration, a USB tablet,
+ * a touchscreen, the web screen) driving Mac OS X 10.2's relative USB mouse. */
+static bool near(double a, double b, double eps) { return fabs(a - b) <= eps; }
+
+static void test_absolute_to_relative(void)
+{
+    struct rb_pointer_delta at = {16, 16}, m; /* Mac OS's cursor when it starts */
+    /* The first position moves from where Mac OS put its cursor. */
+    CHECK(rb_pointer_abs_to_rel(&at, 116, 66, 1024, 768, 1, &m));
+    CHECK(m.x == 100 && m.y == 50);
+    CHECK(at.x == 116 && at.y == 66);
+    /* The same position again moves nothing; small steps move their difference. */
+    CHECK(!rb_pointer_abs_to_rel(&at, 116, 66, 1024, 768, 1, &m));
+    CHECK(m.x == 0 && m.y == 0);
+    CHECK(rb_pointer_abs_to_rel(&at, 113, 70, 1024, 768, 1, &m));
+    CHECK(m.x == -3 && m.y == 4);
+    /* Fractional positions never accumulate drift: moves sum to whole pixels. */
+    double sum = 0;
+    for (int i = 1; i <= 10; i++) {
+        rb_pointer_abs_to_rel(&at, 113 + i * 0.3, 70, 1024, 768, 1, &m);
+        sum += m.x;
+        CHECK(m.y == 0);
+    }
+    CHECK(sum == 3);
+    /* Pointer speed scales the move. */
+    CHECK(rb_pointer_abs_to_rel(&at, 136, 70, 1024, 768, 1.5, &m));
+    CHECK(m.x == 30 && m.y == 0);
+    /* Arriving at an edge pushes one more screen toward it, so Mac OS's cursor
+     * stops at that edge too (re-aligning after its acceleration); the push
+     * is not scaled, so a low Pointer speed still reaches the edge. */
+    at = (struct rb_pointer_delta){500, 300};
+    CHECK(rb_pointer_abs_to_rel(&at, 0, 300, 1024, 768, 0.5, &m));
+    CHECK(m.x == -250 - 1024 && m.y == 0);
+    CHECK(!rb_pointer_abs_to_rel(&at, 0, 300, 1024, 768, 1, &m)); /* staying there: nothing */
+    CHECK(rb_pointer_abs_to_rel(&at, 1023, 767, 1024, 768, 1, &m));
+    CHECK(m.x == 1023 + 1024 && m.y == 467 + 768);
+    CHECK(rb_pointer_abs_to_rel(&at, 1000, 0, 1024, 768, 1, &m)); /* the menu bar */
+    CHECK(m.x == -23 && m.y == -767 - 768);
+    /* Leaving an edge is an ordinary move; positions outside the screen clamp. */
+    CHECK(rb_pointer_abs_to_rel(&at, 990, 10, 1024, 768, 1, &m));
+    CHECK(m.x == -10 && m.y == 10);
+    CHECK(rb_pointer_abs_to_rel(&at, 5000, -40, 1024, 768, 1, &m));
+    CHECK(m.x == 33 + 1024 && m.y == -10 - 768);
+    CHECK(at.x == 1023 && at.y == 0);
+    /* No screen, a broken position or gain: nothing, and the estimate stays. */
+    CHECK(!rb_pointer_abs_to_rel(&at, 10, 10, 0, 768, 1, &m));
+    CHECK(!rb_pointer_abs_to_rel(&at, NAN, 10, 1024, 768, 1, &m));
+    CHECK(!rb_pointer_abs_to_rel(&at, 10, 10, 1024, 768, 0, &m));
+    CHECK(at.x == 1023 && at.y == 0);
+    /* An unknown estimate starts where the pointer is (no jump). */
+    at = (struct rb_pointer_delta){NAN, NAN};
+    CHECK(!rb_pointer_abs_to_rel(&at, 300, 200, 1024, 768, 1, &m));
+    CHECK(at.x == 300 && at.y == 200);
+
+    /* A relative mouse used in between moves the estimate with Mac OS's cursor. */
+    at = (struct rb_pointer_delta){100, 100};
+    rb_pointer_rel_track(&at, 25, -30, 1024, 768);
+    CHECK(at.x == 125 && at.y == 70);
+    rb_pointer_rel_track(&at, -500, 5000, 1024, 768); /* Mac OS stops it at its edges */
+    CHECK(at.x == 0 && at.y == 767);
+    rb_pointer_rel_track(&at, NAN, 1, 1024, 768);
+    CHECK(at.x == 0 && at.y == 767);
+    at = (struct rb_pointer_delta){NAN, 5};
+    rb_pointer_rel_track(&at, 3, 3, 1024, 768);
+    CHECK(isnan(at.x));
+}
+
+/* Mac OS X 10.2's per-report acceleration and the paced reports that undo it. */
+static void test_osx_reports(void)
+{
+    /* The measured curve: slow reports move far less than their counts, fast
+     * ones more; the inverse maps back. */
+    CHECK(near(rb_osx_report_pixels(1), 0.12, 1e-9));
+    CHECK(near(rb_osx_report_pixels(16), 9.22, 1e-9));
+    CHECK(near(rb_osx_report_pixels(20), (9.22 + 14.5) / 2, 1e-9));
+    CHECK(near(rb_osx_report_pixels(127), 202.3, 1e-9));
+    CHECK(rb_osx_report_pixels(0) == 0 && rb_osx_report_pixels(-3) == 0 && rb_osx_report_pixels(NAN) == 0);
+    for (double c = 0.5; c < 127; c += 0.5)
+        CHECK(near(rb_osx_report_counts(rb_osx_report_pixels(c)), c, 1e-9));
+    CHECK(rb_osx_report_counts(1000) == RB_OSX_REPORT_MAX);
+    CHECK(rb_osx_report_counts(0) == 0 && rb_osx_report_counts(NAN) == 0);
+    double mx, my;
+    rb_osx_report_move(16, 0, &mx, &my);
+    CHECK(near(mx, 9.22, 1e-9) && my == 0);
+    rb_osx_report_move(-16, 8, &mx, &my); /* size = 16 + 8 / 2 = 20 */
+    double k = rb_osx_report_pixels(20) / 20;
+    CHECK(near(mx, -16 * k, 1e-9) && near(my, 8 * k, 1e-9));
+
+    /* A 10-pixel move is one 17-count report, not ten counts' 5.6 pixels. */
+    struct rb_pointer_delta pend = {10, 0}, frac = {0}, moved = {0};
+    int32_t cx, cy;
+    CHECK(rb_osx_next_report(&pend, &frac, &cx, &cy));
+    CHECK(cx == 17 && cy == 0);
+    CHECK(near(rb_osx_report_counts(10), 16 + 8 * (10 - 9.22) / (14.5 - 9.22), 1e-9));
+    CHECK(near(frac.x, rb_osx_report_counts(10) - 17, 1e-9));
+    CHECK(fabs(pend.x) < 1 && pend.y == 0);
+
+    /* Any move is delivered as reports of at most 127 counts per axis whose
+     * modelled pixels add up to the move (within half a pixel). */
+    const struct rb_pointer_delta moves[] = {{0.6, 0}, {-3, 2}, {250, -40}, {-1500, 900}, {37.5, 37.5}};
+    for (size_t i = 0; i < sizeof moves / sizeof moves[0]; i++) {
+        pend = moves[i];
+        frac = moved = (struct rb_pointer_delta){0};
+        int reports = 0;
+        while (rb_osx_next_report(&pend, &frac, &cx, &cy)) {
+            CHECK(abs(cx) <= RB_OSX_REPORT_MAX && abs(cy) <= RB_OSX_REPORT_MAX);
+            rb_osx_report_move(cx, cy, &mx, &my);
+            moved.x += mx;
+            moved.y += my;
+            CHECK(++reports < 100);
+        }
+        CHECK(fabs(pend.x) < 0.5 && fabs(pend.y) < 0.5);
+        CHECK(near(moved.x, moves[i].x, 0.5) && near(moved.y, moves[i].y, 0.5));
+    }
+    /* Under half a pixel waits for more; broken input is dropped. */
+    pend = (struct rb_pointer_delta){0.3, -0.2};
+    frac = (struct rb_pointer_delta){0};
+    CHECK(!rb_osx_next_report(&pend, &frac, &cx, &cy));
+    CHECK(pend.x == 0.3 && cx == 0 && cy == 0);
+    pend = (struct rb_pointer_delta){NAN, 4};
+    CHECK(!rb_osx_next_report(&pend, &frac, &cx, &cy));
+    CHECK(pend.x == 0 && pend.y == 0);
+}
+
 int main(void)
 {
     test_native_mouse();
+    test_absolute_to_relative();
+    test_osx_reports();
     struct rb_pointer_delta r = {0};
     int32_t x, y;
     /* Four half-pixel reports at 2x scaling still move one guest pixel. */

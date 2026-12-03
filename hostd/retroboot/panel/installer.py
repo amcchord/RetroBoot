@@ -646,11 +646,12 @@ class EraseConfirm(IScreen):
 
 def _fitting_guest_sizes(mode) -> list[str]:
     """Return guest screen presets that fit inside the physical display ``mode`` ([w, h, hz])."""
+    sizes = schema.guest_size_choices(None)     # no Mac chosen yet: 512 x 384 is a 68k Mac's
     if not mode or len(mode) < 2:
-        return list(schema.GUEST_SIZES)
+        return sizes
     mw, mh = int(mode[0]), int(mode[1])
     out = []
-    for s in schema.GUEST_SIZES:
+    for s in sizes:
         if s == "auto":
             out.append(s)
             continue

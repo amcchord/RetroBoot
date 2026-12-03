@@ -4,8 +4,10 @@
 
 Template and classification tests need nothing.  The HFS reader tests build a
 small volume with hfsutils (``hformat``/``hmkdir``/``hcopy``; skipped when
-absent).  RB_FIXTURE_68K_IMAGE=/copy/disk.img (root, Linux with the hfs
-module and fsck.hfs) runs prep68k.apply twice on a disposable copy.
+absent).  RB_TEST_LINUX_HFS=1 (root, Linux with the hfs module, fsck.hfs and
+hfsutils) writes files into copies of that volume through the Linux driver.
+RB_FIXTURE_68K_IMAGE=/copy/disk.img (root, Linux with the hfs module and
+fsck.hfs) runs prep68k.apply twice on a disposable copy.
 """
 import json
 import os
@@ -15,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from rbguestprep import hfs, hfsplus, pram68k, prep68k  # noqa: E402
@@ -115,6 +118,65 @@ def macbinary(name: str, type_: bytes, creator: bytes, data: bytes = b"", rsrc: 
 HFSUTILS = all(shutil.which(t) for t in ("hformat", "hmount", "hmkdir", "hcopy", "humount"))
 
 
+def build_volume(directory: str) -> str:
+    """A 4 MB HFS volume with a System Folder like a 68k Mac's (hfsutils)."""
+    image = os.path.join(directory, "vol.img")
+    # hfsutils keeps its state in ~/.hcwd (RetroBoot's isolated build: $RB_HFS_STATE)
+    env = dict(os.environ, HOME=directory, RB_HFS_STATE=directory)
+    with open(image, "wb") as f:
+        f.truncate(4 << 20)
+
+    def run(*cmd):
+        subprocess.run(cmd, check=True, capture_output=True, env=env)
+    run("hformat", "-l", "Macintosh HD", image)
+    try:
+        for d in ("System Folder", "System Folder:Preferences", "System Folder:Extensions",
+                  "System Folder:Extensions (Disabled)"):
+            run("hmkdir", ":" + d)
+        files = {
+            "System Folder:Preferences:General Controls Prefs": macbinary(
+                "General Controls Prefs", b"pref", b"MACS",
+                rsrc=fork([("Smrt", 0, "", bytes.fromhex("00000042"))])),
+            "System Folder:System": macbinary(
+                "System", b"zsys", b"MACS",
+                rsrc=fork([("vers", 1, "", bytes.fromhex("081080000000") + b"\x038.1\x0aMac OS 8.1"),
+                           ("vm  ", 0, "", bytes.fromhex("00000000"))])),
+            "Shutdown Check": macbinary("Shutdown Check", b"pref", b"MACS", flags=0x4000),
+            "System Folder:Preferences:TCP/IP Preferences": macbinary(
+                "TCP/IP Preferences", b"pref", b"ztcp", rsrc=fork(prep68k.TCPIP_68K_RESOURCES)),
+        }
+        for i, (dest, blob) in enumerate(files.items()):
+            src = os.path.join(directory, f"f{i}.bin")
+            with open(src, "wb") as f:
+                f.write(blob)
+            run("hcopy", "-m", src, ":" + dest)
+    finally:
+        subprocess.run(["humount"], capture_output=True, env=env)
+    # bless the System Folder (drFndrInfo[0]) as Mac OS does
+    with hfs.Volume(image) as vol:
+        sysf = vol.lookup(["System Folder"])
+    with open(image, "r+b") as f:
+        f.seek(1024 + 0x5C)
+        f.write(struct.pack(">I", sysf.cnid))
+    return image
+
+
+def catalog_facts(image: str) -> dict:
+    """{file name: filFlags}, drNxtCNID and the highest catalog node ID in use."""
+    with hfs.Volume(image) as vol:
+        recs = list(vol.records())
+        return {"flags": {r.name: r.data[hfs.F_FLAGS] for r in recs if r.is_file},
+                "next_cnid": vol.next_cnid, "top": max(r.cnid for r in recs)}
+
+
+def alternate_next_cnid(image: str) -> int:
+    with open(image, "rb") as f:
+        f.seek((4 << 20) - 1024)
+        mdb = f.read(0x22)
+    assert mdb[:2] == b"BD"
+    return struct.unpack(">I", mdb[0x1E:0x22])[0]
+
+
 @unittest.skipUnless(HFSUTILS, "needs hfsutils to build a test volume")
 class HFSVolumeTests(unittest.TestCase):
     """A 4 MB HFS volume with a System Folder like a 68k Mac's."""
@@ -122,46 +184,7 @@ class HFSVolumeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.dir = tempfile.mkdtemp(prefix="rbprep68k-test-")
-        cls.image = os.path.join(cls.dir, "vol.img")
-        env = dict(os.environ, HOME=cls.dir)     # hfsutils keeps its state in ~/.hcwd
-        with open(cls.image, "wb") as f:
-            f.truncate(4 << 20)
-
-        def run(*cmd):
-            subprocess.run(cmd, check=True, capture_output=True, env=env)
-        run("hformat", "-l", "Macintosh HD", cls.image)
-        try:
-            for d in ("System Folder", "System Folder:Preferences", "System Folder:Extensions",
-                      "System Folder:Extensions (Disabled)"):
-                run("hmkdir", ":" + d)
-            files = {
-                "System Folder:General Controls Prefs": macbinary(
-                    "General Controls Prefs", b"pref", b"MACS",
-                    rsrc=fork([("Smrt", 0, "", bytes.fromhex("00000042"))])),
-                "System Folder:System": macbinary(
-                    "System", b"zsys", b"MACS",
-                    rsrc=fork([("vers", 1, "", bytes.fromhex("081080000000") + b"\x038.1\x0aMac OS 8.1"),
-                               ("vm  ", 0, "", bytes.fromhex("00000000"))])),
-                "Shutdown Check": macbinary("Shutdown Check", b"pref", b"MACS", flags=0x4000),
-                "System Folder:Preferences:TCP/IP Preferences": macbinary(
-                    "TCP/IP Preferences", b"pref", b"ztcp", rsrc=fork(prep68k.TCPIP_68K_RESOURCES)),
-            }
-            for i, (dest, blob) in enumerate(files.items()):
-                src = os.path.join(cls.dir, f"f{i}.bin")
-                with open(src, "wb") as f:
-                    f.write(blob)
-                parent, _, leaf = dest.rpartition(":")
-                if leaf == "General Controls Prefs":
-                    dest = "System Folder:Preferences:General Controls Prefs"
-                run("hcopy", "-m", src, ":" + dest)
-        finally:
-            subprocess.run(["humount"], capture_output=True, env=env)
-        # bless the System Folder (drFndrInfo[0]) as Mac OS does
-        with hfs.Volume(cls.image) as vol:
-            sysf = vol.lookup(["System Folder"])
-        with open(cls.image, "r+b") as f:
-            f.seek(1024 + 0x5C)
-            f.write(struct.pack(">I", sysf.cnid))
+        cls.image = build_volume(cls.dir)
 
     @classmethod
     def tearDownClass(cls):
@@ -190,6 +213,47 @@ class HFSVolumeTests(unittest.TestCase):
         self.assertEqual(r["network_stack"], "open-transport")        # Mac OS 8
         self.assertEqual(r["tcpip"], "retroboot-dhcp")
         self.assertEqual(r["appletalk"], "missing")
+        self.assertEqual(r["catalog"], {"reserved_file_flags": [], "next_cnid": "ok"})
+
+    def test_repair_catalog_flags_and_next_cnid(self):
+        """What the Linux hfs driver leaves (file flag 0x80, a next node ID already in use)
+        is put back in place: the thread-exists bit stays, forks and other records do not change."""
+        copy = os.path.join(self.dir, "catalog.img")
+        shutil.copyfile(self.image, copy)
+        before = catalog_facts(copy)
+        tcp_flags, sys_flags = before["flags"]["TCP/IP Preferences"], before["flags"]["System"]
+        with hfs.Volume(copy, writable=True) as vol:
+            index = vol.index()
+            tcp = vol.lookup(["System Folder", "Preferences", "TCP/IP Preferences"], index)
+            vol.set_file_flags(tcp, tcp_flags | 0x80)       # as the driver leaves RetroBoot Idle
+            vol.set_file_flags(vol.lookup(["System Folder", "System"], index), sys_flags | 0x40)
+            vol.set_next_cnid(before["top"])                # as the 7.0 kernel's driver left it
+            vol.flush()
+        r = prep68k.inspect(copy, "none")["catalog"]
+        self.assertEqual(r, {"reserved_file_flags": ["System", "TCP/IP Preferences"], "next_cnid": "in-use"})
+
+        res = prep68k.repair_catalog(copy)
+        self.assertEqual(res, {"file_flags_cleared": [f"System (0x{sys_flags | 0x40:02x})",
+                                                      f"TCP/IP Preferences (0x{tcp_flags | 0x80:02x})"],
+                               "next_cnid": [before["top"], before["top"] + 1]})
+        after = catalog_facts(copy)
+        self.assertEqual(after["flags"], before["flags"])        # locked/thread bits kept
+        self.assertEqual(after["next_cnid"], before["top"] + 1)
+        self.assertEqual(alternate_next_cnid(copy), before["top"] + 1)
+        with hfs.Volume(copy) as vol:
+            rec = vol.lookup(["System Folder", "Preferences", "TCP/IP Preferences"])
+            self.assertEqual(vol.read_fork(rec, "rsrc"), fork(prep68k.TCPIP_68K_RESOURCES))
+        self.assertEqual(prep68k.inspect(copy, "none")["catalog"], {"reserved_file_flags": [], "next_cnid": "ok"})
+        self.assertEqual(prep68k.repair_catalog(copy), {"file_flags_cleared": [], "next_cnid": None})
+
+    def test_repair_catalog_never_lowers_next_cnid(self):
+        copy = os.path.join(self.dir, "nextid.img")
+        shutil.copyfile(self.image, copy)
+        with hfs.Volume(copy, writable=True) as vol:
+            vol.set_next_cnid(5000)
+            vol.flush()
+        self.assertEqual(prep68k.repair_catalog(copy), {"file_flags_cleared": [], "next_cnid": None})
+        self.assertEqual(catalog_facts(copy)["next_cnid"], 5000)
 
     def test_shutdown_warning_off_in_place_and_idempotent(self):
         copy = os.path.join(self.dir, "warn.img")
@@ -260,6 +324,103 @@ class PramTests(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(d)), ["pram.img", "victim"])
 
 
+LINUX_HFS = (os.environ.get("RB_TEST_LINUX_HFS") == "1" and sys.platform.startswith("linux")
+             and hasattr(os, "geteuid") and os.geteuid() == 0 and HFSUTILS and bool(shutil.which("fsck.hfs")))
+
+
+@unittest.skipUnless(LINUX_HFS, "set RB_TEST_LINUX_HFS=1 (root, Linux hfs module, fsck.hfs, hfsutils)")
+class LinuxDriverTests(unittest.TestCase):
+    """Files prep68k writes through the Linux hfs driver leave a catalog Mac OS accepts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.mkdtemp(prefix="rbprep68k-driver-")
+        cls.image = build_volume(cls.dir)
+        # hfsutils leaves reserved catalog fields that hfsprogs repairs (as install68k does)
+        ok, out = prep68k.fsck(cls.image, repair=True)
+        assert ok, out[-400:]
+        ok, out = prep68k.fsck(cls.image, repair=False)
+        assert ok, out[-400:]
+        cls.rsrc = fork([("INIT", 128, "", bytes.fromhex("4e75"))])
+        cls.finfo = b"INITRBid" + bytes(8)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def copy(self, name):
+        path = os.path.join(self.dir, name)
+        shutil.copyfile(self.image, path)
+        return path
+
+    def assertCatalogClean(self, image):
+        facts = catalog_facts(image)
+        self.assertEqual({k: hex(v) for k, v in facts["flags"].items() if v & ~hfs.FILE_FLAGS_MAC}, {})
+        self.assertGreater(facts["next_cnid"], facts["top"])
+        self.assertEqual(prep68k.inspect(image, "none")["catalog"], {"reserved_file_flags": [], "next_cnid": "ok"})
+        ok, out = prep68k.fsck(image, repair=False)
+        self.assertTrue(ok, out[-400:])
+
+    def test_driver_flag_without_repair(self):
+        """Records what the driver itself writes (the reason for repair_catalog)."""
+        image = self.copy("raw.img")
+        with mock.patch.object(prep68k, "repair_catalog"):
+            prep68k._write_file(image, ["System Folder", "Extensions"], "RetroBoot Idle", self.rsrc,
+                                self.finfo, replace=False)
+        facts = catalog_facts(image)
+        print(json.dumps({"driver_flags": hex(facts["flags"]["RetroBoot Idle"]),
+                          "next_cnid": facts["next_cnid"], "top": facts["top"], "kernel": os.uname().release}))
+        self.assertIn(facts["flags"]["RetroBoot Idle"] & ~hfs.FILE_FLAGS_MAC, (0x00, 0x80))
+
+    def test_write_file_and_replace_leave_a_clean_catalog(self):
+        image = self.copy("write.img")
+        prep68k._write_file(image, ["System Folder", "Extensions"], "RetroBoot Idle", self.rsrc,
+                            self.finfo, replace=False)
+        self.assertCatalogClean(image)
+        newer = fork([("INIT", 128, "", bytes.fromhex("4e714e75"))])
+        prep68k._write_file(image, ["System Folder", "Extensions"], "RetroBoot Idle", newer,
+                            self.finfo, replace=True)
+        self.assertCatalogClean(image)
+        with hfs.Volume(image) as vol:
+            rec = vol.lookup(["System Folder", "Extensions", "RetroBoot Idle"])
+            self.assertEqual(vol.read_fork(rec, "rsrc"), newer)
+            self.assertEqual(rec.data[hfs.F_FINFO:hfs.F_FINFO + 16], self.finfo)
+
+    def test_apply_without_driver_writes_still_repairs(self):
+        """apply's own final pass repairs a disk where nothing needed the driver."""
+        image = self.copy("apply-nowrite.img")
+        prep68k.apply(image, idle=False)                    # Shutdown Check, AppleTalk done
+        with hfs.Volume(image, writable=True) as vol:
+            rec = vol.lookup(["System Folder", "Preferences", "TCP/IP Preferences"])
+            old = rec.data[hfs.F_FLAGS]
+            vol.set_file_flags(rec, old | 0x80)
+            vol.flush()
+        report = prep68k.apply(image, idle=False)
+        self.assertEqual(report["shutdown_check"], "absent")
+        self.assertEqual(report["catalog"], {"file_flags_cleared": [f"TCP/IP Preferences (0x{old | 0x80:02x})"],
+                                             "next_cnid": None})
+        self.assertCatalogClean(image)
+
+    def test_apply_repairs_a_disk_prepared_earlier(self):
+        """A file left with the driver's flag by an earlier preparation is repaired by apply,
+        which also installs AppleTalk Preferences through the driver."""
+        image = self.copy("apply.img")
+        with hfs.Volume(image, writable=True) as vol:
+            rec = vol.lookup(["System Folder", "Preferences", "TCP/IP Preferences"])
+            old = rec.data[hfs.F_FLAGS]
+            vol.set_file_flags(rec, old | 0x80)
+            vol.flush()
+        report = prep68k.apply(image, idle=False)
+        self.assertEqual(report["prep_version"], 3)
+        self.assertEqual(report["shutdown_check"], "removed")     # a driver mount: repaired after it
+        self.assertEqual(report["appletalk"], "installed")
+        self.assertEqual(report["fsck_after"], "ok")
+        self.assertEqual(catalog_facts(image)["flags"]["TCP/IP Preferences"], old)
+        self.assertCatalogClean(image)
+        self.assertEqual(prep68k.apply(image, idle=False)["catalog"],
+                         {"file_flags_cleared": [], "next_cnid": None})
+
+
 @unittest.skipUnless(os.environ.get("RB_FIXTURE_68K_IMAGE") and hasattr(os, "geteuid") and os.geteuid() == 0,
                      "set RB_FIXTURE_68K_IMAGE to a disposable 68k disk copy (root, Linux)")
 class FixtureApplyTests(unittest.TestCase):
@@ -276,9 +437,11 @@ class FixtureApplyTests(unittest.TestCase):
         for key in ("tcpip", "appletalk"):
             if key in second:
                 self.assertIn(second[key], ("kept-retroboot", "existing-configuration-kept"))
+        self.assertEqual(second["catalog"], {"file_flags_cleared": [], "next_cnid": None})
         r = prep68k.inspect(image)
         self.assertTrue(r["clean"])
         self.assertEqual(r["shutdown_check"], "absent")
+        self.assertEqual(r["catalog"], {"reserved_file_flags": [], "next_cnid": "ok"})
 
 
 if __name__ == "__main__":

@@ -40,17 +40,30 @@ named "Control Strip Preferences") in a file of type ``pref``, creator
        screen's right - 1 on the right edge)
 ====== ====================================================================
 
+Mac OS 8.1's Control Strip (1.4.1, the control panel itself; Mac OS 8.1 (v3)
+and any 68k Mac where the user installed it) keeps the same file on its HFS
+startup disk with format 0x0141 ('pref' 18791) and the same screen rectangle
+and point at 0x0C and 0x14, written once the user collapses or moves the strip
+(until then it starts expanded in the bottom-left corner of any screen); its
+left edge is h 0.  Recorded on the emulated Quadra 800 at 640 x 480 and
+1024 x 768.  Like Mac OS 9's, it follows a live resolution change but takes
+the saved point as it is at startup, so a strip saved on the bottom edge of a
+640 x 480 screen came back 288 pixels above the bottom of a 1024 x 768 one.
+Any other format (System 7.5's Control Strip, an unknown version) is left alone.
+
 Only the screen and the point change (12 bytes in place, no allocation).
 """
 from __future__ import annotations
 
 import sys
 
-from . import hfsplus
+from . import hfs, hfsplus
 
 PREFS_NAME = "Control Strip Preferences"
 RES_TYPE = "pref"
-FORMAT = 0x0203
+FORMAT = 0x0203                # Mac OS 9 (Control Strip Extension)
+FORMAT_81 = 0x0141             # Mac OS 8.1 (Control Strip 1.4.1)
+FORMATS = (FORMAT, FORMAT_81)
 SCREEN_AT = 0x0C
 WHERE_AT = 0x14
 MIN_LEN = WHERE_AT + 4
@@ -74,7 +87,7 @@ def _s16(data: bytes, at: int) -> int:
 
 def parse(data: bytes) -> dict:
     """{"screen": (width, height), "top": v, "edge": h, "side": "left"|"right"} of a 'pref' resource."""
-    if len(data) < MIN_LEN or _u16(data, 0) != FORMAT:
+    if len(data) < MIN_LEN or _u16(data, 0) not in FORMATS:
         raise LayoutError(f"unexpected Control Strip settings (length {len(data)}, format {data[:2].hex()})")
     top, left, bottom, right = (_s16(data, SCREEN_AT + 2 * i) for i in range(4))
     if (top, left) != (0, 0) or not all(SIZE_RANGE[0] <= v <= SIZE_RANGE[1] for v in (bottom, right)):
@@ -116,8 +129,22 @@ def fitted(data: bytes, size: tuple[int, int]) -> bytes | None:
     return bytes(out)
 
 
-def _record(vol: hfsplus.Volume):
+def _volume(image: str, writable: bool = False):
+    """The startup volume: HFS (a 68k Mac's) or HFS+ (Mac OS 9's)."""
+    if hfs.is_hfs_standard(image):
+        return hfs.Volume(image, writable=writable)
+    return hfsplus.Volume(image, writable=writable)
+
+
+def _record(vol):
     """The Control Strip Preferences record in the blessed System Folder, or None."""
+    if isinstance(vol, hfs.Volume):
+        from .prep68k import PrepError, _system_folder as system_folder_68k
+        index = vol.index()
+        try:
+            return vol.lookup(system_folder_68k(vol, index) + ["Preferences", PREFS_NAME], index)
+        except (FileNotFoundError, PrepError):
+            return None
     from .prep import _system_folder
     try:
         return vol.lookup(_system_folder(vol) + ["Preferences", PREFS_NAME])
@@ -125,13 +152,13 @@ def _record(vol: hfsplus.Volume):
         return None
 
 
-def _entries(vol: hfsplus.Volume, rec) -> list[tuple]:
+def _entries(vol, rec) -> list[tuple]:
     return [r for r in hfsplus.parse_resource_fork(vol.read_fork(rec, "rsrc")) if r[0] == RES_TYPE]
 
 
 def state(image: str) -> dict:
     """Read-only: {"prefs": missing | no-settings | present | unexpected-layout, "strips": [...]}."""
-    with hfsplus.Volume(image) as vol:
+    with _volume(image) as vol:
         rec = _record(vol)
         if rec is None:
             return {"prefs": "missing", "strips": []}
@@ -142,8 +169,9 @@ def state(image: str) -> dict:
         try:
             for _t, rid, _n, _pos, data in entries:
                 info = parse(data)
-                strips.append({"id": rid, "screen": list(info["screen"]), "top": info["top"],
-                               "edge": info["edge"], "side": info["side"], "width": _u16(data, 6)})
+                strips.append({"id": rid, "format": f"0x{_u16(data, 0):04x}", "screen": list(info["screen"]),
+                               "top": info["top"], "edge": info["edge"], "side": info["side"],
+                               "width": _u16(data, 6)})
         except LayoutError:
             return {"prefs": "unexpected-layout", "strips": strips}
         return {"prefs": "present", "strips": strips}
@@ -156,7 +184,7 @@ def fit(image: str, size: tuple[int, int]) -> dict:
     {"result": "moved" | "unchanged" | "missing" | "no-settings" | "unexpected-layout",
      "from": [screen w, h, top, edge], "to": [...]} ("from"/"to" when moved).  A file in a
     layout RetroBoot does not know is left alone; nothing is ever created."""
-    with hfsplus.Volume(image, writable=True) as vol:
+    with _volume(image, writable=True) as vol:
         rec = _record(vol)
         if rec is None:
             return {"result": "missing"}

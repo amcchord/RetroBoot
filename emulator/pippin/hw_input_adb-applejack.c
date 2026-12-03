@@ -181,10 +181,22 @@ static int applejack_adb_request(ADBDevice *d, uint8_t *obuf,
                 d->devaddr = buf[1] & 0x0F;
                 return 0;
             }
-            d->devaddr = buf[1] & 0x0F;
+            /*
+             * Any other value asks for that handler ID; the address field is
+             * left alone, as DingusPPC's AdbAppleJack does (Power Rangers Zeo
+             * sends $60 $46 to the controller at address 15: taking the 0
+             * moved it off the polled addresses and froze the game).
+             *
+             * Like the real controller, the AppleJack only knows the mouse
+             * protocol it starts in (handler 1) and its own (handler 0x46).
+             * The Pippin ROM's ADB mouse driver asks for the extended mouse
+             * protocol (4), then 200 cpi (2), then 0x46, and stops at the
+             * first one the device keeps: accepting 2 or 4 left the
+             * controller in mouse mode, where only the trackball and the
+             * triggers reach Pippin software (RetroBoot issue #14).
+             */
             if (buf[2] == APPLEJACK_HANDLER_ID ||
-                buf[2] == APPLEJACK_DEFAULT_HANDLER_ID ||
-                buf[2] == 0x02) {
+                buf[2] == APPLEJACK_DEFAULT_HANDLER_ID) {
                 d->handler = buf[2];
             }
             break;

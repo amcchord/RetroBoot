@@ -765,8 +765,8 @@ void rb_cmdline_startup(const char *cmdline, struct rb_boot_startup *o)
             memcpy(buf, v, n);
             buf[n] = 0;
             char tail;
-            if (sscanf(buf, "%dx%d%c", &w, &h, &tail) == 2 && w >= RB_GUEST_MIN_W && h >= RB_GUEST_MIN_H &&
-                w <= RB_GUEST_MAX_W && h <= RB_GUEST_MAX_H) {
+            if (sscanf(buf, "%dx%d%c", &w, &h, &tail) == 2 && w >= RB_GUEST_FIXED_MIN_W &&
+                h >= RB_GUEST_FIXED_MIN_H && w <= RB_GUEST_MAX_W && h <= RB_GUEST_MAX_H) {
                 o->guest_w = w;
                 o->guest_h = h;
             }

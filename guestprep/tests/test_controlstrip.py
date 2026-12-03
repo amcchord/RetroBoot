@@ -7,7 +7,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-from rbguestprep import controlstrip as cs, hfsplus  # noqa: E402
+sys.path.insert(0, os.path.dirname(__file__))
+from rbguestprep import controlstrip as cs, hfs, hfsplus  # noqa: E402
+from test_prep68k import HFSUTILS, build_volume, macbinary  # noqa: E402
 
 # The first 32 bytes of 'pref' 3114 as the Control Strip of Mac OS 9.2.2 wrote it on RetroBoot's emulated
 # machine (hostd/reports/cardswitch-2026-10-13.md); the rest of the 920 bytes (the module list) is not used.
@@ -16,6 +18,11 @@ ATI_BOTTOM_LEFT = bytes.fromhex("0203 8000 0003 01c8 00000014 0000 0000 0270 034
 STD_RIGHT_MIDDLE = bytes.fromhex("0203 8000 0002 01c8 00000014 0000 0000 02d0 0438 0184 0437 0001 000a 1100 0100")
 ATI_RIGHT_COLLAPSED = bytes.fromhex("0203 8000 0002 0010 00000014 0000 0000 0270 0340 0259 033f 0001 000a 1100 0100")
 MODULES = bytes(range(256)) * 3 + bytes(120)          # stands in for the module list, never changed
+# Mac OS 8.1's Control Strip 1.4.1 ('pref' 17304, 376 bytes) on RetroBoot's emulated Quadra 800
+# (Mac OS 8.1 (v3), December 2 2026): collapsed on the bottom edge of 640 x 480, and expanded,
+# Option-dragged to the right edge of 512 x 384.
+Q81_BOTTOM_COLLAPSED = bytes.fromhex("0141 6005 0003 0010 00000014 0000 0000 01e0 0280 01c9 0000 0001 000a 1100 0100")
+Q81_RIGHT_512 = bytes.fromhex("0141 6005 0002 00d5 00000014 0000 0000 0180 0200 00bd 01ff 0001 000a 1100 0100")
 
 
 def pref(head: bytes) -> bytes:
@@ -33,6 +40,12 @@ class LayoutTests(unittest.TestCase):
                          {"screen": (1080, 720), "top": 388, "edge": 1079, "side": "right"})
         self.assertEqual(cs.parse(pref(ATI_RIGHT_COLLAPSED)),
                          {"screen": (832, 624), "top": 601, "edge": 831, "side": "right"})
+
+    def test_mac_os_8_1_files(self):
+        self.assertEqual(cs.parse(pref(Q81_BOTTOM_COLLAPSED)),
+                         {"screen": (640, 480), "top": 457, "edge": 0, "side": "left"})
+        self.assertEqual(cs.parse(pref(Q81_RIGHT_512)),
+                         {"screen": (512, 384), "top": 189, "edge": 511, "side": "right"})
 
     def test_unknown_layouts_are_refused(self):
         good = pref(STD_BOTTOM_LEFT)
@@ -100,6 +113,19 @@ class FitTests(unittest.TestCase):
         high = STD_BOTTOM_LEFT[:cs.WHERE_AT] + (0).to_bytes(2, "big") + STD_BOTTOM_LEFT[cs.WHERE_AT + 2:]
         self.assertEqual(self.fit(high, (832, 624))["top"], cs.MENU_BAR)
 
+    def test_mac_os_8_1_between_quadra_screens(self):
+        """Lab, Mac OS 8.1 (v3) in CT 300: without the fit, a strip collapsed on the bottom edge
+        at 640 x 480 started 288 px above the bottom of 1024 x 768; fitted it starts on the
+        bottom edge (745), at 512 x 384 too (361).  A right-edge strip keeps its side and share
+        of the height (189 of 384 -> 234 of 480, where Mac OS 8.1 then showed it)."""
+        to_xga = cs.fitted(pref(Q81_BOTTOM_COLLAPSED), (1024, 768))
+        self.assertEqual(cs.parse(to_xga), {"screen": (1024, 768), "top": 745, "edge": 0, "side": "left"})
+        self.assertEqual(to_xga[:cs.SCREEN_AT], Q81_BOTTOM_COLLAPSED[:cs.SCREEN_AT])     # format, collapsed
+        self.assertEqual(cs.parse(cs.fitted(to_xga, (512, 384)))["top"], 361)
+        right = cs.parse(cs.fitted(pref(Q81_RIGHT_512), (640, 480)))
+        self.assertEqual((right["top"], right["edge"], right["side"]), (234, 639, "right"))
+        self.assertIsNone(cs.fitted(pref(Q81_BOTTOM_COLLAPSED), (640, 480)))
+
     def test_bad_sizes(self):
         for size in ((0, 0), (100, 720), (1080, 9000)):
             with self.assertRaises(ValueError):
@@ -110,6 +136,64 @@ class FitTests(unittest.TestCase):
                                             ("pref", 3114, "Control Strip Preferences", pref(ATI_BOTTOM_LEFT))])
         entry = next(r for r in hfsplus.parse_resource_fork(fork) if r[0] == "pref")
         self.assertEqual(fork[entry[3] + cs.WHERE_AT:entry[3] + cs.WHERE_AT + 2], (601).to_bytes(2, "big"))
+
+
+@unittest.skipUnless(HFSUTILS, "needs hfsutils to build a test volume")
+class HFSVolumeTests(unittest.TestCase):
+    """A 68k Mac's HFS disk: the same fit through rbguestprep.hfs, in place."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp(prefix="rbcs68k-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.image = build_volume(self.dir)
+
+    def add_prefs(self, data: bytes):
+        fork = hfsplus.build_resource_fork([("STR ", -16397, "", b"\x05Hello"),
+                                            ("pref", 17304, cs.PREFS_NAME, data)])
+        src = os.path.join(self.dir, "prefs.bin")
+        with open(src, "wb") as f:
+            f.write(macbinary(cs.PREFS_NAME, b"pref", b"sdev", rsrc=fork))
+        env = dict(os.environ, HOME=self.dir, RB_HFS_STATE=self.dir)
+        subprocess.run(["hmount", self.image], check=True, capture_output=True, env=env)
+        try:
+            subprocess.run(["hcopy", "-m", src, ":System Folder:Preferences:" + cs.PREFS_NAME], check=True,
+                           capture_output=True, env=env)
+        finally:
+            subprocess.run(["humount"], capture_output=True, env=env)
+
+    def rsrc(self) -> bytes:
+        with hfs.Volume(self.image) as vol:
+            return vol.read_fork(vol.lookup(["System Folder", "Preferences", cs.PREFS_NAME]), "rsrc")
+
+    def test_without_prefs_nothing_happens(self):
+        self.assertEqual(cs.state(self.image), {"prefs": "missing", "strips": []})
+        with open(self.image, "rb") as f:
+            before = f.read()
+        self.assertEqual(cs.fit(self.image, (512, 384)), {"result": "missing"})
+        with open(self.image, "rb") as f:
+            self.assertEqual(f.read(), before)
+
+    def test_fit_on_an_hfs_disk(self):
+        self.add_prefs(pref(Q81_BOTTOM_COLLAPSED))
+        st = cs.state(self.image)
+        self.assertEqual(st["strips"], [{"id": 17304, "format": "0x0141", "screen": [640, 480], "top": 457,
+                                         "edge": 0, "side": "left", "width": 16}])
+        before = self.rsrc()
+        self.assertEqual(cs.fit(self.image, (1024, 768)),
+                         {"result": "moved", "from": [640, 480, 457, 0], "to": [1024, 768, 745, 0]})
+        after = self.rsrc()
+        self.assertEqual(len(after), len(before))
+        diff = [i for i in range(len(before)) if before[i] != after[i]]
+        self.assertTrue(diff and max(diff) - min(diff) < cs.MIN_LEN - cs.SCREEN_AT, diff)    # 12 bytes at most
+        self.assertEqual(cs.fit(self.image, (1024, 768)), {"result": "unchanged"})
+        self.assertEqual(cs.fit(self.image, (512, 384))["to"], [512, 384, 361, 0])
+
+    def test_an_unknown_format_is_left_alone(self):
+        """System 7.5's Control Strip or a version RetroBoot does not know."""
+        self.add_prefs(pref(b"\x01\x40" + Q81_BOTTOM_COLLAPSED[2:]))
+        before = self.rsrc()
+        self.assertEqual(cs.fit(self.image, (1024, 768)), {"result": "unexpected-layout"})
+        self.assertEqual(self.rsrc(), before)
 
 
 @unittest.skipUnless(os.environ.get("RB_CONTROLSTRIP_IMAGE"),

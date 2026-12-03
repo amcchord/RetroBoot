@@ -8,6 +8,7 @@ import { liveScreen } from '../screen.js';
 import { hw } from '../words.js';
 import { hostPower } from '../actions.js';
 import { openRomModal, isG5CompatibleOsx } from '../roms.js';
+import { formatValue } from '../schema.js';
 
 export const meta = { title: 'Display & Input', icon: 'display' };
 
@@ -62,6 +63,63 @@ const GAMEPAD_INPUT_LABELS = {
   select: 'Select / View',
   start: 'Start / Menu',
 };
+
+// The AppleJack button chart (hostd/retroboot/panel/pippin_oobe.py applejack_reference): each
+// AppleJack button, the controller buttons that press it and its keyboard key (presenter
+// rb_pippin_keyboard_bit). Numbered-button pads (Logitech Dual Action) use DirectInput order.
+const APPLEJACK_CHART = [
+  ['dpad_up', 'D-Pad Up', 'Up Arrow'],
+  ['dpad_down', 'D-Pad Down', 'Down Arrow'],
+  ['dpad_left', 'D-Pad Left', 'Left Arrow'],
+  ['dpad_right', 'D-Pad Right', 'Right Arrow'],
+  ['red', 'Red (bottom)', 'Z'],
+  ['yellow', 'Yellow (left)', 'X'],
+  ['green', 'Green (right)', 'C'],
+  ['blue', 'Blue (top)', 'V'],
+  ['ltrigger', 'Left Trigger', 'Q'],
+  ['rtrigger', 'Right Trigger', 'E'],
+  ['square', 'Square', '1'],
+  ['circle', 'Circle', '2'],
+  ['triangle', 'Triangle', '3'],
+];
+const JOYSTICK_BUTTON_NUMBERS = { west: 1, south: 2, east: 3, north: 4, tl: 5, tr: 6, tl2: 7, tr2: 8, select: 9, start: 10 };
+const TRACKBALL_SOURCES = {
+  bothTrackball: 'Left or right stick',
+  leftTrackball: 'Left stick',
+  rightTrackball: 'Right stick',
+  leftDpadRightTrackball: 'Right stick',
+  disabled: 'Not used',
+};
+
+function appleJackChart(map, stick, kbd, numbered) {
+  const dpadDefault = ['dpad_up', 'dpad_down', 'dpad_left', 'dpad_right'].every((d) => map[d] === d)
+    && !Object.entries(map).some(([k, v]) => String(v).startsWith('dpad_') && k !== v);
+  const leftDpad = stick === 'leftDpadRightTrackball';
+  const source = (target) => {
+    const names = Object.keys(GAMEPAD_INPUT_LABELS).filter((b) => map[b] === target)
+      .map((b) => GAMEPAD_INPUT_LABELS[b] + (numbered && JOYSTICK_BUTTON_NUMBERS[b] ? `, button ${JOYSTICK_BUTTON_NUMBERS[b]}` : ''));
+    if (leftDpad && target.startsWith('dpad_')) names.push('left stick');
+    return names.length ? names.join(' or ') : 'Not mapped';
+  };
+  const rows = [];
+  for (const [target, label, key] of APPLEJACK_CHART) {
+    if (dpadDefault && target.startsWith('dpad_')) {
+      if (target === 'dpad_up') rows.push(['D-Pad', leftDpad ? 'D-Pad or left stick' : 'D-Pad', kbd ? 'Arrow keys' : '—']);
+      continue;
+    }
+    rows.push([label, source(target), kbd ? key : '—']);
+  }
+  rows.push(['Trackball', TRACKBALL_SOURCES[stick] || TRACKBALL_SOURCES.bothTrackball, 'Mouse or trackpad']);
+  const chord = currentValue('input.recovery_chord') || 'ctrl+alt+delete';
+  const chordDef = store.settings?.defs.get('input.recovery_chord');
+  const chordText = chordDef ? formatValue(chordDef, chord) : (chord === 'ctrl+alt+delete' ? 'Control-Alt-Delete' : chord);
+  rows.push(['RetroBoot menu', `Home, or Select + Start${numbered ? ' (9 + 10)' : ''}`, chordText]);
+  return h('div', { class: 'aj-table-wrap' },
+    h('table', { class: 'aj-table' },
+      h('caption', { class: 'muted small' }, 'AppleJack buttons and what presses them'),
+      h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'AppleJack'), h('th', { scope: 'col' }, 'Game controller'), h('th', { scope: 'col' }, 'Keyboard'))),
+      h('tbody', null, ...rows.map(([a, c, k]) => h('tr', null, h('th', { scope: 'row' }, a), h('td', null, c), h('td', null, k))))));
+}
 
 function rotationText(s) {
   const d = s.display || {};
@@ -205,12 +263,16 @@ function appleJackWindow() {
       }
     }
   };
+  const pads = ((store.status || {}).input || {}).gamepads || [];
+  const numbered = pads.some((p) => p && p.layout === 'joystick');
   return win({ title: 'AppleJack Pippin Controller', icon: 'pippin' },
     kv([
-      ['Controller mode', mode || 'pippin'],
+      ['Controller mode on the Pippin', mode === 'off' ? 'Off' : 'AppleJack (Pippin)'],
       ['Analog sticks', stick],
       ['Keyboard mapping', kbd === false ? 'Off' : 'On (Arrows + Z/X/C/V + Q/E + 1/2/3)'],
     ]),
+    appleJackChart(Object.fromEntries(Object.entries(curMap).filter(([, v]) => v && v !== 'none')), stick, kbd !== false, numbered),
+    numbered ? null : h('p', { class: 'muted small' }, 'Pads with numbered buttons (such as the Logitech Dual Action): 1 = X, 2 = A, 3 = B, 4 = Y, 5/6 = LB/RB, 7/8 = LT/RT, 9 = Select, 10 = Start.'),
     h('p', { class: 'muted small' }, 'Home / Guide or Select + Start opens the in-game Pippin menu. Edit stick mode and keyboard mapping under Keyboard and Pointer, or customize button bindings below.'),
     h('div', { class: 'row-actions' },
       button('Configure Button Mapping…', { icon: 'pippin', className: 'btn-small', focusKey: 'aj-map-btn', onClick: editMapping }),

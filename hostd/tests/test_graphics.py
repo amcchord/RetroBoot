@@ -514,6 +514,44 @@ def test_start_screen_and_the_control_strip():
         td.cleanup()
 
 
+def test_68k_control_strip_gets_the_quadra_screen():
+    """A 68k Mac (Mac OS 8.1's Control Strip) gets the NuBus framebuffer's size, 512 x 384
+    included, never an ATI size; System 7 is left alone."""
+    td, paths, _m = setup()
+    try:
+        helpers.make_quadra_machine(paths.root)
+        helpers.make_quadra_machine(paths.root, "mac-os-7-5-5", "Mac OS 7.5.5", "7.5.5")
+        reg = MachineRegistry(paths)
+        m81, m755 = reg.get("mac-os-8-1"), reg.get("mac-os-7-5-5")
+        app, events = _app(paths, m81, {"display.graphics": "ati-radeon"}, [])  # an ATI choice made for OS 9
+        app.presenter.display = {"mode": [1280, 960, 60], "suggested_scale": 2}
+        calls = []
+
+        async def control_strip(image, size):
+            calls.append((image, tuple(size)))
+            return {"result": "moved", "from": [640, 480, 457, 0], "to": [*size, size[1] - 23, 0]}
+        app.guestprep.control_strip = control_strip
+        g = graphics.Graphics(app)
+        run(g.place_control_strip(m81))
+        from retroboot.display import guest_geometry
+        quadra_screen = guest_geometry(app.presenter.display, "auto", "auto", "quadra800")   # build_argv's -g
+        assert calls == [(m81.disk, quadra_screen)] and tuple(g.start_screen()) == quadra_screen
+        w, h = quadra_screen
+        assert events[-1] == ("control_strip", {"machine": m81.id, "screen": f"{w}x{h}", "result": "moved",
+                                                "from": [640, 480, 457, 0], "to": [w, h, h - 23, 0]})
+        app.settings.applied = {"display.guest_size": "512x384"}
+        run(g.place_control_strip(m81))
+        assert calls[-1] == (m81.disk, (512, 384))
+        app.settings.applied = {"display.guest_size": "1024x768"}
+        run(g.place_control_strip(m81))
+        assert calls[-1] == (m81.disk, (1024, 768))
+        app.supervisor.active_machine = lambda: m755
+        run(g.place_control_strip(m755))                                        # System 7.5.5: never
+        assert len(calls) == 3
+    finally:
+        td.cleanup()
+
+
 def test_guestprep_control_strip_adapter(tmp_path):
     from retroboot.guestprep import GuestPrep
 

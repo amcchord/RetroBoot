@@ -70,7 +70,7 @@ Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **
 | **Ctrl+Alt+Delete** | Opens **RetroBoot** window | Intercepted by RetroBoot; Mac OS never sees it. |
 
 - **Swap Command and Option (`Command key`):** Switch between **Mac-style (Win = Command)** and **PC-style (Alt = Command)** anytime (`input.swap_command_option`, applies live). If you plug in an Apple keyboard where `⌘` and `⌥` are already in Mac positions, leave this setting on **Mac-style**. (On the Planet Computers Gemini PDA, the presenter's Gemini layer maps Alt to Command and Fn+Alt/Ctrl to Option automatically.)
-- **Recovery keys (`input.recovery_chord`):** Choose **Control-Alt-Delete** (default on PC/Pi), **Control-Alt-Backspace** (default on Gemini PDA, where Delete is Fn+Backspace), or **Control-Alt-Escape**.
+- **Recovery keys (`input.recovery_chord`):** Choose **Control-Alt-Delete** (default on PC/Pi), **Control-Alt-Backspace** (default on Gemini PDA, where Delete is Fn+Backspace), **Control-Alt-Escape**, **Control-Shift-Delete**, or a single key: **F12**, **F13** (also a PC keyboard's **Print Screen**, which Mac OS treats as F13), or **Pause/Break**. A single key always opens RetroBoot and **no longer reaches Mac OS** (for example, Tiger's Dashboard key F12); the panel says so under the popup. Control-Shift-Delete and the single keys are meant for virtual machine windows and Linux desktops that keep Control-Alt for themselves (QEMU's windows, VirtualBox, GNOME's Control-Alt-Delete log-out dialog). Game controllers (**Home** or **Select+Start**) and the web **Screen** page's **Recovery…** button open the same window whatever you choose.
 
 ### Legacy Classic Mac Mouse Tracking (Default ON Since 3.2.0)
 
@@ -80,6 +80,7 @@ Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI 
 - **Mouse DPI (`input.mouse_dpi`, applies live):** Leave at **`0` (automatic)** to let RetroBoot read your device's `udev` `MOUSE_DPI` property (falling back to `1000` DPI if unreported), or type an explicit DPI between **`100` and `100,000`** to fine-tune sensitivity for high-DPI gaming mice.
 - **Pointer speed (`input.pointer_speed`, applies live):** Multiplies pointer travel (`0.5×` to `3.0×` in the local panel; `0.25×` to `4.0×` via Web/API).
 - **When Legacy tracking stays inactive:** Absolute input sources (touchscreens, stylus pens, KVM tablets, and the Web **Screen** page) and **Mac OS X** guests continue using direct absolute/relative coordinates automatically (`usb-tablet,axis-inset=75` on G5 Tiger). Unchecking **Legacy mouse tracking** takes effect when Mac OS restarts.
+- **Mac OS X 10.2 Jaguar with an absolute pointer:** Jaguar has only a relative USB mouse (`usb-mouse`), which ignores absolute positions. Starting with **5.2.1**, RetroBoot turns absolute pointers (VirtualBox **Mouse Integration**, Proxmox/QEMU USB tablets, KVM consoles, touchscreens, pens, and the web **Screen** page) into relative moves from where the cursor was left. It sends one mouse report per 16 ms, sized for Jaguar's own acceleration at its standard **Tracking Speed**, so the Mac's cursor follows the pointer to within a few pixels; clicks wait for the move to finish, so taps and drags land where you point. If you change Jaguar's **Tracking Speed** (System Preferences → Mouse), the cursor drifts from the pointer; touching any screen edge (for example the menu bar) lines them up again, and **Pointer speed** scales these moves if you want to compensate.
 - **Raspberry Pi Zero 2 W mouse, Finder idle & QFB responsiveness (`4.0.0` / PR #2):** Caps high-speed USB interrupt endpoints at 250 Hz while letting full-speed USB and Bluetooth mice use native intervals, wakes active display refresh immediately on relative pointer motion, narrows cursor damage and incremental local panel repaints, advances the first ADB poll in a burst, fixes the Quadra framebuffer (`QFB`) dirty-page race, and ships **RetroBoot Idle 1.1** (`rbidle-2`) to enter interrupt wait earlier when Mac OS 8.1 **Launcher** is idle in the foreground.
 
 ### USB Overdrive 1.4 & Natural Scrolling
@@ -95,16 +96,43 @@ Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI 
 
 ## Game Controllers (`Arrow keys`, `WASD`, `AppleJack`, or `Off`)
 
-USB gamepads and paired Bluetooth controllers (Xbox, PlayStation DualShock/DualSense, Nintendo Switch Pro, 8BitDo) work out of the box in Classic Mac games, **Apple / Bandai Pippin** titles, and RetroBoot's local Platinum menus (`presenter/src/gamepad.c`, BlueZ `UserspaceHID=true` & `ClassicBondedOnly=false` in `/etc/bluetooth/input.conf`, `72-retroboot-gamepad.rules`). RetroBoot reads up to **8** simultaneous controllers over `evdev`.
+USB gamepads and paired Bluetooth controllers work out of the box in Classic Mac games, **Apple / Bandai Pippin** titles, and RetroBoot's local Platinum menus (`presenter/src/gamepad.c`, BlueZ `UserspaceHID=true` & `ClassicBondedOnly=false` in `/etc/bluetooth/input.conf`, `72-retroboot-gamepad.rules`). RetroBoot reads up to **8** simultaneous controllers over `evdev`.
+
+### Supported controllers
+
+RetroBoot reads two kinds of controller:
+
+- **Standard gamepads** — controllers with named buttons (A/B/X/Y, shoulders, Start/Select): Xbox 360 / One / Series, PlayStation DualShock 4 / DualSense, Nintendo Switch Pro, 8BitDo in X-input or Switch mode, and most current pads.
+- **Numbered-button pads** — older and generic USB pads that identify themselves as a joystick with buttons numbered **1–12**: the **Logitech Dual Action** (and Logitech F310 / F710 / RumblePad 2 with the switch on **D**), "USB Gamepad" SNES- and PlayStation-style pads, and other DirectInput controllers. RetroBoot gives them the layout printed on the Dual Action: **1** = left (X), **2** = bottom (A), **3** = right (B), **4** = top (Y), **5 / 6** = LB / RB, **7 / 8** = LT / RT, **9** = Select, **10** = Start, **11 / 12** = stick clicks, **13** = Home. Their right stick works as a right stick (Pippin trackball), not as two half-pressed triggers; Bluetooth Xbox pads that report their sticks the same way get working analog triggers too.
+
+Mice, keyboards, touchscreens, touchpads and drawing tablets are never taken for controllers. The connected-controller lists (Pippin **Controller Mapping…**, the Pippin setup's controller step, and Web **Devices & Controllers**) show exactly the controllers RetroBoot reads; a controller that appears there responds in Mac OS and on the Pippin.
 
 Choose **Game controller** in **Keyboard & Mouse** (or **Controller Mapping…** / Web **Display & Input**, `input.gamepad_mode`, applies live):
 - **`Arrow keys`** *(default for Classic Mac)* — D-pad, HAT0, and left analog stick (50% press / 35% release hysteresis) send **Up / Down / Left / Right** arrow keys.
 - **`WASD`** — D-pad, HAT0, and left analog stick send **`W` / `S` / `A` / `D`**.
-- **`Apple Pippin (AppleJack)`** *(default for Pippin)* — Routes 18-bit AppleJack ADB buttons and analog-stick trackball movement directly to `-M pippin` (see [Chapter 13](13-apple-bandai-pippin.md#game-controllers-applejack-mapping--trackball-modes) for button remapping and trackball modes).
+- **`Apple Pippin (AppleJack)`** *(default for Pippin)* — Routes 18-bit AppleJack ADB buttons and analog-stick trackball movement directly to `-M pippin` (see [Chapter 13](13-apple-bandai-pippin.md#game-controllers-applejack-mapping--trackball-modes) for the AppleJack button chart, button remapping and trackball modes).
 - **`Off`** — Disables gamepad input routing.
 
-| Controller Input | Classic Mac (`Arrows` / `WASD`) | Local Panel / Game Chooser Navigation |
-| --- | --- | --- |
+| Controller Input | Numbered pad | Classic Mac (`Arrows` / `WASD`) | Local Panel / Game Chooser Navigation |
+| --- | --- | --- | --- |
+| **D-Pad / Hat / Left Stick** | D-pad / left stick | Arrow keys (or `W` / `A` / `S` / `D`) | Move focus / scroll lists |
+| **South button** (A / Cross) | **2** | **Space** | **Return** (Activate / Play / Continue) |
+| **East button** (B / Circle) | **3** | **Option (`⌥`)** | **Escape** (Back / Cancel) |
+| **West button** (X / Square) | **1** | **Control** | — |
+| **LB / L1** & **RB / R1** | **5** & **6** | **Control** (`L1`) / **Option (`⌥`)** (`R1`) | **Shift+Tab** (`LB`) / **Tab** (`RB`) |
+| **North button** (Y / Triangle) or **Start** | **4** or **10** | **Return** | **Y**: presses the focused button, checkbox or pop-up menu (**Space**); **Start**: **Return** (when not in chord) |
+| **Select** (Back / View) | **9** | **Escape** | — |
+| **Home / Guide** or **Select + Start** | **13**, or **9 + 10** | Opens **RetroBoot** overlay (`panel_chord`) | Opens / returns to **RetroBoot** overlay |
+
+The button you use to leave a RetroBoot menu (for example **A** on **Return to Mac OS**) is not passed on to Mac OS or the Pippin: release it, and the next press reaches the game.
+
+### If a controller doesn't respond
+
+- **It isn't listed as connected:** RetroBoot isn't reading it. Unplug it and plug it in again, try another USB port or cable, or pair it again under **Bluetooth**. A pad with a mode switch (Logitech **D** / **X**, 8BitDo start-button combinations) works in either mode.
+- **It is listed but a game ignores it:** check **Game controller** isn't **Off**, and that the game uses the keys the mode sends (**Arrow keys** or **WASD**); many Mac games let you choose their keys.
+- **Buttons are in unexpected places:** numbered-button pads follow the Dual Action layout above. On the Pippin you can move any button under **Display & Input → Configure Button Mapping…** in a paired browser.
+
+--- | --- | --- |
 | **D-Pad / Hat / Left Stick** | Arrow keys (or `W` / `A` / `S` / `D`) | Move focus / scroll lists |
 | **South button** (A / Cross) | **Space** | **Return** (Activate / Play / Continue) |
 | **East button** (B / Circle) | **Option (`⌥`)** | **Escape** (Back / Cancel) |

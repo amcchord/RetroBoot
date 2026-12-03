@@ -222,9 +222,50 @@ def _has(bits: int, *nums: int) -> bool:
 
 KEY_ENTER, KEY_A, KEY_Z, KEY_SPACE = 28, 30, 44, 57
 BTN_LEFT, BTN_TOOL_FINGER, BTN_TOUCH = 0x110, 0x145, 0x14A
-BTN_JOYSTICK, BTN_GAMEPAD = 0x120, 0x130
+BTN_MOUSE, BTN_TOOL_PEN, BTN_STYLUS = 0x110, 0x140, 0x14B
+BTN_JOYSTICK, BTN_DEAD, BTN_GAMEPAD, BTN_THUMBR = 0x120, 0x12F, 0x130, 0x13E
+BTN_DPAD_UP, BTN_DPAD_RIGHT = 0x220, 0x223
+ABS_X, ABS_Y, ABS_HAT0X, ABS_HAT0Y = 0x00, 0x01, 0x10, 0x11
+INPUT_PROP_POINTER, INPUT_PROP_DIRECT, INPUT_PROP_ACCELEROMETER = 0, 1, 6
 EV_KEY, EV_REL, EV_ABS = 1, 2, 3
 BUS_USB, BUS_BLUETOOTH, BUS_I8042 = 0x03, 0x05, 0x11
+
+
+def controller_layout(ev: int, key: int, ab: int, props: int = 0) -> str | None:
+    """The game controller class of an input device, as the presenter decides which devices it
+    reads (``rb_gamepad_classify_bits`` in presenter/src/gamepad.c; keep the two in step):
+    "gamepad" for the kernel's gamepad layout (BTN_SOUTH..BTN_THUMBR or the D-pad buttons),
+    "joystick" for HID "Joystick" pads with numbered buttons (BTN_TRIGGER..BTN_DEAD) and a stick
+    or hat, such as the Logitech Dual Action, or None (mice, keyboards, touch, pens)."""
+    def any_key(lo: int, hi: int) -> bool:
+        return bool(key >> lo & ((1 << (hi - lo + 1)) - 1))
+
+    if not _has(ev, EV_KEY):
+        return None
+    if any_key(BTN_GAMEPAD, BTN_THUMBR) or any_key(BTN_DPAD_UP, BTN_DPAD_RIGHT):
+        return "gamepad"
+    if not any_key(BTN_JOYSTICK, BTN_DEAD) or not _has(ev, EV_ABS):
+        return None
+    if any_key(BTN_MOUSE, BTN_JOYSTICK - 1):
+        return None
+    if any(_has(key, k) for k in (BTN_TOOL_PEN, BTN_STYLUS, BTN_TOOL_FINGER, BTN_TOUCH, KEY_A, KEY_Z, KEY_SPACE)):
+        return None
+    if any(_has(props, p) for p in (INPUT_PROP_POINTER, INPUT_PROP_DIRECT, INPUT_PROP_ACCELEROMETER)):
+        return None
+    if _has(ab, ABS_X, ABS_Y) or _has(ab, ABS_HAT0X, ABS_HAT0Y):
+        return "joystick"
+    return None
+
+
+def presenter_gamepads(app) -> list[dict] | None:
+    """The game controllers the presenter has open (its ``input`` state's ``gamepads``): the
+    ones that reach Mac OS or the Pippin. None when no presenter has reported a list."""
+    pres = getattr(app, "presenter", None)
+    pres_input = getattr(pres, "input", None) if pres is not None else None
+    pads = pres_input.get("gamepads") if isinstance(pres_input, dict) else None
+    if not isinstance(pads, list):
+        return None
+    return [p for p in pads if isinstance(p, dict)]
 
 
 class InputDevices:
@@ -251,9 +292,10 @@ class InputDevices:
             pointer = (_has(ev, EV_REL) and _has(rel, 0, 1) and _has(key, BTN_LEFT)) or \
                       (_has(ev, EV_ABS) and _has(ab, 0, 1) and (_has(key, BTN_TOUCH) or _has(key, BTN_LEFT)
                                                                 or _has(key, BTN_TOOL_FINGER)))
-            gamepad = _has(ev, EV_KEY) and any(_has(key, code) for code in (BTN_GAMEPAD, BTN_JOYSTICK, 0x131, 0x133, 0x134))
+            layout = controller_layout(ev, key, ab, _bits(_read(d / "properties")))
             out.append({"name": _read(d / "name") or "", "bus": bus, "uniq": (_read(d / "uniq") or "").upper(),
-                        "keyboard": keyboard, "pointer": pointer, "gamepad": gamepad})
+                        "keyboard": keyboard, "pointer": pointer, "gamepad": layout is not None,
+                        "layout": layout})
         return out
 
     def gamepads(self, devs: list[dict] | None = None) -> list[dict]:
@@ -265,6 +307,7 @@ class InputDevices:
                 "name": d["name"] or "Game Controller",
                 "bus": "bluetooth" if d["bus"] == BUS_BLUETOOTH else "usb",
                 "uniq": d["uniq"],
+                **({"layout": d["layout"]} if d.get("layout") else {}),
             })
         return out
 
@@ -876,7 +919,7 @@ class Bluetooth:
                     by_devnode[devnode] = existing
                 if existing.get("battery") is None and item.get("battery") is not None:
                     existing["battery"] = item["battery"]
-                for k in ("address", "le", "uniq"):
+                for k in ("address", "le", "uniq", "layout"):
                     if not existing.get(k) and item.get(k) is not None:
                         existing[k] = item[k]
                 if existing.get("bus") in (None, "usb") and item.get("bus") == "bluetooth":
@@ -891,6 +934,7 @@ class Bluetooth:
                 **({"address": item["address"]} if item.get("address") else {}),
                 **({"kind": item["kind"]} if item.get("kind") else {"kind": "gamepad"}),
                 **({"le": item["le"]} if "le" in item else {}),
+                **({"layout": item["layout"]} if item.get("layout") else {}),
             }
             out.append(entry)
             if devnode:
@@ -908,15 +952,15 @@ class Bluetooth:
                         "battery": d["battery"],
                         "le": d["le"],
                     })
-        pres = getattr(self.app, "presenter", None)
-        pres_input = getattr(pres, "input", None) if pres is not None else None
-        if isinstance(pres_input, dict):
-            for pad in pres_input.get("gamepads") or ():
+        pres_pads = presenter_gamepads(self.app)
+        for pad in pres_pads or ():
+            _merge(pad)
+        # The presenter's list is what reaches Mac OS or the Pippin: the kernel's own list
+        # stands in only while no presenter has reported one.
+        if pres_pads is None:
+            for pad in self.inputs.gamepads():
                 if isinstance(pad, dict):
                     _merge(pad)
-        for pad in self.inputs.gamepads():
-            if isinstance(pad, dict):
-                _merge(pad)
         return out
 
     def public(self, viewer: str | None = None, viewer_id: str | None = None) -> dict:

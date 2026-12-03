@@ -72,12 +72,50 @@ int main(void)
     CHECK_EQ(rb_qcode_swap_command_option(RB_Q_META_R), RB_Q_ALT_R);
     CHECK_EQ(rb_qcode_swap_command_option(RB_Q_A), RB_Q_A);
 
-    CHECK_EQ(rb_chord_parse("ctrl+alt+delete"), KEY_DELETE);
-    CHECK_EQ(rb_chord_parse("ctrl+alt+backspace"), KEY_BACKSPACE);
-    CHECK_EQ(rb_chord_parse("ctrl+alt+escape"), KEY_ESC);
+    CHECK_EQ(rb_chord_parse("ctrl+alt+delete"), KEY_DELETE | RB_CHORD_CTRL | RB_CHORD_ALT);
+    CHECK_EQ(rb_chord_parse("ctrl+alt+backspace"), KEY_BACKSPACE | RB_CHORD_CTRL | RB_CHORD_ALT);
+    CHECK_EQ(rb_chord_parse("ctrl+alt+escape"), KEY_ESC | RB_CHORD_CTRL | RB_CHORD_ALT);
+    CHECK_EQ(rb_chord_parse("ctrl+shift+delete"), KEY_DELETE | RB_CHORD_CTRL | RB_CHORD_SHIFT);
+    CHECK_EQ(rb_chord_parse("f12"), KEY_F12);
+    CHECK_EQ(rb_chord_parse("f13"), KEY_F13);
+    CHECK_EQ(rb_chord_parse("pause"), KEY_PAUSE);
     CHECK_EQ(rb_chord_parse("ctrl+alt+f1"), -1);
+    CHECK_EQ(rb_chord_parse("F12"), -1);
+    CHECK_EQ(rb_chord_parse(""), -1);
     CHECK_EQ(rb_chord_parse(NULL), -1);
-    CHECK(!strcmp(rb_chord_name(KEY_BACKSPACE), "ctrl+alt+backspace"));
+    CHECK(!strcmp(rb_chord_name(rb_chord_parse("ctrl+alt+backspace")), "ctrl+alt+backspace"));
+    CHECK(!strcmp(rb_chord_name(rb_chord_parse("ctrl+shift+delete")), "ctrl+shift+delete"));
+    CHECK(!strcmp(rb_chord_name(rb_chord_parse("pause")), "pause"));
+    CHECK(!strcmp(rb_chord_name(KEY_DELETE), "none")); /* a bare trigger is not Control-Alt-Delete */
+    CHECK(!strcmp(rb_chord_name(-1), "none"));
+
+    /* Control-Alt chords need both (Shift may be held too), as before. */
+    int cad = rb_chord_parse("ctrl+alt+delete");
+    CHECK(rb_chord_match(cad, KEY_DELETE, true, true, false));
+    CHECK(rb_chord_match(cad, KEY_DELETE, true, true, true));
+    CHECK(!rb_chord_match(cad, KEY_DELETE, true, false, true));
+    CHECK(!rb_chord_match(cad, KEY_DELETE, false, true, false));
+    CHECK(!rb_chord_match(cad, KEY_BACKSPACE, true, true, false));
+    /* Control-Shift-Delete: Alt is not needed, Shift is. */
+    int csd = rb_chord_parse("ctrl+shift+delete");
+    CHECK(rb_chord_match(csd, KEY_DELETE, true, false, true));
+    CHECK(!rb_chord_match(csd, KEY_DELETE, true, true, false));
+    CHECK(!rb_chord_match(csd, KEY_DELETE, false, false, true));
+    CHECK(!rb_chord_match(csd, KEY_BACKSPACE, true, false, true));
+    /* Single keys open RetroBoot alone or with any modifier, and nothing else does. */
+    int f12 = rb_chord_parse("f12");
+    CHECK(rb_chord_match(f12, KEY_F12, false, false, false));
+    CHECK(rb_chord_match(f12, KEY_F12, true, true, true));
+    CHECK(!rb_chord_match(f12, KEY_F11, false, false, false));
+    CHECK(!rb_chord_match(f12, KEY_DELETE, true, true, false));
+    int f13 = rb_chord_parse("f13");
+    CHECK(rb_chord_match(f13, KEY_F13, false, false, false));
+    CHECK(rb_chord_match(f13, KEY_SYSRQ, false, false, false)); /* Print Screen is Mac OS's F13 */
+    CHECK(!rb_chord_match(f12, KEY_SYSRQ, false, false, false));
+    CHECK(rb_chord_match(rb_chord_parse("pause"), KEY_PAUSE, false, false, false));
+    CHECK(!rb_chord_match(rb_chord_parse("pause"), KEY_F15, false, false, false));
+    CHECK(!rb_chord_match(-1, KEY_DELETE, true, true, true));
+    CHECK(!rb_chord_match(-1, 0xffff, true, true, true));
 
     CHECK(rb_evdev_is_modifier(KEY_LEFTCTRL));
     CHECK(rb_evdev_is_modifier(KEY_RIGHTMETA));

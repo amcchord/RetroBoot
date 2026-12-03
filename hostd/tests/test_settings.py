@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import unittest
+from dataclasses import replace
 from pathlib import Path
 
 import helpers  # noqa: F401  (sys.path)
@@ -105,6 +106,20 @@ class SchemaTests(unittest.TestCase):
             schema.validate_changes(cur, {"audio.volume": 10}, ctx)
         self.assertIn("Not available", cm.exception.fields["audio.volume"])
 
+    def test_recovery_keys_choices(self):
+        # #12: Control-Alt-Delete stays the default; the new choices avoid Control-Alt.
+        setting = schema.BY_KEY["input.recovery_chord"]
+        self.assertEqual(setting.default, "ctrl+alt+delete")
+        self.assertEqual(setting.apply, schema.LIVE)
+        self.assertEqual(set(setting.choice_labels), set(schema.RECOVERY_CHORDS))
+        for chord in ("ctrl+shift+delete", "f12", "f13", "pause"):
+            out = schema.validate_changes(schema.defaults(), {"input.recovery_chord": chord}, None)
+            self.assertEqual(out["input.recovery_chord"], chord)
+        self.assertEqual(set(schema.RECOVERY_KEY_NOTES), {"f12", "f13", "pause"})
+        for bad in ("F12", "ctrl+alt+f12", "", 12, None):
+            with self.assertRaises(schema.ValidationError):
+                schema.validate_changes(schema.defaults(), {"input.recovery_chord": bad}, None)
+
     def test_cross_validation(self):
         cur = schema.defaults()
         with self.assertRaises(schema.ValidationError):
@@ -130,8 +145,11 @@ class SchemaTests(unittest.TestCase):
                     self.assertEqual(enabled[v], f"{v}× — {size}")
                 for v, x in c.items():
                     if x.get("disabled"):
-                        self.assertIn("needs a larger display", x["label"])
-                        self.assertIn("at least 640 × 480", x["reason"])
+                        need = f"{640 * int(v)} × {480 * int(v)}"
+                        self.assertEqual(x["label"], f"{v}× — needs a larger display ({need})")
+                        # #10: the reason names the display the size needs and this one
+                        self.assertEqual(x["reason"], f"{v}× needs a display of at least {need}; "
+                                                      f"this display is {w} × {h}.")
         self.assertEqual(choices(1920, 1080)["auto"]["label"], "Automatic (2× — 960 × 540)")
         self.assertEqual(choices(3840, 2160)["auto"]["label"], "Automatic (4× — 960 × 540)")
         big = choices(5120, 2880)
@@ -141,6 +159,50 @@ class SchemaTests(unittest.TestCase):
         # Without a display every value is offered with a plain label.
         d = schema.BY_KEY["display.pixel_scale"].describe(None)
         self.assertEqual([c["label"] for c in d["choices"]], ["Automatic", "1×", "2×", "3×", "4×"])
+
+    def test_pixel_scale_reason_and_68k_sizes(self):
+        """#10: why 2×, 3× and 4× are dimmed, and the 68k Macs' 512 × 384 (2× on 1024 × 768)."""
+        ppc = schema.ValidationContext(display_mode=(1024, 768), values=schema.defaults())
+        m68k = replace(ppc, display_family="quadra800")
+        self.assertEqual(schema.pixel_scale_reason((1024, 768)),
+                         "2× needs a display of at least 1280 × 960; this display is 1024 × 768.")
+        self.assertEqual(schema.pixel_scale_reason((1024, 768), "quadra800"),
+                         "3× needs a display of at least 1536 × 1152; this display is 1024 × 768.")
+        self.assertIsNone(schema.pixel_scale_reason((3840, 2160)))
+        self.assertIn("up to 3840 × 2160", schema.pixel_scale_reason((5120, 2880)))
+        ps = schema.BY_KEY["display.pixel_scale"]
+        self.assertIn("2× needs a display of at least 1280 × 960", ps.describe(ppc)["help"])
+        got = {c["value"]: (c["label"], c.get("disabled", False)) for c in ps.describe(m68k)["choices"]}
+        self.assertEqual(got["2"], ("2× — 512 × 384", False))
+        self.assertEqual(got["3"], ("3× — needs a larger display (1536 × 1152)", True))
+        cur = schema.defaults()
+        self.assertEqual(schema.validate_changes(cur, {"display.pixel_scale": "2"}, m68k)["display.pixel_scale"], "2")
+        with self.assertRaises(schema.ValidationError) as cm:
+            schema.validate_changes(cur, {"display.pixel_scale": "2"}, ppc)
+        self.assertIn("needs a display of at least 1280 × 960", cm.exception.fields["display.pixel_scale"])
+        # 512 × 384: offered and accepted for a 68k Mac only
+        gs = schema.BY_KEY["display.guest_size"]
+        self.assertNotIn("512x384", [c["value"] for c in gs.describe(ppc)["choices"]])
+        self.assertEqual(next(c for c in gs.describe(m68k)["choices"] if c["value"] == "512x384")["label"],
+                         "512 × 384 (68k Macs)")
+        self.assertEqual(schema.validate_changes(cur, {"display.guest_size": "512x384"}, m68k)["display.guest_size"],
+                         "512x384")
+        with self.assertRaises(schema.ValidationError) as cm:
+            schema.validate_changes(cur, {"display.guest_size": "512x384"}, ppc)
+        self.assertIn("68k Macs", cm.exception.fields["display.guest_size"])
+        # judged for the Mac that will start when the same change picks it
+        fams = replace(ppc, machine_families={"q": "quadra800", "p": "powermac"}, machines={"q", "p"})
+        out = schema.validate_changes(cur, {"machine.active": "q", "display.guest_size": "512x384"}, fams)
+        self.assertEqual(out["display.guest_size"], "512x384")
+        with self.assertRaises(schema.ValidationError):
+            schema.validate_changes(dict(cur, **{"machine.active": "q"}),
+                                    {"machine.active": "p", "display.guest_size": "512x384"}, fams)
+        # a stored 512 × 384 under a PowerPC Mac: kept (and shown dimmed), it gives 640 × 480
+        stored = replace(ppc, values=dict(cur, **{"display.guest_size": "512x384"}))
+        c512 = next(c for c in gs.describe(stored)["choices"] if c["value"] == "512x384")
+        self.assertTrue(c512["disabled"])
+        self.assertIn("this Mac uses 640 × 480", gs.describe(stored)["help"])
+        schema.validate_complete(dict(cur, **{"display.guest_size": "512x384"}))
 
     def test_pixel_scale_validation(self):
         cur = schema.defaults()
@@ -278,6 +340,23 @@ class StoreTests(unittest.TestCase):
         self.assertIsNone(s2.store.notice)
         self.assertEqual(s2.desired["system.timezone"], "UTC")
         self.assertNotIn("removed.key", s2.desired)
+
+    def test_unknown_choice_from_a_newer_build_reads_as_the_default(self):
+        # Going back to an older RetroBoot after choosing a recovery key it lacks (#12): the
+        # value falls back to that build's default, and the rest of the store is kept.
+        s = self.svc()
+        s.patch(0, {"audio.volume": 30}, None)
+        s.mark_applied(["audio.volume"])
+        self.assertTrue(s.mark_known_good())
+        data = json.loads(self.path.read_text())
+        for values in (data["desired"], data["applied"], data["known_good"]["values"]):
+            values["input.recovery_chord"] = "ctrl+alt+f9"      # a choice this build does not know
+        self.path.write_text(json.dumps(data))
+        s2 = self.svc()
+        self.assertIsNone(s2.store.notice)
+        self.assertEqual(s2.desired["input.recovery_chord"], "ctrl+alt+delete")
+        self.assertEqual(s2.applied["input.recovery_chord"], "ctrl+alt+delete")
+        self.assertEqual(s2.desired["audio.volume"], 30)
 
     def test_confirm_and_revert(self):
         s = self.svc()

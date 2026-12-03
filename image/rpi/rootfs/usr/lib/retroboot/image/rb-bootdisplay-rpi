@@ -165,9 +165,19 @@ def main(argv, bd=None):
     pixel_scale = bd.configured_pixel_scale(settings)
     progress, guest_size = bd.configured_startup(settings)
     style = bd.configured_style(settings, opt(argv, '--machines', bd.MACHINES))
+    family = bd.configured_family(settings, opt(argv, '--machines', bd.MACHINES))
     if style == 'macosx':
         progress = False
     guest_size = bd.startup_card_size(opt(argv, '--graphics', bd.GRAPHICS), settings) or guest_size
+    display = opt(argv, '--display', bd.DISPLAY)
+    fb = scanout(display)
+    mm = rot = user_rot = None
+    lw = lh = None
+    if fb:
+        mm, rot, user_rot = bd.presenter_display(display, fb)
+        lw, lh = (fb['height'], fb['width']) if rot in (90, 270) else (fb['width'], fb['height'])
+    # 512x384 and a 68k-only pixel size (rb-bootdisplay boot_display, hostd display.py)
+    pixel_scale, guest_size = bd.boot_display(lw, lh, pixel_scale, guest_size, family)
     try:
         recorded = int(old.get('retroboot.startup_ms') or 0)
     except ValueError:
@@ -179,12 +189,8 @@ def main(argv, bd=None):
               'retroboot.rotation': old.get('retroboot.rotation'),
               'retroboot.checker_scale': old.get('retroboot.checker_scale'),
               'retroboot.startup_style': 'macosx' if style == 'macosx' else None}
-    display = opt(argv, '--display', bd.DISPLAY)
-    fb = scanout(display)
     if fb:
-        mm, rot, user_rot = bd.presenter_display(display, fb)
         values['retroboot.rotation'] = str(user_rot)
-        lw, lh = (fb['height'], fb['width']) if rot in (90, 270) else (fb['width'], fb['height'])
         scale = bd.effective_scale(lw, lh, pixel_scale)
         extra = ['--pixel-scale', pixel_scale, '--checker', 'auto', '--rotation', str(rot),
                  '--progress', 'on' if progress else 'off', '--guest-size', guest_size] + \

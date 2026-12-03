@@ -77,9 +77,14 @@ TIMING = '/var/lib/retroboot/state/startup-timing.json'
 GRAPHICS = '/var/lib/retroboot/state/graphics.json'
 # Mac OS's own Happy Mac (captured by the presenter), else the Platinum bundle's.
 ARTS = ('/var/lib/retroboot/state/startup-icon.rbi', '/var/lib/retroboot/assets/platinum/icons/overview-32.rbi')
-GUEST_SIZES = ('auto', '640x480', '800x600', '1024x768', '1152x870', '1280x1024')
+GUEST_SIZES = ('auto', '512x384', '640x480', '800x600', '1024x768', '1152x870', '1280x1024')
 # ARCHITECTURE 4.5, the same rule as presenter/src/scale.c and hostd/retroboot/display.py
 GUEST_MIN = (640, 480)
+# A 68k Mac (hostd display.py, GitHub issue #10): 512 x 384 (the 12" RGB display's) is its
+# smallest screen.  The checkerboard keeps the 640 x 480 rule; boot_display() hands the
+# splash and the presenter a 68k-only pixel size as "auto" with the concrete Mac screen.
+GUEST_MIN_68K = (512, 384)
+M68K_FAMILIES = ('quadra800',)
 GUEST_MAX = (3840, 2160)
 # a portrait (rotated) display: the same range on its side, 512 wide at least
 GUEST_PMIN = (512, 640)
@@ -105,13 +110,16 @@ def suggested_scale(width, height):
     return scale
 
 
-def pixel_scale_valid(width, height, scale):
+def pixel_scale_valid(width, height, scale, family=None):
     gw, gh = (width // scale // 8) * 8, height // scale
-    lo, hi = (GUEST_PMIN, GUEST_PMAX) if height > width else (GUEST_MIN, GUEST_MAX)
+    if height > width:
+        lo, hi = GUEST_PMIN, GUEST_PMAX
+    else:
+        lo, hi = (GUEST_MIN_68K if family in M68K_FAMILIES else GUEST_MIN), GUEST_MAX
     return lo[0] <= gw <= hi[0] and lo[1] <= gh <= hi[1]
 
 
-def effective_scale(width, height, pixel_scale='auto'):
+def effective_scale(width, height, pixel_scale='auto', family=None):
     """The scale in effect for a configured pixel size: auto = suggested; else
     the request when the display can use it, else the nearest size it can
     (smaller first)."""
@@ -119,9 +127,32 @@ def effective_scale(width, height, pixel_scale='auto'):
         return suggested_scale(width, height)
     req = int(pixel_scale)
     for scale in list(range(req, 0, -1)) + list(range(req + 1, 5)):
-        if pixel_scale_valid(width, height, scale):
+        if pixel_scale_valid(width, height, scale, family):
             return scale
     return suggested_scale(width, height)
+
+
+def boot_display(width, height, pixel_scale, guest_size, family=None):
+    """(pixel scale, guest size) as the splash and rb-presenter get them for the startup
+    Mac (hostd display.presenter_pixel_scale/presenter_guest_size): 512x384 is a 68k
+    Mac's size (another Mac starts at 640x480); a 68k Mac at a pixel size only it can
+    use (2 on 1024x768) is "auto" with its Mac screen as the guest size, which the
+    presenter draws at that factor on its own (640x480) grid.  width/height: the
+    logical display, or None when unknown (only the size is resolved then)."""
+    m68k = family in M68K_FAMILIES
+    if guest_size == '512x384' and not m68k:
+        guest_size = '640x480'
+    if not m68k or pixel_scale == 'auto' or not width or not height:
+        return pixel_scale, guest_size
+    scale = effective_scale(width, height, pixel_scale, family)
+    if pixel_scale_valid(width, height, scale):
+        return pixel_scale, guest_size
+    if guest_size == 'auto':
+        gw, gh = (width // scale // 8) * 8, height // scale
+        lo = GUEST_PMIN if height > width else GUEST_MIN_68K
+        hi = GUEST_PMAX if height > width else GUEST_MAX
+        guest_size = f'{max(lo[0], min(hi[0], gw))}x{max(lo[1], min(hi[1], gh))}'
+    return 'auto', guest_size
 
 
 def configured_pixel_scale(path=SETTINGS):
@@ -149,6 +180,22 @@ def configured_startup(path=SETTINGS):
     except (OSError, ValueError, AttributeError):
         return True, 'auto'
     return progress is not False, guest if guest in GUEST_SIZES else 'auto'
+
+
+def configured_family(path=SETTINGS, machines=MACHINES):
+    """The selected Mac's family (machine.json "family"; Power Mac when absent or unreadable)."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        values = data.get('desired') or data.get('applied') or data.get('settings') or {}
+        mid = values.get('machine.active')
+        if not isinstance(mid, str) or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,99}', mid):
+            return 'powermac'
+        with open(os.path.join(machines, mid, 'machine.json')) as f:
+            family = json.load(f).get('family', 'powermac')
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 'powermac'
+    return family if isinstance(family, str) else 'powermac'
 
 
 def configured_style(path=SETTINGS, machines=MACHINES):
@@ -340,6 +387,7 @@ def main(argv):
         return 2
     progress, guest_size = configured_startup(settings)
     style = configured_style(settings, option(argv, '--machines', MACHINES))
+    family = configured_family(settings, option(argv, '--machines', MACHINES))
     if style == 'macosx':
         progress = False
     if '--initial' in argv:
@@ -355,6 +403,7 @@ def main(argv):
     mm, rot, user_rot = presenter_display(option(argv, '--display', DISPLAY), fb)
     # The pixel scale belongs to the logical (rotated) frame the guest sees.
     lw, lh = (fb['height'], fb['width']) if rot in (90, 270) else (fb['width'], fb['height'])
+    pixel_scale, guest_size = boot_display(lw, lh, pixel_scale, guest_size, family)
     scale = effective_scale(lw, lh, pixel_scale)
     art = option(argv, '--art')
     if art is None:

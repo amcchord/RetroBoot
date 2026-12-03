@@ -19,10 +19,24 @@ checkerboard agree.  Pure functions, no imports from the rest of hostd.
   (512 wide at least: the video driver's smallest live resize), and a
   classic size turns on its side when that is a valid portrait size
   (1024x768 -> 768x1024; 640x480 and 1152x870 stay).
+* 68k Macs (``family`` "quadra800", GitHub issue #10): the smallest Mac
+  screen is 512 x 384 (the Macintosh 12" RGB display's, as the LC and Color
+  Classic have), offered as a fixed size and used as the minimum when deciding
+  which pixel sizes a display offers, so 2x on a 1024 x 768 display gives
+  512 x 384.  PowerPC, Mac OS X and Pippin keep 640 x 480; a stored 512 x 384
+  is shown as 640 x 480 there (``resolved_guest_size``).  The presenter keeps
+  its own 640 x 480 grid for the checkerboard and the panel (whose windows
+  need it): ``presenter_pixel_scale`` hands it a 68k-only pixel size as
+  "auto" with the concrete Mac screen, which it draws at the largest whole
+  factor that fits -- the requested one.
 """
 from __future__ import annotations
 
 GUEST_MIN = (640, 480)
+# 68k Macs (nubus-qfb): the Macintosh 12" RGB display's 512 x 384.
+GUEST_MIN_68K = (512, 384)
+M68K_FAMILIES = ("quadra800",)
+SIZE_68K = "512x384"
 # Largest Mac OS screen verified with the r3 package and the RetroBoot video
 # driver (Mac OS 9.2 to the Finder at 3840x2160x32; the presenter has the same
 # limits in scale.h).
@@ -36,9 +50,22 @@ def portrait(width: int, height: int) -> bool:
     return height > width
 
 
-def guest_limits(width: int, height: int) -> tuple[tuple[int, int], tuple[int, int]]:
-    """(min, max) Mac screen for a display of this orientation."""
-    return (GUEST_PMIN, GUEST_PMAX) if portrait(width, height) else (GUEST_MIN, GUEST_MAX)
+def is_68k(family: str | None) -> bool:
+    return family in M68K_FAMILIES
+
+
+def guest_limits(width: int, height: int, family: str | None = None) -> tuple[tuple[int, int], tuple[int, int]]:
+    """(min, max) Mac screen for a display of this orientation (and startup Mac family)."""
+    if portrait(width, height):
+        return GUEST_PMIN, GUEST_PMAX
+    return (GUEST_MIN_68K if is_68k(family) else GUEST_MIN), GUEST_MAX
+
+
+def resolved_guest_size(guest_size: str | None, family: str | None = None) -> str:
+    """display.guest_size for this startup Mac: 512 x 384 is a 68k size; any other
+    Mac shows its nearest size, 640 x 480."""
+    gs = guest_size or "auto"
+    return "640x480" if gs == SIZE_68K and not is_68k(family) else gs
 
 
 def suggested_scale(width: int, height: int) -> int:
@@ -59,11 +86,11 @@ def clamp_guest(gw: int, gh: int, limits: tuple = (GUEST_MIN, GUEST_MAX)) -> tup
     return (max(lo[0], min(hi[0], gw)), max(lo[1], min(hi[1], gh)))
 
 
-def pixel_scale_valid(width: int, height: int, s: int) -> bool:
+def pixel_scale_valid(width: int, height: int, s: int, family: str | None = None) -> bool:
     if s not in PIXEL_SCALES:
         return False
     gw, gh = scaled_guest_size(width, height, s)
-    lo, hi = guest_limits(width, height)
+    lo, hi = guest_limits(width, height, family)
     return lo[0] <= gw <= hi[0] and lo[1] <= gh <= hi[1]
 
 
@@ -78,18 +105,30 @@ def requested_scale(value) -> int:
     return s if s in PIXEL_SCALES else 0
 
 
-def effective_scale(width: int, height: int, pixel_scale="auto") -> int:
+def effective_scale(width: int, height: int, pixel_scale="auto", family: str | None = None) -> int:
     req = requested_scale(pixel_scale)
     if not req:
         return suggested_scale(width, height)
     for s in list(range(req, 0, -1)) + list(range(req + 1, PIXEL_SCALES[-1] + 1)):
-        if pixel_scale_valid(width, height, s):
+        if pixel_scale_valid(width, height, s, family):
             return s
     return suggested_scale(width, height)
 
 
-def auto_guest_size(width: int, height: int, s: int) -> tuple[int, int]:
-    return clamp_guest(*scaled_guest_size(width, height, s), guest_limits(width, height))
+def auto_guest_size(width: int, height: int, s: int, family: str | None = None) -> tuple[int, int]:
+    return clamp_guest(*scaled_guest_size(width, height, s), guest_limits(width, height, family))
+
+
+def presenter_pixel_scale(width: int, height: int, pixel_scale="auto", family: str | None = None):
+    """display_config ``pixel_scale`` for the presenter, whose grid (checkerboard, panel)
+    keeps 640 x 480 at least: a pixel size only a 68k Mac can use there (2x on
+    1024 x 768) goes as "auto" -- with the Mac screen as a fixed size (``guest_geometry``),
+    which the presenter draws at the largest whole factor that fits, the requested one."""
+    req = requested_scale(pixel_scale)
+    if not req or not is_68k(family):
+        return pixel_scale
+    s = effective_scale(width, height, pixel_scale, family)
+    return pixel_scale if pixel_scale_valid(width, height, s) else "auto"
 
 
 def oriented_size(width: int, height: int, gw: int, gh: int) -> tuple[int, int]:
@@ -101,48 +140,76 @@ def oriented_size(width: int, height: int, gw: int, gh: int) -> tuple[int, int]:
     return gw, gh
 
 
-def unavailable_reason(width: int, height: int, s: int) -> str | None:
+def needed_display(width: int, height: int, s: int, family: str | None = None) -> tuple[int, int]:
+    """The smallest display (this orientation) that offers pixel size s: the Mac
+    screen at s, (floor(W/s/8)*8, floor(H/s)), reaches the minimum exactly there."""
+    lo, _hi = guest_limits(width, height, family)
+    return lo[0] * s, lo[1] * s
+
+
+def unavailable_reason(width: int, height: int, s: int, family: str | None = None) -> str | None:
+    """Why pixel size s isn't offered on a width x height display, or None."""
     gw, gh = scaled_guest_size(width, height, s)
-    lo, hi = guest_limits(width, height)
+    lo, hi = guest_limits(width, height, family)
     if gw < lo[0] or gh < lo[1]:
-        return (f"The Mac screen would be {gw} × {gh}; Mac OS needs at least "
-                f"{lo[0]} × {lo[1]}.")
+        nw, nh = needed_display(width, height, s, family)
+        return f"{s}× needs a display of at least {nw} × {nh}; this display is {width} × {height}."
     if gw > hi[0] or gh > hi[1]:
-        return (f"The Mac screen would be {gw} × {gh}; RetroBoot supports up to "
+        return (f"{s}× would make the Mac screen {gw} × {gh}; RetroBoot supports up to "
                 f"{hi[0]} × {hi[1]}.")
     return None
 
 
-def pixel_scale_choices(width: int, height: int) -> list[dict]:
+def pixel_scale_choices(width: int, height: int, family: str | None = None) -> list[dict]:
     """Every numeric pixel scale for a display: Mac screen size, availability."""
     out = []
     for s in PIXEL_SCALES:
         gw, gh = scaled_guest_size(width, height, s)
-        reason = unavailable_reason(width, height, s)
+        reason = unavailable_reason(width, height, s, family)
         out.append({"scale": s, "size": [gw, gh], "available": reason is None, "reason": reason})
     return out
 
 
-def integer_factor(width: int, height: int, gw: int, gh: int, pixel_scale="auto", scale: int | None = None) -> int:
+def integer_factor(width: int, height: int, gw: int, gh: int, pixel_scale="auto", scale: int | None = None,
+                   family: str | None = None) -> int:
     """The factor a guest of gw x gh is drawn at with integer scaling: the
     pixel scale when it fits, else (and for auto) the largest that fits; 0
     when even 1x does not fit (the presenter then fits it smoothly)."""
     k = min(width // gw, height // gh) if gw and gh else 0
     if requested_scale(pixel_scale) and k > 0:
-        s = scale or effective_scale(width, height, pixel_scale)
+        s = scale or effective_scale(width, height, pixel_scale, family)
         k = min(k, s)
     return k
 
 
-def guest_geometry(display: dict | None, guest_size: str, pixel_scale="auto") -> tuple[int, int]:
+def guest_geometry(display: dict | None, guest_size: str, pixel_scale="auto",
+                   family: str | None = None) -> tuple[int, int]:
     """Boot framebuffer size for ``-g``: the presenter's guest target for this
     display and these settings (presenter/src/scale.c rb_auto_guest_size with
-    rb_effective_scale), so the guest starts at its final size."""
+    rb_effective_scale), so the guest starts at its final size.  ``family`` is the
+    startup Mac's (68k Macs: 512 x 384 and the pixel sizes it allows)."""
     mode = display.get("mode") if display else None
+    guest_size = resolved_guest_size(guest_size, family)
     if guest_size and guest_size != "auto":
         gw, gh = (int(v) for v in guest_size.split("x"))
         return oriented_size(int(mode[0]), int(mode[1]), gw, gh) if mode else (gw, gh)
     if not mode:
         return 1024, 768
     w, h = int(mode[0]), int(mode[1])
-    return auto_guest_size(w, h, effective_scale(w, h, pixel_scale))
+    return auto_guest_size(w, h, effective_scale(w, h, pixel_scale, family), family)
+
+
+def presenter_guest_size(display: dict | None, guest_size: str, pixel_scale="auto",
+                         family: str | None = None) -> tuple[int, int] | None:
+    """display_config ``guest_size`` for the presenter: the fixed size (512 x 384 shown as
+    640 x 480 on a PowerPC Mac); a 68k Mac at a pixel size only it can use (see
+    ``presenter_pixel_scale``) gets its concrete Mac screen; else None (the
+    presenter's automatic size)."""
+    gs = resolved_guest_size(guest_size, family)
+    if gs != "auto":
+        gw, gh = (int(v) for v in gs.split("x"))
+        return gw, gh
+    mode = display.get("mode") if display else None
+    if mode and presenter_pixel_scale(int(mode[0]), int(mode[1]), pixel_scale, family) != pixel_scale:
+        return guest_geometry(display, "auto", pixel_scale, family)
+    return None

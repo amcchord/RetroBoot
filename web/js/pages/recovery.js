@@ -77,7 +77,7 @@ function settingsBlock() {
   ];
 }
 
-const CHORD_TEXT = { 'ctrl+alt+delete': 'Control-Alt-Delete', 'ctrl+alt+backspace': 'Control-Alt-Backspace', 'ctrl+alt+escape': 'Control-Alt-Escape' };
+const CHORD_TEXT = { 'ctrl+alt+delete': 'Control-Alt-Delete', 'ctrl+alt+backspace': 'Control-Alt-Backspace', 'ctrl+alt+escape': 'Control-Alt-Escape', 'ctrl+shift+delete': 'Control-Shift-Delete', f12: 'F12', f13: 'F13 or Print Screen', pause: 'Pause/Break' };
 
 function laptopBlock() {
   const m = store.settings;

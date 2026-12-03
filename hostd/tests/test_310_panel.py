@@ -489,6 +489,110 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(app.settings.desired["input.swap_command_option"])
         self.assertIn("Windows+Q", _all_text(sw.doc()))
 
+    async def _settle(self, panel, screen_type, tries: int = 50):
+        for _ in range(tries):
+            if isinstance(panel.screen, screen_type):
+                return
+            await asyncio.sleep(0)
+
+    async def test_display_sound_apply_stays_open_and_close(self):
+        """#11: Apply applies and keeps Display & Sound open on the same page with a short
+        confirmation; Close leaves it, and reads Cancel (Apply the default button) while the
+        window holds changes Apply hasn't saved."""
+        app = _FakeApp(self.root)
+        panel = Panel(app)
+        left = []
+
+        async def back():
+            left.append(True)
+        ds = DisplaySound(panel, back=back, page="keyboard")
+        await panel.show(ds)
+        btns = _all_buttons(ds.doc())
+        self.assertEqual([b for b in btns], ["cancel", "restart", "apply"])
+        self.assertEqual(btns["cancel"]["label"], "Close")
+        self.assertTrue(btns["cancel"].get("default"))
+        self.assertFalse(btns["apply"].get("default", False))
+        n = len(app.presenter.docs)
+        await ds.change("input.pointer_speed", "2.0")          # a popup that otherwise redraws nothing
+        self.assertEqual(len(app.presenter.docs), n + 1, "the window is redrawn when Close becomes Cancel")
+        btns = _all_buttons(app.presenter.docs[-1])
+        self.assertEqual(btns["cancel"]["label"], "Cancel")
+        self.assertTrue(btns["apply"]["default"] and not btns["cancel"].get("default"))
+        n = len(app.presenter.docs)
+        await ds.change("input.pointer_speed", "1.5")          # still changed: nothing to redraw
+        self.assertEqual(len(app.presenter.docs), n)
+
+        await ds.action("apply", {"input.pointer_speed": "2.0"})
+        await self._settle(panel, DisplaySound)
+        self.assertIs(panel.screen, ds)
+        self.assertEqual(ds.page, "keyboard")
+        self.assertEqual(app.started_jobs[-1], ("apply", {"restarting": False}))
+        self.assertEqual(app.settings.applied["input.pointer_speed"], 2.0)
+        self.assertEqual(left, [])
+        doc = app.presenter.docs[-1]
+        self.assertEqual(doc["id"], "display-sound")
+        self.assertIn("Changes applied.", _all_text(doc))
+        self.assertEqual(_all_buttons(doc)["cancel"]["label"], "Close")
+        self.assertEqual(doc["height"], DisplaySound.HEIGHT)
+        # The next change takes the confirmation away; switching pages keeps the edits.
+        await ds.change("input.legacy_mouse", False)
+        self.assertNotIn("Changes applied.", _all_text(app.presenter.docs[-1]))
+        await ds.change("page", "monitor")
+        self.assertEqual(_all_buttons(app.presenter.docs[-1])["cancel"]["label"], "Cancel")
+        # Cancel drops what Apply hasn't saved and leaves.
+        await ds.action("cancel", {})
+        self.assertEqual(left, [True])
+        self.assertTrue(app.settings.desired["input.legacy_mouse"])
+
+    async def test_display_sound_apply_keep_restart_and_failure_come_back(self):
+        """#11: a new display mode still asks Keep/Revert for 15 seconds, then returns to
+        Display & Sound; Apply and Restart closes the panel; a failed apply comes back too."""
+        app = _FakeApp(self.root)
+        app.supervisor.active = True
+        panel = Panel(app)
+        ds = DisplaySound(panel, page="monitor")
+        await panel.show(ds)
+
+        def job_with(result, state=SUCCEEDED, message=None):
+            def start(rev, restart, origin="panel"):
+                j = Job(id="apply", kind="settings.apply", resources=(), state=state, result=result)
+                j.message = message
+                j.done.set()
+                app.settings.applied.update(app.settings.desired)
+                return j
+            return start
+        app.apply_job = job_with({"confirm": {"keys": ["display.scaling"]}})
+        await ds.action("apply", {"display.scaling": "fit"})
+        await self._settle(panel, KeepSetting)
+        self.assertIsInstance(panel.screen, KeepSetting)
+        self.assertIs(panel.screen.previous, ds)
+        await panel.on_setting_confirmed()                      # Keep
+        self.assertIs(panel.screen, ds)
+        self.assertEqual(_find_id(ds.doc(), "display.scaling")["value"], "fit")
+        self.assertEqual(_all_buttons(ds.doc())["cancel"]["label"], "Close")
+
+        app.apply_job = job_with({"restarting": True})
+        await ds.change("audio.enabled", False)
+        await ds.action("restart", {})
+        for _ in range(50):
+            if not panel.visible:
+                break
+            await asyncio.sleep(0)
+        self.assertFalse(panel.visible, "Apply and Restart closes the panel while Mac OS restarts")
+
+        await panel.show(ds)
+        app.apply_job = job_with(None, state="failed", message="The display did not answer.")
+        await ds.change("display.scaling", "integer")
+        await ds.action("apply", {})
+        for _ in range(50):
+            if panel.screen.doc_id == "message":
+                break
+            await asyncio.sleep(0)
+        self.assertEqual(panel.screen.doc_id, "message")
+        await panel.screen.action("ok", {})
+        self.assertIs(panel.screen, ds)
+        self.assertNotIn("Changes applied.", _all_text(ds.doc()))
+
     async def test_display_sound_keyboard_and_sound_controls(self):
         app = _FakeApp(self.root)
         panel = Panel(app)
@@ -500,6 +604,16 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIn("0 = automatic", _all_text(doc))
         self.assertIsNotNone(_find_id(doc, "input.gamepad_mode"))
         self.assertIsNotNone(_find_id(doc, "input.natural_scroll"))
+
+        # Recovery keys (#12): every choice, and a note when a single key leaves Mac OS.
+        chord = _find_id(doc, "input.recovery_chord")
+        self.assertEqual([o["id"] for o in chord["options"]], list(schema.RECOVERY_CHORDS))
+        self.assertNotIn("no longer receives", _all_text(doc))
+        await ds.change("input.recovery_chord", "f12")
+        self.assertEqual(ds.values["input.recovery_chord"], "f12")
+        self.assertIn("Mac OS no longer receives F12.", _all_text(ds.doc()))
+        await ds.change("input.recovery_chord", "ctrl+shift+delete")
+        self.assertNotIn("no longer receives", _all_text(ds.doc()))
 
         # Strip whitespace & treat blank as 0 (#27).
         await ds.change("input.mouse_dpi", " 1600 ")
@@ -604,7 +718,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         await cl._load()
         txt = _all_text(cl.doc())
         self.assertIn("Mac OS 8.1 Mega Deluxe — Recommended", txt)
-        self.assertIn("Mac OS 8.1 (v2) — Classic Clean desktop", txt)
+        self.assertIn("Mac OS 8.1 (v3) — Classic Clean desktop", txt)
         self.assertNotIn("Mac OS 9.2.2", txt)
 
     async def test_update_copy_no_stale_installer_signin(self):

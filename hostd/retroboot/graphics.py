@@ -688,10 +688,12 @@ class Graphics:
         if display.get("guest_scale"):
             return int(display["guest_scale"])
         if screen and screen[0] > 0 and screen[1] > 0:
-            from .display import integer_factor
+            from .display import integer_factor, is_68k
             mode = display["mode"]
+            family = getattr(self.app.supervisor.active_machine(), "family", None)
             return integer_factor(int(mode[0]), int(mode[1]), int(screen[0]), int(screen[1]),
-                                  settings.get("display.pixel_scale", "auto"), display.get("scale"))
+                                  settings.get("display.pixel_scale", "auto"),
+                                  None if is_68k(family) else display.get("scale"), family)
         return display.get("scale") or auto_scale_for(display["mode"][0], display["mode"][1])
 
     def ui_context(self) -> dict:
@@ -769,6 +771,11 @@ class Graphics:
         m = self.app.supervisor.active_machine()
         pkg = self._pkg_for(m)
         settings = machine_settings(self.app.settings.applied, m, pkg)
+        if getattr(m, "quadra", False):
+            # A 68k Mac has only its NuBus framebuffer: quadra.build_argv's size (512 x 384 too).
+            from .display import guest_geometry
+            return guest_geometry(display, settings.get("display.guest_size", "auto"),
+                                  settings.get("display.pixel_scale", "auto"), getattr(m, "family", None))
         if getattr(m, "osx", False):
             if (card or self.next_card()) == ATI:
                 return osx_ati_screen(display, settings, self.exact())
@@ -779,7 +786,7 @@ class Graphics:
             return mac_screen(display, settings, self.exact())
         from .display import guest_geometry
         return guest_geometry(display, settings.get("display.guest_size", "auto"),
-                              settings.get("display.pixel_scale", "auto"))
+                              settings.get("display.pixel_scale", "auto"), getattr(m, "family", None))
 
     def current_screen(self) -> list[int] | None:
         """The Mac screen for status: Mac OS's own while it runs (the presenter's latest guest
@@ -800,8 +807,13 @@ class Graphics:
         (the card was switched, or the pixel size or display changed while Mac OS was shut
         down), move the saved place as Mac OS does when the screen changes while it runs:
         a strip on the bottom edge stays there, its side and state are kept.  12 bytes in
-        place, about 25 ms; nothing is created."""
+        place, about 25 ms; nothing is created.  A 68k Mac too (Mac OS 8.1's Control Strip
+        1.4.1, rbguestprep.controlstrip on its HFS disk), never System 7: a Mac without
+        saved Control Strip Preferences is left as it is."""
         fit = getattr(self.app.guestprep, "control_strip", None)
+        if machine is not None and getattr(machine, "quadra", False) and \
+                str((getattr(machine, "meta", None) or {}).get("os_version") or "").startswith("7"):
+            return
         size = self.start_screen() if machine is not None and fit is not None else None
         if size is None:
             return

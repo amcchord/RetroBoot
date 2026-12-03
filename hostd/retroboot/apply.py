@@ -17,7 +17,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from . import schema
+from . import display as dpolicy, schema
 from .jobs import Job, JobFailed
 from .settings import StaleRevision
 from .util import wall
@@ -43,17 +43,36 @@ class ApplyEngine:
         self.app = app
         self.settings = app.settings
         self._confirm_task: asyncio.Task | None = None
+        self.pushed_display: dict | None = None     # the last display_config sent
 
     # -- pushes ------------------------------------------------------------------
+    def display_family(self) -> str | None:
+        """The family of the applied startup Mac (the running one, else the next): a 68k
+        Mac's screen can be 512 x 384 (display.py)."""
+        sup = getattr(self.app, "supervisor", None)
+        try:
+            m = sup.active_machine() if sup is not None else None
+        except Exception:  # noqa: BLE001 - no machine registry yet
+            m = None
+        return getattr(m, "family", None)
+
     def display_config(self) -> dict:
         a = self.settings.applied
+        family = self.display_family()
+        display = getattr(getattr(self.app, "presenter", None), "display", None)
+        mode = (display or {}).get("mode")
         ps = a["display.pixel_scale"]
+        if mode:
+            # A 68k Mac at a pixel size only it allows (2x on 1024 x 768 gives 512 x 384): the
+            # presenter keeps its 640 x 480 grid and draws the fixed Mac screen at that factor.
+            ps = dpolicy.presenter_pixel_scale(int(mode[0]), int(mode[1]), ps, family)
+        gs = dpolicy.presenter_guest_size(display, a["display.guest_size"], a["display.pixel_scale"], family)
         # With the ATI Radeon Mac OS starts at ATI's own 640 x 480 (graphics.py): the
         # startup indicator and the checkerboard anchor follow that size.
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
         return {"scaling": a["display.scaling"],
                 "pixel_scale": "auto" if ps == "auto" else int(ps),
-                "guest_size": ati or list(schema.parse_size(a["display.guest_size"]) or []) or None,
+                "guest_size": ati or (list(gs) if gs else None),
                 "host_mode": schema.parse_host_mode(a["display.host_mode"]),
                 "primary": a.get("display.primary", "internal"),
                 # display.rotation: a fixed one, or "auto" (orientation.Rotation: the tilt sensor)
@@ -79,7 +98,9 @@ class ApplyEngine:
         return out
 
     async def push_display(self) -> bool:
-        return await self.app.presenter.try_request("display_config", **self.display_config()) is not None
+        cfg = self.display_config()
+        self.pushed_display = cfg
+        return await self.app.presenter.try_request("display_config", **cfg) is not None
 
     async def push_input(self) -> bool:
         return await self.app.presenter.try_request("input_config", **self.input_config()) is not None
@@ -217,6 +238,7 @@ class ApplyEngine:
         if "machine.active" in keys:
             await self.app.startup.push_config()
             await self.push_set_config()
+            await self.push_display()       # a 68k Mac's screen can be 512 x 384 (display.py)
             await self.update_boot_display(why="startup Mac")
         if "system.timezone" in keys:
             await self.apply_timezone()

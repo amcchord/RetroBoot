@@ -28,6 +28,9 @@ struct rb_scene_req {
     enum rb_reveal reveal;
     enum rb_panel_bg background;
     bool classic_guest;
+    /* "absolute_pointer": false: the guest's only pointer is a relative mouse
+     * (Mac OS X 10.2), so absolute input becomes relative moves (pointer.h) */
+    bool relative_only;
 };
 
 struct rb_display_req {
@@ -66,7 +69,7 @@ struct rb_input_req {
     bool has_swap;
     bool swap;
     bool has_chord;
-    int chord; /* evdev trigger */
+    int chord; /* rb_chord_parse(): evdev trigger | RB_CHORD_* modifiers */
     bool has_speed;
     double speed;
     bool has_legacy_mouse;

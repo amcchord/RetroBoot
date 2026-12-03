@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Generate and verify all 46 user-manual screenshots under docs/images/manual/.
+"""Generate and verify all 47 user-manual screenshots under docs/images/manual/.
 
 Sources:
-  - Group A (20 images): live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
+  - Group A (19 images): live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh 5.2.0 Web Management UI screenshots against an
+  - Group C (15 images): fresh 5.2.1 Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (MIT Platinum theme;
     RBUI_ASSETS / RB_PLATINUM_BUNDLE / --platinum never used), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (11 images): fresh 5.2.0 local Platinum panel renders generated from
+  - Group D (13 images): fresh 5.2.1 local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (MIT Platinum, 960x540, checkerboard,
     --no-cursor) cropped to window bounds + 32 px checkerboard padding.
@@ -242,7 +242,6 @@ GROUP_A_FULL = [
     ("panel-main-341.png", "3.5.1/qa-353-351-cad.png"),
     ("panel-printers-341.png", "3.4.2/qa-350-printers-click.png"),
     ("macos9-print-dialog.png", "3.4.1/qa-348-printdlg2.png"),
-    ("panel-keyboard-mouse.png", "3.2.0/qa-342-keyboard-mouse.png"),
     ("panel-web-helper.png", "3.2.0/qa-342-webhelper.png"),
     ("panel-web-helper-whitelist.png", "3.2.0/qa-342-whitelist.png"),
     ("panel-force-reboot.png", "3.2.0/qa-342-force-reboot.png"),
@@ -512,8 +511,8 @@ def build_manual_mock():
     # Scrub 0.2.0-dev from seeded logs
     for src_name, lines in m.logs.items():
         m.logs[src_name] = [
-            line.replace("0.2.0-dev", "5.2.0")
-            .replace("0.2.0", "5.2.0")
+            line.replace("0.2.0-dev", "5.2.1")
+            .replace("0.2.0", "5.2.1")
             .replace("os921", "os922-mega-deluxe-v7")
             .replace("9.2.0-rb3", "9.2.0-rb22")
             for line in lines
@@ -601,18 +600,18 @@ def build_manual_mock():
         "available": True,
         "reason": None,
         "current": {
-            "version": "5.2.0",
-            "build_id": "5.2.0-20261130T013000Z-84d0033c",
+            "version": "5.2.1",
+            "build_id": "5.2.1-20261203T150000Z-b5459e1a",
             "flavor": "product",
-            "label": "5.2.0 (build 2026-11-30 01:30)",
+            "label": "5.2.1 (build 2026-12-03 15:00)",
             "slot": "a",
         },
         "boot": {"kind": "normal", "committed": True},
         "staged": None,
         "previous": {
-            "version": "5.1.0",
-            "build_id": "5.1.0-20261129T224539Z-921dd0bd",
-            "label": "5.1.0 (build 2026-11-29 22:45)",
+            "version": "5.2.0",
+            "build_id": "5.2.0-20261130T013000Z-84d0033c",
+            "label": "5.2.0 (build 2026-11-30 01:30)",
             "newer": False,
             "update_capable": True,
             "slot": "b",
@@ -620,11 +619,18 @@ def build_manual_mock():
         "last_result": {
             "kind": "update",
             "result": "installed",
-            "version": "5.2.0",
-            "at": "2026-11-30T01:30:00Z",
-            "message": "RetroBoot was updated to 5.2.0.",
+            "version": "5.2.1",
+            "at": "2026-12-03T15:00:00Z",
+            "message": "RetroBoot was updated to 5.2.1.",
         },
         "history": [
+            {
+                "kind": "update",
+                "result": "installed",
+                "version": "5.2.1",
+                "at": "2026-12-03T15:00:00Z",
+                "message": "RetroBoot was updated to 5.2.1.",
+            },
             {
                 "kind": "update",
                 "result": "installed",
@@ -632,23 +638,16 @@ def build_manual_mock():
                 "at": "2026-11-30T01:30:00Z",
                 "message": "RetroBoot was updated to 5.2.0.",
             },
-            {
-                "kind": "update",
-                "result": "installed",
-                "version": "5.1.0",
-                "at": "2026-11-29T22:45:39Z",
-                "message": "RetroBoot was updated to 5.1.0.",
-            },
         ],
         "usb": [],
         "check": {
-            "at": "2026-11-30T01:40:00Z",
+            "at": "2026-12-03T15:10:00Z",
             "url": "https://mcchord.net/retroboot-downloads/feed.json",
             "found": None,
             "latest": {
-                "version": "5.2.0",
-                "build_id": "5.2.0-20261130T013000Z-84d0033c",
-                "label": "5.2.0 (build 2026-11-30 01:30)",
+                "version": "5.2.1",
+                "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+                "label": "5.2.1 (build 2026-12-03 15:00)",
                 "bytes": 607_682_560,
                 "notes": None,
             },
@@ -661,7 +660,7 @@ def build_manual_mock():
 
     def patched_status_json() -> dict:
         d = orig_status_json()
-        d["host"]["version"] = "5.2.0"
+        d["host"]["version"] = "5.2.1"
         active_id = m.applied.get("machine.active")
         active_m = m.machines.get(active_id) or {}
         if active_m:
@@ -672,15 +671,15 @@ def build_manual_mock():
             d["guest"]["cpu"] = active_m.get("cpu_label")
             d["graphics"]["family"] = active_m.get("family", "powermac")
         d["versions"] = {
-            "RetroBoot": "5.2.0",
-            "RetroBoot service": "5.2.0",
-            "Display service": "5.2.0",
+            "RetroBoot": "5.2.1",
+            "RetroBoot service": "5.2.1",
+            "Display service": "5.2.1",
             "Emulator": "QEMU 9.2.0 + ClassicMac patches",
             "G5 emulator": "QEMU 9.2.0 (PowerMac7,3)",
             "68k emulator": "QEMU 9.2.0 (Quadra 800)",
             "Host kernel": "6.12.48-amd64",
-            "Image": "retroboot-5.2.0-20261130T013000Z-84d0033c",
-            "Previous slot": "5.1.0-20261129T224539Z-921dd0bd",
+            "Image": "retroboot-5.2.1-20261203T150000Z-b5459e1a",
+            "Previous slot": "5.2.0-20261130T013000Z-84d0033c",
             "Package manifest": "sha256:7d1e9c0b4a…31f0",
             "Settings schema": str(m.schema_version),
         }
@@ -842,7 +841,7 @@ def capture_web(chrome: str, url: str, out: Path, size: tuple[int, int], scale: 
 
 
 def build_group_c() -> None:
-    print("=== Group C: 5.2.0 Web Management UI Screenshots ===")
+    print("=== Group C: 5.2.1 Web Management UI Screenshots ===")
     chrome = find_chrome()
     print(f"  Using browser: {chrome}")
     mock_server, m, handler_cls = build_manual_mock()
@@ -887,7 +886,7 @@ def build_group_c() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Group D — 11 Fresh 5.2.0 Local Platinum Panel Renders (rbui-render, MIT Platinum)
+# Group D — 12 Fresh 5.2.1 Local Platinum Panel Renders (rbui-render, MIT Platinum)
 # ---------------------------------------------------------------------------
 
 def _pure_qr_matrix(text: str) -> list[str]:
@@ -1243,24 +1242,27 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # 38. Display & Sound (Monitor tab)
         ds = c.DisplaySound(p, page="monitor")
         ds_doc = ds.doc()
+        # Display & Sound (Keyboard & Mouse tab): recovery-key choices (GitHub issue #12)
+        # and the Close button (#11); a fresh render replaces the 3.2.0 live capture.
+        km_doc = c.DisplaySound(p, page="keyboard").doc()
 
-        # 39. Software Update (5.2.0 installed, 5.1.0 previous, Clean Update)
+        # 39. Software Update (5.2.1 installed, 5.2.0 previous, Clean Update)
         app.updates.public = lambda: {
             "available": True,
             "reason": None,
             "current": {
-                "version": "5.2.0",
-                "build_id": "5.2.0-20261130T013000Z-84d0033c",
+                "version": "5.2.1",
+                "build_id": "5.2.1-20261203T150000Z-b5459e1a",
                 "flavor": "product",
-                "label": "5.2.0 (build 2026-11-30 01:30)",
+                "label": "5.2.1 (build 2026-12-03 15:00)",
                 "slot": "a",
             },
             "boot": {"kind": "normal", "committed": True},
             "staged": None,
             "previous": {
-                "version": "5.1.0",
-                "build_id": "5.1.0-20261129T224539Z-921dd0bd",
-                "label": "5.1.0 (build 2026-11-29 22:45)",
+                "version": "5.2.0",
+                "build_id": "5.2.0-20261130T013000Z-84d0033c",
+                "label": "5.2.0 (build 2026-11-30 01:30)",
                 "newer": False,
                 "update_capable": True,
                 "slot": "b",
@@ -1269,13 +1271,13 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             "history": [],
             "usb": [],
             "check": {
-                "at": "2026-11-30T01:40:00Z",
+                "at": "2026-12-03T15:10:00Z",
                 "url": "https://mcchord.net/retroboot-downloads/feed.json",
                 "found": None,
                 "latest": {
-                    "version": "5.2.0",
-                    "build_id": "5.2.0-20261130T013000Z-84d0033c",
-                    "label": "5.2.0 (build 2026-11-30 01:30)",
+                    "version": "5.2.1",
+                    "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+                    "label": "5.2.1 (build 2026-12-03 15:00)",
                     "bytes": 607_682_560,
                     "notes": None,
                 },
@@ -1302,9 +1304,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         bt_scr = bt_panel.BluetoothDevices(p)
         bt_doc = bt_scr.doc()
 
-        # 41. Diagnostics (5.2.0 and 192.168.1.50)
+        # 41. Diagnostics (5.2.1 and 192.168.1.50)
         saved_ctrl_ver = c.__version__
-        c.__version__ = "5.2.0"
+        c.__version__ = "5.2.1"
         try:
             diag = c.Diagnostics(p)
             await asyncio.sleep(0.2)
@@ -1446,10 +1448,18 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         pip_chooser_scr = pippin_oobe.PippinGameChooser(p, back=lambda: None, selected="racing-days")
         pip_chooser_doc = pip_chooser_scr.doc()
 
+        # 47. AppleJack button chart (Controller Mapping > All AppleJack Buttons, GitHub issue #14)
+        # with a numbered-button pad (presenter layout "joystick") connected.
+        app.presenter.gamepads = [
+            {"name": "Logitech Dual Action", "bus": "usb", "layout": "joystick"},
+        ]
+        pip_buttons_doc = pippin_oobe.PippinButtonsScreen(p, back=lambda: None).doc()
+
         docs = [
             ("panel-network-web-access.png", net_doc),
             ("panel-startup-disk.png", sd_doc),
             ("panel-display-sound.png", ds_doc),
+            ("panel-keyboard-mouse.png", km_doc),
             ("panel-speed-limit.png", speed_doc),
             ("panel-software-update.png", su_doc),
             ("panel-bluetooth.png", bt_doc),
@@ -1458,6 +1468,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("oobe-g5-tiger.png", g5_doc),
             ("oobe-pippin-wizard.png", pip_wiz_doc),
             ("pippin-game-chooser.png", pip_chooser_doc),
+            ("pippin-applejack-buttons.png", pip_buttons_doc),
         ]
         pairs = []
         for png_name, doc in docs:
@@ -1470,7 +1481,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
 
 
 def build_group_d() -> None:
-    print("=== Group D: 5.2.0 Local Platinum Panel Renders (MIT Platinum) ===")
+    print("=== Group D: 5.2.1 Local Platinum Panel Renders (MIT Platinum) ===")
     if not RBUI_RENDER.exists():
         raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
 
@@ -1515,6 +1526,7 @@ def verify_all() -> None:
             "panel-network-web-access.png",
             "panel-startup-disk.png",
             "panel-display-sound.png",
+            "panel-keyboard-mouse.png",
             "panel-speed-limit.png",
             "panel-software-update.png",
             "panel-bluetooth.png",
@@ -1523,9 +1535,10 @@ def verify_all() -> None:
             "oobe-g5-tiger.png",
             "oobe-pippin-wizard.png",
             "pippin-game-chooser.png",
+            "pippin-applejack-buttons.png",
         ]
     )
-    assert len(expected) == 46, f"Expected 46 outputs, got {len(expected)}"
+    assert len(expected) == 47, f"Expected 47 outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name
         if not p.is_file():

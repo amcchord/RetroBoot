@@ -49,6 +49,8 @@ Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input**
   </tr>
 </table>
 
+**Apply** saves the window's changes and keeps **Display & Sound** open on the same page with a short **Changes applied.** note, so you can try one setting after another (a new display mode still asks **Keep** / **Revert** first and then returns here). **Apply and Restart** applies restart-class changes and restarts Mac OS. The left button reads **Close** when nothing is waiting to be applied (it is then the default button, so **Return** closes the window) and **Cancel** while the window holds changes that **Apply** has not saved; **Cancel** drops them. **Escape** works as either. The **Main Volume** slider and **Mute** still apply at once.
+
 ### `Scaling`: `Sharp (whole pixels)` vs. `Fill the screen (smooth)`
 
 - **`Sharp (whole pixels)` (`integer`, default):** Every Mac pixel is drawn as an exact `s × s` square of physical display pixels using nearest-neighbor scaling, centered on a grid-aligned origin. Nothing blurs or shimmers.
@@ -56,7 +58,11 @@ Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input**
 
 ### `Pixel size` (`1×`–`4×` and `Automatic`)
 
-RetroBoot offers integer pixel sizes from **`1×`** up to **`4×`**. A numeric scale `s` is offered whenever dividing your display gives a Mac OS screen of at least **`640 × 480`** (up to `3840 × 2160` landscape, or `512 × 640` to `2160 × 3840` portrait), with width rounded down to a multiple of 8 pixels (`floor(W / s / 8) * 8 × floor(H / s)`).
+RetroBoot offers integer pixel sizes from **`1×`** up to **`4×`**. A numeric scale `s` is offered whenever dividing your display gives a Mac OS screen of at least **`640 × 480`** (up to `3840 × 2160` landscape, or `512 × 640` to `2160 × 3840` portrait), with width rounded down to a multiple of 8 pixels (`floor(W / s / 8) * 8 × floor(H / s)`). In other words, `s` needs a display of at least `640·s × 480·s`: `2×` needs `1280 × 960`, `3×` needs `1920 × 1440` and `4×` needs `2560 × 1920`.
+
+Sizes your display can't use are dimmed, and both the local panel (a note under **Pixel Size**) and the Web UI (the option's label and the setting's help) say why, for example *"2× needs a display of at least 1280 × 960; this display is 1024 × 768."*
+
+**68k Macs (Quadra 800: System 7.5.5, Mac OS 8.1):** the smallest Mac screen is **`512 × 384`**, the size of Apple's Macintosh 12" RGB Display (as on the LC and Color Classic). For a 68k startup Mac the pixel sizes are judged against `512 × 384` instead of `640 × 480`, so a `1024 × 768` display offers **`2×` (`512 × 384`)** and `3×` needs `1536 × 1152`. The checkerboard and the RetroBoot panel keep their own `640 × 480`-or-larger grid (the panel's windows need it); only Mac OS's pixels are doubled. PowerPC Macs, Mac OS X and the Pippin keep `640 × 480`: if you switch the startup Mac to one of them, a stored `2×` that its display can't use falls back to the nearest size it can (`1×` on `1024 × 768`).
 
 **`Automatic`** picks the largest whole factor `s` that keeps the Mac screen at least **`720 × 540`**:
 
@@ -85,7 +91,7 @@ From the moment the bootloader hands off to the kernel, RetroBoot draws a classi
 
 - **Mac screen (`display.guest_size`, applies live):**
   - **`Best for this display` (`auto`):** Gives Mac OS your display divided by the active pixel size (`960 × 540` at `2×` on 1080p, `1280 × 720` at `2×` on 1440p, etc.), using `qemu_vga.ndrv` (or `RetroBoot Display` with ATI Radeon) so Mac OS boots directly to that resolution.
-  - **Fixed sizes (`640×480`, `800×600`, `1024×768`, `1152×870`, `1280×1024`):** Centered on the screen. With **Sharp** scaling, RetroBoot draws at your chosen pixel size if it fits, or the largest integer factor that fits (for example, `1024 × 768` on a `1920 × 1080` display drops from `2×` to `1×` with black margins); if a fixed size exceeds the physical display, it smoothly downscales to fit.
+  - **Fixed sizes (`640×480`, `800×600`, `1024×768`, `1152×870`, `1280×1024`; `512×384` for 68k Macs only):** Centered on the screen. `512 × 384` is offered only while a 68k Mac is the startup Mac; any other Mac with it stored uses `640 × 480`, and the panel and Web UI say so. With **Sharp** scaling, RetroBoot draws at your chosen pixel size if it fits, or the largest integer factor that fits (for example, `1024 × 768` on a `1920 × 1080` display drops from `2×` to `1×` with black margins); if a fixed size exceeds the physical display, it smoothly downscales to fit.
   - **In-guest mode changes:** Resolutions chosen inside Mac OS's **Monitors** control panel or by full-screen games (such as *Zoombinis* or *Quake III* switching to `640 × 480`) are preserved and scaled live without fighting the game.
 - **Physical Display Resolution (`display.host_mode`):**
   - **`Automatic` (default):** Keeps the firmware's current video mode so the monitor never blanks or switches modes during startup.

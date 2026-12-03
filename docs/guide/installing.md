@@ -8,10 +8,10 @@ All **14 ready-to-run Macs** are built into RetroBoot's catalog—no extra setup
 
 ## Quick 3-step overview
 
-1. **Download:** Pick your installer from the [RetroBoot 5.2.0 downloads portal](https://mcchord.net/retroboot-downloads/):
-   - **x86-64 PC or Intel Mac:** download `retroboot-installer-5.2.0-product.iso` (USB/DVD) or `retroboot-installer-5.2.0-universal-product.img.xz` (universal USB/SD image for 64-bit/32-bit UEFI and BIOS x86 PCs/Macs plus Raspberry Pi 4/5).
-   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-5.2.0-rpi-product.img.xz` directly).
-   - **Raspberry Pi Zero 2 W:** download `retroboot-5.2.0-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5, Mac OS 8.1, and RetroBoot Idle 1.1; requires a USB OTG adapter/hub for keyboard & mouse).
+1. **Download:** Pick your installer from the [RetroBoot 5.2.1 downloads portal](https://mcchord.net/retroboot-downloads/):
+   - **x86-64 PC or Intel Mac:** download `retroboot-installer-5.2.1-product.iso` (USB/DVD) or `retroboot-installer-5.2.1-universal-product.img.xz` (universal USB/SD image for 64-bit/32-bit UEFI and BIOS x86 PCs/Macs plus Raspberry Pi 4/5).
+   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-5.2.1-rpi-product.img.xz` directly).
+   - **Raspberry Pi Zero 2 W:** download `retroboot-5.2.1-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5, Mac OS 8.1, and RetroBoot Idle 1.1; requires a USB OTG adapter/hub for keyboard & mouse).
 2. **Flash to USB or SD:** Use **balenaEtcher**, **Raspberry Pi Imager**, `dd` ([terminal examples](../dev/testing-other-hardware.md#write-the-stick)), or **Rufus in DD Image mode**.
    - **Windows Rufus tip:** When Rufus prompts for image mode, always select **Write in DD Image mode** (ISO mode breaks dual UEFI/BIOS boot and the `RBINSTEFI` setup folder).
    - **macOS popup warning:** Right after flashing finishes, macOS may say *"The disk you inserted was not readable by this computer."* Always click **Ignore** (or **Eject**) — **never click Initialize**, or it will erase the card/USB stick.
@@ -100,8 +100,10 @@ When installation completes, pull the USB stick out and click **Restart** to boo
 Verified on VirtualBox 6.0 and 7.1 (`x86_64` host):
 
 1. Create a **64-bit Linux** VM (for example **Debian (64-bit)** or **Other Linux (64-bit)**) with at least **1024 MiB RAM** (**2048 MiB+** recommended), **I/O APIC enabled**, **VMSVGA** or **VBoxVGA** graphics, and at least an **8 GiB** target disk. Do not pick 32-bit or **Mac OS X (32-bit)** guest profiles (`x86_64` CPU required).
-2. **Preferred boot media:** Attach `retroboot-installer-5.2.0-product.iso` to the IDE/SATA optical drive, or convert the extracted `.img` to a raw VMDK (`VBoxManage internalcommands createrawvmdk`) on SATA/IDE — both boot in UEFI and BIOS modes.
+2. **Preferred boot media:** Attach `retroboot-installer-5.2.1-product.iso` to the IDE/SATA optical drive, or convert the extracted `.img` to a raw VMDK (`VBoxManage internalcommands createrawvmdk`) on SATA/IDE — both boot in UEFI and BIOS modes.
 3. **If booting the Universal `.img` over VirtualBox USB:** VirtualBox's UEFI firmware loads EHCI (USB 2.0) and xHCI (USB 3.0) drivers, **not** USB 1.1 OHCI. Leaving USB 1.1 (OHCI) active prevents VirtualBox UEFI from seeing the USB stick (`No bootable option` / `No mapping found` in the EFI shell). Either enable **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** *and* disable OHCI, or boot from the `.iso` / SATA raw VMDK instead.
+4. **Opening RetroBoot:** VirtualBox does not pass **Ctrl+Alt+Delete** from the keyboard. Choose **Input → Keyboard → Insert Ctrl-Alt-Del** (or press **Host+Delete**; Host is Right Ctrl by default). In the window that opens you can set **Display & Sound → Keyboard → Recovery keys** to **Control-Shift-Delete**, **F12**, **F13** or **Pause/Break** instead.
+5. **Mac OS X 10.2 Jaguar:** RetroBoot `5.2.1` and later move Jaguar's cursor with VirtualBox's **Mouse Integration** pointer. On `5.2.0` and earlier the cursor does not follow it; untick **Input → Mouse Integration** there (release the captured mouse with the Host key).
 
 ## Installing on Raspberry Pi
 

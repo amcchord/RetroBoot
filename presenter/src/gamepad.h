@@ -104,10 +104,24 @@ struct rb_gamepad_abs_info {
 
 #define RB_GP_MAX_DEVS 8
 
+/* What kind of evdev device a game controller is (rb_gamepad_classify_bits). */
+enum rb_gamepad_class {
+    RB_GP_CLASS_NONE = 0,
+    /* The kernel's gamepad layout: BTN_SOUTH..BTN_THUMBR or BTN_DPAD_* (xpad, hid-playstation,
+     * hid-nintendo, HID "Game Pad" applications). */
+    RB_GP_CLASS_GAMEPAD = 1,
+    /* HID "Joystick" applications: numbered buttons BTN_TRIGGER..BTN_DEAD (0x120-0x12f) with a
+     * stick or hat, as the Logitech Dual Action (046d:c216) and most generic USB pads report. */
+    RB_GP_CLASS_JOYSTICK = 2,
+};
+
+const char *rb_gamepad_class_name(enum rb_gamepad_class cls); /* "gamepad", "joystick" or NULL */
+
 struct rb_gamepad_dev_info {
     char name[128];
     char devnode[128];
-    char bus[16]; /* "bluetooth" or "usb" */
+    char bus[16];    /* "bluetooth" or "usb" */
+    char layout[16]; /* rb_gamepad_class_name: "gamepad" or "joystick" */
 };
 
 struct rb_gamepad;
@@ -147,11 +161,31 @@ int rb_gamepad_devices(const struct rb_gamepad *gp, struct rb_gamepad_dev_info *
 /* Pure classification & event feeding (used both by Linux evdev reader and unit tests). */
 bool rb_gamepad_is_gamepad_bits(const unsigned long *evbits, size_t ev_longs, const unsigned long *keybits,
                                 size_t key_longs);
+/* The class of a device from its EVIOCGBIT event/key/abs bits and EVIOCGPROP properties
+ * (abs and prop may be NULL). Joystick-class devices need a stick or hat and are never
+ * mice, keyboards, touchscreens, touchpads, tablets or accelerometers. */
+enum rb_gamepad_class rb_gamepad_classify_bits(const unsigned long *evbits, size_t ev_longs,
+                                               const unsigned long *keybits, size_t key_longs,
+                                               const unsigned long *absbits, size_t abs_longs,
+                                               const unsigned long *propbits, size_t prop_longs);
+/* ABS_Z/ABS_RZ are the right stick (not analog triggers) on a device with both of them and
+ * neither ABS_RX nor ABS_RY: HID "Joystick" pads and Bluetooth Xbox pads on hid-generic. */
+bool rb_gamepad_z_rz_is_stick(const unsigned long *absbits, size_t abs_longs);
+/* Joystick-class buttons in the DirectInput order SDL's database gives the Logitech Dual
+ * Action: 1 west, 2 south, 3 east, 4 north, 5/6 TL/TR, 7/8 TL2/TR2, 9 select, 10 start,
+ * 11/12 thumbs, 13 mode. Returns the equivalent BTN_* gamepad code, or 0. */
+unsigned rb_gamepad_joystick_button(unsigned code);
 int rb_gamepad_add_slot(struct rb_gamepad *gp, const struct rb_gamepad_abs_info *abs_x,
                         const struct rb_gamepad_abs_info *abs_y);
 void rb_gamepad_set_slot_axes(struct rb_gamepad *gp, int slot, const struct rb_gamepad_abs_info *abs_rx,
                               const struct rb_gamepad_abs_info *abs_ry, const struct rb_gamepad_abs_info *abs_z,
                               const struct rb_gamepad_abs_info *abs_rz);
 void rb_gamepad_set_slot_info(struct rb_gamepad *gp, int slot, const char *name, const char *devnode, const char *bus);
+/* How the slot's buttons and axes read: its class (joystick-class buttons are translated with
+ * rb_gamepad_joystick_button) and whether ABS_Z/ABS_RZ are the right stick. */
+void rb_gamepad_set_slot_layout(struct rb_gamepad *gp, int slot, enum rb_gamepad_class cls, bool z_rz_stick);
+/* Analog triggers on ABS_BRAKE (left) and ABS_GAS (right), as Bluetooth Xbox pads report them. */
+void rb_gamepad_set_slot_triggers(struct rb_gamepad *gp, int slot, const struct rb_gamepad_abs_info *abs_brake,
+                                const struct rb_gamepad_abs_info *abs_gas);
 void rb_gamepad_remove_slot(struct rb_gamepad *gp, int slot);
 void rb_gamepad_feed_ev(struct rb_gamepad *gp, int slot, uint16_t type, uint16_t code, int32_t value);

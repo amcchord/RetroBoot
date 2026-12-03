@@ -23,6 +23,12 @@ enum rb_scaling { RB_SCALING_INTEGER = 0, RB_SCALING_FIT = 1 };
 #define RB_GUEST_MIN_H 480
 #define RB_GUEST_MAX_W 3840
 #define RB_GUEST_MAX_H 2160
+/* The smallest fixed Mac screen (display.guest_size): a 68k Mac's 512x384,
+ * the Macintosh 12" RGB display's. hostd sends it (or a 68k Mac's screen at a
+ * pixel size only a 68k Mac can use, with pixel_scale "auto") as a fixed guest
+ * size; the automatic size and the grid keep RB_GUEST_MIN_* (GitHub #10). */
+#define RB_GUEST_FIXED_MIN_W 512
+#define RB_GUEST_FIXED_MIN_H 384
 /* A portrait display (h > w, e.g. a rotated panel, 4.5): the same range on
  * its side, except that the narrowest Mac screen is 512 pixels wide (the
  * video driver's smallest live resize). */

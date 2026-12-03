@@ -19,6 +19,7 @@ from aiohttp.test_utils import TestServer
 
 import helpers
 from fakes.fake_presenter import FakePresenter
+from retroboot import schema
 from retroboot.hostd import Hostd
 from retroboot.remote import encode, keymap, paste
 from retroboot.remote import hub as hub_mod
@@ -97,6 +98,16 @@ class KeymapTests(unittest.TestCase):
         self.assertEqual(keymap.combo_keys("power"), [E["POWER"]])
         self.assertEqual(keymap.combo_keys("recovery", "ctrl+alt+backspace"),
                          [E["LEFTCTRL"], E["LEFTALT"], E["BACKSPACE"]])
+        # every input.recovery_chord choice: Control-Shift-Delete and the single keys (#12)
+        self.assertEqual(set(keymap.CHORD_KEYS), set(schema.RECOVERY_CHORDS))
+        self.assertEqual(keymap.combo_keys("recovery", "ctrl+shift+delete"),
+                         [E["LEFTCTRL"], E["LEFTSHIFT"], E["DELETE"]])
+        self.assertEqual(keymap.combo_keys("recovery", "f12"), [E["F12"]])
+        self.assertEqual(keymap.combo_keys("recovery", "f13"), [E["F13"]])
+        self.assertEqual(keymap.combo_keys("recovery", "pause"), [E["PAUSE"]])
+        self.assertEqual(keymap.combo_keys("recovery", "bogus"), [E["LEFTCTRL"], E["LEFTALT"], E["DELETE"]])
+        self.assertTrue(all(c in keymap.ALLOWED for chord in schema.RECOVERY_CHORDS
+                            for c in keymap.combo_keys("recovery", chord)))
         self.assertIsNone(keymap.combo_keys("rm -rf"))
         self.assertTrue(all(c in keymap.ALLOWED for name in keymap.COMBOS for c in keymap.combo_keys(name)))
 
@@ -569,6 +580,12 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         await ws.send_json({"t": "combo", "name": "recovery"})
         await self.wait(lambda: len(self.fp.remote.keys) == 6, "chord")
         self.assertEqual([k for k, d in self.fp.remote.keys if d], [E["LEFTCTRL"], E["LEFTALT"], E["DELETE"]])
+        # a single-key recovery choice (#12): the key bar presses that key alone
+        self.app.settings.set_desired_and_applied({"input.recovery_chord": "f12"}, self.app.validation_context())
+        self.fp.remote.keys.clear()
+        await ws.send_json({"t": "combo", "name": "recovery"})
+        await self.wait(lambda: len(self.fp.remote.keys) == 2, "single-key chord")
+        self.assertEqual(self.fp.remote.keys, [(E["F12"], True), (E["F12"], False)])
         # a long paste can be cancelled, and its modifiers are released
         self.fp.remote.keys.clear()
         await ws.send_json({"t": "type", "text": "ABCDEFGHIJ" * 20})

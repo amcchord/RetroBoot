@@ -604,7 +604,7 @@ class SettingsApply(Base):
         self.assertEqual((top["type"], top["rule"], top["height"]), ("band", "bottom", 76))
         bevels = find_item(doc, "page")
         self.assertEqual(([o["id"] for o in bevels["items"]], bevels["value"]), (["monitor", "sound", "keyboard"], "monitor"))
-        self.assertEqual((doc["height"], doc["width"]), (409, 507))
+        self.assertEqual((doc["height"], doc["width"]), (415, 507))
         self.assertIsNotNone(find_item(doc, "display.pixel_scale"))
         self.assertIsNotNone(find_item(doc, "display.guest_size"))
         self.assertIsNone(find_item(doc, "audio.enabled"))
@@ -614,7 +614,7 @@ class SettingsApply(Base):
         self.assertIsNone(find_item(doc, "audio.mute"))          # the test mixer has no switch
         self.fp.change("page", "sound")
         await helpers.wait_for(lambda: find_item(self.fp.doc, "audio.enabled") is not None, 5, what="Sound page")
-        self.assertEqual((find_item(self.fp.doc, "page")["value"], self.fp.doc["height"]), ("sound", 409))
+        self.assertEqual((find_item(self.fp.doc, "page")["value"], self.fp.doc["height"]), ("sound", 415))
         self.assertIsNone(find_item(self.fp.doc, "display.pixel_scale"))
         self.fp.change("page", "keyboard")
         await helpers.wait_for(lambda: find_item(self.fp.doc, "input.pointer_speed") is not None, 5,
@@ -635,7 +635,17 @@ class SettingsApply(Base):
         await helpers.wait_for(lambda: not find_item(self.fp.doc, "restart").get("disabled"), 5,
                                what="Apply and Restart enabled")
         self.fp.change("input.mouse_dpi", "64000")
+        await helpers.wait_for(lambda: find_item(self.fp.doc, "cancel")["label"] == "Cancel", 5,
+                               what="Cancel while there are unsaved changes")
         self.fp.click("apply")
+        # Apply keeps Display & Sound open (#11), on the same page, saying so; Close leaves.
+        await helpers.wait_for(lambda: self.fp.doc.get("id") == "display-sound" and
+                               "Changes applied." in json.dumps(self.fp.doc), 10, what="back in Display & Sound")
+        self.assertEqual(find_item(self.fp.doc, "page")["value"], "keyboard")
+        self.assertIn("Some take effect when Mac OS restarts.", json.dumps(self.fp.doc))
+        self.assertEqual(find_item(self.fp.doc, "cancel")["label"], "Close")
+        self.assertFalse(find_item(self.fp.doc, "restart").get("disabled"))
+        self.fp.click("cancel")
         await self.until_doc("recovery-main")
         self.assertTrue(self.app.settings.applied["input.legacy_mouse"])
         self.assertFalse(self.app.settings.desired["input.legacy_mouse"])

@@ -220,18 +220,60 @@ const rbf_glyph *rbf_find(const rbf_font *f, uint32_t cp)
     return NULL;
 }
 
-static const rbf_glyph *glyph_or_replacement(const rbf_font *f, uint32_t cp)
+/* The built-in (MIT) font that stands in for a Platinum bundle strike, and how many
+ * times larger the strike is.  Fonts read from an older Mac OS disk (System 7.5,
+ * Mac OS 8.1, a Pippin disc) lack characters RetroBoot's text uses, such as the
+ * middle dot between transfer figures or arrows; those characters are drawn from
+ * RetroBoot's own font of the same role rather than as Mac OS's missing-character
+ * box (GitHub issue #8).  NULL for a built-in font. */
+static const rbf_font *builtin_twin(const rbf_font *f, int *mul)
 {
+    *mul = 1;
+    for (int i = 0; rbui_font_table[i]; ++i)
+        if (rbui_font_table[i] == f) return NULL;
+    const char *name = f->name ? f->name : "";
+    const char *twin = "regular12";
+    if (strcmp(name, "system12") == 0) twin = "system12";
+    else if (strcmp(name, "large24") == 0) { twin = "system12"; *mul = 2; }
+    else if (strncmp(name, "small", 5) == 0) twin = "small10";
+    for (int i = 0; rbui_font_table[i]; ++i)
+        if (strcmp(rbui_font_table[i]->name, twin) == 0) return rbui_font_table[i];
+    return rbui_font_table[0];
+}
+
+/* The glyph that draws cp in f: f's own; else, for a bundle strike, the built-in
+ * twin's (drawn from that font, `mul` times larger); else a replacement character,
+ * the strike's own missing-character glyph first.  NULL: draw a hollow box. */
+typedef struct {
+    const rbf_font *font;
+    const rbf_glyph *gl;
+    int mul;
+} glyph_ref;
+
+static glyph_ref glyph_lookup(const rbf_font *f, uint32_t cp)
+{
+    glyph_ref r = {f, NULL, 1};
     if (cp == 0x00A0) cp = 0x20;
-    const rbf_glyph *gl = rbf_find(f, cp);
-    if (!gl) gl = rbf_find(f, 0xFFFD);
-    return gl;
+    if ((r.gl = rbf_find(f, cp))) return r;
+    int mul;
+    const rbf_font *twin = builtin_twin(f, &mul);
+    if (twin && cp != 0xFFFD && (r.gl = rbf_find(twin, cp))) {
+        r.font = twin;
+        r.mul = mul;
+        return r;
+    }
+    if ((r.gl = rbf_find(f, 0xFFFD))) return r;
+    if (twin && (r.gl = rbf_find(twin, 0xFFFD))) {
+        r.font = twin;
+        r.mul = mul;
+    }
+    return r;
 }
 
 int rbf_advance(const rbf_font *f, uint32_t cp)
 {
-    const rbf_glyph *gl = glyph_or_replacement(f, cp);
-    return gl ? gl->adv : f->cap * 2 / 3 + 1;
+    glyph_ref r = glyph_lookup(f, cp);
+    return r.gl ? r.gl->adv * r.mul : f->cap * 2 / 3 + 1;
 }
 
 int rbf_width(const rbf_font *f, const char *s, size_t len)
@@ -246,13 +288,16 @@ int rbf_width(const rbf_font *f, const char *s, size_t len)
 
 static int draw_glyph(rb_gfx *g, const rbf_font *f, int scale, int x, int baseline, uint32_t cp, uint32_t c)
 {
-    const rbf_glyph *gl = glyph_or_replacement(f, cp);
+    glyph_ref ref = glyph_lookup(f, cp);
+    const rbf_glyph *gl = ref.gl;
     if (!gl) {
         /* No replacement glyph in the font: a hollow box, cap height tall. */
         int w = f->cap * 2 / 3;
         g_frame(g, rr(x, baseline - f->cap * scale, w * scale, f->cap * scale), c);
         return (w + 1) * scale;
     }
+    f = ref.font;          /* a built-in twin's glyph: its bits, its scale */
+    scale *= ref.mul;
     if (f->levels) {
         const uint8_t *cov = f->bits + gl->off;
         for (int yy = 0; yy < gl->h; ++yy)

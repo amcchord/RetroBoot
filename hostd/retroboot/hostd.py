@@ -43,6 +43,8 @@ from .machines import (FAMILIES, FAMILY_CHOICES, PIPPIN, POWERMAC, POWERMAC_G5, 
                        QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache, blank_sizes_gb,
                        default_machine_settings, validate_machine_settings)
 from . import g5, g5_graphics, pippin, pippin_catalog, quadra, roms
+from .display import M68K_FAMILIES
+from .osx import relative_mouse_only as osx_relative_mouse_only
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
 from .optical import OpticalDrives
@@ -370,6 +372,8 @@ class Hostd:
         if scene == "guest":
             machine = self.supervisor.machine
             kw["classic_guest"] = machine is not None and not machine.osx
+            if machine is not None and machine.osx and osx_relative_mouse_only(machine):
+                kw["absolute_pointer"] = False      # Jaguar's relative mouse (osx.py)
         elif scene == "panel":
             # A stopped Mac may leave a different next-start Mac selected. Refresh
             # its neutral backdrop before displaying recovery or missing media.
@@ -431,6 +435,12 @@ class Hostd:
         await self.lidsleep.on_display()    # an external display with the lid closed: full speed
         shown = display.get("user_rotation_pending", display.get("user_rotation"))
         if display.get("device") and shown is not None and int(shown) != self.rotation.target():
+            await self.apply_engine.push_display()
+        elif display.get("device") and self.apply_engine.display_family() in M68K_FAMILIES and \
+                self.apply_engine.pushed_display is not None and \
+                any(self.apply_engine.display_config().get(k) != self.apply_engine.pushed_display.get(k)
+                    for k in ("pixel_scale", "guest_size")):
+            # a new display mode changes what a 68k Mac's pixel size gives the presenter
             await self.apply_engine.push_display()
         self._start_boot()
 
@@ -744,6 +754,7 @@ class Hostd:
                                         media_cds=self.media.cd_choices(),
                                         display_mode=self.display_mode(),
                                         values=dict(self.settings.desired),
+                                        display_family=self.apply_engine.display_family(),
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
 
@@ -821,13 +832,17 @@ class Hostd:
         return rows
 
     def _merged_gamepads(self) -> list[dict]:
-        """Merge presenter, BlueZ, and sysfs input gamepad lists without duplicate entries."""
-        sources: list = [((self.presenter.input or {}).get("gamepads") or ())]
+        """Merge presenter, BlueZ, and sysfs input gamepad lists without duplicate entries.
+        Once the presenter has reported the controllers it reads, the kernel's list is left out:
+        a controller the presenter does not read never reaches Mac OS or the Pippin."""
+        from .bluetooth import presenter_gamepads
+        pres_pads = presenter_gamepads(self)
+        sources: list = [pres_pads or ()]
         bt_conn = getattr(self.bluetooth, "connected_gamepads", None)
         if callable(bt_conn):
             sources.append(bt_conn() or ())
         bt_inputs = getattr(getattr(self.bluetooth, "inputs", None), "gamepads", None)
-        if callable(bt_inputs):
+        if callable(bt_inputs) and pres_pads is None:
             sources.append(bt_inputs() or ())
         merged: list[dict] = []
         by_devnode: dict[str, dict] = {}
@@ -851,12 +866,15 @@ class Hostd:
                         existing["bus"] = item["bus"]
                     if existing.get("battery") is None and item.get("battery") is not None:
                         existing["battery"] = item["battery"]
+                    if not existing.get("layout") and item.get("layout"):
+                        existing["layout"] = item["layout"]
                     continue
                 entry = {
                     "name": name,
                     "devnode": dev_key or None,
                     "bus": item.get("bus"),
                     "battery": item.get("battery"),
+                    **({"layout": item["layout"]} if item.get("layout") else {}),
                 }
                 merged.append(entry)
                 if dev_key:
@@ -885,12 +903,17 @@ class Hostd:
                             "t_ms": int(e["t"] * 1000)} for e in timeline if e["t"] >= 0]}
         disp = dict(self.presenter.display or {})
         disp["pixel_scale"] = applied["display.pixel_scale"]
+        family = m.family if m else None
         if disp.get("mode"):
             w, h = int(disp["mode"][0]), int(disp["mode"][1])
             # The presenter reports the scale in effect; compute it for older presenters.
             disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"])
+            if dpolicy.presenter_pixel_scale(w, h, applied["display.pixel_scale"], family) != \
+                    applied["display.pixel_scale"]:
+                # a 68k Mac's 512 x 384 at 2x: the presenter's grid stays 1x, the Mac's pixels are 2x
+                disp["scale"] = dpolicy.effective_scale(w, h, applied["display.pixel_scale"], family)
             disp["guest_size"] = list(dpolicy.guest_geometry(disp, applied["display.guest_size"],
-                                                             applied["display.pixel_scale"]))
+                                                             applied["display.pixel_scale"], family))
             # With the ATI Radeon Mac OS picks one of ATI's sizes (graphics.py): report the
             # screen Mac OS actually shows while it runs.
             surface = getattr(sup, "guest_surface", None)
@@ -899,8 +922,8 @@ class Hostd:
             elif sup.active and self.graphics.running == "ati-radeon" and surface:
                 disp["guest_size"] = list(surface)
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
-            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h)
-            note = schema.fixed_size_note(applied, (w, h))
+            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, family)
+            note = schema.fixed_size_note(applied, (w, h), family=family)
             if note:
                 disp["note"] = note
         disp["scaling"] = applied["display.scaling"]

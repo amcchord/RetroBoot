@@ -8,6 +8,7 @@ from retroboot import schema
 from retroboot.panel.bluetooth import BluetoothDevices
 from retroboot.panel.controller import Panel, RetroBootWindow
 from retroboot.panel.pippin_oobe import (
+    PippinButtonsScreen,
     PippinConsoleSettingsScreen,
     PippinControllersScreen,
     PippinControlsScreen,
@@ -18,6 +19,8 @@ from retroboot.panel.pippin_oobe import (
     PippinUsbDiscScreen,
     PippinWelcomeScreen,
     PippinWizardState,
+    applejack_reference,
+    pippin_gamepad_map,
 )
 from test_oobe_400 import _buttons, _flatten_items, make_fake_app
 
@@ -499,6 +502,144 @@ class TestPippinChooserAndInGameOverlay(unittest.IsolatedAsyncioTestCase):
                     break
                 await asyncio.sleep(0.05)
             self.assertEqual(lifecycle_calls, [("restart", "panel")])
+        finally:
+            app._td.cleanup()
+
+
+class TestAppleJackButtonChart(unittest.IsolatedAsyncioTestCase):
+    """The AppleJack button chart (GitHub issue #14): AppleJack button -> controller -> keyboard."""
+
+    @staticmethod
+    def _table(doc: dict) -> list[tuple[str, str, str]]:
+        cols = [n for n in _flatten_items(doc) if n.get("type") == "stack" and n.get("width")]
+        texts = [[t["text"] for t in c["items"]] for c in cols]
+        return list(zip(*texts))
+
+    def test_default_rows(self):
+        ref = applejack_reference(dict(schema.defaults()))
+        rows = {r[0]: r[1:] for r in ref["rows"]}
+        self.assertEqual(rows["D-Pad"], ("D-pad", "Arrow keys"))
+        self.assertEqual(rows["Red (bottom)"], ("A / Cross", "Z"))
+        self.assertEqual(rows["Yellow (left)"], ("X / Square", "X"))
+        self.assertEqual(rows["Green (right)"], ("B / Circle", "C"))
+        self.assertEqual(rows["Blue (top)"], ("Y / Triangle", "V"))
+        self.assertEqual(rows["Left Trigger"], ("LT / L2", "Q"))
+        self.assertEqual(rows["Right Trigger"], ("RT / R2", "E"))
+        self.assertEqual(rows["Square"], ("Select / View", "1"))
+        self.assertEqual(rows["Circle"], ("LB / L1", "2"))
+        self.assertEqual(rows["Triangle"], ("Start / Menu", "3"))
+        self.assertEqual(rows["Trackball"], ("Left or right stick", "Mouse or trackpad"))
+        self.assertEqual(rows["RetroBoot menu"], ("Home, or Select + Start", "Control-Alt-Delete"))
+        self.assertFalse(ref["numbered"])
+        # every AppleJack button the presenter can press appears once
+        self.assertEqual(len(ref["rows"]), 12)
+
+    def test_custom_map_stick_mode_keyboard_and_numbered_pad(self):
+        settings = dict(schema.defaults())
+        settings.update({
+            "input.pippin_gamepad_map": {"tr": "blue", "south": "none", "dpad_up": "triangle"},
+            "input.pippin_stick_mode": "leftDpadRightTrackball",
+            "input.pippin_keyboard_mode": False,
+            "input.recovery_chord": "ctrl+alt+backspace",
+        })
+        gmap = pippin_gamepad_map(settings)
+        self.assertNotIn("south", gmap)
+        self.assertEqual(gmap["tr"], "blue")
+        pads = [{"name": "Logitech Logitech Dual Action", "bus": "usb", "layout": "joystick"}]
+        ref = applejack_reference(settings, pads)
+        rows = {r[0]: r[1:] for r in ref["rows"]}
+        # A changed D-pad lists the four directions separately.
+        self.assertNotIn("D-Pad", rows)
+        self.assertEqual(rows["D-Pad Up"], ("left stick", "-"))
+        self.assertEqual(rows["D-Pad Down"], ("D-pad down or left stick", "-"))
+        self.assertEqual(rows["Red (bottom)"], ("Not mapped", "-"))
+        self.assertEqual(rows["Blue (top)"], ("Y / Triangle, button 4 or RB / R1, button 6", "-"))
+        self.assertEqual(rows["Triangle"], ("D-pad up or Start / Menu, button 10", "-"))
+        self.assertEqual(rows["Trackball"], ("Right stick", "Mouse or trackpad"))
+        self.assertEqual(rows["RetroBoot menu"], ("Home, or Select + Start (9 + 10)", "Control-Alt-Backspace"))
+        self.assertTrue(ref["numbered"])
+        self.assertFalse(ref["keyboard"])
+
+    async def test_chart_screen_from_controller_mapping_and_wizard(self):
+        app = make_pippin_app()
+        try:
+            app.settings.desired["input.gamepad_mode"] = "pippin"
+            app.presenter.input = {"gamepads": [{"name": "Logitech Logitech Dual Action", "devnode": "/dev/input/event7",
+                                                 "bus": "usb", "layout": "joystick"}]}
+            app.presenter.status = app.presenter.input
+            panel = Panel(app)
+            back_calls = []
+
+            async def back():
+                back_calls.append(True)
+
+            controls = PippinControlsScreen(panel, back=back)
+            await panel.show(controls)
+            self.assertIn("applejack", {b.get("id") for b in _buttons(controls.doc())})
+            # A choice not yet applied shows in the chart.
+            await controls.action("applejack", {"input.pippin_keyboard_mode": False})
+            self.assertIsInstance(panel.screen, PippinButtonsScreen)
+            chart = panel.screen
+            doc = chart.doc()
+            self.assertEqual(doc["id"], "pippin-buttons")
+            table = self._table(doc)
+            self.assertEqual(table[0], ("AppleJack", "Game controller", "Keyboard"))
+            self.assertIn(("Red (bottom)", "A / Cross, button 2", "-"), table)
+            txt = " ".join(str(n.get("text", "")) for n in _flatten_items(doc))
+            self.assertIn("1 controller connected: Logitech Logitech Dual Action (USB)", txt)
+            self.assertIn("Keyboard play is off", txt)
+            self.assertEqual([b["id"] for b in _buttons(doc)], ["cancel"])
+            self.assertTrue(app.settings.desired["input.pippin_keyboard_mode"])  # nothing applied
+            await chart.action("cancel", {})
+            self.assertIs(panel.screen, controls)
+
+            s3 = PippinControllersScreen(panel, PippinWizardState(), back=back)
+            await panel.show(s3)
+            await s3.action("applejack", {})
+            self.assertIsInstance(panel.screen, PippinButtonsScreen)
+            self.assertIn(("Red (bottom)", "A / Cross, button 2", "Z"), self._table(panel.screen.doc()))
+            await panel.screen.action("cancel", {})
+            self.assertIs(panel.screen, s3)
+        finally:
+            app._td.cleanup()
+
+    async def test_controller_mapping_shows_what_the_pippin_uses(self):
+        """input.gamepad_mode is shared with Mac OS; on the Pippin anything but Off is AppleJack."""
+        app = make_pippin_app()
+        try:
+            applied = []
+
+            async def change_and_apply(changes, origin="panel"):
+                applied.append(dict(changes))
+                app.settings.desired.update(changes)
+
+            app.apply_engine = SimpleNamespace(change_and_apply=change_and_apply)
+            panel = Panel(app)
+
+            async def back():
+                pass
+
+            app.settings.desired["input.gamepad_mode"] = "wasd"
+            scr = PippinControlsScreen(panel, back=back)
+            doc = scr.doc()
+            popup = next(n for n in _flatten_items(doc) if n.get("id") == "pippin_controllers")
+            self.assertEqual(popup["value"], "on")
+            self.assertEqual([o["label"] for o in popup["options"]], ["AppleJack (Pippin)", "Off"])
+            self.assertIsNone(next((n for n in _flatten_items(doc) if n.get("id") == "input.gamepad_mode"), None))
+            txt = " ".join(str(n.get("text", "")) for n in _flatten_items(doc))
+            self.assertIn("In Mac OS, controllers send WASD", txt)
+            await scr.action("save", {"pippin_controllers": "on"})
+            self.assertEqual(applied[-1]["input.gamepad_mode"], "wasd")      # the Mac's choice is kept
+            await scr.action("save", {"pippin_controllers": "off"})
+            self.assertEqual(applied[-1]["input.gamepad_mode"], "off")
+            scr2 = PippinControlsScreen(panel, back=back)
+            off_popup = next(n for n in _flatten_items(scr2.doc()) if n.get("id") == "pippin_controllers")
+            self.assertEqual(off_popup["value"], "off")
+            await scr2.action("save", {"pippin_controllers": "on"})
+            self.assertEqual(applied[-1]["input.gamepad_mode"], "arrows")    # back on: the default
+            # The chart shows the pending choice.
+            await scr2.action("applejack", {"pippin_controllers": "off"})
+            self.assertTrue(panel.screen.overrides["input.gamepad_mode"] == "off")
         finally:
             app._td.cleanup()
 

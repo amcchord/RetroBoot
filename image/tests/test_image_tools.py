@@ -189,6 +189,51 @@ class PixelScaleBootTest(unittest.TestCase):
         for ((w, h), ps), want in cases.items():
             self.assertEqual(self.mod.effective_scale(w, h, ps), want, (w, h, ps))
 
+    def test_68k_mac_boots_at_512x384(self):
+        """GitHub #10: a 68k startup Mac's 512x384 (fixed, or 2x on a 1024x768 display) reaches
+        the splash and the presenter as the guest size with an "auto" grid (the checkerboard
+        keeps the 640x480 rule, as hostd's display.presenter_pixel_scale); a Power Mac with
+        the same stored settings starts at 640x480."""
+        bd = self.mod
+        self.assertEqual(bd.boot_display(1024, 768, '2', 'auto', 'quadra800'), ('auto', '512x384'))
+        self.assertEqual(bd.boot_display(1024, 768, '2', '512x384', 'quadra800'), ('auto', '512x384'))
+        self.assertEqual(bd.boot_display(1024, 768, 'auto', '512x384', 'quadra800'), ('auto', '512x384'))
+        self.assertEqual(bd.boot_display(1920, 1200, '3', 'auto', 'quadra800'), ('auto', '640x400'))
+        self.assertEqual(bd.boot_display(1920, 1080, '2', 'auto', 'quadra800'), ('2', 'auto'))
+        self.assertEqual(bd.boot_display(1024, 768, '2', '512x384', 'powermac'), ('2', '640x480'))
+        self.assertEqual(bd.boot_display(None, None, '2', '512x384', 'quadra800'), ('2', '512x384'))
+        self.assertEqual(bd.effective_scale(1024, 768, '2'), 1)
+        self.assertEqual(bd.effective_scale(1024, 768, '2', 'quadra800'), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            machines = pathlib.Path(tmp, 'machines')
+            (machines / 'q').mkdir(parents=True)
+            (machines / 'q/machine.json').write_text('{"family": "quadra800"}')
+            store = pathlib.Path(tmp, 'settings.json')
+            store.write_text(json.dumps({'applied': {'display.pixel_scale': '2', 'display.guest_size': 'auto'},
+                                         'desired': {'machine.active': 'q'}}))
+            self.assertEqual(bd.configured_family(str(store), str(machines)), 'quadra800')
+            raw = bytearray(0x40)
+            raw[0x0f] = 0x23
+            struct.pack_into('<HHH', raw, 0x12, 1024, 768, 32)
+            bp = pathlib.Path(tmp, 'bp')
+            bp.write_bytes(bytes(raw))
+            esp = pathlib.Path(tmp, 'esp')
+            self.assertEqual(bd.main(['--esp', str(esp), '--boot-params', str(bp), '--settings', str(store),
+                                      '--machines', str(machines), '--display', '/absent', '--timing', 'none',
+                                      '--art', 'none', '--graphics', '/absent']), 0)
+            cfg = (esp / 'grub/retroboot/display.cfg').read_text()
+            for line in ('set rb_scale=1', 'set rb_pixel_scale=auto', 'set rb_guest_size=512x384'):
+                self.assertIn(line + '\n', cfg)
+            store.write_text(json.dumps({'applied': {'display.pixel_scale': '2', 'display.guest_size': '512x384'},
+                                         'desired': {'machine.active': 'p'}}))
+            self.assertEqual(bd.configured_family(str(store), str(machines)), 'powermac')
+            self.assertEqual(bd.main(['--esp', str(esp), '--boot-params', str(bp), '--settings', str(store),
+                                      '--machines', str(machines), '--display', '/absent', '--timing', 'none',
+                                      '--art', 'none', '--graphics', '/absent']), 0)
+            cfg = (esp / 'grub/retroboot/display.cfg').read_text()
+            for line in ('set rb_scale=1', 'set rb_pixel_scale=2', 'set rb_guest_size=640x480'):
+                self.assertIn(line + '\n', cfg)
+
     def test_configured_pixel_scale_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = pathlib.Path(tmp, 'settings.json')
@@ -1258,7 +1303,7 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=5\.2\.0$')
+        self.assertRegex(image_conf, r'(?m)^version=5\.2\.1$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()

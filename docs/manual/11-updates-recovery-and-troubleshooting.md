@@ -19,7 +19,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-5.2.0-product.rbu` (x86-64 PC), `retroboot-update-5.2.0-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-5.2.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-5.2.1-product.rbu` (x86-64 PC), `retroboot-update-5.2.1-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-5.2.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -130,14 +130,16 @@ RetroBoot protects your Mac OS disks with zero-copy XFS reflinks and automatic p
 
 ### Recovery Key Chord (`Ctrl+Alt+Delete`)
 
-Pressing **Ctrl+Alt+Delete** (configurable to **Ctrl+Alt+Backspace** or **Ctrl+Alt+Escape** in **Display & Sound**; on the Planet Gemini PDA, **Ctrl+Alt+Backspace** is always accepted) opens the **RetroBoot** window over the dimmed Mac OS screen. Mac OS never receives the recovery key chord and continues running normally underneath until you choose **Return to Mac OS**.
+Pressing **Ctrl+Alt+Delete** (configurable in **Display & Sound → Keyboard → Recovery keys** to **Ctrl+Alt+Backspace**, **Ctrl+Alt+Escape**, **Ctrl+Shift+Delete**, or a single **F12**, **F13**/Print Screen, or **Pause/Break** key; on the Planet Gemini PDA, **Ctrl+Alt+Backspace** is always accepted) opens the **RetroBoot** window over the dimmed Mac OS screen. Mac OS never receives the recovery keys and continues running normally underneath until you choose **Return to Mac OS**. With a single-key choice, Mac OS never receives that key at all.
+
+Other ways in, whatever the keys: **Home** or **Select+Start** on a game controller, and the **Recovery…** button on the web **Screen** page (it presses the chosen keys for you). If you go back to an older RetroBoot that lacks the key you chose, it uses its default (**Ctrl+Alt+Delete**) instead; the rest of your settings are kept.
 
 ### Frozen Mac OS Detection
 
 RetroBoot continuously monitors guest responsiveness without interrupting normal use (`hostd/retroboot/freeze.py` and `supervisor.py`):
 
 1. **QMP emulator watchdog:** Every **10 seconds**, `hostd` queries QEMU's QMP `query-status` socket with a **5-second** timeout. If QEMU fails to respond within 5 s, Mac OS is marked unresponsive immediately.
-2. **Framebuffer freeze detector:** While Mac OS runs, its menu-bar clock normally updates at least once a minute. If the guest framebuffer (`last_damage_ms`) has not changed for **75 seconds** (`frozen_stale_s`) **and** no keyboard or pointer input occurred for **30 seconds** (`frozen_quiet_s`), `hostd` verifies the screen is not asleep (mostly black frames >= 98% are skipped), then asks the presenter to perform a **1-pixel `pointer_nudge`** (moves 1 px and restores 120 ms later).
+2. **Framebuffer freeze detector:** While Mac OS runs, its menu-bar clock normally updates at least once a minute. If the guest framebuffer (`last_damage_ms`) has not changed for **75 seconds** (`frozen_stale_s`) **and** no keyboard or pointer input occurred for **30 seconds** (`frozen_quiet_s`), `hostd` verifies the screen is not asleep (mostly black frames >= 98% are skipped), then asks the presenter to perform a **1-pixel `pointer_nudge`** (moves 1 px and restores 120 ms later; Mac OS X 10.2, which has only a relative mouse, gets a 4-count move and its way back).
 3. If Mac OS fails to redraw the software cursor within **3 seconds** (`frozen_nudge_wait_s`), `hostd` sets `responsive = false`. The local panel displays *"Mac OS is not responding."* with **Force Shut Down…** and **Force Restart…**, and the web Overview displays **Needs attention**.
 4. **Never automatic:** RetroBoot never restarts a frozen Mac on its own—so a full-screen game that hides the cursor and draws a static screen will never lose progress. Any subsequent framebuffer update clears the flag automatically.
 
@@ -217,13 +219,31 @@ No. Product builds mask `getty@tty1` and hide GRUB (`timeout=0`) so Linux stays 
 Always choose **DD Image mode** when Rufus prompts. ISO mode alters the partition layout and breaks dual UEFI/BIOS boot and the `RBINSTEFI` partition.
 
 **Why does VirtualBox fail to boot the raw `.img` or stop at `UEFI Interactive Shell`?**
-Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-5.2.0-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-5.2.1-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+
+**How do I open the RetroBoot window inside VirtualBox, QEMU, or another virtual machine?**
+Many VM windows and Linux desktops keep **Ctrl+Alt** for themselves: VirtualBox never passes Ctrl+Alt+Delete from the keyboard, and QEMU's windows use Ctrl+Alt to release the mouse. Either send the keys through the VM's own menu (VirtualBox: **Input → Keyboard → Insert Ctrl-Alt-Del**, or **Host+Delete**, where Host is Right Ctrl by default), or (RetroBoot `5.2.1` and later) open **Display & Sound → Keyboard** once that way and set **Recovery keys** to **Control-Shift-Delete**, **F12**, **F13** (Print Screen), or **Pause/Break**. A single key then no longer reaches Mac OS. A game controller's **Home** or **Select+Start** and the web **Screen** page's **Recovery…** button also open the window.
+
+**Why didn't the mouse move in Mac OS X 10.2 Jaguar under VirtualBox (Mouse Integration) in earlier releases (`5.2.1` fix)?**
+With **Input → Mouse Integration** on, VirtualBox gives the VM an absolute pointer (a tablet), the way a Proxmox/QEMU USB tablet or a KVM console does. Jaguar has only a relative USB mouse, and RetroBoot `5.2.0` and earlier forwarded absolute positions that Jaguar ignores, so its cursor never moved (clicks still worked). RetroBoot `5.2.1` ([#15](https://github.com/amcchord/RetroBoot/issues/15)) turns those positions into relative moves sized for Jaguar's own mouse acceleration, so the cursor follows the host pointer and clicks land where you point; if the two drift apart (for example after changing Jaguar's Tracking Speed), touching any screen edge lines them up again. On `5.2.0` and earlier, untick **Input → Mouse Integration** (VirtualBox then captures the mouse and sends relative motion; press the Host key, Right Ctrl by default, to release it). Other Mac OS X versions and classic Mac OS use an absolute tablet and were not affected.
 
 **Why did Mac OS 8.1 fail on `640 × 480` VirtualBox 6.0+ displays or 1 GB VMs in earlier releases (`5.2.0` fix)?**
 In RetroBoot `4.0.1`–`5.1.0`, booting a 68k Quadra 800 guest (such as **Mac OS 8.1**) on a `640 × 480` outer display (common on VirtualBox 6.0+ VMSVGA or when `display.guest_size` is `640x480`) could trigger three issues fixed in **5.2.0**:
 1. **`nubus-qfb` `640 × 480` placeholder surface (`qemu-m68k`):** QEMU initializes consoles with a `640 × 480` placeholder `DisplaySurface`; when `mac_qfb` matched `640 × 480`, it skipped `qemu_console_resize()` and stayed black until startup timed out. `5.2.0` checks `surface_is_placeholder()` first so `640 × 480` 68k displays hand off immediately.
 2. **Low-RAM TCG cache & Quadra memory defaults (`<= 1 GB` / `<= 2 GB` hosts and VMs):** `5.2.0` sizes `-accel tcg,tb-size=` to `128 MB` on `<= 1 GB` hosts/VMs (`256 MB` at `<= 2 GB`) and defaults `machine.quadra_ram_mb` to `64 MB` on `<= 1 GB` hosts/VMs (we still recommend assigning **2048 MiB+** VM RAM for headroom).
 3. **Serial-less bootmark & startup alert messages:** `retroboot-bootmark.service` now ignores missing or unbacked `/dev/ttyS0` UARTs cleanly, and startup alerts preserve specific failure messages alongside the Evidence ID.
+
+**Why are `2×`, `3×` and `4×` dimmed in Display & Sound?**
+A pixel size is offered only when the Mac screen it gives is at least `640 × 480` (`512 × 384` on a 68k Mac), so each size needs a display of at least that many pixels times the size: `2×` needs `1280 × 960` for a PowerPC Mac. The note under **Pixel Size** (and the Web UI's help) names the size your display needs. On a `1024 × 768` display only a 68k startup Mac (System 7.5.5, Mac OS 8.1) can use `2×`, which gives it a `512 × 384` screen. See [Chapter 6](06-display-and-3d-graphics.md#pixel-size-14-and-automatic).
+
+**Why did some panel text show small boxes (□) instead of `·` or `→` in earlier releases (`5.2.1` fix)?**
+The RetroBoot panel draws its text with fonts read from your own Mac OS disk when it can (the Platinum bundle). Fonts from older disks (System 7.5, Mac OS 8.1, a Pippin disc) lack some characters RetroBoot's text uses, such as the middle dot between download figures (`18% · 25 of 143 MB · 3.1 MB/s`) or arrows, and the panel drew Mac OS's missing-character box for them. Since RetroBoot `5.2.1` ([#8](https://github.com/amcchord/RetroBoot/issues/8)) the panel draws any character the disk's font lacks from RetroBoot's own font of the same style. The Web UI was never affected: browsers fall back to the next font by themselves.
+
+**Why didn't my Logitech Dual Action (or the Pippin's D-pad and buttons) work in earlier releases (`5.2.1` fix)?**
+Older and generic USB pads that report numbered buttons (HID joystick class) were not read before `5.2.1`, although the Pippin's **Controller Mapping…** could list them. RetroBoot `5.2.1` ([#14](https://github.com/amcchord/RetroBoot/issues/14)) reads them with the Dual Action button layout (see [Chapter 5](05-everyday-use-and-peripherals.md#supported-controllers)), and its Pippin emulator (`linux-ppc-r24`) passes the AppleJack D-pad, color and system buttons to Pippin games; earlier, only the trackball and the two triggers reached them. The [AppleJack button chart](13-apple-bandai-pippin.md#applejack-button-chart) in the panel and the Web UI shows which controller button and key gives each AppleJack button.
+
+**Why did Mac OS 8.1's Disk First Aid report *Reserved fields in the catalog record have incorrect data* (`5.2.1` fix)?**
+Files RetroBoot wrote onto 68k HFS disks while preparing them (such as **RetroBoot Idle**) carried a catalog flag that Mac OS never sets, so Disk First Aid reported the startup disk and Apple's installers warned about it. RetroBoot `5.2.1` ([#9](https://github.com/amcchord/RetroBoot/issues/9)) clears those flags whenever it prepares a 68k disk; 68k Macs prepared by earlier releases are repaired once, at their next start.
 
 **How do I reset a Mac OS disk if an extension or System Folder change breaks startup?**
 Shut down Mac OS (or force stop if stuck), open **Ctrl+Alt+Delete → Startup Disk → Checkpoints…**, and restore the automatic **Fresh Install** checkpoint or your latest manual checkpoint.

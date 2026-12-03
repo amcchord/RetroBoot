@@ -201,6 +201,7 @@ struct presenter {
     bool pointer_sent;          /* a POINTER_ABS went to this guest connection */
     struct rb_timer *nudge_timer;
     int nudge_x, nudge_y;
+    int nudge_rel; /* relative nudge: the move back (pixels on x), 0 for an absolute nudge */
     uint64_t nudge_mono;
     /* panel */
     rbui *ui;
@@ -220,7 +221,7 @@ struct presenter {
     /* input */
     struct rb_input *input;
     bool swap;
-    int chord_key;
+    int chord_key; /* recovery chord: trigger key | RB_CHORD_* modifiers (keymap.h) */
     double speed;
     uint8_t phys[KEYBITS], fwd[KEYBITS], suppress[KEYBITS];
     double gx, gy;
@@ -228,10 +229,20 @@ struct presenter {
     bool relative_pointer; /* negotiated by QEMU; old backends retain absolute input */
     bool relative_supported;
     bool classic_guest, legacy_mouse;
+    bool relative_only; /* hostd: the guest has no absolute pointer (Mac OS X 10.2) */
     bool native_cursor; /* guest owns its position until the next absolute report */
     int mouse_dpi;
     struct rb_pointer_delta relative_remainder;
     struct rb_pointer_delta mouse_remainder;
+    /* relative_pointer only: where the moves sent so far left the guest's cursor
+     * (guest pixels), so absolute positions can become moves (pointer.h) */
+    struct rb_pointer_delta rel_at;
+    /* abs_as_relative: pixels still to move, sent one USB report at a time, and
+     * the buttons that wait for that move (so a click lands where it points) */
+    struct rb_pointer_delta rel_pending, rel_frac;
+    struct rb_timer *rel_timer;
+    uint8_t rel_buttons[16]; /* button << 1 | down */
+    int rel_nbuttons;
     unsigned guest_buttons;
     double px, py;
     unsigned panel_buttons;
@@ -1579,6 +1590,70 @@ static void present(struct presenter *p)
     }
 }
 
+/* Mac OS X 10.2 has only a relative USB mouse: QEMU drops absolute positions
+ * (POINTER_ABS), so they become moves from where earlier ones left its cursor.
+ * Other guests keep their tablet even while QEMU's relative mode is active
+ * (Mac OS 9's USB Overdrive mouse), so hostd's word and QEMU's must agree. */
+static bool abs_as_relative(const struct presenter *p)
+{
+    return p->relative_only && p->relative_pointer;
+}
+
+/* One report's worth of the pending move per REL_REPORT_MS: Mac OS X polls its
+ * USB mouse about every 10 ms, and QEMU sums moves between polls, so a faster
+ * pace would merge reports and Mac OS would accelerate the sum. */
+#define REL_REPORT_MS 16
+
+static void rel_reset(struct presenter *p)
+{
+    p->rel_pending = p->rel_frac = (struct rb_pointer_delta){0};
+    p->rel_nbuttons = 0;
+    if (p->rel_timer)
+        rb_timer_arm(p->rel_timer, 0);
+}
+
+static void rel_flush_buttons(struct presenter *p)
+{
+    for (int i = 0; i < p->rel_nbuttons; i++)
+        rb_guest_send_button(&p->guest, p->rel_buttons[i] >> 1, p->rel_buttons[i] & 1);
+    p->rel_nbuttons = 0;
+}
+
+static void rel_report(struct presenter *p)
+{
+    int32_t x, y;
+    if (!rb_guest_connected(&p->guest)) {
+        rel_reset(p);
+        return;
+    }
+    bool sent = rb_osx_next_report(&p->rel_pending, &p->rel_frac, &x, &y);
+    if (sent)
+        rb_guest_send_relative(&p->guest, x, y);
+    struct rb_pointer_delta left = p->rel_pending, frac = p->rel_frac;
+    int32_t nx, ny;
+    if (!rb_osx_next_report(&left, &frac, &nx, &ny))
+        rel_flush_buttons(p); /* QEMU keeps the order: the move, then the clicks */
+    if (sent)
+        rb_timer_arm(p->rel_timer, REL_REPORT_MS); /* also spaces out the next move */
+}
+
+static void rel_timer_fn(void *data)
+{
+    rel_report(data);
+}
+
+/* Buttons for the guest: after a pending relative-only move (see above). */
+static void guest_button(struct presenter *p, uint32_t b, bool down)
+{
+    if (abs_as_relative(p) && rb_timer_armed(p->rel_timer) && b < 128) {
+        if (p->rel_nbuttons == (int)sizeof p->rel_buttons)
+            rel_flush_buttons(p);
+        p->rel_buttons[p->rel_nbuttons++] = (uint8_t)(b << 1 | down);
+        return;
+    }
+    rb_guest_send_button(&p->guest, b, down);
+}
+
 static void send_pointer(struct presenter *p)
 {
     if (!p->pointer_dirty)
@@ -1586,7 +1661,18 @@ static void send_pointer(struct presenter *p)
     p->pointer_dirty = false;
     p->relative_remainder = (struct rb_pointer_delta){0};
     if (p->scene == RB_SCENE_GUEST && rb_guest_connected(&p->guest) && p->guest.px && p->guest_input) {
-        rb_guest_send_pointer(&p->guest, (uint32_t)p->gx, (uint32_t)p->gy);
+        if (abs_as_relative(p)) {
+            struct rb_pointer_delta move;
+            if (rb_pointer_abs_to_rel(&p->rel_at, p->gx, p->gy, p->guest.width, p->guest.height, p->speed,
+                                      &move)) {
+                p->rel_pending.x += move.x;
+                p->rel_pending.y += move.y;
+                if (!rb_timer_armed(p->rel_timer))
+                    rel_report(p);
+            }
+        } else {
+            rb_guest_send_pointer(&p->guest, (uint32_t)p->gx, (uint32_t)p->gy);
+        }
         p->native_cursor = false;
         p->mouse_remainder = (struct rb_pointer_delta){0};
         p->pointer_sent = true;
@@ -2482,6 +2568,7 @@ static void release_guest_input(struct presenter *p, const char *why)
     bool any = p->guest_buttons != 0 || p->rbuttons != 0 || p->pippin_sent_mask != 0;
     for (size_t i = 0; i < sizeof p->fwd && !any; i++)
         any = p->fwd[i] != 0 || p->rfwd[i] != 0 || p->pippin_fwd[i] != 0;
+    rel_reset(p); /* queued clicks would follow the release */
     if (rb_guest_connected(&p->guest)) {
         rb_guest_send_release_all(&p->guest);
         if (p->pippin_sent_mask != 0)
@@ -2949,6 +3036,8 @@ static void guest_connected(void *data)
      * from there instead of wherever the previous session left it. */
     p->gx = 16;
     p->gy = 16;
+    p->rel_at = (struct rb_pointer_delta){p->gx, p->gy};
+    rel_reset(p);
     clear_forwarded(p);
     update_view(p);
     send_refresh_rate(p);
@@ -2969,6 +3058,7 @@ static void guest_connected(void *data)
 static void guest_disconnected(void *data, const char *reason)
 {
     struct presenter *p = data;
+    rel_reset(p);
     p->relative_pointer = false;
     p->relative_remainder = (struct rb_pointer_delta){0};
     rb_timer_arm(p->content_timer, 0);
@@ -3163,6 +3253,8 @@ static void guest_event(void *data, const char *json, size_t len)
         p->relative_supported = true;
         if (p->relative_pointer != cJSON_IsTrue(relative))
             p->mouse_remainder = (struct rb_pointer_delta){0};
+        if (!p->relative_pointer && cJSON_IsTrue(relative))
+            p->rel_at = (struct rb_pointer_delta){p->gx, p->gy}; /* the last absolute position */
         p->relative_pointer = cJSON_IsTrue(relative);
         p->relative_remainder = (struct rb_pointer_delta){0};
     }
@@ -3730,17 +3822,18 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
     }
     bool ctrl = bit_get(p->phys, KEY_LEFTCTRL) || bit_get(p->phys, KEY_RIGHTCTRL);
     bool alt = bit_get(p->phys, KEY_LEFTALT) || bit_get(p->phys, KEY_RIGHTALT);
-    bool chord_key = (int)code == p->chord_key;
+    bool shift = bit_get(p->phys, KEY_LEFTSHIFT) || bit_get(p->phys, KEY_RIGHTSHIFT);
+    unsigned chord_code = code;
     if (rb_input_is_gemini(p->input)) {
         /* Gemini PDA (gemkbd.h): its Alt arrives as KEY_LEFTMETA (Command), and its one
          * Backspace key is also Delete (with Fn): either one completes a Backspace or
          * Delete chord, so Ctrl+Alt+Backspace and Ctrl+Alt+Fn+Backspace both work. */
         alt = alt || bit_get(p->phys, KEY_LEFTMETA);
-        if ((p->chord_key == KEY_BACKSPACE || p->chord_key == KEY_DELETE) &&
-            (code == KEY_BACKSPACE || code == KEY_DELETE))
-            chord_key = true;
+        unsigned trigger = RB_CHORD_KEY(p->chord_key);
+        if ((trigger == KEY_BACKSPACE || trigger == KEY_DELETE) && (code == KEY_BACKSPACE || code == KEY_DELETE))
+            chord_code = trigger;
     }
-    if (down && chord_key && ctrl && alt) {
+    if (down && rb_chord_match(p->chord_key, chord_code, ctrl, alt, shift)) {
         bit_set(p->suppress, code, true);
         if (p->diag.visible)
             diag_show(p, false, "recovery chord");
@@ -3779,7 +3872,6 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
         if (rb_input_has_xkb(p->input)) {
             rbkey = rb_keysym_to_rbui(keysym);
         } else {
-            bool shift = bit_get(p->phys, KEY_LEFTSHIFT) || bit_get(p->phys, KEY_RIGHTSHIFT);
             rbkey = rb_evdev_to_rbui_fallback(code, shift, fb_utf8);
             text = fb_utf8;
             mods = (shift ? RBUI_MOD_SHIFT : 0) | (ctrl ? RBUI_MOD_CTRL : 0) | (alt ? RBUI_MOD_OPTION : 0);
@@ -3890,8 +3982,14 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
             if (guest && (p->relative_pointer || p->native_cursor)) {
                 send_pointer(p);
                 int32_t x, y;
-                if (rb_pointer_relative(&p->relative_remainder, dx, dy, p->speed, ratio, &x, &y))
+                if (rb_pointer_relative(&p->relative_remainder, dx, dy, p->speed, ratio, &x, &y)) {
                     rb_guest_send_relative(&p->guest, x, y);
+                    if (abs_as_relative(p)) { /* where Mac OS X's acceleration puts it */
+                        double mx, my;
+                        rb_osx_report_move(x, y, &mx, &my);
+                        rb_pointer_rel_track(&p->rel_at, mx, my, p->guest.width, p->guest.height);
+                    }
+                }
             } else if (!p->native_cursor) {
                 p->relative_remainder = (struct rb_pointer_delta){0};
                 p->pointer_dirty = true;
@@ -3974,12 +4072,12 @@ static void on_button(void *data, uint32_t code, bool down)
         if (!(p->guest_buttons & bit)) {
             p->guest_buttons |= bit;
             if (!(p->rbuttons & bit))
-                rb_guest_send_button(&p->guest, (uint32_t)b, true);
+                guest_button(p, (uint32_t)b, true);
         }
     } else if (p->guest_buttons & bit) {
         p->guest_buttons &= ~bit;
         if (!(p->rbuttons & bit))
-            rb_guest_send_button(&p->guest, (uint32_t)b, false);
+            guest_button(p, (uint32_t)b, false);
     }
 }
 
@@ -4005,8 +4103,8 @@ static void on_scroll(void *data, double v120)
     send_pointer(p);
     while (p->wheel_acc >= 120.0 || p->wheel_acc <= -120.0) {
         uint32_t b = p->wheel_acc > 0 ? 4 : 3; /* positive = down */
-        rb_guest_send_button(&p->guest, b, true);
-        rb_guest_send_button(&p->guest, b, false);
+        guest_button(p, b, true);
+        guest_button(p, b, false);
         p->wheel_acc += p->wheel_acc > 0 ? -120.0 : 120.0;
     }
 }
@@ -4023,7 +4121,7 @@ static void on_scroll_h(void *data, double h120)
     send_pointer(p);
     while (p->wheel_h_acc >= 120.0 || p->wheel_h_acc <= -120.0) {
         uint32_t b = p->wheel_h_acc > 0 ? 4 : 3; /* Shift + wheel translates to horizontal scroll in Classic/OS X */
-        guest_key(p, RB_Q_SHIFT, true);
+        guest_key(p, RB_Q_SHIFT, true); /* not queued behind a move: Shift goes at once */
         rb_guest_send_button(&p->guest, b, true);
         rb_guest_send_button(&p->guest, b, false);
         guest_key(p, RB_Q_SHIFT, false);
@@ -4318,6 +4416,9 @@ static cJSON *input_json(struct presenter *p)
     }
     cJSON_AddNumberToObject(in, "touchscreens", nt);
     cJSON_AddNumberToObject(in, "pens", np);
+    cJSON *ptr = cJSON_AddObjectToObject(in, "pointer");
+    cJSON_AddBoolToObject(ptr, "relative_mode", p->relative_pointer);
+    cJSON_AddBoolToObject(ptr, "absolute_as_moves", abs_as_relative(p));
     cJSON_AddBoolToObject(in, "touch_gestures", p->touch_gestures);
     if (p->touch_transform) {
         char tt[48];
@@ -4342,6 +4443,8 @@ static cJSON *input_json(struct presenter *p)
         cJSON_AddStringToObject(o, "name", gp_devs[i].name);
         cJSON_AddStringToObject(o, "devnode", gp_devs[i].devnode);
         cJSON_AddStringToObject(o, "bus", gp_devs[i].bus);
+        if (gp_devs[i].layout[0])
+            cJSON_AddStringToObject(o, "layout", gp_devs[i].layout);
         cJSON_AddItemToArray(gpa, o);
     }
     return in;
@@ -4428,7 +4531,7 @@ static void remote_release(struct presenter *p, const char *why)
     }
     for (uint32_t b = 0; b < 3; b++)
         if ((p->rbuttons & (1u << b)) && !(p->guest_buttons & (1u << b)))
-            rb_guest_send_button(&p->guest, b, false);
+            guest_button(p, b, false);
     memset(p->rkeys, 0, sizeof p->rkeys);
     memset(p->rfwd, 0, sizeof p->rfwd);
     p->rbuttons = 0;
@@ -4469,7 +4572,8 @@ static void remote_key(void *data, uint32_t code, bool down)
     bit_set(p->rkeys, code, down);
     bool ctrl = bit_get(p->rkeys, KEY_LEFTCTRL) || bit_get(p->rkeys, KEY_RIGHTCTRL);
     bool alt = bit_get(p->rkeys, KEY_LEFTALT) || bit_get(p->rkeys, KEY_RIGHTALT);
-    if (down && (int)code == p->chord_key && ctrl && alt) {
+    bool shift = bit_get(p->rkeys, KEY_LEFTSHIFT) || bit_get(p->rkeys, KEY_RIGHTSHIFT);
+    if (down && rb_chord_match(p->chord_key, code, ctrl, alt, shift)) {
         release_guest_input(p, "recovery chord (web)");
         tl_add(p, "chord", "recovery chord from the web screen");
         on_chord(p);
@@ -4490,7 +4594,6 @@ static void remote_key(void *data, uint32_t code, bool down)
     if (p->scene == RB_SCENE_PANEL) {
         if (rb_evdev_is_modifier(code))
             return;
-        bool shift = bit_get(p->rkeys, KEY_LEFTSHIFT) || bit_get(p->rkeys, KEY_RIGHTSHIFT);
         bool cmd = bit_get(p->rkeys, KEY_LEFTMETA) || bit_get(p->rkeys, KEY_RIGHTMETA);
         char utf8[8];
         int rbkey = rb_evdev_to_rbui_fallback(code, shift, utf8);
@@ -4565,7 +4668,7 @@ static void remote_button(void *data, enum rb_remote_kind kind, uint32_t b, bool
         return;
     send_pointer(p);
     if (b >= 3) { /* wheel notches: press and release as sent */
-        rb_guest_send_button(&p->guest, b, down);
+        guest_button(p, b, down);
         return;
     }
     unsigned bit = 1u << b;
@@ -4573,12 +4676,12 @@ static void remote_button(void *data, enum rb_remote_kind kind, uint32_t b, bool
         if (!(p->rbuttons & bit)) {
             p->rbuttons |= bit;
             if (!(p->guest_buttons & bit))
-                rb_guest_send_button(&p->guest, b, true);
+                guest_button(p, b, true);
         }
     } else if (p->rbuttons & bit) {
         p->rbuttons &= ~bit;
         if (!(p->guest_buttons & bit))
-            rb_guest_send_button(&p->guest, b, false);
+            guest_button(p, b, false);
     }
 }
 
@@ -4769,6 +4872,9 @@ static const char *start_screenshot(struct presenter *p, const cJSON *id, const 
 /* pointer nudge (hostd's frozen-guest check)                          */
 
 #define NUDGE_RESTORE_MS 120
+/* Relative nudge (a guest with only a relative mouse): Mac OS X 10.2 moves its
+ * cursor about a pixel for 4 counts but only 0.12 pixels for one (pointer.c). */
+#define NUDGE_REL_PX 4
 
 /* Move the guest pointer by one pixel and put it back NUDGE_RESTORE_MS later.
  * Mac OS draws its cursor in software, so a responsive guest repaints it
@@ -4791,6 +4897,19 @@ static const char *pointer_nudge(struct presenter *p)
     p->nudge_x = x;
     p->nudge_y = y;
     p->nudge_mono = rb_mono_ms();
+    p->nudge_rel = 0;
+    if (abs_as_relative(p)) {
+        /* A relative-only guest drops positions: a move and its way back */
+        p->nudge_x = (int)lround(p->rel_at.x);
+        p->nudge_y = (int)lround(p->rel_at.y);
+        int step = p->nudge_x + NUDGE_REL_PX < p->guest.width ? NUDGE_REL_PX : -NUDGE_REL_PX;
+        p->nudge_rel = -step;
+        rb_guest_send_relative(&p->guest, step, 0);
+        rb_timer_arm(p->nudge_timer, NUDGE_RESTORE_MS);
+        tl_add(p, "pointer_nudge", "relative %+d,0 at %d,%d and back (damage_seq %llu)", step, p->nudge_x,
+               p->nudge_y, (unsigned long long)p->damage_seq);
+        return NULL;
+    }
     rb_guest_send_pointer(&p->guest, (uint32_t)nx, (uint32_t)y);
     rb_timer_arm(p->nudge_timer, NUDGE_RESTORE_MS);
     tl_add(p, "pointer_nudge", "%d,%d -> %d,%d and back (damage_seq %llu)", x, y, nx, y,
@@ -4803,8 +4922,15 @@ static void nudge_timer_fn(void *data)
     struct presenter *p = data;
     if (!rb_guest_connected(&p->guest) || !p->guest.px)
         return;
+    int back = p->nudge_rel;
+    p->nudge_rel = 0;
     if (p->native_cursor || p->last_input_mono > p->nudge_mono)
         return; /* the user moved since; their position wins */
+    if (back) {
+        if (abs_as_relative(p))
+            rb_guest_send_relative(&p->guest, back, 0);
+        return;
+    }
     rb_guest_send_pointer(&p->guest, (uint32_t)p->nudge_x, (uint32_t)p->nudge_y);
     p->pointer_sent = true;
 }
@@ -5202,6 +5328,8 @@ static void on_request(void *data, const cJSON *req)
         }
         p->fallback = false;
         p->classic_guest = s.classic_guest;
+        if (s.scene == RB_SCENE_GUEST) /* kept while the panel is over that guest */
+            p->relative_only = s.relative_only;
         set_scene(p, s.scene, s.reveal, s.background);
         cJSON *r = reply_new(id, true);
         cJSON_AddStringToObject(r, "scene", rb_scene_name(p->scene));
@@ -5609,7 +5737,7 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->diag_start_ms = rb_boot_ms();
     p->hostd_absent_since = p->start_mono_ms;
     p->speed = 1.0;
-    p->chord_key = KEY_DELETE;
+    p->chord_key = rb_chord_parse("ctrl+alt+delete");
     p->scaling = RB_SCALING_INTEGER;
     /* GRUB's checkerboard was drawn at the configured pixel scale; start with
      * it so the handoff from the splash is identical (hostd's display_config
@@ -5654,6 +5782,7 @@ int rb_presenter_main(const struct rb_opts *opts)
         rb_loop_watch(p->loop, sfd, EPOLLIN, signal_ready, p);
     p->present_timer = rb_timer_new(p->loop, present_timer_fn, p);
     p->retry_timer = rb_timer_new(p->loop, retry_timer_fn, p);
+    p->rel_timer = rb_timer_new(p->loop, rel_timer_fn, p);
     p->content_timer = rb_timer_new(p->loop, content_timer_fn, p);
     p->resize_timer = rb_timer_new(p->loop, resize_timer_fn, p);
     p->relayout_timer = rb_timer_new(p->loop, relayout_timer_fn, p);

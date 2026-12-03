@@ -560,8 +560,10 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     ram = settings.get("machine.quadra_ram_mb", QUADRA_RAM_DEFAULT)
     if type(ram) is not int or ram not in QUADRA_RAM_CHOICES:
         raise MachineError("Unsupported memory size for a 68k Mac")
-    width, height = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"))
-    lo, hi = guest_limits(width, height)
+    # A 68k Mac's screen can be 512 x 384 (the 12" RGB display's; display.py, GitHub issue #10).
+    width, height = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"),
+                                   QUADRA800)
+    lo, hi = guest_limits(width, height, QUADRA800)
     if not (lo[0] <= width <= min(hi[0], QFB_MAX[0]) and lo[1] <= height <= min(hi[1], QFB_MAX[1])):
         raise MachineError("Display dimensions outside the 68k Mac's limits")
     # The depth Mac OS starts with is PRAM's (prepare() gave a new PRAM the template's); the

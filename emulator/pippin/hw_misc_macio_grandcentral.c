@@ -296,6 +296,9 @@ static void grandcentral_realize(PCIDevice *d, Error **errp)
     memory_region_add_subregion(&s->bar, 0x15000, &s->swim3_mr);
 
     qdev_prop_set_uint64(DEVICE(&s->cuda), "timebase-frequency", s->frequency);
+    /* The Pippin ROM reads ADB Talk replies as command byte + data, as Cuda
+     * sends them (qemu-pippin-cuda-adb-reply.patch, RetroBoot issue #14). */
+    qdev_prop_set_bit(DEVICE(&s->cuda), "adb-reply-cmd", true);
     if (!qdev_realize(DEVICE(&s->cuda), BUS(&s->macio_bus), errp)) {
         return;
     }

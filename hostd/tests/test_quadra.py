@@ -351,6 +351,18 @@ class Arguments(WithRom):
         self.assertNotIn("virtio-9p-device,fsdev=share0,mount_tag=RetroBoot Share", a)
         self.assertIn("nubus-qfb,width=800,height=600,depth=16", a)
 
+    def test_512_by_384(self):
+        """#10: the Macintosh 12" RGB display's 512 × 384, as a fixed size or as 2× on a
+        1024 × 768 display (which a Power Mac can't use: 640 × 480 at least)."""
+        xga = {"mode": [1024, 768, 60]}
+        for over in ({"display.pixel_scale": "2"}, {"display.guest_size": "512x384"},
+                     {"display.guest_size": "512x384", "display.pixel_scale": "2", "display.scaling": "fit"}):
+            with self.subTest(**over):
+                a = build_argv(self.m, settings(**over), self.paths, xga)
+                self.assertIn("nubus-qfb,width=512,height=384,depth=8", a)
+        a = build_argv(self.m, settings(**{"display.pixel_scale": "3"}), self.paths, xga)   # not offered: 2×
+        self.assertIn("nubus-qfb,width=512,height=384,depth=8", a)
+
     def test_refusals(self):
         with self.assertRaises(MachineError):
             build_argv(self.m, settings(**{"machine.quadra_ram_mb": 512}), self.paths, self.display)
@@ -582,6 +594,85 @@ class QuadraBase(Base):
         return [k for r in helpers.fake_qemu_log(self.m68k) if "keys" in r for k in r["keys"]]
 
 
+class QuadraPrepUpgradeFails(QuadraBase):
+    """A 68k Mac prepared by an older rbguestprep (version 2) whose re-preparation for a
+    newer PREP_VERSION fails (a kernel whose hfs driver refuses the volume) starts normally
+    on its untouched disk: no caution panel, no failure, and the upgrade is tried at most
+    prep_max_attempts times over the next starts, then never again."""
+    modes = ["normal"] * 5
+
+    def before_start(self):
+        super().before_start()
+        m = self.app.machines.get("mac-os-8-1")
+        m.update_meta(prep={"result": "applied", "at": "2026-11-29T09:00:00Z", "attempts": 1, "version": 2,
+                            "report": {"retroboot_idle": "present"}})
+        with open(m.disk, "r+b") as f:
+            f.seek(4096)
+            f.write(b"UNTOUCHED 68k DISK")
+        self.disk_before = m.disk.read_bytes()
+        self.prep68k.PREP_VERSION = 3
+
+        def failing_apply(image):
+            self.prep68k.calls.append(("apply", image))
+            with open(image, "r+b") as f:            # a half-written copy must never be swapped in
+                f.seek(4096)
+                f.write(b"HALF-WRITTEN COPY!")
+            raise self.prep68k.PrepError("OSError: [Errno 34] Numerical result out of range")
+        self.prep68k.apply = failing_apply
+        self.messages = []
+        orig = self.app.panel.message
+
+        async def message(*a, **kw):
+            self.messages.append(a)
+            return await orig(*a, **kw)
+        self.app.panel.message = message
+
+    async def test_failed_upgrade_starts_untouched_and_stops_retrying(self):
+        limit = self.app.supervisor.cfg.prep_max_attempts
+        m = self.app.machines.get("mac-os-8-1")
+        await self.running()
+        for n in range(2, limit + 2):
+            job = await self.job(self.app.lifecycle_job("restart", origin="test"))
+            self.assertEqual(job.state, "succeeded", job.public())
+            await self.running(n)
+        applies = [c for c in self.prep68k.calls if c[0] == "apply"]
+        self.assertEqual(len(applies), limit)                   # not on the start after the last try
+        up = [e for e in self.ev("guest_prep") if e.get("at") == "upgrade"]
+        self.assertEqual([(e["from_version"], e["version"], e["result"]) for e in up], [(2, 3, "failed")] * limit)
+        prep = json.loads((m.disk.parent / "machine.json").read_text())["prep"]
+        self.assertEqual((prep["result"], prep["version"]), ("applied", 2))
+        self.assertEqual({k: prep["upgrade"][k] for k in ("version", "attempts", "result")},
+                         {"version": 3, "attempts": limit, "result": "failed"})
+        self.assertEqual(m.disk.read_bytes(), self.disk_before)
+        self.assertFalse(list(m.disk.parent.glob(".*.prep")))
+        self.assertEqual(self.messages, [])                     # no "could not prepare" panel
+        self.assertIsNone(self.app.supervisor.failure)
+        self.assertEqual(len(self.ev("guest_start")), limit + 1)
+
+
+class QuadraControlStripHook(QuadraBase):
+    """The 68k launch path asks for the Control Strip's place (rbguestprep.controlstrip on the
+    HFS disk) with the screen the Quadra starts at, as the Mac OS 9 path does."""
+    modes = ["normal"]
+
+    def before_start(self):
+        super().before_start()
+        self.app.settings.set_desired_and_applied({"display.guest_size": "512x384"}, None)
+        self.strip_calls = []
+
+        async def control_strip(image, size):
+            self.strip_calls.append((Path(image).name, tuple(size)))
+            return {"result": "missing"}
+        self.app.guestprep.control_strip = control_strip
+
+    async def test_launch_fits_the_strip_to_the_quadra_screen(self):
+        await self.running()
+        self.assertEqual(self.strip_calls, [("disk.img", (512, 384))])
+        argv = json.loads(self.app.paths.argv_json.read_text())["argv"]
+        self.assertIn("nubus-qfb,width=512,height=384,depth=8", argv)
+        self.assertEqual(self.ev("control_strip"), [])                  # nothing saved: no event
+
+
 class QuadraIdlePrepRetry(WithRom):
     def test_missing_idle_bundle_is_retried_when_available(self):
         from types import SimpleNamespace
@@ -601,7 +692,7 @@ class QuadraIdlePrepRetry(WithRom):
         prep.apply_68k = AsyncMock(return_value={"result": "applied", "report": {"retroboot_idle": "installed"}})
         supervisor = Supervisor.__new__(Supervisor)
         supervisor.cfg = SimpleNamespace(prep_max_attempts=2)
-        supervisor.app = SimpleNamespace(guestprep=prep, graphics=SimpleNamespace(sync_startup=AsyncMock()),
+        supervisor.app = SimpleNamespace(guestprep=prep, graphics=SimpleNamespace(sync_startup=AsyncMock(), place_control_strip=AsyncMock()),
                                          ensure_guest_isolation=AsyncMock())
         supervisor.log = Mock()
         supervisor._platinum_source_disk = Mock(return_value=None)
@@ -849,6 +940,49 @@ class Panel(unittest.IsolatedAsyncioTestCase):
         doc = DisplaySound(self.app.panel).doc()
         self.assertIsNone(find(doc, "display.graphics"))
         self.assertNotIn("ATI", json.dumps(doc))
+
+    async def test_68k_512_by_384_reaches_the_presenter_and_falls_back_on_a_power_mac(self):
+        """#10: Display & Sound offers a 68k Mac 512 × 384 and 2× on a 1024 × 768 display, with
+        the reason 3× is dimmed; the presenter keeps its grid ("auto") and gets the fixed
+        512 × 384; switching to a Power Mac gives it 640 × 480 at 1×, with a note."""
+        from retroboot.panel.controller import DisplaySound
+        ctx = schema.ValidationContext(machines=self.app.machines.ids(), check_capabilities=False)
+        self.app.presenter.display = {"mode": [1024, 768, 60], "modes": [[1024, 768, 60]], "scale": 1}
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-8-1"}, ctx)
+        doc = DisplaySound(self.app.panel).doc()
+        rows = {r["id"]: (r["label"], r.get("disabled", False)) for r in find(doc, "display.pixel_scale")["items"]}
+        self.assertEqual(rows["2"], ("2×  512 × 384", False))
+        self.assertTrue(rows["3"][1])
+        self.assertIn("3× needs a display of at least 1536 × 1152; this display is 1024 × 768.",
+                      json.dumps(doc, ensure_ascii=False))
+        self.assertIn("512x384", [r["id"] for r in find(doc, "display.guest_size")["items"]])
+        vctx = self.app.validation_context()
+        self.assertEqual(vctx.display_family, "quadra800")
+        self.app.settings.set_desired_and_applied(
+            schema.validate_changes(self.app.settings.desired, {"display.pixel_scale": "2"}, vctx), None)
+        cfg = self.app.apply_engine.display_config()
+        self.assertEqual((cfg["pixel_scale"], cfg["guest_size"]), ("auto", [512, 384]))
+        st = await self.app.status()
+        self.assertEqual((st["display"]["guest_size"], st["display"]["scale"]), ([512, 384], 2))
+        self.app.settings.set_desired_and_applied({"display.guest_size": "512x384", "display.pixel_scale": "auto"},
+                                                  None)
+        cfg = self.app.apply_engine.display_config()
+        self.assertEqual((cfg["pixel_scale"], cfg["guest_size"]), ("auto", [512, 384]))
+        # A Power Mac with the same stored settings: 640 × 480 (and 1× for a stored 2×).
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-9", "display.pixel_scale": "2"}, ctx)
+        cfg = self.app.apply_engine.display_config()
+        self.assertEqual((cfg["pixel_scale"], cfg["guest_size"]), (2, [640, 480]))
+        st = await self.app.status()
+        self.assertEqual(st["display"]["guest_size"], [640, 480])
+        doc = DisplaySound(self.app.panel).doc()
+        text = json.dumps(doc, ensure_ascii=False)
+        self.assertIn("512 × 384 is for 68k Macs, so this Mac uses 640 × 480.", text)
+        row = next(r for r in find(doc, "display.guest_size")["items"] if r["id"] == "512x384")
+        self.assertTrue(row["disabled"])
+        self.assertTrue(find(doc, "display.pixel_scale")["items"][2]["disabled"])
+        with self.assertRaises(schema.ValidationError):
+            schema.validate_changes(self.app.settings.desired, {"display.guest_size": "512x384"},
+                                    self.app.validation_context())
 
 
 # --- the web API -------------------------------------------------------------------------------------

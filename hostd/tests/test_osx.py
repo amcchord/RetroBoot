@@ -774,6 +774,23 @@ class Profiles(unittest.TestCase):
         self.assertIn("usb-mouse,bus=osx-usb.0", args)
         self.assertNotIn("usb-tablet,bus=osx-usb.0", args)
         self.assertEqual(args.count("pci-ohci,id=osx-usb"), 1)
+        self.assertTrue(osx.relative_mouse_only(m))
+        for profile in ("macosx-10.3", "macosx-10.4"):
+            self.assertFalse(osx.relative_mouse_only(self.mac(profile)), profile)
+        self.assertFalse(osx.relative_mouse_only(SimpleNamespace(g5=True, guest_os="macosx-10.2")))
+
+    def test_jaguar_guest_scene_asks_for_moves_instead_of_positions(self):
+        # #15: Jaguar's relative mouse ignores absolute positions (VirtualBox Mouse
+        # Integration, tablets, touch, the web screen): hostd tells the presenter so.
+        from retroboot.hostd import Hostd
+        app = Hostd.__new__(Hostd)
+        app.presenter = SimpleNamespace(try_request=AsyncMock(return_value={}))
+        app.lifecycle = SimpleNamespace(event=lambda *a, **k: None)
+        for profile, expected in (("macosx-10.2", {"classic_guest": False, "absolute_pointer": False}),
+                                  ("macosx-10.4", {"classic_guest": False})):
+            app.supervisor = SimpleNamespace(machine=self.mac(profile))
+            asyncio.run(app.show_scene("guest", reveal="now"))
+            app.presenter.try_request.assert_awaited_with("set_scene", scene="guest", reveal="now", **expected)
 
     def test_nvram_is_private_validated_and_never_silently_replaced(self):
         first, second = self.mac(), self.mac()

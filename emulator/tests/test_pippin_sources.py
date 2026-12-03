@@ -35,6 +35,7 @@ class PippinSources(unittest.TestCase):
             'emulator/pippin/qemu-pippin-cuda.patch',
             'emulator/pippin/qemu-pippin-ppc603-rfi.patch',
             'emulator/pippin/qemu-pippin-scsi-cd.patch',
+            'emulator/pippin/qemu-pippin-cuda-adb-reply.patch',
         ]
         for rel in expected:
             self.assertIn(rel, patches)
@@ -69,6 +70,24 @@ class PippinSources(unittest.TestCase):
         self.assertIn("'adb-applejack,help'", vp)
         self.assertIn('pippin-runtime-1', vp)
         self.assertIn('display-cursor-1', vp)
+
+    def test_applejack_handler_switch_reaches_the_button_protocol(self):
+        """Issue #14: the Pippin ROM only selects handler 0x46 when Talk replies carry the
+        command byte and the AppleJack refuses handlers 2 and 4."""
+        patch = (ROOT / 'emulator/pippin/qemu-pippin-cuda-adb-reply.patch').read_text()
+        self.assertIn('DEFINE_PROP_BOOL("adb-reply-cmd", CUDAState, adb_reply_cmd, false)', patch)
+        self.assertIn('obuf[2] = data[1];', patch)
+        gc = (ROOT / 'emulator/pippin/hw_misc_macio_grandcentral.c').read_text()
+        self.assertIn('qdev_prop_set_bit(DEVICE(&s->cuda), "adb-reply-cmd", true);', gc)
+        aj = (ROOT / 'emulator/pippin/hw_input_adb-applejack.c').read_text()
+        accept = re.search(r'if \((buf\[2\] == [^)]*)\) \{\s*d->handler = buf\[2\];', aj)
+        self.assertIsNotNone(accept)
+        self.assertEqual(sorted(re.findall(r'buf\[2\] == (\w+)', accept.group(1))),
+                         ['APPLEJACK_DEFAULT_HANDLER_ID', 'APPLEJACK_HANDLER_ID'])
+        self.assertIn('#define APPLEJACK_HANDLER_ID         0x46', aj)
+        # A handler change leaves the address alone (only the 0x00/0xFD/0xFE commands move it).
+        listen = aj[aj.index('case ADB_WRITEREG:'):aj.index('case ADB_READREG:')]
+        self.assertEqual(listen.count('d->devaddr = buf[1] & 0x0F;'), 1)
 
 
 if __name__ == '__main__':

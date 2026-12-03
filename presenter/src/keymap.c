@@ -102,27 +102,50 @@ bool rb_evdev_is_modifier(unsigned code)
     }
 }
 
+/* hostd's input.recovery_chord choices (schema.RECOVERY_CHORDS). The ones
+ * without Control-Alt are for VM windows and desktops that keep Control-Alt
+ * for themselves. */
+static const struct {
+    const char *name;
+    int chord;
+} chords[] = {
+    {"ctrl+alt+delete", KEY_DELETE | RB_CHORD_CTRL | RB_CHORD_ALT},
+    {"ctrl+alt+backspace", KEY_BACKSPACE | RB_CHORD_CTRL | RB_CHORD_ALT},
+    {"ctrl+alt+escape", KEY_ESC | RB_CHORD_CTRL | RB_CHORD_ALT},
+    {"ctrl+shift+delete", KEY_DELETE | RB_CHORD_CTRL | RB_CHORD_SHIFT},
+    {"f12", KEY_F12},
+    {"f13", KEY_F13},
+    {"pause", KEY_PAUSE},
+};
+
 int rb_chord_parse(const char *name)
 {
     if (!name)
         return -1;
-    if (!strcmp(name, "ctrl+alt+delete"))
-        return KEY_DELETE;
-    if (!strcmp(name, "ctrl+alt+backspace"))
-        return KEY_BACKSPACE;
-    if (!strcmp(name, "ctrl+alt+escape"))
-        return KEY_ESC;
+    for (size_t i = 0; i < sizeof chords / sizeof chords[0]; i++)
+        if (!strcmp(name, chords[i].name))
+            return chords[i].chord;
     return -1;
 }
 
-const char *rb_chord_name(int trigger)
+const char *rb_chord_name(int chord)
 {
-    switch (trigger) {
-    case KEY_DELETE: return "ctrl+alt+delete";
-    case KEY_BACKSPACE: return "ctrl+alt+backspace";
-    case KEY_ESC: return "ctrl+alt+escape";
-    default: return "none";
-    }
+    for (size_t i = 0; i < sizeof chords / sizeof chords[0]; i++)
+        if (chord == chords[i].chord)
+            return chords[i].name;
+    return "none";
+}
+
+bool rb_chord_match(int chord, unsigned code, bool ctrl, bool alt, bool shift)
+{
+    if (chord < 0)
+        return false;
+    unsigned key = RB_CHORD_KEY(chord);
+    /* Mac OS gets a PC keyboard's Print Screen as F13: the same key here. */
+    if (code != key && !(key == KEY_F13 && code == KEY_SYSRQ))
+        return false;
+    return (!(chord & RB_CHORD_CTRL) || ctrl) && (!(chord & RB_CHORD_ALT) || alt) &&
+           (!(chord & RB_CHORD_SHIFT) || shift);
 }
 
 int rb_keysym_to_rbui(uint32_t sym)

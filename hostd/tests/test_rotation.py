@@ -42,7 +42,7 @@ def test_portrait_rules_match_the_presenter():
     assert D.guest_geometry(portrait, "auto") == (720, 1280)
     assert D.guest_geometry(portrait, "1024x768") == (768, 1024)
     assert D.guest_geometry({"mode": [1280, 720, 60]}, "1024x768") == (1024, 768)
-    assert "512 × 640" in D.unavailable_reason(960, 1280, 2)
+    assert "at least 1024 × 1280" in D.unavailable_reason(960, 1280, 2)    # 512 × 640 at 2×
 
 
 def test_portrait_launch_and_notes(tmp_path):

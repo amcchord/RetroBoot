@@ -3138,6 +3138,41 @@ html:not(.pt) details.disclosure[open] > summary::before {
   min-width: 0;
 }
 
+/* The AppleJack button chart (display.js appleJackChart). */
+.aj-table-wrap {
+  margin: 8px 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.aj-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+.aj-table caption {
+  text-align: left;
+  padding-bottom: 4px;
+}
+
+.aj-table th,
+.aj-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 2px 8px 2px 0;
+  border-bottom: 1px solid #ccc;
+}
+
+.aj-table thead th {
+  border-bottom: 1px solid #888;
+}
+
+.aj-table tbody th {
+  font-weight: normal;
+  white-space: nowrap;
+}
+
 .pippin-filters {
   display: flex;
   flex-wrap: wrap;

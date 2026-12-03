@@ -76,6 +76,14 @@ static void test_landing(void)
     CHECK_EQ(g.k, 2);
     CHECK_EQ(g.land_x, 320 + 304 * 2);
     CHECK_EQ(g.land_y, 60 + 224 * 2);
+    /* a 68k Mac's 512x384 on 1024x768 (GitHub #10): hostd sends it as a fixed size with
+     * an automatic grid (s = 1), and the guest fills the display at 2x */
+    rb_startup_geometry(&g, 1024, 768, 1, 0, 512, 384);
+    CHECK_EQ(g.k, 2);
+    CHECK_EQ(g.gx, 0);
+    CHECK_EQ(g.gy, 0);
+    CHECK_EQ(g.land_x, 240 * 2);
+    CHECK_EQ(g.land_y, 176 * 2);
     /* fixed 1024x768 that does not fit at 2x: 1x landing, 2x centered indicator */
     rb_startup_geometry(&g, 1920, 1080, 2, 2, 1024, 768);
     CHECK_EQ(g.k, 1);
@@ -617,6 +625,12 @@ static void test_cmdline(void)
     CHECK_EQ(o.startup_ms, 41000);
     rb_cmdline_startup("retroboot.progress=on retroboot.progress=off retroboot.guest_size=auto", &o);
     CHECK_EQ(o.progress, 0); /* the last one wins */
+    CHECK_EQ(o.guest_w, 0);
+    /* a 68k Mac's 512x384 (GitHub #10), not smaller */
+    rb_cmdline_startup("retroboot.guest_size=512x384", &o);
+    CHECK_EQ(o.guest_w, 512);
+    CHECK_EQ(o.guest_h, 384);
+    rb_cmdline_startup("retroboot.guest_size=512x383", &o);
     CHECK_EQ(o.guest_w, 0);
     rb_cmdline_startup("retroboot.progressive=on retroboot.guest_size=10x10 retroboot.checker_scale=0 "
                        "retroboot.startup_ms=12x",

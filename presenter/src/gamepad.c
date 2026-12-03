@@ -31,21 +31,43 @@
 #define ABS_RX 0x03
 #define ABS_RY 0x04
 #define ABS_RZ 0x05
+#define ABS_GAS 0x09
+#define ABS_BRAKE 0x0a
 #define ABS_HAT0X 0x10
 #define ABS_HAT0Y 0x11
+#define INPUT_PROP_POINTER 0x00
+#define INPUT_PROP_DIRECT 0x01
+#define INPUT_PROP_ACCELEROMETER 0x06
 #define KEY_1 2
 #define KEY_2 3
 #define KEY_3 4
 #define KEY_Q 16
 #define KEY_E 18
+#define KEY_A 30
 #define KEY_Z 44
 #define KEY_X 45
 #define KEY_C 46
 #define KEY_V 47
+#define KEY_SPACE 57
 #define KEY_UP 103
 #define KEY_LEFT 105
 #define KEY_RIGHT 106
 #define KEY_DOWN 108
+#define BTN_MOUSE 0x110
+#define BTN_JOYSTICK 0x120
+#define BTN_TRIGGER 0x120
+#define BTN_THUMB 0x121
+#define BTN_THUMB2 0x122
+#define BTN_TOP 0x123
+#define BTN_TOP2 0x124
+#define BTN_PINKIE 0x125
+#define BTN_BASE 0x126
+#define BTN_BASE2 0x127
+#define BTN_BASE3 0x128
+#define BTN_BASE4 0x129
+#define BTN_BASE5 0x12a
+#define BTN_BASE6 0x12b
+#define BTN_DEAD 0x12f
 #define BTN_GAMEPAD 0x130
 #define BTN_SOUTH 0x130
 #define BTN_EAST 0x131
@@ -62,6 +84,10 @@
 #define BTN_MODE 0x13c
 #define BTN_THUMBL 0x13d
 #define BTN_THUMBR 0x13e
+#define BTN_TOOL_PEN 0x140
+#define BTN_TOOL_FINGER 0x145
+#define BTN_TOUCH 0x14a
+#define BTN_STYLUS 0x14b
 #define BTN_DPAD_UP 0x220
 #define BTN_DPAD_DOWN 0x221
 #define BTN_DPAD_LEFT 0x222
@@ -96,6 +122,8 @@ enum {
     SRC_BTN_TR2,
     SRC_ABS_TL2,
     SRC_ABS_TR2,
+    SRC_ABS_BRAKE,
+    SRC_ABS_GAS,
     SRC_BTN_MODE,
     SRC_BTN_THUMBL,
     SRC_BTN_THUMBR,
@@ -111,14 +139,20 @@ enum {
     PNAV_ESC,
     PNAV_TAB,
     PNAV_SHIFT_TAB,
+    PNAV_SPACE,
     PNAV_COUNT
 };
 
 struct gp_slot {
     bool used;
-    struct rb_gamepad_abs_info abs_x, abs_y, abs_rx, abs_ry, abs_z, abs_rz;
+    enum rb_gamepad_class cls;
+    bool z_rz_stick; /* ABS_Z/ABS_RZ are the right stick (rb_gamepad_z_rz_is_stick) */
+    struct rb_gamepad_abs_info abs_x, abs_y, abs_rx, abs_ry, abs_z, abs_rz, abs_gas, abs_brake;
     double lx, ly, rx, ry;
     bool src[SRC_COUNT];
+    /* Held when the guest got the controllers back (the button that chose Return to Mac OS
+     * in the panel): not passed to the guest until released (rb_gamepad_set_enabled). */
+    bool mute[SRC_COUNT];
     bool chord_active;
     char name[128];
     char devnode[128];
@@ -372,18 +406,85 @@ static bool bit_in(const unsigned long *bits, size_t nlongs, unsigned bit)
     return (bits[idx] >> (bit % (8 * sizeof(unsigned long)))) & 1UL;
 }
 
+const char *rb_gamepad_class_name(enum rb_gamepad_class cls)
+{
+    switch (cls) {
+    case RB_GP_CLASS_GAMEPAD: return "gamepad";
+    case RB_GP_CLASS_JOYSTICK: return "joystick";
+    default: return NULL;
+    }
+}
+
+enum rb_gamepad_class rb_gamepad_classify_bits(const unsigned long *evbits, size_t ev_longs,
+                                               const unsigned long *keybits, size_t key_longs,
+                                               const unsigned long *absbits, size_t abs_longs,
+                                               const unsigned long *propbits, size_t prop_longs)
+{
+    if (!evbits || !keybits || !bit_in(evbits, ev_longs, EV_KEY))
+        return RB_GP_CLASS_NONE;
+    for (unsigned b = BTN_GAMEPAD; b <= BTN_THUMBR; b++)
+        if (bit_in(keybits, key_longs, b))
+            return RB_GP_CLASS_GAMEPAD;
+    for (unsigned b = BTN_DPAD_UP; b <= BTN_DPAD_RIGHT; b++)
+        if (bit_in(keybits, key_longs, b))
+            return RB_GP_CLASS_GAMEPAD;
+
+    /* HID "Joystick" pads: numbered buttons in BTN_TRIGGER..BTN_DEAD plus a stick or a hat. */
+    bool numbered = false;
+    for (unsigned b = BTN_JOYSTICK; b <= BTN_DEAD && !numbered; b++)
+        numbered = bit_in(keybits, key_longs, b);
+    if (!numbered || !absbits || !bit_in(evbits, ev_longs, EV_ABS))
+        return RB_GP_CLASS_NONE;
+    /* Mouse buttons (a mouse with more than 16 runs into the joystick range, as udev's
+     * input_id notes), pens, touch and keyboard keys belong to libinput's devices. */
+    for (unsigned b = BTN_MOUSE; b < BTN_JOYSTICK; b++)
+        if (bit_in(keybits, key_longs, b))
+            return RB_GP_CLASS_NONE;
+    if (bit_in(keybits, key_longs, BTN_TOOL_PEN) || bit_in(keybits, key_longs, BTN_STYLUS) ||
+        bit_in(keybits, key_longs, BTN_TOOL_FINGER) || bit_in(keybits, key_longs, BTN_TOUCH))
+        return RB_GP_CLASS_NONE;
+    if (bit_in(keybits, key_longs, KEY_A) || bit_in(keybits, key_longs, KEY_Z) ||
+        bit_in(keybits, key_longs, KEY_SPACE))
+        return RB_GP_CLASS_NONE;
+    if (propbits && (bit_in(propbits, prop_longs, INPUT_PROP_POINTER) ||
+                     bit_in(propbits, prop_longs, INPUT_PROP_DIRECT) ||
+                     bit_in(propbits, prop_longs, INPUT_PROP_ACCELEROMETER)))
+        return RB_GP_CLASS_NONE;
+    bool stick = bit_in(absbits, abs_longs, ABS_X) && bit_in(absbits, abs_longs, ABS_Y);
+    bool hat = bit_in(absbits, abs_longs, ABS_HAT0X) && bit_in(absbits, abs_longs, ABS_HAT0Y);
+    return stick || hat ? RB_GP_CLASS_JOYSTICK : RB_GP_CLASS_NONE;
+}
+
 bool rb_gamepad_is_gamepad_bits(const unsigned long *evbits, size_t ev_longs, const unsigned long *keybits,
                                 size_t key_longs)
 {
-    if (!evbits || !keybits || !bit_in(evbits, ev_longs, EV_KEY))
-        return false;
-    for (unsigned b = BTN_GAMEPAD; b <= BTN_THUMBR; b++)
-        if (bit_in(keybits, key_longs, b))
-            return true;
-    for (unsigned b = BTN_DPAD_UP; b <= BTN_DPAD_RIGHT; b++)
-        if (bit_in(keybits, key_longs, b))
-            return true;
-    return false;
+    return rb_gamepad_classify_bits(evbits, ev_longs, keybits, key_longs, NULL, 0, NULL, 0) == RB_GP_CLASS_GAMEPAD;
+}
+
+bool rb_gamepad_z_rz_is_stick(const unsigned long *absbits, size_t abs_longs)
+{
+    return absbits && bit_in(absbits, abs_longs, ABS_Z) && bit_in(absbits, abs_longs, ABS_RZ) &&
+           !bit_in(absbits, abs_longs, ABS_RX) && !bit_in(absbits, abs_longs, ABS_RY);
+}
+
+unsigned rb_gamepad_joystick_button(unsigned code)
+{
+    switch (code) {
+    case BTN_TRIGGER: return BTN_WEST;   /* 1 */
+    case BTN_THUMB: return BTN_SOUTH;    /* 2 */
+    case BTN_THUMB2: return BTN_EAST;    /* 3 */
+    case BTN_TOP: return BTN_NORTH;      /* 4 */
+    case BTN_TOP2: return BTN_TL;        /* 5 */
+    case BTN_PINKIE: return BTN_TR;      /* 6 */
+    case BTN_BASE: return BTN_TL2;       /* 7 */
+    case BTN_BASE2: return BTN_TR2;      /* 8 */
+    case BTN_BASE3: return BTN_SELECT;   /* 9 */
+    case BTN_BASE4: return BTN_START;    /* 10 */
+    case BTN_BASE5: return BTN_THUMBL;   /* 11 */
+    case BTN_BASE6: return BTN_THUMBR;   /* 12 */
+    case BTN_JOYSTICK + 12: return BTN_MODE; /* 13: the "PS" / home button of generic pads */
+    default: return 0;
+    }
 }
 
 static int map_source_key(enum rb_gamepad_mode mode, int src)
@@ -443,6 +544,9 @@ static bool active_pippin_routing(const struct rb_gamepad *gp)
     return gp->enabled && gp->mode == RB_GAMEPAD_PIPPIN;
 }
 
+/* A source as the guest sees it: pressed, and not held over from the panel. */
+static bool guest_src(const struct gp_slot *sl, int s) { return sl->src[s] && !sl->mute[s]; }
+
 static uint32_t compute_pippin_mask(const struct rb_gamepad *gp)
 {
     if (!active_pippin_routing(gp))
@@ -452,48 +556,48 @@ static uint32_t compute_pippin_mask(const struct rb_gamepad *gp)
         const struct gp_slot *sl = &gp->slots[i];
         if (!sl->used)
             continue;
-        if (sl->src[SRC_DPAD_U] || sl->src[SRC_HAT_U])
+        if (guest_src(sl, SRC_DPAD_U) || guest_src(sl, SRC_HAT_U))
             mask |= gp->pippin_map[RB_GP_BTN_DPAD_UP];
-        if (sl->src[SRC_DPAD_D] || sl->src[SRC_HAT_D])
+        if (guest_src(sl, SRC_DPAD_D) || guest_src(sl, SRC_HAT_D))
             mask |= gp->pippin_map[RB_GP_BTN_DPAD_DOWN];
-        if (sl->src[SRC_DPAD_L] || sl->src[SRC_HAT_L])
+        if (guest_src(sl, SRC_DPAD_L) || guest_src(sl, SRC_HAT_L))
             mask |= gp->pippin_map[RB_GP_BTN_DPAD_LEFT];
-        if (sl->src[SRC_DPAD_R] || sl->src[SRC_HAT_R])
+        if (guest_src(sl, SRC_DPAD_R) || guest_src(sl, SRC_HAT_R))
             mask |= gp->pippin_map[RB_GP_BTN_DPAD_RIGHT];
-        if (sl->src[SRC_BTN_SOUTH])
+        if (guest_src(sl, SRC_BTN_SOUTH))
             mask |= gp->pippin_map[RB_GP_BTN_SOUTH];
-        if (sl->src[SRC_BTN_EAST])
+        if (guest_src(sl, SRC_BTN_EAST))
             mask |= gp->pippin_map[RB_GP_BTN_EAST];
-        if (sl->src[SRC_BTN_WEST])
+        if (guest_src(sl, SRC_BTN_WEST))
             mask |= gp->pippin_map[RB_GP_BTN_WEST];
-        if (sl->src[SRC_BTN_NORTH])
+        if (guest_src(sl, SRC_BTN_NORTH))
             mask |= gp->pippin_map[RB_GP_BTN_NORTH];
-        if (sl->src[SRC_BTN_TL])
+        if (guest_src(sl, SRC_BTN_TL))
             mask |= gp->pippin_map[RB_GP_BTN_TL];
-        if (sl->src[SRC_BTN_TR])
+        if (guest_src(sl, SRC_BTN_TR))
             mask |= gp->pippin_map[RB_GP_BTN_TR];
-        if (sl->src[SRC_BTN_TL2] || sl->src[SRC_ABS_TL2])
+        if (guest_src(sl, SRC_BTN_TL2) || guest_src(sl, SRC_ABS_TL2) || guest_src(sl, SRC_ABS_BRAKE))
             mask |= gp->pippin_map[RB_GP_BTN_TL2];
-        if (sl->src[SRC_BTN_TR2] || sl->src[SRC_ABS_TR2])
+        if (guest_src(sl, SRC_BTN_TR2) || guest_src(sl, SRC_ABS_TR2) || guest_src(sl, SRC_ABS_GAS))
             mask |= gp->pippin_map[RB_GP_BTN_TR2];
-        if (sl->src[SRC_BTN_SELECT])
+        if (guest_src(sl, SRC_BTN_SELECT))
             mask |= gp->pippin_map[RB_GP_BTN_SELECT];
-        if (sl->src[SRC_BTN_START])
+        if (guest_src(sl, SRC_BTN_START))
             mask |= gp->pippin_map[RB_GP_BTN_START];
-        if (sl->src[SRC_BTN_MODE])
+        if (guest_src(sl, SRC_BTN_MODE))
             mask |= gp->pippin_map[RB_GP_BTN_MODE];
-        if (sl->src[SRC_BTN_THUMBL])
+        if (guest_src(sl, SRC_BTN_THUMBL))
             mask |= gp->pippin_map[RB_GP_BTN_THUMBL];
-        if (sl->src[SRC_BTN_THUMBR])
+        if (guest_src(sl, SRC_BTN_THUMBR))
             mask |= gp->pippin_map[RB_GP_BTN_THUMBR];
         if (gp->stick_mode == RB_PIPPIN_STICK_LEFT_DPAD_RIGHT_TRACKBALL) {
-            if (sl->src[SRC_STICK_U])
+            if (guest_src(sl, SRC_STICK_U))
                 mask |= RB_AJ_DPAD_UP;
-            if (sl->src[SRC_STICK_D])
+            if (guest_src(sl, SRC_STICK_D))
                 mask |= RB_AJ_DPAD_DOWN;
-            if (sl->src[SRC_STICK_L])
+            if (guest_src(sl, SRC_STICK_L))
                 mask |= RB_AJ_DPAD_LEFT;
-            if (sl->src[SRC_STICK_R])
+            if (guest_src(sl, SRC_STICK_R))
                 mask |= RB_AJ_DPAD_RIGHT;
         }
     }
@@ -525,6 +629,7 @@ static void panel_nav_key_spec(int pnav, int *rbkey, unsigned *mods)
         *rbkey = RBUI_KEY_TAB;
         *mods = RBUI_MOD_SHIFT;
         break;
+    case PNAV_SPACE: *rbkey = RBUI_KEY_SPACE; break;
     default: *rbkey = RBUI_KEY_NONE; break;
     }
 }
@@ -553,6 +658,10 @@ static void sync_panel_nav(struct rb_gamepad *gp)
                 next[PNAV_TAB] = true;
             if (sl->src[SRC_BTN_TL])
                 next[PNAV_SHIFT_TAB] = true;
+            /* North (Y / Triangle, button 4) presses the focused control, as Space does:
+             * a button that isn't the default one, a checkbox, a popup menu. */
+            if (sl->src[SRC_BTN_NORTH])
+                next[PNAV_SPACE] = true;
         }
     }
     for (int k = 0; k < PNAV_COUNT; k++) {
@@ -589,7 +698,7 @@ static void sync_all_keys(struct rb_gamepad *gp, enum rb_gamepad_mode prev_mode,
             if (!gp->slots[i].used)
                 continue;
             for (int s = 0; s < SRC_COUNT; s++) {
-                if (gp->slots[i].src[s])
+                if (guest_src(&gp->slots[i], s))
                     emit_key_ref(gp, map_source_key(gp->mode, s), true);
             }
         }
@@ -607,7 +716,10 @@ static void set_src(struct rb_gamepad *gp, struct gp_slot *sl, int src, bool dow
     if (src < 0 || src >= SRC_COUNT || sl->src[src] == down)
         return;
     sl->src[src] = down;
-    if (active_key_routing(gp))
+    bool muted = sl->mute[src];
+    if (!down)
+        sl->mute[src] = false;
+    if (!muted && active_key_routing(gp))
         emit_key_ref(gp, map_source_key(gp->mode, src), down);
 }
 
@@ -696,6 +808,9 @@ int rb_gamepad_add_slot(struct rb_gamepad *gp, const struct rb_gamepad_abs_info 
             gp->slots[i].abs_ry = (struct rb_gamepad_abs_info){-32768, 32767, 4096};
             gp->slots[i].abs_z = (struct rb_gamepad_abs_info){0, 255, 0};
             gp->slots[i].abs_rz = (struct rb_gamepad_abs_info){0, 255, 0};
+            gp->slots[i].abs_gas = (struct rb_gamepad_abs_info){0, 1023, 0};
+            gp->slots[i].abs_brake = (struct rb_gamepad_abs_info){0, 1023, 0};
+            gp->slots[i].cls = RB_GP_CLASS_GAMEPAD;
             snprintf(gp->slots[i].bus, sizeof gp->slots[i].bus, "%s", "usb");
             snprintf(gp->slots[i].name, sizeof gp->slots[i].name, "gamepad-%d", i);
 #ifdef __linux__
@@ -739,6 +854,28 @@ void rb_gamepad_set_slot_info(struct rb_gamepad *gp, int slot, const char *name,
         snprintf(sl->bus, sizeof sl->bus, "%s", bus);
 }
 
+void rb_gamepad_set_slot_layout(struct rb_gamepad *gp, int slot, enum rb_gamepad_class cls, bool z_rz_stick)
+{
+    if (!gp || slot < 0 || slot >= RB_GP_MAX_DEVS || !gp->slots[slot].used)
+        return;
+    struct gp_slot *sl = &gp->slots[slot];
+    clear_slot_sources(gp, sl);
+    sl->cls = cls == RB_GP_CLASS_JOYSTICK ? RB_GP_CLASS_JOYSTICK : RB_GP_CLASS_GAMEPAD;
+    sl->z_rz_stick = z_rz_stick;
+}
+
+void rb_gamepad_set_slot_triggers(struct rb_gamepad *gp, int slot, const struct rb_gamepad_abs_info *abs_brake,
+                                  const struct rb_gamepad_abs_info *abs_gas)
+{
+    if (!gp || slot < 0 || slot >= RB_GP_MAX_DEVS || !gp->slots[slot].used)
+        return;
+    struct gp_slot *sl = &gp->slots[slot];
+    if (abs_brake && abs_brake->maximum > abs_brake->minimum)
+        sl->abs_brake = *abs_brake;
+    if (abs_gas && abs_gas->maximum > abs_gas->minimum)
+        sl->abs_gas = *abs_gas;
+}
+
 void rb_gamepad_remove_slot(struct rb_gamepad *gp, int slot)
 {
     if (!gp || slot < 0 || slot >= RB_GP_MAX_DEVS || !gp->slots[slot].used)
@@ -767,6 +904,11 @@ void rb_gamepad_feed_ev(struct rb_gamepad *gp, int slot, uint16_t type, uint16_t
         return;
     }
     if (type == EV_KEY) {
+        if (sl->cls == RB_GP_CLASS_JOYSTICK && code >= BTN_JOYSTICK && code <= BTN_DEAD) {
+            code = (uint16_t)rb_gamepad_joystick_button(code);
+            if (!code)
+                return;
+        }
         bool down = value != 0;
         bool was_both = sl->src[SRC_BTN_SELECT] && sl->src[SRC_BTN_START];
         bool mode_edge = (code == BTN_MODE) && down && !sl->src[SRC_BTN_MODE];
@@ -825,10 +967,18 @@ void rb_gamepad_feed_ev(struct rb_gamepad *gp, int slot, uint16_t type, uint16_t
             sl->rx = norm_axis(&sl->abs_rx, value);
         } else if (code == ABS_RY) {
             sl->ry = norm_axis(&sl->abs_ry, value);
+        } else if (code == ABS_Z && sl->z_rz_stick) {
+            sl->rx = norm_axis(&sl->abs_z, value);
+        } else if (code == ABS_RZ && sl->z_rz_stick) {
+            sl->ry = norm_axis(&sl->abs_rz, value);
         } else if (code == ABS_Z) {
             set_src(gp, sl, SRC_ABS_TL2, trigger_pressed(&sl->abs_z, value, sl->src[SRC_ABS_TL2]));
         } else if (code == ABS_RZ) {
             set_src(gp, sl, SRC_ABS_TR2, trigger_pressed(&sl->abs_rz, value, sl->src[SRC_ABS_TR2]));
+        } else if (code == ABS_BRAKE) {
+            set_src(gp, sl, SRC_ABS_BRAKE, trigger_pressed(&sl->abs_brake, value, sl->src[SRC_ABS_BRAKE]));
+        } else if (code == ABS_GAS) {
+            set_src(gp, sl, SRC_ABS_GAS, trigger_pressed(&sl->abs_gas, value, sl->src[SRC_ABS_GAS]));
         }
         sync_pippin_mask(gp);
         sync_panel_nav(gp);
@@ -863,6 +1013,13 @@ void rb_gamepad_set_enabled(struct rb_gamepad *gp, bool enabled)
         return;
     bool prev_active = active_key_routing(gp);
     gp->enabled = enabled;
+    if (enabled) {
+        /* The button that closed the panel (A on Return to Mac OS) is still down: Mac OS or the
+         * Pippin gets it only once it is released and pressed again. */
+        for (int i = 0; i < RB_GP_MAX_DEVS; i++)
+            if (gp->slots[i].used)
+                memcpy(gp->slots[i].mute, gp->slots[i].src, sizeof gp->slots[i].mute);
+    }
     sync_all_keys(gp, gp->mode, prev_active);
 }
 
@@ -982,6 +1139,7 @@ int rb_gamepad_devices(const struct rb_gamepad *gp, struct rb_gamepad_dev_info *
         snprintf(out[n].name, sizeof out[n].name, "%s", gp->slots[i].name);
         snprintf(out[n].devnode, sizeof out[n].devnode, "%s", gp->slots[i].devnode);
         snprintf(out[n].bus, sizeof out[n].bus, "%s", gp->slots[i].bus);
+        snprintf(out[n].layout, sizeof out[n].layout, "%s", rb_gamepad_class_name(gp->slots[i].cls));
         n++;
     }
     return n;
@@ -1055,26 +1213,45 @@ static void try_open_devnode(struct rb_gamepad *gp, const char *devnode)
         return;
     unsigned long evbits[NLONGS(EV_MAX + 1)] = {0};
     unsigned long keybits[NLONGS(KEY_MAX + 1)] = {0};
+    unsigned long absbits[NLONGS(ABS_MAX + 1)] = {0};
+    unsigned long propbits[NLONGS(INPUT_PROP_MAX + 1)] = {0};
     if (ioctl(fd, EVIOCGBIT(0, sizeof evbits), evbits) < 0 ||
-        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keybits), keybits) < 0 ||
-        !rb_gamepad_is_gamepad_bits(evbits, NLONGS(EV_MAX + 1), keybits, NLONGS(KEY_MAX + 1))) {
+        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keybits), keybits) < 0) {
         close(fd);
         return;
     }
+    /* Devices without them (no EV_ABS, an old kernel's EVIOCGPROP) read as empty. */
+    if (ioctl(fd, EVIOCGBIT(EV_ABS, sizeof absbits), absbits) < 0)
+        memset(absbits, 0, sizeof absbits);
+    if (ioctl(fd, EVIOCGPROP(sizeof propbits), propbits) < 0)
+        memset(propbits, 0, sizeof propbits);
+    enum rb_gamepad_class cls = rb_gamepad_classify_bits(evbits, NLONGS(EV_MAX + 1), keybits, NLONGS(KEY_MAX + 1),
+                                                         absbits, NLONGS(ABS_MAX + 1), propbits,
+                                                         NLONGS(INPUT_PROP_MAX + 1));
+    if (cls == RB_GP_CLASS_NONE) {
+        close(fd);
+        return;
+    }
+    bool z_rz_stick = rb_gamepad_z_rz_is_stick(absbits, NLONGS(ABS_MAX + 1));
     struct rb_gamepad_abs_info def_stick = {-32768, 32767, 4096};
     struct rb_gamepad_abs_info def_trig = {0, 255, 0};
+    struct rb_gamepad_abs_info def_pedal = {0, 1023, 0};
     struct rb_gamepad_abs_info ax = read_abs_info(fd, ABS_X, def_stick);
     struct rb_gamepad_abs_info ay = read_abs_info(fd, ABS_Y, def_stick);
     struct rb_gamepad_abs_info arx = read_abs_info(fd, ABS_RX, def_stick);
     struct rb_gamepad_abs_info ary = read_abs_info(fd, ABS_RY, def_stick);
-    struct rb_gamepad_abs_info az = read_abs_info(fd, ABS_Z, def_trig);
-    struct rb_gamepad_abs_info arz = read_abs_info(fd, ABS_RZ, def_trig);
+    struct rb_gamepad_abs_info az = read_abs_info(fd, ABS_Z, z_rz_stick ? def_stick : def_trig);
+    struct rb_gamepad_abs_info arz = read_abs_info(fd, ABS_RZ, z_rz_stick ? def_stick : def_trig);
+    struct rb_gamepad_abs_info abrake = read_abs_info(fd, ABS_BRAKE, def_pedal);
+    struct rb_gamepad_abs_info agas = read_abs_info(fd, ABS_GAS, def_pedal);
     int slot = rb_gamepad_add_slot(gp, &ax, &ay);
     if (slot < 0) {
         close(fd);
         return;
     }
     rb_gamepad_set_slot_axes(gp, slot, &arx, &ary, &az, &arz);
+    rb_gamepad_set_slot_triggers(gp, slot, &abrake, &agas);
+    rb_gamepad_set_slot_layout(gp, slot, cls, z_rz_stick);
     char name[128] = "gamepad";
     if (ioctl(fd, EVIOCGNAME(sizeof name), name) < 0 || !name[0])
         snprintf(name, sizeof name, "%s", devnode);
@@ -1090,7 +1267,8 @@ static void try_open_devnode(struct rb_gamepad *gp, const char *devnode)
         rb_gamepad_remove_slot(gp, slot);
         return;
     }
-    rb_log("gamepad: connected '%s' (%s, %s)", sl->name, sl->devnode, sl->bus);
+    rb_log("gamepad: connected '%s' (%s, %s, %s%s)", sl->name, sl->devnode, sl->bus, rb_gamepad_class_name(sl->cls),
+           sl->z_rz_stick ? ", right stick on Z/RZ" : "");
     if (gp->pippin_cb.devices_changed)
         gp->pippin_cb.devices_changed(gp->pippin_data);
 }

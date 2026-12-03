@@ -589,6 +589,15 @@
       "files": [
         "hw/scsi/scsi-disk.c"
       ]
+    },
+    {
+      "path": "emulator/pippin/qemu-pippin-cuda-adb-reply.patch",
+      "sha256": "f664a3ef9ee556c7e5fa3e72643d93263aff038d8e80d422a0a56dfb2e9e9af2",
+      "purpose": "Apple/Bandai Pippin Cuda: ADB Talk replies carry the command byte (adb-reply-cmd), so the Pippin ROM can switch the AppleJack to its button protocol (RetroBoot issue #14)",
+      "files": [
+        "hw/misc/macio/cuda.c",
+        "include/hw/misc/macio/cuda.h"
+      ]
     }
   ],
   "retroboot_assets": [
@@ -609,15 +618,15 @@
     {
       "path": "emulator/pippin/hw_input_adb-applejack.c",
       "destination": "hw/input/adb-applejack.c",
-      "sha256": "753bd996c04679b5116ad4a5a6fdfbbec4af7313098768eb4cf076eed800e5ea",
-      "bytes": 10225,
+      "sha256": "74d3229e7559a0def5ef48f2a6c566caad01f128eb25f44241721e956ee4da82",
+      "bytes": 11016,
       "binary_private_input": false
     },
     {
       "path": "emulator/pippin/hw_misc_macio_grandcentral.c",
       "destination": "hw/misc/macio/grandcentral.c",
-      "sha256": "07ef7690de33408ff1fc2e51fe3982becf02d71cdf78d631065d4072c6328c09",
-      "bytes": 13764,
+      "sha256": "89ce3e41a866460191075f1cbd05c504469e8c1db7fabe820b8a42a57c3f7a53",
+      "bytes": 13983,
       "binary_private_input": false
     },
     {

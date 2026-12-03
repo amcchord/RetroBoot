@@ -560,9 +560,11 @@ class Supervisor:
                 self.log.event("corrupt_disk_recovery", **log_fields)
                 return {"corrupt_disk_recovery": recovery}
         if getattr(machine, "quadra", False):
-            # A 68k Mac: none of the Mac OS 9 hooks (AirPort, ATI, Control Strip);
-            # extract Platinum icons/fonts from the best stopped Mac disk (e.g., 8.1 before 7.5.5).
+            # A 68k Mac: none of the Mac OS 9 hooks (AirPort, ATI) but the Control Strip's place
+            # (Mac OS 8.1); extract Platinum icons/fonts from the best stopped Mac disk
+            # (e.g., 8.1 before 7.5.5).
             await self.app.graphics.sync_startup(machine)
+            await self.app.graphics.place_control_strip(machine)   # the strip follows a new Mac screen
             await self.app.ensure_guest_isolation()      # Mac OS can't reach this computer's services
             src_disk = self._platinum_source_disk(machine)
             if src_disk is not None:
@@ -1257,7 +1259,8 @@ class Supervisor:
             return False
         self.handle = handle
         self._place(session, handle, audio_out)
-        g = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"))
+        g = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"),
+                           machine.family)
         if pippin_m:
             from . import pippin as pippin_mod
             g = pippin_mod.display_geometry(machine, settings)
@@ -2346,7 +2349,7 @@ class Supervisor:
             return
         settings = dict(self.app.settings.applied)
         tw, th = guest_geometry(display, settings.get("display.guest_size", "auto"),
-                                settings.get("display.pixel_scale", "auto"))
+                                settings.get("display.pixel_scale", "auto"), getattr(self.machine, "family", None))
         if self.guest_surface and list(self.guest_surface) == [tw, th]:
             self.manual_resize_notice = None
             return

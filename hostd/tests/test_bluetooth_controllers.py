@@ -64,6 +64,106 @@ class BluetoothControllerHardeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(pads[0]["bus"], "bluetooth")
             self.assertEqual(pads[0]["uniq"], "AA:BB:CC:DD:EE:FF")
 
+    @staticmethod
+    def _write_input(root: Path, n: int, name: str, bus: str, ev: int, keys: list[int], abs_: list[int],
+                     props: list[int] = (), rel: list[int] = ()) -> None:
+        d = root / f"sys/class/input/input{n}"
+        (d / "capabilities").mkdir(parents=True)
+        (d / "id").mkdir(parents=True)
+        (d / "name").write_text(name + "\n")
+        (d / "uniq").write_text("\n")
+        (d / "id/bustype").write_text(bus + "\n")
+
+        def words(bits, n_words):
+            w = [0] * n_words
+            for b in bits:
+                w[b // 64] |= 1 << (b % 64)
+            return " ".join(f"{x:x}" for x in reversed(w)) + "\n"
+
+        (d / "capabilities/ev").write_text(f"{ev:x}\n")
+        (d / "capabilities/key").write_text(words(keys, 12))
+        (d / "capabilities/abs").write_text(words(abs_, 1))
+        (d / "capabilities/rel").write_text(words(rel, 1))
+        (d / "properties").write_text(words(props, 1))
+
+    def test_controller_layout_matches_presenter_rules(self):
+        b = bluetooth
+        ev_key_abs = (1 << b.EV_KEY) | (1 << b.EV_ABS)
+
+        def bits(*nums):
+            v = 0
+            for n in nums:
+                v |= 1 << n
+            return v
+
+        dual_action_keys = bits(*range(0x120, 0x12C))
+        sticks_hat = bits(0, 1, 2, 5, 0x10, 0x11)
+        self.assertEqual(b.controller_layout(ev_key_abs, dual_action_keys, sticks_hat), "joystick")
+        self.assertEqual(b.controller_layout(ev_key_abs, dual_action_keys, bits(0x10, 0x11)), "joystick")
+        self.assertIsNone(b.controller_layout(ev_key_abs, dual_action_keys, 0))          # no stick or hat
+        self.assertIsNone(b.controller_layout(1 << b.EV_KEY, dual_action_keys, sticks_hat))  # no EV_ABS
+        xbox = bits(0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13A, 0x13B, 0x13C, 0x13D, 0x13E)
+        self.assertEqual(b.controller_layout(ev_key_abs, xbox, bits(0, 1, 2, 3, 4, 5, 0x10, 0x11)), "gamepad")
+        self.assertEqual(b.controller_layout(1 << b.EV_KEY, bits(0x220), 0), "gamepad")
+        # mice (even with more than 16 buttons), keyboards, touch, pens, accelerometers
+        many_button_mouse = bits(*range(0x110, 0x124))
+        self.assertIsNone(b.controller_layout(ev_key_abs | (1 << b.EV_REL), many_button_mouse, bits(0, 1)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x110, 0x111), bits(0, 1)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(*range(1, 58), 0x120), bits(0, 1)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x14A, 0x120), bits(0, 1, 0x35, 0x36)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x120), bits(0, 1), bits(b.INPUT_PROP_DIRECT)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x140, 0x14B, 0x120), bits(0, 1)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x145, 0x120), bits(0, 1)))
+        self.assertIsNone(b.controller_layout(ev_key_abs, bits(0x120), bits(0, 1, 2),
+                                              bits(b.INPUT_PROP_ACCELEROMETER)))
+        self.assertIsNone(b.controller_layout(0, xbox, 0))
+
+    def test_sysfs_scan_lists_dual_action_and_skips_pointers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ev = (1 << bluetooth.EV_KEY) | (1 << bluetooth.EV_ABS) | 1
+            self._write_input(root, 0, "Logitech Logitech Dual Action", "0003", ev,
+                              list(range(0x120, 0x12C)), [0, 1, 2, 5, 0x10, 0x11])
+            self._write_input(root, 1, "QEMU USB Tablet", "0003", ev, [0x110, 0x111, 0x112], [0, 1])
+            self._write_input(root, 2, "ELAN Touchscreen", "0018", ev, [0x14A], [0, 1, 0x35, 0x36], props=[1])
+            self._write_input(root, 3, "Wacom Pen", "0003", ev, [0x140, 0x14A, 0x14B], [0, 1])
+            inp = bluetooth.InputDevices(sysfs=root / "sys")
+            devs = inp.scan()
+            self.assertEqual([d["gamepad"] for d in devs], [True, False, False, False])
+            self.assertEqual(devs[0]["layout"], "joystick")
+            pads = inp.gamepads(devs)
+            self.assertEqual(pads, [{"name": "Logitech Logitech Dual Action", "bus": "usb", "uniq": "",
+                                     "layout": "joystick"}])
+
+    async def test_presenter_list_is_authoritative_over_sysfs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ev = (1 << bluetooth.EV_KEY) | (1 << bluetooth.EV_ABS) | 1
+            self._write_input(root, 0, "Logitech Logitech Dual Action", "0003", ev,
+                              list(range(0x120, 0x12C)), [0, 1, 2, 5, 0x10, 0x11])
+
+            class FakeApp:
+                cfg = type("C", (), {"sysfs_path": str(root / "sys"), "allow_bluetooth_tools": False})()
+                settings = type("S", (), {"applied": {"bluetooth.enabled": "on"},
+                                          "desired": {"bluetooth.enabled": "on"}})()
+                lifecycle = type("L", (), {"event": lambda self, *a, **k: None})()
+                presenter = type("P", (), {"input": None})()
+
+            bt = bluetooth.Bluetooth(FakeApp(), backend=bluetooth.FakeBackend(adapter=False))
+            # No presenter report yet: the kernel's list stands in.
+            self.assertEqual([p["name"] for p in bt.public("web")["gamepads"]], ["Logitech Logitech Dual Action"])
+            # A presenter that does not read the pad: it is not listed as connected.
+            FakeApp.presenter.input = {"gamepads": []}
+            self.assertEqual(bt.public("web")["gamepads"], [])
+            # A presenter that reads it: listed once, with its layout.
+            FakeApp.presenter.input = {"gamepads": [{"name": "Logitech Logitech Dual Action",
+                                                     "devnode": "/dev/input/event7", "bus": "usb",
+                                                     "layout": "joystick"}]}
+            pads = bt.public("web")["gamepads"]
+            self.assertEqual(len(pads), 1)
+            self.assertEqual(pads[0]["layout"], "joystick")
+            self.assertEqual(pads[0]["devnode"], "/dev/input/event7")
+
     async def test_auto_trust_runs_for_paired_gamepad_and_public_reports_it(self):
         class FakeApp:
             cfg = type("C", (), {"sysfs_path": "/sys", "allow_bluetooth_tools": False})()

@@ -1,6 +1,6 @@
-# RetroBoot 5.2.0 User Manual
+# RetroBoot 5.2.1 User Manual
 
-Welcome to the complete **RetroBoot 5.2.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 5.2.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -43,17 +43,31 @@ flowchart LR
 | 2 | [Architecture & How RetroBoot Works](02-architecture-how-it-works.md) | Invisible Debian 13 host, 4-engine QEMU architecture (`qemu`, `qemu-osx`, `qemu-m68k`, `qemu-g5`), hardware cursor compositing, EGL GL 3.3 Core, A/B slots, and `RBDATA` |
 | 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, unified 4.0 OOBE (`OobeWelcome` → `TimeZone` → `Mac vs Pippin`), and G5 Tiger ROM setup |
 | 4 | [First Start & The 14-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
-| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, AppleJack, panel navigation), **Speed Limit** live CPU quota, Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
-| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
+| 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, numbered-button pads, AppleJack, panel navigation), recovery keys without Ctrl+Alt, **Speed Limit** live CPU quota, Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
+| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`, `512 × 384` for 68k Macs), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
 | 7 | [Networking, AirPort & Modern Web Helper](07-networking-airport-and-web-helper.md) | Wi-Fi, NAT Ethernet, native Apple AirPort emulation, HTTPS translation, search redirects, and whitelist passthrough |
 | 8 | [File Sharing, USB Drives & Printing](08-files-usb-and-printing.md) | `RetroBoot Share`, Web Files (`PICT`/PDF/ZIP/Move), USB thumb drives, Print-to-PDF, and CUPS LaserWriter printing |
 | 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` CPU Speed Limit & G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, and live Screen KVM |
 | 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin metadata |
-| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, and 68k `640×480` / low-RAM VM fixes |
+| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, 68k `640×480` / low-RAM VM fixes, and `5.2.1` fixes (Jaguar pointer, numbered-button pads, 68k catalog repair) |
 | 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`67/67` keys) with types, defaults, apply policies, and capability gates |
-| 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping, Game Chooser vs Direct Boot |
+| 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
+
+---
+
+## What's New in RetroBoot 5.2.1
+
+RetroBoot 5.2.1 is a bug-fix release on top of 5.2.0 (the settings schema is unchanged at `67` keys):
+
+- **Panel fonts ([#8](https://github.com/amcchord/RetroBoot/issues/8)):** characters missing from a font taken from your Mac OS disk (such as `·`, `⌘` or `→` with Mac OS 7.5.5 or 8.1 fonts) are drawn from RetroBoot's built-in font instead of a box ([Chapter 11](11-updates-recovery-and-troubleshooting.md#frequently-asked-questions)).
+- **Pixel sizes ([#10](https://github.com/amcchord/RetroBoot/issues/10)):** the panel and the Web UI say why a pixel size is dimmed; 68k Macs get a `512 × 384` Mac screen and use it as the pixel-size minimum ([Chapter 6](06-display-and-3d-graphics.md#pixel-size-14-and-automatic)).
+- **Display & Sound ([#11](https://github.com/amcchord/RetroBoot/issues/11)):** **Apply** keeps the window open; the left button is **Close**, or **Cancel** while changes are pending ([Chapter 6](06-display-and-3d-graphics.md#integer-pixel-scaling-vs-smooth-fill-the-screen)).
+- **Recovery keys ([#12](https://github.com/amcchord/RetroBoot/issues/12)):** **Control-Shift-Delete**, **F12**, **F13** (also Print Screen) and **Pause/Break** for VM windows that keep Ctrl+Alt ([Chapter 5](05-everyday-use-and-peripherals.md#pc-to-mac-key-mapping--recovery-chords)).
+- **Mac OS X 10.2 Jaguar ([#15](https://github.com/amcchord/RetroBoot/issues/15)):** the cursor follows absolute pointers such as VirtualBox **Mouse Integration**, Proxmox/QEMU USB tablets and KVM consoles ([Chapter 5](05-everyday-use-and-peripherals.md#legacy-classic-mac-mouse-tracking-default-on-since-320)).
+- **Game controllers ([#14](https://github.com/amcchord/RetroBoot/issues/14)):** numbered-button pads such as the Logitech Dual Action work, the panel and the Web UI show an AppleJack button chart, and Pippin games receive the AppleJack D-pad and buttons ([Chapter 5](05-everyday-use-and-peripherals.md#supported-controllers), [Chapter 13](13-apple-bandai-pippin.md#applejack-button-chart)).
+- **Mac OS 8.1 (v3) ([#9](https://github.com/amcchord/RetroBoot/issues/9)):** v2 plus Apple's Control Strip 1.4.1, replacing v2 in **Download a Mac** and on Raspberry Pi Zero 2 W cards; 68k Macs get a one-time HFS catalog repair at their next start, and the Control Strip is placed to fit the start screen size ([Chapter 4](04-first-start-and-mac-library.md#what-guestprep-sets-up-automatically-on-classic-mac-disks)).
 
 ---
 
@@ -82,7 +96,7 @@ Manual instructions use PC key labels unless noted otherwise:
 | --- | --- | --- |
 | **Windows** (or Super) | **Command** (`⌘`) | Swappable with **Alt** via `input.swap_command_option` |
 | **Alt** | **Option** (`⌥`) | Swappable with **Windows** in **Display & Sound** or **Web Display & Input** |
-| **Ctrl+Alt+Delete** *(or Controller **Home** / **Select+Start**)* | Opens **RetroBoot** panel | Configurable via `input.recovery_chord` (Gemini PDA defaults to **Ctrl+Alt+Backspace**) |
+| **Ctrl+Alt+Delete** *(or Controller **Home** / **Select+Start**)* | Opens **RetroBoot** panel | Configurable via `input.recovery_chord`: **Ctrl+Alt+Backspace** (Gemini PDA default), **Ctrl+Alt+Escape**, **Ctrl+Shift+Delete**, or a single **F12** / **F13** (Print Screen) / **Pause** key that Mac OS then never receives |
 | **Escape** (on checkerboard) | Startup options | Pauses automatic boot to choose a Mac, checkpoint, or CD |
 
 ### Screenshot Provenance & Privacy Rules

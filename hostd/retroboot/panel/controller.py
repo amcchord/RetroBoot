@@ -17,6 +17,7 @@ import shutil
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .. import __version__, catalogs as _catalogs, hostinfo, schema
+from ..display import M68K_FAMILIES, SIZE_68K
 from ..catalog import download_of
 from ..jobs import Busy, FAILED, Job, SUCCEEDED
 from ..machines import BLANK_SIZES_GB, FAMILY_LABELS, POWERMAC, QUADRA800, MachineError  # noqa: F401
@@ -2359,10 +2360,12 @@ class DisplaySound(Screen):
     """Display & Sound, laid out like Mac OS 9's Monitors control panel (D051, phase 2): its
     display picture and bevel buttons across the top (Monitor, Sound, Keyboard pages), and
     Sound's Main Volume along the bottom.  The volume and Mute apply at once, as in Mac OS;
-    everything else waits for Apply (and the 15-second question for a new display mode)."""
+    everything else waits for Apply (and the 15-second question for a new display mode).
+    Apply keeps the window open so settings can be tried one after another (GitHub issue
+    #11); Close leaves it, and reads Cancel while there are changes Apply hasn't saved."""
     doc_id = "display-sound"
     PAGES = ("monitor", "sound", "keyboard", "pi-display")
-    HEIGHT = 409   # the Monitor page on a desktop (laptops and tilt sensors add rows and grow it)
+    HEIGHT = 415   # the Monitor page on a desktop (laptops and tilt sensors add rows and grow it)
 
     def __init__(self, panel, back=None, page: str = "monitor"):
         super().__init__(panel)
@@ -2375,9 +2378,29 @@ class DisplaySound(Screen):
         # Gemini PDA: speakers or headphones only (a hostd state, not a setting: speakers.py)
         self.speaker_output = speakers.output if speakers is not None and speakers.enabled else None
         self.error: str | None = None
+        self.notice: str | None = None     # "Changes applied.", until the next change
+        self._refreshed = False
 
     def sync_from_settings(self) -> None:
         self.values["display.host_mode"] = self.app.settings.desired.get("display.host_mode", "auto")
+
+    def _reload(self) -> None:
+        """After Apply: the window shows what is now saved (on the same page)."""
+        self.values = dict(self.app.settings.desired)
+        self.pi_display = self.app.rpi_display.public()
+        self.pi_profile = self.pi_display.get("pending") or self.pi_display.get("trial") or self.pi_display.get("profile") or "auto"
+        speakers = getattr(self.app, "speakers", None)
+        self.speaker_output = speakers.output if speakers is not None and speakers.enabled else None
+
+    def _changes(self) -> dict:
+        return {k: v for k, v in self.values.items()
+                if k in schema.BY_KEY and v != self.app.settings.desired.get(k)}
+
+    def _unapplied(self) -> bool:
+        """Changes made in this window that Apply hasn't saved (the volume and Mute apply at once)."""
+        speakers = getattr(self.app, "speakers", None)
+        return bool(self._changes()) or bool(self.speaker_output and speakers is not None and
+                                             self.speaker_output != speakers.output)
 
     def _sound_outputs(self) -> list[tuple[str, str]]:
         cur = str(self.values.get("audio.output") or "auto")
@@ -2442,23 +2465,37 @@ class DisplaySound(Screen):
             self.error = None
         await self.panel.refresh()
 
+    def _display_family(self) -> str | None:
+        """The family of the Mac whose screen these settings shape (the applied startup
+        Mac): a 68k Mac's can be 512 x 384 (display.py, GitHub issue #10)."""
+        try:
+            m = self.app.supervisor.active_machine()
+        except Exception:  # noqa: BLE001 - no machine yet
+            m = None
+        return getattr(m, "family", None) or ("quadra800" if getattr(m, "quadra", False) else None)
+
     def _monitor_page(self, v: dict, caps: dict) -> list:
         app = self.app
         mode = app.display_mode()
+        family = self._display_family()
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
-        # screen it gives on this display; sizes the display can't use are dimmed).
-        choices = schema.pixel_scale_choices(schema.ValidationContext(display_mode=mode))
+        # screen it gives on this display; sizes the display can't use are dimmed, and the
+        # note under them says why -- GitHub issue #10).
+        choices = schema.pixel_scale_choices(schema.ValidationContext(display_mode=mode, display_family=family))
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
                         (f"  {c['size'][0]} × {c['size'][1]}" if c.get("size") and not c.get("disabled") else ""),
                         disabled=bool(c.get("disabled"))) for c in choices]
         auto = next((c["label"] for c in choices if c["value"] == "auto"), "")
-        note = schema.fixed_size_note(v, mode) or (auto.replace("Automatic (", "Automatic: ").rstrip(")")
-                                                   if v["display.pixel_scale"] == "auto" and "(" in auto else None)
+        note = schema.fixed_size_note(v, mode, family=family) or (
+            auto.replace("Automatic (", "Automatic: ").rstrip(")")
+            if v["display.pixel_scale"] == "auto" and "(" in auto else None)
+        why = schema.pixel_scale_reason(mode, family)
         pixel = ui.group("Pixel Size", [
             ui.columns(dict(ui.radio("display.scaling", "", [("integer", "Sharp"), ("fit", "Smooth")], v["display.scaling"]),
                             width=84),
                        ui.lst("display.pixel_scale", sizes, v["display.pixel_scale"], rows=5, scrollbar=False)),
-            ui.text(note, "small") if note else None])
+            ui.text(note, "small") if note else None,
+            ui.text(why, "small") if why else None])
         # Monitors' Resolution group: "Show:" becomes this computer's display mode, above
         # the Mac screen sizes.
         modes = app.host_modes()
@@ -2472,7 +2509,11 @@ class DisplaySound(Screen):
             external = any(not o.get("internal") for o in outputs)
             main_display = ui.popup("display.primary", "Main:", list(schema.BY_KEY["display.primary"].choice_labels.items()),
                                     v.get("display.primary", "internal"), disabled=not external)
-        screens = [ui.row(s, SIZE_LABELS.get(s, s.replace("x", " × "))) for s in schema.GUEST_SIZES]
+        # 512 x 384 (the 12" RGB display's) only for a 68k Mac; shown dimmed while another Mac
+        # still has it stored (it uses 640 x 480; the note above says so).
+        screens = [ui.row(s, SIZE_LABELS.get(s, s.replace("x", " × ")),
+                          disabled=s == SIZE_68K and family not in M68K_FAMILIES)
+                   for s in schema.guest_size_choices(family, v["display.guest_size"])]
         resolution = ui.group("Resolution", [
             main_display,
             ui.text("Connect an external display to choose it.", "small")
@@ -2591,6 +2632,8 @@ class DisplaySound(Screen):
                     "Press Windows+Q to quit or Windows+S to save (Alt = Option).", "small"),
             ui.popup("input.recovery_chord", "Recovery keys:",
                      list(schema.BY_KEY["input.recovery_chord"].choice_labels.items()), v["input.recovery_chord"]),
+            ui.text(schema.RECOVERY_KEY_NOTES[v["input.recovery_chord"]], "small")
+            if v["input.recovery_chord"] in schema.RECOVERY_KEY_NOTES else None,
             ui.popup("input.pointer_speed", "Pointer speed:",
                      [(str(x), f"{x:g}×") for x in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)],
                      str(float(v["input.pointer_speed"]))),
@@ -2626,7 +2669,10 @@ class DisplaySound(Screen):
         # "Apply and Restart" is offered as soon as one is ticked
         pending = pending or [k for k, val in v.items() if k in schema.BY_KEY and
                               schema.BY_KEY[k].apply == schema.GUEST_RESTART and val != app.settings.desired.get(k)]
-        if pending and app.supervisor.active:
+        if self.notice and not self.error:
+            items.append(ui.text(self.notice + (" Some take effect when Mac OS restarts."
+                                                if pending and app.supervisor.active else ""), "small"))
+        elif pending and app.supervisor.active:
             items.append(ui.text("Some changes take effect when Mac OS restarts.", "small"))
         if self.error:
             items.append(ui.text(self.error, "emphasis"))
@@ -2637,28 +2683,45 @@ class DisplaySound(Screen):
                             ("speaker_low", "speaker_high"), disabled=not caps.get("audio")), 13, 10),
             ui.at(ui.checkbox("audio.mute", "Mute", bool(laptop.muted)), 318, 9)
             if laptop is not None and laptop.can_mute else None], 33, rule="top", pin=True))
-        if self.page == "pi-display":
-            items.append(ui.buttons(ui.btn("cancel", "Done", default=True)))
+        # Apply keeps the window open (#11).  Close leaves it; while this window holds changes
+        # Apply hasn't saved it reads Cancel (they are dropped) and Apply is the default button.
+        unapplied = self._unapplied()
+        close = ui.btn("cancel", "Cancel" if unapplied else "Close", default=not unapplied)
+        if self.page == "pi-display" and not unapplied:
+            items.append(ui.buttons(close))      # the page's own buttons choose the display
         else:
-            items.append(ui.buttons(ui.btn("cancel", "Cancel"),
+            items.append(ui.buttons(close,
                                     ui.btn("restart", "Apply and Restart", disabled=not (pending and app.supervisor.active)),
-                                    ui.btn("apply", "Apply", default=True)))
+                                    ui.btn("apply", "Apply", default=unapplied)))
         titles = {"keyboard": "Keyboard & Mouse", "sound": "Sound"}
         title = titles.get(self.page, "Display & Sound")
         # One size for every page, as Monitors keeps (the Monitor page's height on a desktop).
         return ui.window(self.doc_id, title, items, width=507, height=self.HEIGHT)
 
+    async def _refresh(self) -> None:
+        self._refreshed = True
+        await self.panel.refresh()
+
     async def change(self, id, value):
+        before = (self._unapplied(), self.notice)
+        if id not in ("audio.volume", "audio.mute"):
+            self.notice = None
+        self._refreshed = False
+        await self._change(id, value)
+        if not self._refreshed and (self._unapplied(), self.notice) != before:
+            await self.panel.refresh()       # Close <-> Cancel and the default button; the notice goes
+
+    async def _change(self, id, value) -> None:
         if id == "pi-display.profile":
             if value in {p["id"] for p in self.pi_display.get("profiles", [])}:
                 self.pi_profile = value
-                await self.panel.refresh()
+                await self._refresh()
             return
         if id == "page":
             if value in self.PAGES and value != self.page:
                 self.page = value
                 self.error = None
-                await self.panel.refresh()
+                await self._refresh()
             return
         self.error = None
         if id == "audio.volume":   # live, as Sound's Main Volume (and the volume keys)
@@ -2678,7 +2741,7 @@ class DisplaySound(Screen):
                 was_muted = bool(getattr(laptop, "muted", False))
                 await self.app.apply_engine.push_volume()
                 if was_muted and not getattr(laptop, "muted", False):
-                    await self.panel.refresh()
+                    await self._refresh()
             return
         if id == "audio.mute":
             laptop = getattr(self.app, "laptop", None)
@@ -2697,6 +2760,12 @@ class DisplaySound(Screen):
             swap = (value == "pc") if isinstance(value, str) else bool(value)
             changed = self.values.get(id) != swap
             self.values[id] = swap
+            if changed:
+                await self._refresh()
+            return
+        if id == "input.recovery_chord":   # a single key shows that Mac OS loses it
+            changed = self.values.get(id) != value
+            self.values[id] = value
             if changed:
                 await self.panel.refresh()
             return
@@ -2726,7 +2795,7 @@ class DisplaySound(Screen):
         if changed and id in ("display.pixel_scale", "display.guest_size", "display.scaling", "display.rotation",
                               "display.graphics", "display.g5_graphics", "display.g5_gl_mode",
                               "audio.enabled", "audio.output", "input.legacy_mouse"):
-            await self.panel.refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note
+            await self._refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note
 
     async def action(self, id, values):
         if id == "g5-download-rom":
@@ -2780,9 +2849,8 @@ class DisplaySound(Screen):
             await self.panel.refresh()
             return
         restart = id == "restart"
-        back = self.back or self.panel.show_recovery
         await self.panel.start_job(lambda: self.app.apply_job(self.app.settings.revision, restart, origin="panel"),
-                                   "Applying settings", lambda job: self._after(job, back))
+                                   "Applying settings", self._after)
 
     async def _after_pi_reboot(self, job):
         if job.state != SUCCEEDED:
@@ -2791,17 +2859,24 @@ class DisplaySound(Screen):
         else:
             await self.panel.close()
 
-    async def _after(self, job, back):
+    async def _after(self, job):
+        """Apply stays in Display & Sound (#11): back to this window with what is now saved,
+        after the 15-second Keep question for a new display mode.  Apply and Restart closes
+        the panel while Mac OS restarts."""
+        self._reload()
+        self.error = None
+        self.notice = None
         if job.state != SUCCEEDED:
             await self.panel.message("caution", "The settings could not be applied.", job.message,
-                                     then=lambda: self.panel.show(DisplaySound(self.panel, self.back, self.page)))
+                                     then=lambda: self.panel.show(self))
             return
         if job.result and job.result.get("confirm"):
-            await self.panel.show(KeepSetting(self.panel, DisplaySound(self.panel, self.back, self.page)))
+            await self.panel.show(KeepSetting(self.panel, self))   # Keep or Revert comes back here
         elif job.result and job.result.get("restarting"):
             await self.panel.close()
         else:
-            await back()
+            self.notice = "Changes applied."
+            await self.panel.show(self)
 
 
 class StartupDisk(Screen):

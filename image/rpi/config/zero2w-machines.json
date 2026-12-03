@@ -21,22 +21,22 @@
       }
     },
     {
-      "id": "mac-os-8.1-v2",
+      "id": "mac-os-8.1-v3",
       "name": "Mac OS 8.1",
-      "summary": "Streamlined Mac OS 8.1 for the Quadra 800 (v2).",
+      "summary": "Streamlined Mac OS 8.1 for the Quadra 800 with Apple's Control Strip (v3).",
       "osVersion": "8.1",
       "machineFamily": "quadra800",
-      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v2.thin.tar.gz",
-      "archiveBytes": 45619237,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v3.thin.tar.gz",
+      "archiveBytes": 45661621,
       "installedBytes": 2148532737,
       "diskCapacityBytes": 2147483648,
       "requiredStorageBytes": 182452224,
-      "sha256": "12dc3f4f95ec9af53ea997a58576b8fe43e609047e960daa057b5f99e39a6bb9",
+      "sha256": "fbdb78fdfc3e3a01d82a7ba209c841f1f951eccfd713115f7d02c019abb73b37",
       "thinArchive": {
         "format": "retroboot-thin-1",
-        "archiveBytes": 45619237,
-        "sha256": "12dc3f4f95ec9af53ea997a58576b8fe43e609047e960daa057b5f99e39a6bb9",
-        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v2.thin.tar.gz"
+        "archiveBytes": 45661621,
+        "sha256": "fbdb78fdfc3e3a01d82a7ba209c841f1f951eccfd713115f7d02c019abb73b37",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v3.thin.tar.gz"
       }
     }
   ]

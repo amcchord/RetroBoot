@@ -126,7 +126,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(c["value"], c["label"], c.get("disabled", False)) for c in ps["choices"]],
                          [("auto", "Automatic (2× — 1280 × 720)", False), ("1", "1× — 2560 × 1440", False),
                           ("2", "2× — 1280 × 720", False), ("3", "3× — 848 × 480", False),
-                          ("4", "4× — needs a larger display", True)])
+                          ("4", "4× — needs a larger display (2560 × 1920)", True)])
         rev = snap["revision"]
         r = await self.client.patch("/api/v1/settings", json={"revision": rev, "changes": {"display.pixel_scale": "4"}},
                                     headers=self.h())

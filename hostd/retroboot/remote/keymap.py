@@ -105,7 +105,16 @@ COMBOS = {
     "power": ("Power key (Shut Down…)", ("POWER",)),
     "recovery": ("RetroBoot Recovery", None),
 }
-CHORD_KEYS = {"ctrl+alt+delete": "DELETE", "ctrl+alt+backspace": "BACKSPACE", "ctrl+alt+escape": "ESC"}
+# input.recovery_chord -> the keys the key bar presses (presenter/src/keymap.c's chords).
+CHORD_KEYS = {
+    "ctrl+alt+delete": ("LEFTCTRL", "LEFTALT", "DELETE"),
+    "ctrl+alt+backspace": ("LEFTCTRL", "LEFTALT", "BACKSPACE"),
+    "ctrl+alt+escape": ("LEFTCTRL", "LEFTALT", "ESC"),
+    "ctrl+shift+delete": ("LEFTCTRL", "LEFTSHIFT", "DELETE"),
+    "f12": ("F12",),
+    "f13": ("F13",),
+    "pause": ("PAUSE",),
+}
 
 
 def combo_keys(name: str, chord: str = "ctrl+alt+delete") -> list[int] | None:
@@ -115,7 +124,7 @@ def combo_keys(name: str, chord: str = "ctrl+alt+delete") -> list[int] | None:
         return None
     names = entry[1]
     if names is None:   # the recovery chord, never forwarded to Mac OS by the presenter
-        names = ("LEFTCTRL", "LEFTALT", CHORD_KEYS.get(chord, "DELETE"))
+        names = CHORD_KEYS.get(chord, CHORD_KEYS["ctrl+alt+delete"])
     return [EVDEV[n] for n in names]
 
 

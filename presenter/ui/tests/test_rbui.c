@@ -1457,6 +1457,8 @@ static void test_assets(void)
     const unsigned char gh[] = {72, 0, 0, 0, 8, 0, 9, 1, 1, 16};
     memcpy(rbf + n, gh, sizeof(gh));
     n += sizeof(gh);
+    snprintf(path, sizeof(path), "%s/fonts/charcoal-24.rbf", dir);
+    write_file(path, rbf, n);
     snprintf(path, sizeof(path), "%s/fonts/charcoal-12.rbf", dir);
     write_file(path, rbf, n);
     unsigned char rbi[8 + 16 * 16 * 4] = {'R', 'B', 'I', '1', 16, 0, 16, 0};
@@ -1468,7 +1470,7 @@ static void test_assets(void)
     write_file(path, rbi, sizeof(rbi));
 
     assets_reset();
-    CHECK(rbui_load_assets(dir) == 2, "loads the font and the icon");
+    CHECK(rbui_load_assets(dir) == 3, "loads the fonts and the icon");
     const rbf_font *f = rbf_get("system12");
     CHECK(f && f->levels == 1 && f->cap == 9, "system12 is the bundle strike");
     CHECK(rbf_advance(f, 'A') == 7, "bundle advance");
@@ -1480,6 +1482,36 @@ static void test_assets(void)
     CHECK(px[1 * 10 + 1] == 0x000000u, "level 16");
     CHECK(px[1 * 10 + 2] == 0x676767u, "level 8 = dd + ((-221*136)>>8)");
     CHECK(px[1 * 10 + 3] == 0xCECECEu, "level 1 = dd + ((-221*17)>>8)");
+    /* Issue #8: a strike from an older Mac OS disk lacks the middle dot between transfer
+     * figures; it comes from RetroBoot's own system font, not a missing-character box. */
+    const rbf_font *own = NULL;
+    for (int i = 0; rbui_font_table[i]; ++i)
+        if (strcmp(rbui_font_table[i]->name, "system12") == 0) own = rbui_font_table[i];
+    const rbf_glyph *dot = own ? rbf_find(own, 0x00B7) : NULL;
+    CHECK(dot && rbf_find(f, 0x00B7) == NULL, "the bundle strike has no middle dot, the built-in font has");
+    if (dot) {
+        CHECK(rbf_advance(f, 0x00B7) == dot->adv, "middle dot advance from the built-in font");
+        CHECK(rbf_width(f, "A\xC2\xB7H", 4) == 7 + dot->adv + 8, "a mixed run measures both fonts");
+        for (int i = 0; i < 10 * 12; ++i) px[i] = 0xDDDDDDu;
+        int end = tx_draw(&g, f, 1, 1, 10, "\xC2\xB7", 2, 0x000000u);
+        CHECK(end == 1 + dot->adv, "drawn with the built-in advance");
+        int ink = 0, box = 0;
+        for (int y = 0; y < 12; ++y)
+            for (int x = 0; x < 10; ++x)
+                if (px[y * 10 + x] != 0xDDDDDDu) {
+                    ++ink;
+                    if (y < 10 + dot->top || y >= 10 + dot->top + dot->h || x < 1 + dot->xoff ||
+                        x >= 1 + dot->xoff + dot->w)
+                        ++box;
+                }
+        CHECK(ink > 0 && box == 0, "only the dot's own pixels, on the shared baseline (no box)");
+        /* The large style's Charcoal 24 falls back to the system font at twice the size. */
+        const rbf_font *big = assets_font("large24");
+        CHECK(big && rbf_advance(big, 0x00B7) == 2 * dot->adv, "large24 falls back at 2x");
+    }
+    /* Neither font has it: the built-in replacement glyph (the strike has none), not a frame. */
+    const rbf_glyph *rep = own ? rbf_find(own, 0xFFFD) : NULL;
+    CHECK(rep && rbf_advance(f, 0x4E00) == rep->adv, "U+FFFD from the built-in font");
     const rbi_icon *ic = icon_get("stop", 16);
     CHECK(ic && ic->argb && ic->argb[0] == 0xFFDD0000u, "bundle icon replaces the original art");
     /* hostd rebuilds the bundle with a newer rbplatinum while the panel runs: the next
@@ -1504,6 +1536,8 @@ static void test_assets(void)
     CHECK(rbf_get("system12")->levels == 0, "original fonts again");
     remove(path);
     snprintf(path, sizeof(path), "%s/fonts/charcoal-12.rbf", dir);
+    remove(path);
+    snprintf(path, sizeof(path), "%s/fonts/charcoal-24.rbf", dir);
     remove(path);
     snprintf(path, sizeof(path), "%s/fonts", dir);
     rmdir(path);

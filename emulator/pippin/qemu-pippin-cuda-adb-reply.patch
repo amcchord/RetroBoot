@@ -1,0 +1,52 @@
+diff --git a/hw/misc/macio/cuda.c b/hw/misc/macio/cuda.c
+--- a/hw/misc/macio/cuda.c
++++ b/hw/misc/macio/cuda.c
+@@ -682,10 +682,26 @@ static void cuda_receive_packet_from_host(CUDAState *s,
+         {
+             uint8_t obuf[ADB_MAX_OUT_LEN + 3];
+             int olen;
+-            olen = adb_request(&s->adb_bus, obuf + 2, data + 1, len - 1);
++            olen = adb_request(&s->adb_bus, obuf + (s->adb_reply_cmd ? 3 : 2),
++                               data + 1, len - 1);
+             if (olen > 0) {
+                 obuf[0] = ADB_PACKET;
+                 obuf[1] = 0x00;
++                if (s->adb_reply_cmd) {
++                    /*
++                     * RetroBoot (issue #14): a Talk reply is the ADB command
++                     * byte followed by the register data, as Cuda sends it and
++                     * as autopoll data already is (cuda_adb_poll).  The Pippin
++                     * ROM's ADB Manager reads the data from the byte after the
++                     * command; without it, Talk R3 came back as a 1-byte
++                     * register, its Listen R3 replies were malformed, and the
++                     * AppleJack never left mouse mode (handler 0x46), so its
++                     * D-pad and buttons never reached Pippin software.  The
++                     * same fix as retroboot-pmu-adb-reply.patch for the PMU.
++                     */
++                    obuf[2] = data[1];
++                    olen++;
++                }
+                 cuda_send_packet_to_host(s, obuf, olen + 2);
+             } else {
+                 /* error */
+@@ -948,6 +964,8 @@ static const Property cuda_properties[] = {
+     DEFINE_PROP_UINT32("idle-irq-ms", CUDAState, idle_irq_ms, 50),
+     DEFINE_PROP_BOOL("sr-int-on-access", CUDAState, sr_int_on_access, true),
+     DEFINE_PROP_BOOL("sync-sr-hold", CUDAState, sync_sr_hold, true),
++    /* RetroBoot: ADB Talk replies as command byte + data (Pippin) */
++    DEFINE_PROP_BOOL("adb-reply-cmd", CUDAState, adb_reply_cmd, false),
+ };
+ 
+ static void cuda_class_init(ObjectClass *oc, const void *data)
+diff --git a/include/hw/misc/macio/cuda.h b/include/hw/misc/macio/cuda.h
+--- a/include/hw/misc/macio/cuda.h
++++ b/include/hw/misc/macio/cuda.h
+@@ -105,6 +105,8 @@ struct CUDAState {
+     bool sync_sr_hold;      /* keep an unseen sync shift interrupt over one SR read */
+     bool sr_int_sync;       /* the pending delayed SR_INT answers a sync step */
+     bool sync_sr_unseen;    /* it was raised and the host has not seen it yet */
++    /* RetroBoot: ADB Talk replies carry the command byte (see cuda.c) */
++    bool adb_reply_cmd;
+ 
+     int data_in_size;
+     int data_in_index;

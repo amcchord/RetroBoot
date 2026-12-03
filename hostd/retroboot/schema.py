@@ -25,12 +25,23 @@ GUEST_RESTART = "guest_restart"
 HOST_REBOOT = "host_reboot"
 APPLY_POLICIES = (LIVE, GUEST_RESTART, HOST_REBOOT)
 
-GUEST_SIZES = ("auto", "640x480", "800x600", "1024x768", "1152x870", "1280x1024")
+# 512 x 384 is offered for 68k Macs only (display.SIZE_68K, GitHub issue #10).
+GUEST_SIZES = ("auto", "512x384", "640x480", "800x600", "1024x768", "1152x870", "1280x1024")
 ROTATIONS = ("auto", "0", "90", "180", "270")
 ROTATION_LABELS = {"auto": "Automatic", "0": "Standard", "90": "90° clockwise", "180": "180°",
                    "270": "90° counterclockwise"}
 PIXEL_SCALES = ("auto", "1", "2", "3", "4")
-RECOVERY_CHORDS = ("ctrl+alt+delete", "ctrl+alt+backspace", "ctrl+alt+escape")
+# The presenter's chords (presenter/src/keymap.c). Control-Shift-Delete and the single
+# keys are for VM windows and desktops that keep Control-Alt for themselves; a single
+# key opens RetroBoot whatever else is held, so Mac OS never gets it. An older RetroBoot
+# (after going back to it) reads a choice it does not know as its default.
+RECOVERY_CHORDS = ("ctrl+alt+delete", "ctrl+alt+backspace", "ctrl+alt+escape", "ctrl+shift+delete",
+                   "f12", "f13", "pause")
+RECOVERY_KEY_NOTES = {   # shown under a single-key choice (Display & Sound > Keyboard)
+    "f12": "Mac OS no longer receives F12.",
+    "f13": "Mac OS no longer receives F13 or Print Screen.",
+    "pause": "Mac OS no longer receives Pause.",
+}
 CHIME_CHOICES = ("auto", "os9", "quadra", "powermac", "macii", "se", "off")
 CHIME_LABELS = {"auto": "Automatic (by Mac model)", "os9": "Mac OS 9", "quadra": "Quadra",
                 "powermac": "Power Mac", "macii": "Mac II", "se": "Macintosh SE", "off": "Off"}
@@ -175,6 +186,9 @@ class ValidationContext:
     quadra_ram_max_mb: int | None = None            # image/board budget (Zero 2 W: 128)
     machine_guest_os: dict[str, str] | None = None   # exact selected operating-system profile
     audio_outputs: dict[str, str] | None = None      # available audio outputs: id -> label
+    # The family of the Mac whose screen the display settings shape (the applied startup
+    # Mac: the running one, else the next); None = machine_families of values["machine.active"].
+    display_family: str | None = None
 
 
 @dataclass(frozen=True)
@@ -315,6 +329,9 @@ class Setting:
             choices = self.dynamic_choices(ctx)
             if isinstance(value, bool) or (value not in choices and value not in self.hidden_choices):
                 raise ValueError("Choose one of: " + ", ".join(str(c) for c in choices) + ".")
+            if self.key == "display.guest_size" and value == dpolicy.SIZE_68K and ctx is not None \
+                    and not dpolicy.is_68k(display_family(ctx)):
+                raise ValueError("512 × 384 is for 68k Macs. Choose 640 × 480 or larger for this Mac.")
             return value
         if t == "int":
             if type(value) is not int:
@@ -371,7 +388,7 @@ class Setting:
                 raise ValueError("Choose Automatic, 1×, 2×, 3× or 4×.")
             mode = ctx.display_mode if ctx is not None else None
             if value != "auto" and mode:
-                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value))
+                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value), display_family(ctx))
                 if reason:
                     raise ValueError(f"{value}× isn't available on this display. {reason}")
             return value
@@ -531,25 +548,39 @@ def _s(**kw) -> Setting:
 # --- display.pixel_scale (ARCHITECTURE 4.5) ------------------------------------------
 PIXEL_SCALE_HELP = ("Pixel doubling: every Mac pixel becomes a sharp square of 2 × 2, 3 × 3 or 4 × 4 screen "
                     "pixels. Larger pixels give a smaller Mac screen. Sizes that would give Mac OS less than "
-                    "640 × 480 aren't offered.")
+                    "640 × 480 (512 × 384 on a 68k Mac) aren't offered.")
 
 
-def pixel_scale_label(value: str, mode: tuple[int, int] | None) -> str:
+def display_family(ctx: "ValidationContext | None") -> str | None:
+    """The family of the Mac whose screen the display settings shape (display.py: 68k
+    Macs allow 512 x 384); None when unknown (the PowerPC rules)."""
+    if ctx is None:
+        return None
+    if ctx.display_family:
+        return ctx.display_family
+    active = (ctx.values or {}).get("machine.active")
+    if isinstance(active, str) and ctx.machine_families:
+        return ctx.machine_families.get(active)
+    return None
+
+
+def pixel_scale_label(value: str, mode: tuple[int, int] | None, family: str | None = None) -> str:
     if value == "auto":
         if not mode:
             return "Automatic"
         s = dpolicy.suggested_scale(*mode)
-        gw, gh = dpolicy.auto_guest_size(mode[0], mode[1], s)
+        gw, gh = dpolicy.auto_guest_size(mode[0], mode[1], s, family)
         return f"Automatic ({s}× — {gw} × {gh})"
     s = int(value)
     if not mode:
         return f"{s}×"
     gw, gh = dpolicy.scaled_guest_size(mode[0], mode[1], s)
-    if dpolicy.pixel_scale_valid(mode[0], mode[1], s):
+    if dpolicy.pixel_scale_valid(mode[0], mode[1], s, family):
         return f"{s}× — {gw} × {gh}"
-    lo, _hi = dpolicy.guest_limits(mode[0], mode[1])
+    lo, _hi = dpolicy.guest_limits(mode[0], mode[1], family)
     if gw < lo[0] or gh < lo[1]:
-        return f"{s}× — needs a larger display"
+        nw, nh = dpolicy.needed_display(mode[0], mode[1], s, family)
+        return f"{s}× — needs a larger display ({nw} × {nh})"
     return f"{s}× — Mac screen too large"
 
 
@@ -557,16 +588,17 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     """Dynamic choices: the resulting Mac resolution for each pixel size on the
     current display; sizes the display can't use are disabled with a reason."""
     mode = ctx.display_mode if ctx is not None else None
+    family = display_family(ctx)
     out = []
     for v in PIXEL_SCALES:
-        c: dict[str, Any] = {"value": v, "label": pixel_scale_label(v, mode)}
+        c: dict[str, Any] = {"value": v, "label": pixel_scale_label(v, mode, family)}
         if v == "auto":
             c["help"] = "The largest pixels that keep the Mac screen at least 720 × 540."
         elif mode:
             s = int(v)
             gw, gh = dpolicy.scaled_guest_size(mode[0], mode[1], s)
             c["size"] = [gw, gh]
-            reason = dpolicy.unavailable_reason(mode[0], mode[1], s)
+            reason = dpolicy.unavailable_reason(mode[0], mode[1], s, family)
             if reason:
                 c["disabled"] = True
                 c["reason"] = reason
@@ -575,12 +607,27 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     return out
 
 
+def pixel_scale_reason(mode: tuple[int, int] | None, family: str | None = None) -> str | None:
+    """Why the dimmed pixel sizes are dimmed, in one sentence (the panel's Pixel Size note and
+    the web's help): the smallest size this display is too small for ("2× needs a display of
+    at least 1280 × 960; this display is 1024 × 768."), else one whose Mac screen would be
+    too large; None when every size is offered."""
+    if not mode:
+        return None
+    off = [r for r in (dpolicy.unavailable_reason(mode[0], mode[1], s, family) for s in dpolicy.PIXEL_SCALES) if r]
+    small = [r for r in off if "needs a display" in r]
+    return (small or off or [None])[0]
+
+
 def fixed_size_note(values: dict, mode: tuple[int, int] | None, pixel_scale: str | None = None,
-                    guest_size: str | None = None) -> str | None:
+                    guest_size: str | None = None, family: str | None = None) -> str | None:
     """How a fixed Mac screen size is drawn at the chosen pixel size, when that
-    differs from the pixel size (it doesn't fit), for the panel and web."""
+    differs from the pixel size (it doesn't fit), for the panel and web; and that a
+    stored 512 x 384 (68k Macs only) gives another Mac 640 x 480."""
     pixel_scale = pixel_scale or values.get("display.pixel_scale", "auto")
     guest_size = guest_size or values.get("display.guest_size", "auto")
+    if guest_size == dpolicy.SIZE_68K and not dpolicy.is_68k(family):
+        return "512 × 384 is for 68k Macs, so this Mac uses 640 × 480."
     if not mode or guest_size == "auto" or values.get("display.scaling") == "fit":
         return None
     W, H = mode
@@ -589,8 +636,8 @@ def fixed_size_note(values: dict, mode: tuple[int, int] | None, pixel_scale: str
         return (f"{gw} × {gh} is larger than this display, so it is reduced smoothly to fit.")
     if pixel_scale == "auto":
         return None
-    s = dpolicy.effective_scale(W, H, pixel_scale)
-    k = dpolicy.integer_factor(W, H, gw, gh, pixel_scale, s)
+    s = dpolicy.effective_scale(W, H, pixel_scale, family)
+    k = dpolicy.integer_factor(W, H, gw, gh, pixel_scale, s, family)
     if k < s:
         return f"{gw} × {gh} doesn't fit at {s}× on this display, so it is shown at {k}×."
     return None
@@ -600,28 +647,50 @@ def _note_pixel_scale(d: dict, ctx: "ValidationContext | None") -> None:
     if ctx is None or ctx.values is None:
         return
     mode = ctx.display_mode
-    note = fixed_size_note(ctx.values, mode)
+    family = display_family(ctx)
+    note = fixed_size_note(ctx.values, mode, family=family)
     if note:
         d["help"] = PIXEL_SCALE_HELP + " " + note
+    why = pixel_scale_reason(mode, family)
+    if why:
+        d["help"] = d["help"] + " " + why
     # Before applying: a pixel size the fixed Mac screen size can't use.
     warn = {}
     for v in PIXEL_SCALES[1:]:
-        n = fixed_size_note(ctx.values, mode, pixel_scale=v)
-        if n and mode and dpolicy.pixel_scale_valid(mode[0], mode[1], int(v)):
+        n = fixed_size_note(ctx.values, mode, pixel_scale=v, family=family)
+        if n and mode and dpolicy.pixel_scale_valid(mode[0], mode[1], int(v), family):
             warn[v] = n
     if warn:
         d["warning_values"] = warn
 
 
+def guest_size_choices(family: str | None, current: str | None = None) -> list[str]:
+    """display.guest_size values offered for a startup Mac: 512 x 384 only for a 68k Mac
+    (and while it is the stored value, so it can be seen and changed)."""
+    return [v for v in GUEST_SIZES if v != dpolicy.SIZE_68K or dpolicy.is_68k(family) or v == current]
+
+
 def _note_guest_size(d: dict, ctx: "ValidationContext | None") -> None:
+    family = display_family(ctx)          # None (no context): the PowerPC rules, no 512 x 384
+    current = ((ctx.values if ctx is not None else None) or {}).get("display.guest_size")
+    keep = guest_size_choices(family, current)
+    d["choices"] = [c for c in d.get("choices") or [] if c["value"] in keep]
+    for c in d["choices"]:
+        if c["value"] == dpolicy.SIZE_68K:
+            c["label"] = "512 × 384 (68k Macs)"
+            if not dpolicy.is_68k(family):
+                c["disabled"] = True
+                c["reason"] = c["help"] = "512 × 384 is for 68k Macs; this Mac uses 640 × 480."
+    if dpolicy.is_68k(family):
+        d["help"] = d["help"] + " A 68k Mac can also use 512 × 384, the Macintosh 12\" RGB display's size."
     if ctx is None or ctx.values is None:
         return
-    note = fixed_size_note(ctx.values, ctx.display_mode)
+    note = fixed_size_note(ctx.values, ctx.display_mode, family=family)
     if note:
         d["help"] = d["help"] + " " + note
     warn = {}
-    for v in GUEST_SIZES[1:]:
-        n = fixed_size_note(ctx.values, ctx.display_mode, guest_size=v)
+    for v in keep[1:]:
+        n = fixed_size_note(ctx.values, ctx.display_mode, guest_size=v, family=family)
         if n:
             warn[v] = n
     if warn:
@@ -808,9 +877,15 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="input.recovery_chord", type="enum", default="ctrl+alt+delete", choices=RECOVERY_CHORDS,
        choice_labels={"ctrl+alt+delete": "Control-Alt-Delete",
                       "ctrl+alt+backspace": "Control-Alt-Backspace",
-                      "ctrl+alt+escape": "Control-Alt-Escape"},
+                      "ctrl+alt+escape": "Control-Alt-Escape",
+                      "ctrl+shift+delete": "Control-Shift-Delete",
+                      "f12": "F12",
+                      "f13": "F13 or Print Screen",
+                      "pause": "Pause/Break"},
        apply=LIVE, group="input", label="Recovery keys",
-       help="The key combination that opens RetroBoot Recovery."),
+       help="The keys that open the RetroBoot window. A single key (F12, F13 or Pause) no longer "
+            "reaches Mac OS. Control-Shift-Delete and the single keys suit virtual machines and "
+            "desktops that keep Control-Alt for themselves."),
     _s(key="input.pointer_speed", type="float", default=1.0, range=(0.25, 4.0), step=0.25,
        apply=LIVE, group="input", label="Pointer speed", help="Pointer speed multiplier."),
     _s(key="input.legacy_mouse", type="bool", default=True, apply=GUEST_RESTART, group="input",
@@ -990,6 +1065,9 @@ def validate_changes(current: dict, changes: Any, ctx: ValidationContext | None)
     candidate = dict(current)
     if ctx is not None:
         ctx = replace(ctx, values={**current, **changes})
+        if "machine.active" in changes and ctx.machine_families is not None:
+            # display sizes are judged for the Mac that will start
+            ctx = replace(ctx, display_family=ctx.machine_families.get(changes["machine.active"], "powermac"))
     for key, value in changes.items():
         setting = BY_KEY.get(key)
         if setting is None:

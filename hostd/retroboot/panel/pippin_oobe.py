@@ -45,6 +45,106 @@ REGION_CHOICES = (
 )
 DISC_EXTENSIONS = {".iso", ".bin", ".cue", ".zip", ".img", ".toast", ".cdr"}
 
+# The presenter's default controller -> AppleJack map (presenter/src/gamepad.c rb_pippin_default_map);
+# input.pippin_gamepad_map entries replace single buttons of it.
+PIPPIN_DEFAULT_GAMEPAD_MAP = {
+    "dpad_up": "dpad_up", "dpad_down": "dpad_down", "dpad_left": "dpad_left", "dpad_right": "dpad_right",
+    "south": "red", "east": "green", "west": "yellow", "north": "blue",
+    "tl2": "ltrigger", "tr2": "rtrigger", "select": "square", "tl": "circle", "start": "triangle",
+}
+# AppleJack buttons as the table lists them, with the key the presenter maps to each
+# (rb_pippin_keyboard_bit) when input.pippin_keyboard_mode is on.
+APPLEJACK_TABLE = (
+    ("dpad_up", "D-Pad Up", "Up Arrow"),
+    ("dpad_down", "D-Pad Down", "Down Arrow"),
+    ("dpad_left", "D-Pad Left", "Left Arrow"),
+    ("dpad_right", "D-Pad Right", "Right Arrow"),
+    ("red", "Red (bottom)", "Z"),
+    ("yellow", "Yellow (left)", "X"),
+    ("green", "Green (right)", "C"),
+    ("blue", "Blue (top)", "V"),
+    ("ltrigger", "Left Trigger", "Q"),
+    ("rtrigger", "Right Trigger", "E"),
+    ("square", "Square", "1"),
+    ("circle", "Circle", "2"),
+    ("triangle", "Triangle", "3"),
+)
+# Controller buttons (schema.PIPPIN_EVDEV_BUTTONS) by their usual names.
+CONTROLLER_BUTTON_LABELS = {
+    "dpad_up": "D-pad up", "dpad_down": "D-pad down", "dpad_left": "D-pad left", "dpad_right": "D-pad right",
+    "south": "A / Cross", "east": "B / Circle", "west": "X / Square", "north": "Y / Triangle",
+    "tl": "LB / L1", "tr": "RB / R1", "tl2": "LT / L2", "tr2": "RT / R2",
+    "select": "Select / View", "start": "Start / Menu", "mode": "Home / Guide",
+    "thumbl": "Left stick click", "thumbr": "Right stick click",
+}
+# Generic pads with numbered buttons (Logitech Dual Action and the like): the number on the
+# button for each position (presenter/src/gamepad.c rb_gamepad_joystick_button).
+JOYSTICK_BUTTON_NUMBERS = {
+    "west": 1, "south": 2, "east": 3, "north": 4, "tl": 5, "tr": 6, "tl2": 7, "tr2": 8,
+    "select": 9, "start": 10, "thumbl": 11, "thumbr": 12, "mode": 13,
+}
+TRACKBALL_SOURCES = {
+    "bothTrackball": "Left or right stick",
+    "leftTrackball": "Left stick",
+    "rightTrackball": "Right stick",
+    "leftDpadRightTrackball": "Right stick",
+    "disabled": "Not used",
+}
+
+
+def pippin_gamepad_map(settings: dict) -> dict[str, str]:
+    """The controller -> AppleJack map in effect: the default with the custom entries over it."""
+    out = dict(PIPPIN_DEFAULT_GAMEPAD_MAP)
+    custom = settings.get("input.pippin_gamepad_map")
+    if isinstance(custom, dict):
+        for k, v in custom.items():
+            if k in schema.PIPPIN_EVDEV_BUTTONS and v in schema.PIPPIN_APPLEJACK_BUTTONS:
+                out[k] = v
+    return {k: v for k, v in out.items() if v != "none"}
+
+
+def applejack_reference(settings: dict, pads: list[dict] | None = None) -> dict:
+    """The AppleJack button table: each AppleJack button, the controller buttons that press it
+    (custom input.pippin_gamepad_map included) and its keyboard key (input.pippin_keyboard_mode).
+    With a numbered-button pad connected (presenter layout "joystick") the numbers are added."""
+    gmap = pippin_gamepad_map(settings)
+    stick_mode = str(settings.get("input.pippin_stick_mode") or "bothTrackball")
+    keyboard = bool(settings.get("input.pippin_keyboard_mode", True))
+    numbered = any(isinstance(p, dict) and p.get("layout") == "joystick" for p in pads or ())
+
+    def controller(target: str) -> str:
+        names = []
+        for btn in schema.PIPPIN_EVDEV_BUTTONS:
+            if gmap.get(btn) != target:
+                continue
+            name = CONTROLLER_BUTTON_LABELS.get(btn, btn)
+            if numbered and btn in JOYSTICK_BUTTON_NUMBERS:
+                name += f", button {JOYSTICK_BUTTON_NUMBERS[btn]}"
+            names.append(name)
+        if stick_mode == "leftDpadRightTrackball" and target.startswith("dpad_"):
+            names.append("left stick")
+        return " or ".join(names) if names else "Not mapped"
+
+    rows = []
+    default_dpad = all(gmap.get(d) == d for d in ("dpad_up", "dpad_down", "dpad_left", "dpad_right")) and \
+        not any(v.startswith("dpad_") and k != v for k, v in gmap.items())
+    for target, label, key in APPLEJACK_TABLE:
+        if default_dpad and target.startswith("dpad_"):
+            if target == "dpad_up":
+                rows.append(("D-Pad", "D-pad" + (" or left stick" if stick_mode == "leftDpadRightTrackball" else ""),
+                             "Arrow keys" if keyboard else "-"))
+            continue
+        rows.append((label, controller(target), key if keyboard else "-"))
+    rows.append(("Trackball", TRACKBALL_SOURCES.get(stick_mode, TRACKBALL_SOURCES["bothTrackball"]),
+                 "Mouse or trackpad"))
+    chord = str(settings.get("input.recovery_chord") or "ctrl+alt+delete")
+    rc = schema.BY_KEY.get("input.recovery_chord")
+    chord_label = (rc.choice_labels or {}).get(chord, chord) if rc is not None else chord
+    menu_pad = "Home, or Select + Start" + (" (9 + 10)" if numbered else "")
+    rows.append(("RetroBoot menu", menu_pad, chord_label))
+    return {"rows": rows, "keyboard": keyboard, "numbered": numbered, "stick_mode": stick_mode,
+            "off": str(settings.get("input.gamepad_mode") or "") == "off"}
+
 
 def connected_gamepads(app) -> list[dict]:
     """Return connected USB/Bluetooth gamepads reported by hostd / presenter / bluetooth."""
@@ -91,11 +191,9 @@ def connected_gamepads(app) -> list[dict]:
         except Exception:
             pass
     pres = getattr(app, "presenter", None)
-    hello = getattr(pres, "hello", None)
-    hello_input = hello.get("input") if isinstance(hello, dict) else None
+    # Not the hello's "input": the presenter's "input" events replace it as controllers come and go.
     for src in (
         getattr(pres, "input", None),
-        hello_input,
         getattr(pres, "gamepads", None),
         getattr(pres, "status", None),
     ):
@@ -427,9 +525,10 @@ class PippinControllersScreen(Screen):
             ui.group(
                 "AppleJack Controller Mapping",
                 [
-                    ui.text("D-Pad / Left Stick -> AppleJack D-Pad   |   Right / Both Sticks -> Trackball", "small"),
-                    ui.text("A/B/X/Y -> Red / Green / Yellow / Blue   |   LT/RT -> Left / Right Trigger", "small"),
-                    ui.text("View/L1/Start -> Square / Circle / Triangle   |   Home or Select+Start -> Menu", "small"),
+                    ui.text("D-Pad -> D-Pad   |   Sticks -> Trackball   |   A/B/X/Y -> Red / Green / Yellow / Blue", "small"),
+                    ui.text("LT/RT -> Left / Right Trigger   |   Select/LB/Start -> Square / Circle / Triangle", "small"),
+                    ui.text("Home or Select+Start -> RetroBoot menu", "small"),
+                    ui.buttons(ui.btn("applejack", "All AppleJack Buttons…", align="left")),
                 ],
             )
         )
@@ -449,6 +548,9 @@ class PippinControllersScreen(Screen):
             from .bluetooth import BluetoothDevices
 
             await p.show(BluetoothDevices(p, back=lambda: p.show(self)))
+            return
+        if id == "applejack":
+            await p.show(PippinButtonsScreen(p, back=lambda: p.show(self)))
             return
         if id == "continue":
             await p.show(PippinGamesScreen(p, wiz=self.wiz, back=lambda: p.show(self)))
@@ -1207,10 +1309,19 @@ class PippinControlsScreen(Screen):
         super().__init__(panel)
         self.back = back
         s = self.app.settings.desired
-        self.gamepad_mode = str(s.get("input.gamepad_mode", "pippin"))
+        # input.gamepad_mode is shared with Mac OS: on the Pippin any mode but Off is AppleJack
+        # (apply.py set_config_payload), so this screen offers AppleJack or Off and keeps the Mac's choice.
+        self.gamepad_mode = str(s.get("input.gamepad_mode", "arrows"))
+        self.pippin_controllers = "off" if self.gamepad_mode == "off" else "on"
         self.stick_mode = str(s.get("input.pippin_stick_mode", "bothTrackball"))
         self.keyboard_mode = bool(s.get("input.pippin_keyboard_mode", True))
         self.error: str | None = None
+
+    def _gamepad_mode_for(self, choice: str) -> str:
+        """The input.gamepad_mode value for AppleJack ("on") or Off on the Pippin."""
+        if choice == "off":
+            return "off"
+        return self.gamepad_mode if self.gamepad_mode != "off" else "arrows"
 
     def doc(self) -> dict:
         pads = connected_gamepads(self.app)
@@ -1223,10 +1334,10 @@ class PippinControlsScreen(Screen):
                 ),
             ),
             ui.popup(
-                "input.gamepad_mode",
+                "pippin_controllers",
                 "Controller mode:",
-                [("pippin", "AppleJack (Pippin)"), ("arrows", "Arrow keys"), ("wasd", "WASD"), ("off", "Off")],
-                self.gamepad_mode,
+                [("on", "AppleJack (Pippin)"), ("off", "Off")],
+                self.pippin_controllers,
             ),
             ui.popup("input.pippin_stick_mode", "Analog sticks:", list(PIPPIN_STICK_CHOICES), self.stick_mode),
             ui.checkbox(
@@ -1234,12 +1345,14 @@ class PippinControlsScreen(Screen):
                 "Play with keyboard (Arrows = D-Pad, Z/X/C/V = Color buttons, Q/E = L/R, 1/2/3 = System)",
                 self.keyboard_mode,
             ),
+            self._mac_mode_note(),
             ui.group(
                 "Default Gamepad -> AppleJack Mapping",
                 [
                     ui.text("D-Pad -> AppleJack D-Pad - A/B/X/Y -> Red / Green / Yellow / Blue", "small"),
-                    ui.text("LT/RT -> Left / Right Trigger - View/L1/Start -> Square / Circle / Triangle", "small"),
+                    ui.text("LT/RT -> Left / Right Trigger - Select/LB/Start -> Square / Circle / Triangle", "small"),
                     ui.text("Home / Select+Start -> Open Pippin Overlay", "small"),
+                    ui.buttons(ui.btn("applejack", "All AppleJack Buttons…", align="left")),
                 ],
             ),
         ]
@@ -1254,9 +1367,17 @@ class PippinControlsScreen(Screen):
         )
         return ui.window(self.doc_id, "Controller Mapping", items, width=540)
 
+    def _mac_mode_note(self) -> dict | None:
+        mac = self._gamepad_mode_for(self.pippin_controllers)
+        if mac in ("off", "pippin"):
+            return None
+        label = schema.GAMEPAD_MODE_LABELS.get(mac, mac)
+        return ui.text(f"In Mac OS, controllers send {label} (Keyboard & Mouse).", "small")
+
     async def change(self, id: str, value) -> None:
-        if id == "input.gamepad_mode":
-            self.gamepad_mode = str(value)
+        if id == "pippin_controllers":
+            self.pippin_controllers = "off" if value == "off" else "on"
+            await self.panel.refresh()
         elif id == "input.pippin_stick_mode":
             self.stick_mode = str(value)
         elif id == "input.pippin_keyboard_mode":
@@ -1271,11 +1392,26 @@ class PippinControlsScreen(Screen):
 
             await self.panel.show(BluetoothDevices(self.panel, back=lambda: self.panel.show(self)))
             return
+        if id == "applejack":
+            # The chart shows these choices before they are applied.
+            if "pippin_controllers" in values:
+                self.pippin_controllers = "off" if values["pippin_controllers"] == "off" else "on"
+            if "input.pippin_stick_mode" in values:
+                self.stick_mode = str(values["input.pippin_stick_mode"])
+            if "input.pippin_keyboard_mode" in values:
+                self.keyboard_mode = bool(values["input.pippin_keyboard_mode"])
+            pending = {"input.gamepad_mode": self._gamepad_mode_for(self.pippin_controllers),
+                       "input.pippin_stick_mode": self.stick_mode,
+                       "input.pippin_keyboard_mode": self.keyboard_mode}
+            await self.panel.show(PippinButtonsScreen(self.panel, back=lambda: self.panel.show(self),
+                                                      overrides=pending))
+            return
         if id == "save":
             changes = {
                 k: v
                 for k, v in (
-                    ("input.gamepad_mode", values.get("input.gamepad_mode", self.gamepad_mode)),
+                    ("input.gamepad_mode", self._gamepad_mode_for(values.get("pippin_controllers",
+                                                                             self.pippin_controllers))),
                     ("input.pippin_stick_mode", values.get("input.pippin_stick_mode", self.stick_mode)),
                     ("input.pippin_keyboard_mode", bool(values.get("input.pippin_keyboard_mode", self.keyboard_mode))),
                 )
@@ -1288,6 +1424,62 @@ class PippinControlsScreen(Screen):
                     self.error = str(exc)
                     await self.panel.refresh()
                     return
+            await self.back()
+
+
+class PippinButtonsScreen(Screen):
+    """The AppleJack button chart: each AppleJack button, the game controller button and the
+    keyboard key that press it, following the custom button map, stick mode and keyboard setting."""
+
+    doc_id = "pippin-buttons"
+    tick = 2.0
+
+    # The three columns' widths: the window's 560 less its margins, the group's and two gaps.
+    COLUMNS = (124, 224, 140)
+
+    def __init__(self, panel, back: Callable[[], Awaitable[None]], overrides: dict | None = None):
+        super().__init__(panel)
+        self.back = back
+        self.overrides = dict(overrides or {})
+
+    def doc(self) -> dict:
+        pads = connected_gamepads(self.app)
+        settings = dict(self.app.settings.desired)
+        settings.update(self.overrides)
+        ref = applejack_reference(settings, pads)
+        cols: list[list[dict]] = [[ui.text("AppleJack", "emphasis")], [ui.text("Game controller", "emphasis")],
+                                  [ui.text("Keyboard", "emphasis")]]
+        for row in ref["rows"]:
+            for i, cell in enumerate(row):
+                cols[i].append(ui.text(cell, "small"))
+        table = ui.columns(*(dict(ui.stack(*c), width=w) for c, w in zip(cols, self.COLUMNS)))
+        items = [
+            ui.columns(
+                ui.icon("pippin", 32),
+                ui.stack(
+                    ui.text("AppleJack Controller Buttons", "emphasis"),
+                    ui.text(_gamepad_summary_line(pads), "small"),
+                ),
+            ),
+            ui.group("Button Chart", [table]),
+        ]
+        notes = []
+        if ref["off"]:
+            notes.append("Game controllers are off: choose AppleJack (Pippin) under Controller Mapping to use them.")
+        if not ref["numbered"]:
+            notes.append("Pads with numbered buttons (such as the Logitech Dual Action): 1 = X, 2 = A, 3 = B, "
+                         "4 = Y, 5/6 = LB/RB, 7/8 = LT/RT, 9 = Select, 10 = Start.")
+        if not ref["keyboard"]:
+            notes.append("Keyboard play is off: turn on Play with keyboard under Controller Mapping.")
+        notes.append("Change which button does what from a paired browser: Display & Input, "
+                     "Configure Button Mapping.")
+        items += [ui.text(n, "small") for n in notes]
+        # "cancel": Escape (and a controller's B) closes it as well as Return.
+        items.append(ui.buttons(ui.btn("cancel", "Done", default=True)))
+        return ui.window(self.doc_id, "AppleJack Buttons", items, width=560)
+
+    async def action(self, id: str, values: dict) -> None:
+        if id in ("cancel", "done"):
             await self.back()
 
 

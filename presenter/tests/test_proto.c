@@ -1,10 +1,12 @@
 /* Display-socket message parsing and control-socket JSON request parsing. */
 #include <drm_fourcc.h>
 #include <linux/input-event-codes.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "ctl.h"
 #include "guest.h"
+#include "keymap.h"
 #include "proto.h"
 #include "rbtest.h"
 
@@ -256,6 +258,22 @@ static void test_requests(void)
     CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
     CHECK_EQ(s.reveal, RB_REVEAL_NOW);
     CHECK(s.classic_guest);
+    CHECK(!s.relative_only); /* a tablet unless hostd says otherwise */
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"guest\",\"absolute_pointer\":false}"); /* Mac OS X 10.2 */
+    CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
+    CHECK(s.relative_only && !s.classic_guest);
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"guest\",\"absolute_pointer\":true}");
+    CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
+    CHECK(!s.relative_only);
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"panel\",\"absolute_pointer\":false}"); /* only for the guest scene */
+    CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
+    CHECK(!s.relative_only);
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"guest\",\"absolute_pointer\":0}");
+    CHECK(rb_parse_set_scene(j, &s, err, sizeof err) < 0);
     cJSON_Delete(j);
     j = J("{\"scene\":\"guest\"}");
     CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
@@ -351,12 +369,22 @@ static void test_requests(void)
     j = J("{\"swap_command_option\":true,\"recovery_chord\":\"ctrl+alt+backspace\",\"pointer_speed\":1.5}");
     CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
     CHECK(in.has_swap && in.swap);
-    CHECK(in.has_chord && in.chord == KEY_BACKSPACE);
+    CHECK(in.has_chord && in.chord == rb_chord_parse("ctrl+alt+backspace"));
     CHECK(in.has_speed && in.speed == 1.5);
     CHECK(!in.has_touch_gestures);
     cJSON_Delete(j);
     CHECK(!in.has_legacy_mouse);
     CHECK(!in.has_mouse_dpi);
+    const char *chords[] = {"ctrl+alt+delete", "ctrl+alt+backspace", "ctrl+alt+escape", "ctrl+shift+delete",
+                            "f12", "f13", "pause"};
+    for (size_t i = 0; i < sizeof chords / sizeof chords[0]; i++) {
+        char buf[80];
+        snprintf(buf, sizeof buf, "{\"recovery_chord\":\"%s\"}", chords[i]);
+        j = J(buf);
+        CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
+        CHECK(in.has_chord && !strcmp(rb_chord_name(in.chord), chords[i]));
+        cJSON_Delete(j);
+    }
     j = J("{\"touch_gestures\":false,\"legacy_mouse\":true,\"mouse_dpi\":64000,\"gamepad_mode\":\"wasd\",\"natural_scroll\":true}");
     CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
     CHECK(in.has_touch_gestures && !in.touch_gestures);
@@ -366,6 +394,8 @@ static void test_requests(void)
     CHECK(in.has_natural_scroll && in.natural_scroll);
     cJSON_Delete(j);
     const char *bad_input[] = {"{\"swap_command_option\":1}", "{\"recovery_chord\":\"ctrl+c\"}",
+                               "{\"recovery_chord\":\"F12\"}", "{\"recovery_chord\":\"ctrl+alt+f12\"}",
+                               "{\"recovery_chord\":12}",
                                "{\"pointer_speed\":0.1}", "{\"pointer_speed\":\"fast\"}",
                                "{\"pointer_speed\":5}", "{\"touch_gestures\":1}",
                                "{\"legacy_mouse\":\"true\"}", "{\"mouse_dpi\":99}", "{\"mouse_dpi\":100001}",

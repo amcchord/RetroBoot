@@ -7,6 +7,35 @@ struct rb_pointer_delta { double x, y; };
 bool rb_pointer_relative(struct rb_pointer_delta *remainder, double dx, double dy,
                          double gain, double ratio, int32_t *x, int32_t *y);
 
+/* A guest with only a relative mouse (Mac OS X 10.2's USB mouse; QEMU's
+ * pointer-mode "relative") drops absolute positions, so a tablet, touchscreen,
+ * VM's absolute pointer or the web screen moves it by the difference from
+ * where earlier moves left its cursor (`at`, guest pixels), times `gain`
+ * (Pointer speed). Reaching an edge of the w x h screen adds one more screen
+ * width or height toward it: Mac OS stops its cursor at that edge, so the two
+ * line up again whatever the moves before did. Updates `at`; *move is in
+ * guest pixels; false when there is nothing to move. */
+bool rb_pointer_abs_to_rel(struct rb_pointer_delta *at, double x, double y, int w, int h, double gain,
+                           struct rb_pointer_delta *move);
+/* Follows other moves of such a guest's cursor (clamped to its w x h screen). */
+void rb_pointer_rel_track(struct rb_pointer_delta *at, double dx, double dy, int w, int h);
+
+/* Mac OS X 10.2 accelerates each USB mouse report by its size alone (the
+ * larger axis plus half the smaller, in counts; IOHIPointing), not by time.
+ * These map between counts in one report and the pixels Mac OS moves for them,
+ * measured at Jaguar's standard tracking speed (pointer.c). Sending
+ * rb_osx_report_counts(pixels) once per report makes its cursor follow an
+ * absolute pointer instead of lagging 40-90 % behind on slow moves. */
+#define RB_OSX_REPORT_MAX 127 /* a HID mouse report's largest count per axis */
+double rb_osx_report_pixels(double counts);
+double rb_osx_report_counts(double pixels);
+/* The pixels Mac OS moves for one report of (cx, cy) counts. */
+void rb_osx_report_move(int32_t cx, int32_t cy, double *px, double *py);
+/* The next report toward `pending` guest pixels: its counts, with what Mac OS
+ * moves for them taken off `pending`; `frac` keeps the fractional counts.
+ * False (nothing to send) while less than half a pixel is pending. */
+bool rb_osx_next_report(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t *cx, int32_t *cy);
+
 struct rb_mouse_motion {
     double dx, dy; /* raw sensor counts */
     double dpi;
