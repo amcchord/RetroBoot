@@ -37,11 +37,12 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 
 - **Shut Down:** Choose **Special ▸ Shut Down** (Classic Mac OS) or **Apple ▸ Shut Down…** (Mac OS X). Once Mac OS finishes closing its volumes cleanly, RetroBoot powers off the computer automatically without flashing Linux text.
 - **Restart:** Choose **Special ▸ Restart** to reboot Mac OS cleanly back through the checkerboard. (On 68k Quadra 800 Macs, RetroBoot implements Restart cleanly as a full guest shutdown followed by a fresh emulator start.)
+- **Mac OS X (RetroBoot's Shut Down, Restart and Restart to Update):** RetroBoot answers Mac OS X's own Shut Down question and presses Return only after it recognizes the measured English question on two screen frames; a Restart is a Shut Down followed by a fresh start. On **10.3 Panther** and **10.4 Tiger** it opens **Apple ▸ Shut Down…** from the keyboard. **10.2.8 Jaguar** ships with Full Keyboard Access off and has only a relative mouse, so RetroBoot (`5.2.2` and later) presses the keyboard's power key instead, which brings up Jaguar's **Restart / Sleep / Cancel / Shut Down** alert as on a real Mac; it first moves Jaguar's cursor to the left edge of the screen so the cursor can't cover the alert. Application save questions stay yours to answer. If RetroBoot can't recognize the question (another language or appearance, or a full-screen game hiding it), it presses nothing and reports *"Mac OS X's Shut Down controls could not be verified"*: choose Shut Down in Mac OS X yourself, or use **Force Shut Down**. RetroBoot `5.2.1` and earlier reported this for every Jaguar Shut Down, Restart and Restart to Update.
 - **Power Button:** Pressing the computer's physical power button matches a real Macintosh (`hostd/retroboot/supervisor.py`):
 
 | Current State | What Pressing the Power Button Does |
 | --- | --- |
-| **Mac OS is running** | Sends the Mac ADB power key so Mac OS asks whether to **Restart**, **Cancel**, or **Shut Down** (and offers **Sleep** on laptops). |
+| **Mac OS is running** | Sends the Mac ADB power key so Mac OS asks whether to **Restart**, **Cancel**, or **Shut Down** (and offers **Sleep** on laptops). With Mac OS X, Mac OS X's own Shut Down question appears for you to answer; on 10.2.8 Jaguar it offers **Restart**, **Sleep**, **Cancel** and **Shut Down** (`5.2.1` and earlier showed nothing for Jaguar). |
 | **Mac OS is still starting** | RetroBoot holds the press until the Finder appears, then opens Mac OS's shutdown dialog automatically a few seconds later. |
 | **Mac OS is asleep (laptop)** | Wakes Mac OS immediately. |
 | **Mac OS is not running** | Shows RetroBoot's own Platinum alert with **Restart**, **Cancel**, and **Shut Down**. |

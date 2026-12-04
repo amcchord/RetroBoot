@@ -1,8 +1,9 @@
 """Measured native OS X power UI; unknown pixels never authorize Return.
 
 The references are hashes of threshold masks, not guest pixels or software.
-English Tiger 10.4.6/8I128 and Panther 10.3.9/7W98 were measured in private native
-captures. Navigation and actual clean exit remain separate runtime checks.
+English Tiger 10.4.6/8I128, Panther 10.3.9/7W98 and Jaguar 10.2.8/6R73 were
+measured in private native captures. Navigation and actual clean exit remain
+separate runtime checks.
 """
 from __future__ import annotations
 
@@ -66,9 +67,34 @@ REFERENCES = {
     ),
 }
 
+# Jaguar 10.2.8/6R73 (English) has Full Keyboard Access off out of the box, so
+# Control-F2 never reaches its menu bar, and its only pointer is a relative USB
+# mouse. Its USB keyboard's power key opens the native Shut Down alert (Restart,
+# Sleep, Cancel, Shut Down), as a Mac's power key does; Return is its default
+# Shut Down. Apple menu > Shut Down... opens the same alert without Restart and
+# Sleep. Measured December 3 2026 (5.2.0 debug appliance, 1024 x 768): the alert
+# came 0.3 s after the key at the Finder. Its question uses Tiger's stripe
+# geometry. Cancel is static; Shut Down pulses, so only its label's near-black
+# core is checked, which stayed identical through 54 captures of both alerts.
+JAGUAR_6R73 = ("macosx-10.2", "10.2.8", "6R73")
+REFERENCES[JAGUAR_6R73] = (
+    "jaguar-6R73-en", None, None,
+    (((154, 73, 199, 87), "dark", "445e6fd497dcaec784e3ffd1916240704796bfec99333b1f231365665970d8de"),
+     ((245, 73, 319, 87), "black", "b80d7049a27e2a5102c5b1d20f7df384389f6da62d58fbc6ef434070fcd84c23")),
+    "9edc1172d5f8307153e97c9aaec6de5a49314198658bc7d7a9e28316e23a4ca9",
+)
+# Builds whose Shut Down alert hostd opens with the power key instead of the Apple menu.
+POWER_KEY = {JAGUAR_6R73}
+
 
 def supported(profile: str, version: str | None, build: str | None = None) -> bool:
     return (profile, version, build) in REFERENCES
+
+
+def power_key(profile: str, version: str | None, build: str | None = None) -> bool:
+    """Whether hostd opens this build's measured Shut Down alert with the keyboard's
+    power key (no Apple-menu navigation, no pointer)."""
+    return (profile, version, build) in POWER_KEY
 
 
 FALLBACK_PROFILES = {"macosx-10.2", "macosx-10.3", "macosx-10.4", "macosx-10.5"}
@@ -86,8 +112,9 @@ def type_ahead_keys(action: str = "shutdown") -> tuple[str, ...]:
 
 def fallback_supported(profile: str, version: str | None = None, build: str | None = None) -> bool:
     """Whether keyboard Apple-menu navigation fallback may attempt clean shutdown on
-    unrecognized themes (e.g. Graphite), Power Mac G5, or Jaguar 10.2.8 when Aqua
-    screenshots don't match (#45, 5.2.5)."""
+    unrecognized themes (e.g. Graphite) or Power Mac G5 when Aqua screenshots don't
+    match (#45, 5.2.5). Measured Jaguar 6R73 uses ``power_key`` instead: Control-F2
+    does nothing there unless the user turned on Full Keyboard Access."""
     if profile not in FALLBACK_PROFILES:
         return False
     if version is not None and not (version == profile[7:] or version.startswith(profile[7:] + ".")):
@@ -178,6 +205,8 @@ def _mask(width: int, height: int, rgb: bytes, box: tuple, kind: str) -> bytes |
             r, g, b = rgb[offset], rgb[offset + 1], rgb[offset + 2]
             if kind == "dark":
                 data.append(r < 96 and g < 96 and b < 96)
+            elif kind == "black":
+                data.append(r < 16 and g < 16 and b < 16)
             elif kind == "light":
                 data.append(r > 220 and g > 220 and b > 220)
             else:
@@ -207,6 +236,8 @@ def _matches(width: int, height: int, rgb: bytes, checks: tuple) -> bool:
                 hi = (min(255, r + 1), min(255, g + 1), min(255, b + 1))
                 if kind == "dark":
                     uncertain = all(v < 96 for v in lo) != all(v < 96 for v in hi)
+                elif kind == "black":
+                    uncertain = all(v < 16 for v in lo) != all(v < 16 for v in hi)
                 elif kind == "light":
                     uncertain = all(v > 220 for v in lo) != all(v > 220 for v in hi)
                 else:
@@ -231,9 +262,12 @@ def _matches(width: int, height: int, rgb: bytes, checks: tuple) -> bool:
 def state(profile: str, version: str | None, width: int, height: int, rgb: bytes, *, build: str | None = None) -> str | None:
     if not supported(profile, version, build) or width < 640 or height < 480 or len(rgb) != width * height * 3:
         return None
-    _, shared, selected, buttons = REFERENCES[(profile, version, build)]
+    ref = REFERENCES[(profile, version, build)]
+    _, shared, selected, buttons = ref[:4]
+    question = ref[4] if len(ref) > 4 else QUESTION
     menu = MENU_VARIANTS.get((profile, version, build), MENU)
-    if _matches(width, height, rgb, shared):
+    # Power-key builds (Jaguar) have no measured Apple menu: only their alert counts.
+    if shared is not None and _matches(width, height, rgb, shared):
         if _matches(width, height, rgb, selected):
             return "shutdown-selected"
         if _matches(width, height, rgb, (menu,)):
@@ -245,7 +279,7 @@ def state(profile: str, version: str | None, width: int, height: int, rgb: bytes
     if stripe is None:
         return None
     for y in range(22, height - 110):
-        if hashlib.sha256(stripe[y * 310:(y + 34) * 310]).hexdigest() != QUESTION:
+        if hashlib.sha256(stripe[y * 310:(y + 34) * 310]).hexdigest() != question:
             continue
         checks = tuple(((x0 + a, y + b, x0 + c, y + d), kind, expected)
                        for (a, b, c, d), kind, expected in buttons)

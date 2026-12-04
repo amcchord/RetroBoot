@@ -52,6 +52,7 @@ class Masks(unittest.TestCase):
         cases = (
             # Observed native ATI label-edge colors cross their threshold by one.
             ("dark", bytes((94, 95, 96, 255, 255, 255, 255, 255, 255)), b"\1\0\0"),
+            ("black", bytes((14, 15, 16, 255, 255, 255, 255, 255, 255)), b"\1\0\0"),
             ("blue", bytes((162, 189, 233, 255, 255, 255, 255, 255, 255)), b"\0\0\0"),
             ("light", bytes((220, 221, 221, 0, 0, 0, 0, 0, 0)), b"\1\0\0"),
         )
@@ -87,6 +88,70 @@ class Masks(unittest.TestCase):
         rgb[(11 * 640 + 11) * 3] = 0
         rgb[(11 * 640 + 11) * 3 + 1:(11 * 640 + 11) * 3 + 3] = b"\x00\x00"
         self.assertFalse(power_osx._matches(640, 480, rgb, checks))
+
+
+class JaguarAlert(unittest.TestCase):
+    """Measured Jaguar 6R73: only its own Shut Down alert counts; it has no Apple-menu states."""
+    W, H = 800, 600
+
+    def frame(self, top=180, shut_down=5):
+        rgb = bytearray(b"\xd0\xd0\xd0" * (self.W * self.H))
+        x0 = self.W // 2 - 123
+
+        def dot(x, y, v):
+            rgb[(y * self.W + x) * 3:(y * self.W + x) * 3 + 3] = bytes((v, v, v))
+        for i in range(0, 300, 7):
+            dot(x0 + i, top + 4 + i % 25, 0)          # question text
+        for i in range(0, 40, 5):
+            dot(x0 + 160 + i, top + 78, 60)           # Cancel: dark, not black
+        for i in range(0, 60, 6):
+            dot(x0 + 250 + i, top + 80, shut_down)    # Shut Down label's core
+        return bytes(rgb)
+
+    def reference(self):
+        """The real Jaguar boxes and kinds, with hashes of the synthetic alert at top=180."""
+        name, shared, selected, buttons, _ = power_osx.REFERENCES[power_osx.JAGUAR_6R73]
+        rgb, x0, top = self.frame(), self.W // 2 - 123, 180
+        stripe = power_osx._mask(self.W, self.H, rgb, (x0, top, x0 + 310, top + 34), "dark")
+        checks = tuple((box, kind, hashlib.sha256(power_osx._mask(
+            self.W, self.H, rgb, (x0 + box[0], top + box[1], x0 + box[2], top + box[3]), kind)).hexdigest())
+            for box, kind, _ in buttons)
+        return (name, shared, selected, checks, hashlib.sha256(stripe).hexdigest())
+
+    def test_measured_reference_is_power_key_alert_only(self):
+        name, shared, selected, buttons, question = power_osx.REFERENCES[power_osx.JAGUAR_6R73]
+        self.assertEqual(name, "jaguar-6R73-en")
+        self.assertIsNone(shared)
+        self.assertIsNone(selected)
+        self.assertNotEqual(question, power_osx.QUESTION)
+        # Cancel is static; the default Shut Down button pulses, so only its label's near-black core.
+        self.assertEqual([kind for _, kind, _ in buttons], ["dark", "black"])
+        self.assertTrue(power_osx.power_key("macosx-10.2", "10.2.8", "6R73"))
+        for key in (("macosx-10.2", "10.2.8", "6R65"), ("macosx-10.3", "10.3.9", "7W98"),
+                    ("macosx-10.4", "10.4.11", "8S165")):
+            self.assertFalse(power_osx.power_key(*key))
+        self.assertEqual(power_osx.reference("macosx-10.2", "10.2.8", "6R73"), "jaguar-6R73-en")
+
+    def test_alert_is_found_at_any_height_and_only_for_jaguar_6r73(self):
+        with patch.dict(power_osx.REFERENCES, {power_osx.JAGUAR_6R73: self.reference()}):
+            for top in (180, 97, 300):
+                with self.subTest(top=top):
+                    self.assertEqual(power_osx.state("macosx-10.2", "10.2.8", self.W, self.H, self.frame(top),
+                                                     build="6R73"), "shutdown-confirmation")
+            self.assertIsNone(power_osx.state("macosx-10.2", "10.2.8", self.W, self.H, self.frame(), build="6R65"))
+            # Tiger's question is not Jaguar's: its reference never sees this alert.
+            self.assertIsNone(power_osx.state("macosx-10.4", "10.4.6", self.W, self.H, self.frame(), build="8I128"))
+
+    def test_a_dark_but_not_black_default_label_is_not_shut_down(self):
+        with patch.dict(power_osx.REFERENCES, {power_osx.JAGUAR_6R73: self.reference()}):
+            self.assertIsNone(power_osx.state("macosx-10.2", "10.2.8", self.W, self.H, self.frame(shut_down=40),
+                                              build="6R73"))
+
+    def test_no_apple_menu_checks_run(self):
+        with patch.object(power_osx, "_matches", return_value=False) as matches:
+            self.assertIsNone(power_osx.state("macosx-10.2", "10.2.8", self.W, self.H, self.frame(), build="6R73"))
+        for call in matches.call_args_list:
+            self.assertNotIn(call.args[-1], (power_osx.SHARED, power_osx.SELECTED, (power_osx.MENU,)))
 
 
 class Navigation(unittest.IsolatedAsyncioTestCase):
@@ -190,7 +255,64 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             await self.run_ui(restart_by_shutdown=True)
         self.assertIsNone(self.sup.restart_by_shutdown)
 
-    async def test_jaguar_and_graphite_keyboard_fallback_verifies_menu_and_modal(self):
+    def jaguar(self, current=None, alert="shutdown-confirmation"):
+        self.sup.machine = SimpleNamespace(guest_os="macosx-10.2", meta={"os_version": "10.2.8", "os_build": "6R73"})
+        self.sup.qmp = SimpleNamespace(send_key=AsyncMock(), key_event=AsyncMock(), execute=AsyncMock(return_value={}))
+        self.sup._osx_power_state = AsyncMock(return_value=current)
+        self.sup._osx_wait_power_state = AsyncMock(return_value=alert)
+
+    async def test_jaguar_power_key_opens_then_confirms_its_measured_alert(self):
+        self.jaguar()
+        self.assertTrue(await self.run_ui(restart_by_shutdown=True))
+        self.assertEqual(self.keys(), [("power",), ("ret",)])
+        self.sup.qmp.key_event.assert_not_awaited()          # no Control-F2: Full Keyboard Access is off
+        calls = self.sup.qmp.execute.await_args_list
+        self.assertEqual(len(calls), 1)                      # no query-mice, no click
+        self.assertEqual(calls[0].args, ("input-send-event", {"events": [
+            {"type": "rel", "data": {"axis": "x", "value": -2000}}]}))
+        self.assertEqual(self.sup._osx_wait_power_state.await_args.args[1], {"shutdown-confirmation"})
+        self.assertEqual(self.sup._osx_wait_power_state.await_args.kwargs, {"timeout": 12.0})
+        self.assertEqual(self.sup.restart_by_shutdown["session"], "native-test")
+        self.assertIsNone(self.sup.power_failure)
+        self.assertEqual(self.sup.log.event.call_args.kwargs["reference"], "jaguar-6R73-en")
+
+    async def test_jaguar_unrecognized_alert_never_receives_return(self):
+        self.jaguar(alert=None)
+        self.assertFalse(await self.run_ui(restart_by_shutdown=True))
+        self.assertEqual(self.keys(), [("power",)])
+        self.assertEqual(self.sup.power_failure, "osx-ui")
+        self.assertIsNone(self.sup.restart_by_shutdown)
+
+    async def test_jaguar_open_alert_gets_no_second_power_key(self):
+        self.jaguar(current="shutdown-confirmation")
+        self.assertTrue(await self.run_ui())
+        self.assertEqual(self.keys(), [("ret",)])
+
+    async def test_jaguar_power_button_leaves_pointer_and_alert_to_the_user(self):
+        self.jaguar()
+        self.assertTrue(await self.run_ui(confirm=False))
+        self.assertEqual(self.keys(), [("power",)])
+        self.sup.qmp.execute.assert_not_awaited()
+        self.assertIsNone(self.sup.power_failure)
+
+    async def test_jaguar_session_change_sends_nothing(self):
+        self.jaguar()
+        self.sup._session_alive.return_value = False
+        self.assertFalse(await self.run_ui())
+        self.assertEqual(self.keys(), [])
+
+    async def test_jaguar_wait_timeout_is_bounded(self):
+        clock = iter(range(0, 100))
+        self.sup._osx_power_state = AsyncMock(return_value=None)
+        with patch("retroboot.supervisor.mono", side_effect=lambda: next(clock)), \
+                patch("retroboot.supervisor.asyncio.sleep", new=AsyncMock()):
+            result = await Supervisor._osx_wait_power_state(self.sup, "native-test", {"shutdown-confirmation"},
+                                                            timeout=12.0)
+        self.assertIsNone(result)
+        # One clock reading sets the 12 s deadline; each poll then advances it by one second.
+        self.assertEqual(self.sup._osx_power_state.await_count, 11)
+
+    async def test_unmeasured_jaguar_and_graphite_keyboard_fallback_verifies_menu_and_modal(self):
         # Baseline 640x480 desktop, menu opened box, menu selection moved, and centered modal box.
         w, h = 640, 480
         base = bytearray([210] * (w * h * 3))
@@ -211,8 +333,9 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(power_osx.detect_confirmation_dialog(w, h, bytes(base), modal))
         self.assertFalse(power_osx.detect_menu_opened(w, h, bytes(base), bytes(base)))
 
-        # Jaguar 10.2.8 (usb-mouse -> absolute=False) succeeds via verified visual diff fallback (#45).
-        self.sup.machine = SimpleNamespace(guest_os="macosx-10.2", meta={"os_version": "10.2.8", "os_build": "6R73"})
+        # An unmeasured Jaguar build (usb-mouse -> absolute=False) may use the verified visual diff
+        # fallback (#45) when Full Keyboard Access is on; measured 6R73 uses its power key instead.
+        self.sup.machine = SimpleNamespace(guest_os="macosx-10.2", meta={"os_version": "10.2.8", "os_build": "6R65"})
         self.sup.qmp = SimpleNamespace(send_key=AsyncMock(), key_event=AsyncMock(),
                                        execute=AsyncMock(return_value=[{"current": True, "absolute": False}]))
         self.sup.dump_frame = AsyncMock(side_effect=[

@@ -1,4 +1,4 @@
-# Upgrade to RetroBoot 5.2.1
+# Upgrade to RetroBoot 5.2.2
 
 Choose the method for the computer running RetroBoot. Shut down your Macs cleanly before moving storage or updating the system.
 
@@ -11,9 +11,21 @@ Choose the method for the computer running RetroBoot. Shut down your Macs cleanl
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `5.2.1` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-5.2.1-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `5.2.2` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-5.2.2-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Click **Restart to Update** when staging finishes. Your Macs, checkpoints, Wi-Fi profiles, and settings remain safe on `RBDATA`.
+
+### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
+
+**Restart to Update** is carried out by the RetroBoot you have installed, and RetroBoot `5.2.1` and earlier can't shut down Jaguar: with Jaguar running, the update stops with *"Mac OS X's Shut Down controls could not be verified."* Install `5.2.2` while Jaguar isn't running:
+
+1. Open **Ctrl+Alt+Delete → Startup Disk** and untick **Start Mac OS automatically** (*When This Computer Starts*).
+2. In Jaguar, choose **Apple ▸ Shut Down…** and click **Shut Down**. RetroBoot turns off when Jaguar finishes.
+3. Turn the computer on. RetroBoot opens its window with *Mac OS is not running* instead of starting Jaguar.
+4. Open **Software Update** and click **Restart to Update**.
+5. After the update, tick **Start Mac OS automatically** again in **Startup Disk**, then click **Start Mac OS**.
+
+From `5.2.2` on, Shut Down, Restart and Restart to Update work with Jaguar running.
 
 ## Raspberry Pi
 
@@ -24,7 +36,7 @@ Choose the method for the computer running RetroBoot. Shut down your Macs cleanl
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-5.2.1-rpi-zero2w-product.img.xz` (or `retroboot-5.2.1-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-5.2.2-rpi-zero2w-product.img.xz` (or `retroboot-5.2.2-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -36,10 +48,10 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-Extract `retroboot-5.2.1-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+Extract `retroboot-5.2.2-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-5.2.1-gemini
+cd retroboot-5.2.2-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

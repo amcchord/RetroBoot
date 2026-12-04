@@ -6,11 +6,11 @@ Sources:
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh 5.2.1 Web Management UI screenshots against an
+  - Group C (15 images): fresh 5.2.2 Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (MIT Platinum theme;
     RBUI_ASSETS / RB_PLATINUM_BUNDLE / --platinum never used), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (13 images): fresh 5.2.1 local Platinum panel renders generated from
+  - Group D (13 images): fresh 5.2.2 local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (MIT Platinum, 960x540, checkerboard,
     --no-cursor) cropped to window bounds + 32 px checkerboard padding.
@@ -511,8 +511,8 @@ def build_manual_mock():
     # Scrub 0.2.0-dev from seeded logs
     for src_name, lines in m.logs.items():
         m.logs[src_name] = [
-            line.replace("0.2.0-dev", "5.2.1")
-            .replace("0.2.0", "5.2.1")
+            line.replace("0.2.0-dev", "5.2.2")
+            .replace("0.2.0", "5.2.2")
             .replace("os921", "os922-mega-deluxe-v7")
             .replace("9.2.0-rb3", "9.2.0-rb22")
             for line in lines
@@ -600,18 +600,18 @@ def build_manual_mock():
         "available": True,
         "reason": None,
         "current": {
-            "version": "5.2.1",
-            "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+            "version": "5.2.2",
+            "build_id": "5.2.2-20261204T000000Z-a900f207",
             "flavor": "product",
-            "label": "5.2.1 (build 2026-12-03 15:00)",
+            "label": "5.2.2 (build 2026-12-04 00:00)",
             "slot": "a",
         },
         "boot": {"kind": "normal", "committed": True},
         "staged": None,
         "previous": {
-            "version": "5.2.0",
-            "build_id": "5.2.0-20261130T013000Z-84d0033c",
-            "label": "5.2.0 (build 2026-11-30 01:30)",
+            "version": "5.2.1",
+            "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+            "label": "5.2.1 (build 2026-12-03 15:00)",
             "newer": False,
             "update_capable": True,
             "slot": "b",
@@ -619,11 +619,18 @@ def build_manual_mock():
         "last_result": {
             "kind": "update",
             "result": "installed",
-            "version": "5.2.1",
-            "at": "2026-12-03T15:00:00Z",
-            "message": "RetroBoot was updated to 5.2.1.",
+            "version": "5.2.2",
+            "at": "2026-12-04T00:00:00Z",
+            "message": "RetroBoot was updated to 5.2.2.",
         },
         "history": [
+            {
+                "kind": "update",
+                "result": "installed",
+                "version": "5.2.2",
+                "at": "2026-12-04T00:00:00Z",
+                "message": "RetroBoot was updated to 5.2.2.",
+            },
             {
                 "kind": "update",
                 "result": "installed",
@@ -631,23 +638,16 @@ def build_manual_mock():
                 "at": "2026-12-03T15:00:00Z",
                 "message": "RetroBoot was updated to 5.2.1.",
             },
-            {
-                "kind": "update",
-                "result": "installed",
-                "version": "5.2.0",
-                "at": "2026-11-30T01:30:00Z",
-                "message": "RetroBoot was updated to 5.2.0.",
-            },
         ],
         "usb": [],
         "check": {
-            "at": "2026-12-03T15:10:00Z",
+            "at": "2026-12-04T00:10:00Z",
             "url": "https://mcchord.net/retroboot-downloads/feed.json",
             "found": None,
             "latest": {
-                "version": "5.2.1",
-                "build_id": "5.2.1-20261203T150000Z-b5459e1a",
-                "label": "5.2.1 (build 2026-12-03 15:00)",
+                "version": "5.2.2",
+                "build_id": "5.2.2-20261204T000000Z-a900f207",
+                "label": "5.2.2 (build 2026-12-04 00:00)",
                 "bytes": 607_682_560,
                 "notes": None,
             },
@@ -660,7 +660,7 @@ def build_manual_mock():
 
     def patched_status_json() -> dict:
         d = orig_status_json()
-        d["host"]["version"] = "5.2.1"
+        d["host"]["version"] = "5.2.2"
         active_id = m.applied.get("machine.active")
         active_m = m.machines.get(active_id) or {}
         if active_m:
@@ -671,15 +671,15 @@ def build_manual_mock():
             d["guest"]["cpu"] = active_m.get("cpu_label")
             d["graphics"]["family"] = active_m.get("family", "powermac")
         d["versions"] = {
-            "RetroBoot": "5.2.1",
-            "RetroBoot service": "5.2.1",
-            "Display service": "5.2.1",
+            "RetroBoot": "5.2.2",
+            "RetroBoot service": "5.2.2",
+            "Display service": "5.2.2",
             "Emulator": "QEMU 9.2.0 + ClassicMac patches",
             "G5 emulator": "QEMU 9.2.0 (PowerMac7,3)",
             "68k emulator": "QEMU 9.2.0 (Quadra 800)",
             "Host kernel": "6.12.48-amd64",
-            "Image": "retroboot-5.2.1-20261203T150000Z-b5459e1a",
-            "Previous slot": "5.2.0-20261130T013000Z-84d0033c",
+            "Image": "retroboot-5.2.2-20261204T000000Z-a900f207",
+            "Previous slot": "5.2.1-20261203T150000Z-b5459e1a",
             "Package manifest": "sha256:7d1e9c0b4a…31f0",
             "Settings schema": str(m.schema_version),
         }
@@ -841,7 +841,7 @@ def capture_web(chrome: str, url: str, out: Path, size: tuple[int, int], scale: 
 
 
 def build_group_c() -> None:
-    print("=== Group C: 5.2.1 Web Management UI Screenshots ===")
+    print("=== Group C: 5.2.2 Web Management UI Screenshots ===")
     chrome = find_chrome()
     print(f"  Using browser: {chrome}")
     mock_server, m, handler_cls = build_manual_mock()
@@ -886,7 +886,7 @@ def build_group_c() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Group D — 12 Fresh 5.2.1 Local Platinum Panel Renders (rbui-render, MIT Platinum)
+# Group D — 12 Fresh 5.2.2 Local Platinum Panel Renders (rbui-render, MIT Platinum)
 # ---------------------------------------------------------------------------
 
 def _pure_qr_matrix(text: str) -> list[str]:
@@ -1246,23 +1246,23 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # and the Close button (#11); a fresh render replaces the 3.2.0 live capture.
         km_doc = c.DisplaySound(p, page="keyboard").doc()
 
-        # 39. Software Update (5.2.1 installed, 5.2.0 previous, Clean Update)
+        # 39. Software Update (5.2.2 installed, 5.2.1 previous, Clean Update)
         app.updates.public = lambda: {
             "available": True,
             "reason": None,
             "current": {
-                "version": "5.2.1",
-                "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+                "version": "5.2.2",
+                "build_id": "5.2.2-20261204T000000Z-a900f207",
                 "flavor": "product",
-                "label": "5.2.1 (build 2026-12-03 15:00)",
+                "label": "5.2.2 (build 2026-12-04 00:00)",
                 "slot": "a",
             },
             "boot": {"kind": "normal", "committed": True},
             "staged": None,
             "previous": {
-                "version": "5.2.0",
-                "build_id": "5.2.0-20261130T013000Z-84d0033c",
-                "label": "5.2.0 (build 2026-11-30 01:30)",
+                "version": "5.2.1",
+                "build_id": "5.2.1-20261203T150000Z-b5459e1a",
+                "label": "5.2.1 (build 2026-12-03 15:00)",
                 "newer": False,
                 "update_capable": True,
                 "slot": "b",
@@ -1271,13 +1271,13 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             "history": [],
             "usb": [],
             "check": {
-                "at": "2026-12-03T15:10:00Z",
+                "at": "2026-12-04T00:10:00Z",
                 "url": "https://mcchord.net/retroboot-downloads/feed.json",
                 "found": None,
                 "latest": {
-                    "version": "5.2.1",
-                    "build_id": "5.2.1-20261203T150000Z-b5459e1a",
-                    "label": "5.2.1 (build 2026-12-03 15:00)",
+                    "version": "5.2.2",
+                    "build_id": "5.2.2-20261204T000000Z-a900f207",
+                    "label": "5.2.2 (build 2026-12-04 00:00)",
                     "bytes": 607_682_560,
                     "notes": None,
                 },
@@ -1304,9 +1304,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         bt_scr = bt_panel.BluetoothDevices(p)
         bt_doc = bt_scr.doc()
 
-        # 41. Diagnostics (5.2.1 and 192.168.1.50)
+        # 41. Diagnostics (5.2.2 and 192.168.1.50)
         saved_ctrl_ver = c.__version__
-        c.__version__ = "5.2.1"
+        c.__version__ = "5.2.2"
         try:
             diag = c.Diagnostics(p)
             await asyncio.sleep(0.2)
@@ -1481,7 +1481,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
 
 
 def build_group_d() -> None:
-    print("=== Group D: 5.2.1 Local Platinum Panel Renders (MIT Platinum) ===")
+    print("=== Group D: 5.2.2 Local Platinum Panel Renders (MIT Platinum) ===")
     if not RBUI_RENDER.exists():
         raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
 

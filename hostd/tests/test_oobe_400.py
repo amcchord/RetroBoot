@@ -234,7 +234,7 @@ def make_fake_app(
     app.remove_blocked = lambda mid: None
     app.display_mode = lambda: (1280, 720)
     app.host_modes = lambda: ["1920x1080@60", "1280x720@60"]
-    app.updates = SimpleNamespace(public=lambda: {"available": False, "state": "idle", "current": "5.2.1", "latest": "5.2.1"})
+    app.updates = SimpleNamespace(public=lambda: {"available": False, "state": "idle", "current": "5.2.2", "latest": "5.2.2"})
     app.lab_auth = None
     app.catalog = SimpleNamespace(url="")
 

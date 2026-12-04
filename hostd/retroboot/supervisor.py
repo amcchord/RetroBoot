@@ -2372,9 +2372,9 @@ class Supervisor:
                                        self.machine.meta.get("os_version"), *frame,
                                        build=self.machine.meta.get("os_build"))
 
-    async def _osx_wait_power_state(self, session: str, states: set[str]) -> str | None:
+    async def _osx_wait_power_state(self, session: str, states: set[str], timeout: float = 8.0) -> str | None:
         """Require two positive frames. Unknown dialogs never authorize a key."""
-        until = mono() + 8.0
+        until = mono() + timeout
         previous = None
         while mono() < until and self._session_alive(session):
             current = await self._osx_power_state()
@@ -2392,8 +2392,9 @@ class Supervisor:
         """Use the native Apple menu; both Returns require verified UI (Aqua or keyboard-diff fallback).
 
         A real guest SHUTDOWN/exit still decides success. Application save questions
-        remain for the user. Supports measured Aqua references plus Jaguar 10.2.8 /
-        non-Aqua themes (e.g. Graphite) via verified menu/modal visual diffs (#45).
+        remain for the user. Supports measured Aqua references plus non-Aqua themes
+        (e.g. Graphite) via verified menu/modal visual diffs (#45). Measured Jaguar
+        10.2.8 opens its Shut Down alert with the power key instead (_osx_power_key_alert).
         """
         session = self.session
         self.power_failure = "osx-ui"
@@ -2402,6 +2403,13 @@ class Supervisor:
         profile = self.machine.guest_os
         version = self.machine.meta.get("os_version")
         build = self.machine.meta.get("os_build")
+        if power_osx.power_key(profile, version, build) and not getattr(self.machine, "g5", False):
+            if not self._session_alive(session):
+                return False
+            current = await self._osx_power_key_alert(session, confirm)
+            return await self._osx_confirm_shutdown(session, current, origin, job, confirm=confirm,
+                                                    restart_by_shutdown=restart_by_shutdown,
+                                                    reference=power_osx.reference(profile, version, build))
         aqua_known = power_osx.supported(profile, version, build)
         fallback_ok = power_osx.fallback_supported(profile, version, build)
         if not aqua_known and not fallback_ok:
@@ -2574,6 +2582,37 @@ class Supervisor:
                                 break
                     if mono() >= conf_deadline:
                         break
+        return await self._osx_confirm_shutdown(
+            session, current, origin, job, confirm=confirm, restart_by_shutdown=restart_by_shutdown,
+            reference=reference or (f"{profile}-keyboard-fallback" if via_fallback else None))
+
+    async def _osx_power_key_alert(self, session: str, confirm: bool) -> str | None:
+        """Jaguar (power_osx.POWER_KEY): the keyboard's power key opens Mac OS X's own
+        Shut Down alert, as on a Mac; only the measured alert counts, on two frames.
+
+        Jaguar's only pointer is a relative mouse, which hostd can't place.  Before
+        hostd answers the alert itself, it pushes the cursor to the left edge (its
+        height unchanged), out of the centered alert's measured text.
+        The power button (``confirm`` False) leaves the pointer and the alert to the user."""
+        if confirm:
+            await self.qmp.execute("input-send-event", {"events": [
+                {"type": "rel", "data": {"axis": "x", "value": -2000}}]})
+            await asyncio.sleep(0.4)          # QEMU sends it as 127-count USB reports
+            if not self._session_alive(session):
+                return None
+        if await self._osx_power_state() == "shutdown-confirmation":
+            # Already open (the user's own Shut Down... or an earlier key): no second key.
+            return await self._osx_wait_power_state(session, {"shutdown-confirmation"})
+        if not self._session_alive(session):
+            return None
+        await self.qmp.send_key("power", hold_ms=150)
+        # The alert came 0.3 s after the key at an idle Finder; a busy Mac OS takes longer.
+        return await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=12.0)
+
+    async def _osx_confirm_shutdown(self, session: str, current: str | None, origin: str,
+                                    job: Job | None, *, confirm: bool, restart_by_shutdown: bool,
+                                    reference: str | None) -> bool:
+        """Return in Mac OS X's verified Shut Down alert (its default Shut Down button)."""
         if current != "shutdown-confirmation" or not self._session_alive(session):
             return False
         if not confirm:
@@ -2591,8 +2630,7 @@ class Supervisor:
             raise
         self.power_failure = None
         self.log.event("osx_shutdown_confirmed", session=session, origin=origin,
-                       restart=restart_by_shutdown,
-                       reference=reference or (f"{profile}-keyboard-fallback" if via_fallback else None))
+                       restart=restart_by_shutdown, reference=reference)
         return True
 
     FORCE_HINT = {
