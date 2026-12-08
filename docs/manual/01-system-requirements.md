@@ -48,7 +48,7 @@ Because QEMU translates 68040 and PowerPC instructions in software using its Tin
   - **8 GiB absolute minimum:** `install-to-disk` and `list-disks` reject any target drive smaller than **8 GiB** because the fixed system partitions (`RBEFI` 256 MiB + `BIOSBOOT` 1 MiB + `RBROOT_A` 3 GiB + `RBROOT_B` 3 GiB) consume ~6.25 GiB before `RBDATA` and its mandatory 1 GiB free margin.
   - **16–32+ GiB (or 64+ GiB) recommended:** Required for **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (`4,254,239,361` B / `3.96 GiB` thin archive inside a 32 GiB sparse disk), **Mac OS X Period & Tiger Deluxe** editions, additional Mac installations, XFS reflink checkpoints, `RetroBoot Share` files, and uploaded CD images in `/var/lib/retroboot/media/`.
 - **Raspberry Pi microSD / USB SSD:** **16 GB minimum** microSD card (Class 10 / A1 / U1 or better) or USB SSD/NVMe; `RBDATA` automatically expands to fill the remaining card space on first boot.
-- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-5.2.2-product.iso` or `retroboot-installer-5.2.2-universal-product.img.xz`.
+- **Installer USB Stick:** **4 GB+** USB drive for `retroboot-installer-6.0.1-product.iso` or `retroboot-installer-6.0.1-universal-product.img.xz`.
 
 ### Firmware Settings
 
@@ -87,7 +87,9 @@ RetroBoot isolates its four Macintosh and Pippin architectures across dedicated 
 
 | Runtime | Package Path | Emulated Hardware | Supported OS / Software | Guest RAM Choices (MiB) | Platform Availability |
 | --- | --- | --- | --- | --- | --- |
+| **Compact 68k** | `/usr/lib/retroboot/qemu-m68k` | Motorola 68000 (`mac128k`, `mac512k`, `macplus`, `macse-fdhd`, `macclassic`), 400K/800K/1.44M floppies, Classic ROM disk, SCSI HD | System 1.1 – System 7.5.5 | Hardware-fixed (`128 KB`–`4 MB`) | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **68040 Quadra 800** | `/usr/lib/retroboot/qemu-m68k` | Motorola 68040 (`q800`), `nubus-qfb`, SONIC Ethernet, Apple Sound Chip, SCSI HD/CD | System 7.5.5 – Mac OS 8.1 (HFS Standard; max 2 GB for 7.5.5, 4 GB for 7.6–8.1) | `64`, `128` (default on PC/Pi 4/5 > 1 GB), `256` (max `128` on Zero 2 W; default `64` on Zero 2 W and `<= 1 GB` hosts/VMs) | x86-64 PC, Intel Mac, Pi 4/5, Pi Zero 2 W, Gemini PDA, VMs |
+| **Old World PowerPC** | `/usr/lib/retroboot/qemu-oldworld` | Power Mac 7500 (`pmac7500`, PowerPC 604e), Apple 4 MB ROM, MESH/53C94 SCSI, Control/Chaos video | System 7.5.5 – Mac OS 9.1 (HFS / HFS+) | `64`, `128` (default), `256`, `512` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **PowerPC Classic** | `/usr/lib/retroboot/qemu` | PowerPC `7400` (G4) or `g3`, `mac99` (Cuda or PMU), std-VGA / ATI R100, Sungem or AirPort, USB/ADB | Mac OS 8.5 – 9.2.2 (HFS+) | `256`, `384`, `512` (default), `768`, `896` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **Apple / Bandai Pippin** | `/usr/lib/retroboot/qemu` | `pippin` (`-M pippin`, PowerPC 603, Taos NTSC/PAL/VGA, AppleJack ADB, MESH SCSI CD, Flash/NVRAM/PRAM) | Pippin CD games (Archive.org Redump/non-Redump, `.iso`/`.bin`/`.cue`/`.zip`) | `5`, `6`, `8`, `13` (default), `16` | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**not Zero 2 W**) |
 | **PowerPC G4 Mac OS X** | `/usr/lib/retroboot/qemu-osx` | PowerPC `7400` (G4), `mac99` PMU, `openbios-ppc-osx`, 16 KiB `nvram.img`, std-VGA / ATI R100 AGP, Sungem | Mac OS X 10.2.8 Jaguar, 10.3.9 Panther, 10.4.11 Tiger | `128`–`2048` (`"auto"` supported; min `256` for 10.4) | x86-64 PC, Intel Mac, x86-64 VMs |
@@ -95,7 +97,8 @@ RetroBoot isolates its four Macintosh and Pippin architectures across dedicated 
 
 > [!IMPORTANT]
 > **External ROM requirements (`roms.py`):** RetroBoot never distributes proprietary Apple, ATI, or Bandai firmware binaries. User-supplied ROMs are verified by SHA-256 and stored in `/var/lib/retroboot/roms/`:
-> - **Quadra 800 ROM (`1 MiB`):** Carried by 68k archives or uploaded via Web `#/storage`.
+> - **Quadra 800 ROM (`1 MiB`):** Carried by 68k archives, or added via guided copyright-confirmed HTTPS download / USB import in **New Blank Disk** or **Download ROM…** / **Add ROM File…** on Web `#/storage`.
+> - **Compact 68k & Old World Power Mac System 1–9 ROMs (`64 KB–4 MiB`):** Macintosh 128K (`64 KB`), 512K (`64 KB`), Plus v3 (`128 KB`), SE FDHD (`256 KB`), Classic (`512 KB`), Power Mac 7500/8500/9500 v2 (`4 MiB`), and Power Mac G3 Beige v3 (`4 MiB`) via guided copyright-confirmed HTTPS download (`mcchord.net`) or `.rom` upload on Web `#/storage`.
 > - **ATI Radeon 9800 / 7000 Mac FCode ROM (`128 KB`):** Guided copyright-confirmed HTTPS download or USB import for Power Mac G5 3D graphics.
 > - **Pippin Kinka 1.3 ROM (`4 MiB`):** Guided copyright-confirmed Internet Archive download or USB import for Apple Pippin.
 

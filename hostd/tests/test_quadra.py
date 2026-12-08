@@ -887,6 +887,7 @@ class Panel(unittest.IsolatedAsyncioTestCase):
 
     def test_new_blank_disk_kinds(self):
         from retroboot.panel.controller import NewBlankDisk, StartupDisk
+        from retroboot.panel.g5_oobe import RomDownloadScreen
         nb = NewBlankDisk(self.app.panel, StartupDisk(self.app.panel, back=None))
         doc = nb.doc()
         kind = find(doc, "family")
@@ -895,13 +896,24 @@ class Panel(unittest.IsolatedAsyncioTestCase):
                          [("powermac", "PowerPC: Mac OS 8.5–9.2.2", False),
                           ("quadra800", "68k Quadra: System 7.1–Mac OS 8.1", True)])
         self.assertIn("68k emulator", json.dumps(doc, ensure_ascii=False))
+        self.assertIsNone(find(doc, "download-quadra-rom"))
         self.assertEqual([o["id"] for o in find(doc, "size")["options"]], [str(g) for g in BLANK_SIZES_GB])
         helpers.make_m68k_package(self.root)
         doc = nb.doc()
         self.assertIn("needs a Quadra 800 ROM", json.dumps(doc, ensure_ascii=False))
+        self.assertIsNotNone(find(doc, "download-quadra-rom"))
+        shown = []
+
+        async def show(screen, *a, **k):
+            shown.append(screen)
+        self.app.panel.show = show
+        asyncio.get_event_loop().run_until_complete(nb.action("download-quadra-rom", {}))
+        self.assertIsInstance(shown[-1], RomDownloadScreen)
+        self.assertEqual(shown[-1].kind, "quadra800")
         self.app.roms.add_bytes(helpers.TEST_ROM)
         doc = nb.doc()
         self.assertFalse(any(o.get("disabled") for o in find(doc, "family")["options"]))
+        self.assertIsNone(find(doc, "download-quadra-rom"))
 
     async def test_new_blank_68k_mac(self):
         from retroboot.panel.controller import NewBlankDisk, StartupDisk
@@ -1083,6 +1095,36 @@ class WebApi(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/api/v1/machines", headers=self.h())
         self.assertEqual({m["id"]: m["family"] for m in (await r.json())["machines"]},
                          {"mac-os-9": "powermac", "quadra": "quadra800"})
+
+    async def test_roms_download_quadra800_endpoint(self):
+        from unittest import mock
+        r = await self.client.post("/api/v1/roms/download", json={"kind": "quadra800", "copyright_accepted": False},
+                                   headers=self.h())
+        self.assertEqual(r.status, 422)
+        self.assertEqual((await r.json())["error"]["code"], "copyright-required")
+
+        async def fake_download(kind, *, copyright_accepted=False, progress=None, **kw):
+            self.assertEqual(kind, "quadra800")
+            self.assertTrue(copyright_accepted)
+            if progress:
+                progress(1.0, "Quadra 800 ROM verified.")
+            res = self.app.roms.add_bytes(helpers.TEST_ROM)
+            return {**res, "label": "Quadra 800 ROM", "size_bytes": len(helpers.TEST_ROM)}
+
+        with mock.patch.object(self.app.roms, "download", side_effect=fake_download):
+            r = await self.client.post("/api/v1/roms/download", json={"kind": "quadra800", "copyright_accepted": True},
+                                       headers=self.h())
+            self.assertEqual(r.status, 202)
+            job_id = (await r.json())["job"]["id"]
+            for _ in range(40):
+                jr = await self.client.get(f"/api/v1/jobs/{job_id}", headers=self.h())
+                jb = await jr.json()
+                if jb["state"] != "running":
+                    break
+                await asyncio.sleep(0.01)
+            self.assertEqual(jb["state"], "succeeded")
+            self.assertEqual(jb["message"], "Quadra 800 ROM is ready.")
+            self.assertNotIn("ROM ROM", jb["message"])
 
 
 if __name__ == "__main__":

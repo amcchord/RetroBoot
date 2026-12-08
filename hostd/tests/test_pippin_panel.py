@@ -317,6 +317,32 @@ class TestPippinChooserAndInGameOverlay(unittest.IsolatedAsyncioTestCase):
         finally:
             app._td.cleanup()
 
+    async def test_pippin_game_chooser_click_selects_without_launching(self):
+        app = make_pippin_app()
+        try:
+            panel = Panel(app)
+            chooser = PippinGameChooser(panel)
+            await panel.show(chooser)
+            doc = chooser.doc()
+            game_list = next(n for n in _flatten_items(doc) if n.get("type") == "list" and n.get("id") == "game")
+            self.assertNotIn("activate", game_list)
+            self.assertEqual(chooser.selected, "racing-days")
+
+            await chooser.change("game", "marathon")
+            await asyncio.sleep(0.05)
+            self.assertEqual(chooser.selected, "marathon")
+            self.assertEqual(app.launched_games, [])
+
+            await chooser.action("game", {"game": "racing-days"})
+            await asyncio.sleep(0.05)
+            self.assertEqual(app.launched_games, [])
+
+            await chooser.action("play", {"game": "marathon"})
+            await asyncio.sleep(0.05)
+            self.assertEqual(app.launched_games, [("marathon", None)])
+        finally:
+            app._td.cleanup()
+
     async def test_connected_gamepads_reads_presenter_input_and_merged_gamepads(self):
         from retroboot.panel.pippin_oobe import connected_gamepads
 

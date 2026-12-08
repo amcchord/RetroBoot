@@ -459,6 +459,10 @@ static void test_requests(void)
     }
     CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_POWERMAC_G5), "powermac-g5"));
     CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_PIPPIN), "pippin"));
+    CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_COMPACT68K), "compact68k"));
+    CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_OLDWORLD_PPC), "oldworld-ppc"));
+    CHECK_EQ(rb_guest_family_parse("compact68k"), RB_FAMILY_COMPACT68K);
+    CHECK_EQ(rb_guest_family_parse("oldworld-ppc"), RB_FAMILY_OLDWORLD_PPC);
     CHECK(!strcmp(rb_scene_name(RB_SCENE_BLACK), "black"));
     CHECK(!strcmp(rb_panel_bg_name(RB_PANEL_BG_GUEST_DIMMED), "guest-dimmed"));
 }

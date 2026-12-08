@@ -59,9 +59,11 @@ class MachineUnavailable(MachineError):
 # (QEMU q800, qemu-system-m68k, quadra.py) with its own ROM and PRAM files.
 POWERMAC = "powermac"
 QUADRA800 = "quadra800"
+COMPACT_68K = "compact68k"
+OLDWORLD_PPC = "oldworld-ppc"
 POWERMAC_G5 = "powermac-g5"
 PIPPIN = "pippin"
-FAMILIES = (POWERMAC, QUADRA800, POWERMAC_G5, PIPPIN)
+FAMILIES = (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN)
 CLASSIC = "classic"
 OSX_PROFILES = ("macosx-10.2", "macosx-10.3", "macosx-10.4")
 ALL_OSX_PROFILES = (*OSX_PROFILES, "macosx-10.5")
@@ -72,17 +74,29 @@ G5_OS_CHOICES = {"macosx-10.4": "Mac OS X 10.4 Tiger", "macosx-10.5": "Mac OS X 
 OSX_TEMPLATE_FAMILY = "powerMacOSX"
 G5_TEMPLATE_FAMILY = "powerMacG5"
 PIPPIN_TEMPLATE_FAMILY = "pippin"
+COMPACT_TEMPLATE_FAMILY = "compact68k"
+OLDWORLD_TEMPLATE_FAMILY = "oldworldPpc"
 OSX_CATALOG_FAMILY = "powermac-osx"   # capability-filtered catalog kind; machine family stays powermac
 TEMPLATE_FAMILIES = {
     "powerMacG4": POWERMAC,
     OSX_TEMPLATE_FAMILY: POWERMAC,
     "quadra800": QUADRA800,
+    COMPACT_TEMPLATE_FAMILY: COMPACT_68K,
+    "mac128k": COMPACT_68K,
+    "mac512k": COMPACT_68K,
+    "macplus": COMPACT_68K,
+    "macse": COMPACT_68K,
+    "macclassic": COMPACT_68K,
+    OLDWORLD_TEMPLATE_FAMILY: OLDWORLD_PPC,
+    "pmac7500": OLDWORLD_PPC,
     G5_TEMPLATE_FAMILY: POWERMAC_G5,
     PIPPIN_TEMPLATE_FAMILY: PIPPIN,
 }
 FAMILY_LABELS = {
     POWERMAC: "PowerPC",
     QUADRA800: "68k",
+    COMPACT_68K: "Compact 68k",
+    OLDWORLD_PPC: "Old World PowerPC",
     POWERMAC_G5: "PowerPC G5",
     PIPPIN: "Pippin",
 }
@@ -90,6 +104,8 @@ FAMILY_LABELS = {
 FAMILY_CHOICES = {
     POWERMAC: "PowerPC: Mac OS 8.5–9.2.2",
     QUADRA800: "68k Quadra: System 7.1–Mac OS 8.1",
+    COMPACT_68K: "Compact 68k: System 1.0–7.5.5",
+    OLDWORLD_PPC: "Power Mac 7500: System 7.5.2–Mac OS 8.1",
     POWERMAC_G5: "Power Mac G5: Mac OS X 10.3–10.4",
     PIPPIN: "Apple / Bandai Pippin",
 }
@@ -116,6 +132,8 @@ QUADRA_SCHEMA = 2
 OSX_SCHEMA = 3
 G5_SCHEMA = 4
 PIPPIN_SCHEMA = 4
+COMPACT_SCHEMA = 4
+OLDWORLD_SCHEMA = 4
 
 
 def guest_os_of_template(template) -> str:
@@ -146,6 +164,13 @@ def family_fields(template) -> dict:
     if fam == QUADRA800:
         guest_os_of_template(template)
         return {"schema_version": QUADRA_SCHEMA, "family": QUADRA800, "rom": ROM_FILE, "pram": PRAM_FILE}
+    if fam == COMPACT_68K:
+        guest_os_of_template(template)
+        return {"schema_version": COMPACT_SCHEMA, "family": COMPACT_68K, "guest_os": CLASSIC, "pram": PRAM_FILE}
+    if fam == OLDWORLD_PPC:
+        guest_os_of_template(template)
+        return {"schema_version": OLDWORLD_SCHEMA, "family": OLDWORLD_PPC, "guest_os": CLASSIC,
+                "nvram": "nvram.img", "pram": PRAM_FILE}
     if fam == PIPPIN:
         guest_os_of_template(template)
         return {"schema_version": PIPPIN_SCHEMA, "family": PIPPIN, "guest_os": CLASSIC}
@@ -370,6 +395,14 @@ class Machine:
         return self.family == QUADRA800
 
     @property
+    def compact68k(self) -> bool:
+        return self.family == COMPACT_68K
+
+    @property
+    def oldworld(self) -> bool:
+        return self.family == OLDWORLD_PPC
+
+    @property
     def g5(self) -> bool:
         return self.family == POWERMAC_G5
 
@@ -391,12 +424,13 @@ class Machine:
 
     @property
     def rom(self) -> Path:
-        """A Quadra Mac's ROM file (Quadra800.rom; Apple code, never in Git or the image)."""
-        return self.dir / self.meta.get("rom", ROM_FILE)
+        """A 68k or Old World Mac's ROM file (Apple code, never in Git or the image)."""
+        default = "MacROM.rom" if self.compact68k else ("pmac-7500.rom" if self.oldworld else ROM_FILE)
+        return self.dir / self.meta.get("rom", default)
 
     @property
     def pram(self) -> Path:
-        """A Quadra Mac's own PRAM (startup disk, sound, mouse and screen choices)."""
+        """A Quadra, Compact 68k, or Old World Mac's own PRAM."""
         return self.dir / self.meta.get("pram", PRAM_FILE)
 
     @property
@@ -405,13 +439,13 @@ class Machine:
         return (self.meta.get("source") or {}).get("type") == "blank"
 
     def startup_volume(self) -> str:
-        if self.pippin:
+        if self.pippin or (self.compact68k and not self.disk.is_file()):
             return "system"
         return startup_volume(self.disk, osx=self.osx)
 
     def needs_cd(self) -> bool:
         """A blank disk that has no Mac OS yet: it starts up from a CD."""
-        if self.pippin:
+        if self.pippin or (self.compact68k and not self.disk.is_file()):
             return False
         return self.blank and self.startup_volume() != "system"
 
@@ -442,6 +476,10 @@ class Machine:
     def _write_meta(self) -> None:
         if self.pippin:
             self.meta["schema_version"] = PIPPIN_SCHEMA
+        elif self.compact68k:
+            self.meta["schema_version"] = COMPACT_SCHEMA
+        elif self.oldworld:
+            self.meta["schema_version"] = OLDWORLD_SCHEMA
         elif self.g5:
             self.meta["schema_version"] = G5_SCHEMA
         elif self.quadra:
@@ -457,6 +495,10 @@ class Machine:
     def cpu_label(self, active_cpu: str | None = None) -> str:
         if self.quadra:
             return "Motorola 68040"
+        if self.compact68k:
+            return "Motorola 68000"
+        if self.oldworld:
+            return "PowerPC 604e"
         if self.pippin:
             return "PowerPC 603 (Pippin)"
         if self.g5:
@@ -489,6 +531,8 @@ _OSX_RAM_CHOICES = (128, 256, 384, 512, 768, 896, 1024, 1536, 2048)
 _G5_RAM_CHOICES = (512, 1024, 1536, 2048, 3072, 4096, 6144, 8192, 12288, 16384)
 _PIPPIN_RAM_CHOICES = (5, 6, 8, 13, 16)
 _QUADRA_RAM_CHOICES = (64, 128, 256)
+_OLDWORLD_RAM_CHOICES = (64, 128, 256, 512)
+_COMPACT_MODELS = ("mac128k", "mac512k", "macplus", "macse", "macclassic")
 _VALID_GRAPHICS = ("vga", "ati-radeon")
 _VALID_G5_GRAPHICS = ("ati-radeon9800", "ati-radeon7000", "standard")
 _VALID_G5_GL_MODES = ("fast", "on", "off")
@@ -517,6 +561,26 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
     rs = dict(recommended_settings or machine.meta.get("recommended_settings") or {})
     tpl = machine.meta.get("template") if isinstance(machine.meta.get("template"), dict) else {}
     out: dict[str, Any] = {}
+    if machine.compact68k:
+        model = rs.get("model") or tpl.get("compactModel") or tpl.get("machineFamily")
+        if model not in _COMPACT_MODELS:
+            model = "macclassic"
+        out["model"] = model
+        from . import compact68k
+        spec = compact68k.MODELS[model]
+        req_kb = rs.get("ram_kb")
+        if not isinstance(req_kb, int) or isinstance(req_kb, bool):
+            req_mb = rs.get("ram_mb") or tpl.get("ramMB")
+            req_kb = int(req_mb) * 1024 if isinstance(req_mb, int) and not isinstance(req_mb, bool) else None
+        out["ram_kb"] = req_kb if req_kb in spec["ram_choices_kb"] else spec["default_ram_kb"]
+        rom_disk = rs["rom_disk"] if isinstance(rs.get("rom_disk"), bool) else tpl.get("romDisk")
+        if model == "macclassic" and isinstance(rom_disk, bool):
+            out["rom_disk"] = rom_disk
+        return out
+    if machine.oldworld:
+        req_ram = rs.get("ram_mb") or tpl.get("ramMB")
+        out["ram_mb"] = req_ram if req_ram in _OLDWORLD_RAM_CHOICES else 128
+        return out
     if machine.pippin:
         req_ram = rs.get("ram_mb") or tpl.get("ramMB")
         out["ram_mb"] = req_ram if req_ram in _PIPPIN_RAM_CHOICES else 13
@@ -601,6 +665,10 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
     cur = machine.settings()
     if machine.pippin:
         allowed = {"ram_mb", "video_out", "boot_mode", "active_disc"}
+    elif machine.compact68k:
+        allowed = {"model", "ram_kb", "ram_mb", "rom_disk", "floppy", "floppy_b"}
+    elif machine.oldworld:
+        allowed = {"ram_mb"}
     elif machine.g5:
         allowed = {"g5_cpus", "g5_ram_mb", "ram_mb", "g5_graphics", "g5_gl_mode", "graphics", "guest_adapter"}
     elif machine.osx:
@@ -614,7 +682,42 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
         raise ValueError(f"Unsupported per-machine setting(s): {', '.join(sorted(unknown))}.")
     merged = dict(cur)
     for k, v in changes.items():
-        if machine.pippin and k == "ram_mb":
+        if machine.compact68k and k == "model":
+            if v not in _COMPACT_MODELS:
+                raise ValueError(f"Compact Mac model must be one of {_COMPACT_MODELS}.")
+            merged["model"] = v
+        elif machine.compact68k and k == "ram_kb":
+            from . import compact68k
+            model = merged.get("model") or machine.settings().get("model") or "macclassic"
+            if model not in compact68k.MODELS:
+                model = "macclassic"
+            choices = compact68k.MODELS[model]["ram_choices_kb"]
+            if type(v) is not int or v not in choices:
+                raise ValueError(f"{model} memory must be one of {choices} KB.")
+            merged["ram_kb"] = v
+        elif machine.compact68k and k == "ram_mb":
+            from . import compact68k
+            model = merged.get("model") or machine.settings().get("model") or "macclassic"
+            if model not in compact68k.MODELS:
+                model = "macclassic"
+            choices = compact68k.MODELS[model]["ram_choices_kb"]
+            if type(v) is not int or v * 1024 not in choices:
+                raise ValueError(f"{model} memory must be one of {[c // 1024 for c in choices if c >= 1024]} MB.")
+            merged["ram_kb"] = v * 1024
+        elif machine.compact68k and k == "rom_disk":
+            if type(v) is not bool:
+                raise ValueError("rom_disk must be true or false.")
+            merged["rom_disk"] = v
+        elif machine.compact68k and k in ("floppy", "floppy_b"):
+            if v is not None and (not isinstance(v, str) or not Path(v).is_absolute()
+                                  or any(c in v for c in (",", "\n", "\r", "\0"))):
+                raise ValueError("Floppy path must be an absolute path without commas or newlines.")
+            merged[k] = v
+        elif machine.oldworld and k == "ram_mb":
+            if type(v) is not int or v not in _OLDWORLD_RAM_CHOICES:
+                raise ValueError(f"Power Mac 7500 memory must be one of {_OLDWORLD_RAM_CHOICES} MB.")
+            merged["ram_mb"] = v
+        elif machine.pippin and k == "ram_mb":
             if type(v) is not int or not 5 <= v <= 16:
                 raise ValueError("Pippin memory must be between 5 MB and 16 MB.")
             merged["ram_mb"] = v
@@ -765,11 +868,17 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
         raise MachineError("Mac OS X requires the OS X machine format.")
     if family == POWERMAC_G5 and (profile not in ALL_OSX_PROFILES or meta["schema_version"] != G5_SCHEMA):
         raise MachineError("Power Mac G5 requires schema version 4 and Mac OS X.")
+    if family == COMPACT_68K and (profile != CLASSIC or meta["schema_version"] != COMPACT_SCHEMA):
+        raise MachineError("Compact 68k Macs require schema version 4.")
+    if family == OLDWORLD_PPC and (profile != CLASSIC or meta["schema_version"] != OLDWORLD_SCHEMA):
+        raise MachineError("Old World PowerPC Macs require schema version 4.")
     if family == PIPPIN and (profile != CLASSIC or meta["schema_version"] != PIPPIN_SCHEMA):
         raise MachineError("Pippin requires schema version 4.")
     if meta["schema_version"] == OSX_SCHEMA and profile not in OSX_PROFILES:
         raise MachineError("The OS X machine format requires an OS X profile.")
-    if "nvram" in meta and (profile not in ALL_OSX_PROFILES or meta["nvram"] != "nvram.img"):
+    if "nvram" in meta and (
+        (profile not in ALL_OSX_PROFILES and family != OLDWORLD_PPC) or meta["nvram"] != "nvram.img"
+    ):
         raise MachineError("Invalid OS X startup-memory file name")
     if profile in ALL_OSX_PROFILES:
         from .osx_identity import validate
@@ -781,8 +890,8 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
         if key not in meta:
             continue
         name = meta[key]
-        if family != QUADRA800 or not isinstance(name, str) or not _FILE_NAME_RE.fullmatch(name) \
-                or name in (disk, "machine.json", "state.json"):
+        if family not in (QUADRA800, COMPACT_68K, OLDWORLD_PPC) or not isinstance(name, str) \
+                or not _FILE_NAME_RE.fullmatch(name) or name in (disk, "machine.json", "state.json"):
             raise MachineError(f"Invalid {key} file name")
     direct_framebuffer(meta.get("template"))
     return meta
@@ -796,10 +905,22 @@ BLANK_SIZES_GB = (2, 4, 8, 16, 32, 64)
 QUADRA_BLANK_SIZES_GB = (1, 2, 4)
 QUADRA_BLANK_DEFAULT_GB = 2
 QUADRA_BLANK_NOTE = "System 7.5 can use up to 2 GB of a disk; Mac OS 7.6 to 8.1 up to 4 GB."
+COMPACT_BLANK_SIZES_GB = (1, 2)
+COMPACT_BLANK_DEFAULT_GB = 1
+COMPACT_BLANK_NOTE = "Compact Macs (Plus/SE/Classic) boot System 6–7.5.5 from SCSI disks up to 2 GB; 128K/512K use floppies."
+OLDWORLD_BLANK_SIZES_GB = (2, 4, 8)
+OLDWORLD_BLANK_DEFAULT_GB = 2
+OLDWORLD_BLANK_NOTE = "Power Mac 7500 runs System 7.5.2 through Mac OS 8.1 on HFS volumes up to 4 GB."
 
 
 def blank_sizes_gb(family: str = POWERMAC) -> tuple[int, ...]:
-    return QUADRA_BLANK_SIZES_GB if family == QUADRA800 else BLANK_SIZES_GB
+    if family == QUADRA800:
+        return QUADRA_BLANK_SIZES_GB
+    if family == COMPACT_68K:
+        return COMPACT_BLANK_SIZES_GB
+    if family == OLDWORLD_PPC:
+        return OLDWORLD_BLANK_SIZES_GB
+    return BLANK_SIZES_GB
 
 
 def clean_machine_name(name: object) -> str:
@@ -864,7 +985,7 @@ class MachineRegistry:
         except (OSError, ValueError):
             return None
         m = Machine(machine_id, d, meta)
-        if not m.pippin and not m.disk.is_file():
+        if not m.pippin and not m.compact68k and not m.disk.is_file():
             return None
         return m
 
@@ -872,45 +993,78 @@ class MachineRegistry:
         return unique_machine_id(base, self.paths.machines, self.paths.checkpoints)
 
     def create_blank(self, name: str, size_bytes: int, family: str = POWERMAC,
-                     rom: Path | None = None, guest_os: str = CLASSIC) -> Machine:
+                     rom: Path | None = None, guest_os: str = CLASSIC,
+                     compact_model: str = "macclassic") -> Machine:
         """A new Mac with an empty sparse disk (New Blank Disk).  Mac OS is installed on it
         from a CD (Startup Disk: Start Up from CD); until then it starts up from the CD.
-        Staged under a dot name and registered by one rename, like an import.  A 68k Mac
-        (``family`` QUADRA800) gets a copy of ``rom``, a verified Quadra 800 ROM (the ROM
-        store's, quadra.RomStore), and its PRAM from the emulator package at its first start."""
+        Staged under a dot name and registered by one rename, like an import."""
         name = clean_machine_name(name)
-        if family not in (POWERMAC, QUADRA800, POWERMAC_G5):
+        if family not in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5):
             raise MachineError("Choose the kind of Mac.")
+        if family == COMPACT_68K:
+            from . import compact68k
+            if compact_model not in compact68k.MODELS:
+                raise MachineError("Choose a Compact Macintosh model.")
+            needs_disk = bool(compact68k.MODELS[compact_model]["has_scsi"])
+        else:
+            needs_disk = True
         tag = (
             G5_TEMPLATE_FAMILY if family == POWERMAC_G5
             else OSX_TEMPLATE_FAMILY if guest_os in OSX_PROFILES
             else "powerMacG4" if family == POWERMAC
+            else COMPACT_TEMPLATE_FAMILY if family == COMPACT_68K
+            else OLDWORLD_TEMPLATE_FAMILY if family == OLDWORLD_PPC
             else family
         )
-        template = {"machineFamily": tag, "guestOS": guest_os}
+        template: dict[str, Any] = {"machineFamily": tag, "guestOS": guest_os}
+        if family == COMPACT_68K:
+            template["compactModel"] = compact_model
         if family not in (POWERMAC, POWERMAC_G5) and guest_os != CLASSIC:
             raise MachineError("Mac OS X needs a PowerPC Mac.")
         guest_os_of_template(template)
-        top = max(blank_sizes_gb(family)) * 1024 ** 3 if family == QUADRA800 else BLANK_MAX_BYTES
-        if type(size_bytes) is not int or not BLANK_MIN_BYTES <= size_bytes <= top \
-                or size_bytes % (1024 * 1024):
+        top = max(blank_sizes_gb(family)) * 1024 ** 3 if family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC) else BLANK_MAX_BYTES
+        if needs_disk and (type(size_bytes) is not int or not BLANK_MIN_BYTES <= size_bytes <= top
+                           or size_bytes % (1024 * 1024)):
             raise MachineError(f"Choose a disk size from 1 GB to {top // 1024 ** 3} GB.")
         if family == QUADRA800 and (rom is None or not Path(rom).is_file()):
             raise MachineError("A 68k Mac needs a Quadra 800 ROM, and there is none on this computer yet.")
+        if family == COMPACT_68K and (rom is None or not Path(rom).is_file()):
+            from . import compact68k
+            raise MachineError(f"{compact68k.MODELS[compact_model]['label']} needs its ROM before creating it.")
+        if family == OLDWORLD_PPC and (rom is None or not Path(rom).is_file()):
+            raise MachineError("Power Mac 7500 needs its 4 MB ROM before creating it.")
         root = self.paths.machines
         root.mkdir(parents=True, exist_ok=True)
         mid = self.unique_id(name)
         staging = root / f"{STAGING_PREFIX}{os.getpid()}-{int(time.time() * 1000)}"
         staging.mkdir()
         try:
-            with open(staging / "disk.img", "wb") as f:
-                f.truncate(size_bytes)            # sparse: grows as Mac OS fills it
-            meta = {"schema_version": 1, "id": mid, "name": name, "os_version": None, "disk": "disk.img",
-                    "created": wall(), "source": {"type": "blank", "size_bytes": size_bytes}, "template": {}}
+            if needs_disk:
+                with open(staging / "disk.img", "wb") as f:
+                    f.truncate(size_bytes)            # sparse: grows as Mac OS fills it
+            meta: dict[str, Any] = {
+                "schema_version": 1, "id": mid, "name": name, "os_version": None, "disk": "disk.img",
+                "created": wall(),
+                "source": {"type": "blank", "size_bytes": size_bytes if needs_disk else 0},
+                "template": {},
+            }
             if family == QUADRA800:
                 meta.update(family_fields({"machineFamily": QUADRA800}), template={"machineFamily": QUADRA800})
                 shutil.copyfile(rom, staging / ROM_FILE)
                 os.chmod(staging / ROM_FILE, 0o644)
+            elif family == COMPACT_68K:
+                meta.update(family_fields(template), template=template)
+                meta["settings"] = {"model": compact_model}
+                shutil.copyfile(rom, staging / "MacROM.rom")
+                os.chmod(staging / "MacROM.rom", 0o644)
+                from . import compact68k
+                compact68k.prepare(Machine(mid, staging, meta), self.paths.qemu_m68k_package, self.paths)
+            elif family == OLDWORLD_PPC:
+                meta.update(family_fields(template), template=template)
+                shutil.copyfile(rom, staging / "pmac-7500.rom")
+                os.chmod(staging / "pmac-7500.rom", 0o644)
+                from . import oldworld
+                oldworld.prepare(Machine(mid, staging, meta), self.paths.qemu_package, self.paths)
             elif family == POWERMAC_G5:
                 meta.update(family_fields(template), template=template)
                 from . import g5
@@ -974,6 +1128,8 @@ class MachineRegistry:
         if machine is None:
             return ["No Mac OS machine is installed."]
         if machine.pippin:
+            return []
+        if machine.compact68k and not machine.disk.exists():
             return []
         try:
             size = machine.disk.stat().st_size
@@ -1105,6 +1261,12 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
     if machine.pippin:
         from .pippin import build_argv as pippin_argv
         return pippin_argv(machine, settings, paths, display, options)
+    if machine.oldworld:
+        from .oldworld import build_argv as oldworld_argv
+        return oldworld_argv(machine, settings, paths, display, options)
+    if machine.compact68k:
+        from .compact68k import build_argv as compact_argv
+        return compact_argv(machine, settings, paths, display, options)
     if machine.osx:
         from .osx import build_argv as osx_argv
         return osx_argv(machine, settings, paths, display, options)
@@ -1277,6 +1439,24 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
             str(machine.dir / pippin.PRAM_FILE),
         ]
         package = {"root": str(paths.qemu_package), "verify": list(CRITICAL_PACKAGE_FILES)}
+    elif machine.compact68k:
+        from . import compact68k
+        writable = [str(machine.dir)]
+        if machine.disk.is_file():
+            writable.append(str(machine.disk))
+        for flp_name in ("floppy.img", "floppy2.img"):
+            flp_p = machine.dir / flp_name
+            if flp_p.is_file():
+                writable.append(str(flp_p))
+        writable += [str(machine.pram), str(paths.share)]
+        package = {"root": str(paths.qemu_m68k_package), "verify": list(compact68k.PACKAGE_FILES)}
+    elif machine.oldworld:
+        from . import oldworld
+        writable = [str(machine.dir)]
+        if machine.disk.is_file():
+            writable.append(str(machine.disk))
+        writable += [str(machine.nvram), str(machine.pram), str(paths.share)]
+        package = {"root": str(paths.qemu_package), "verify": list(oldworld.PACKAGE_FILES)}
     elif machine.family == QUADRA800:
         writable = [str(machine.dir), str(machine.disk), str(paths.share)]
         # The 68k package; the launcher checks the Mac's ROM again (``rom``) and gives
@@ -1322,11 +1502,11 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
         "run_as": run_as,
         "writable": writable,
         "cwd": str(machine.dir),
-        "boot_speed": ("realtime" if machine.family in (QUADRA800, POWERMAC_G5, PIPPIN) or machine.osx
+        "boot_speed": ("realtime" if machine.family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN) or machine.osx
                        else settings["machine.boot_speed"]),
         "timezone": settings.get("system.timezone", "UTC"),
     }
-    if machine.family in (QUADRA800, POWERMAC_G5, PIPPIN):
+    if machine.family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN):
         spec["family"] = machine.family
     if machine.g5:
         spec["guest_os"] = machine.guest_os

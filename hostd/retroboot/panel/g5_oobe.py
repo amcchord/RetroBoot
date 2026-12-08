@@ -22,6 +22,8 @@ ROM_INFO = {
         "title": "ATI Radeon 9800 Mac ROM",
         "card_label": "ATI Radeon 9800",
         "size_label": "128 KB",
+        "rom_type": "Mac FCode ROM",
+        "icon": "powermac_g5",
         "copyright": (
             "The ATI Radeon 9800 Mac FCode video ROM (128 KB) is copyrighted firmware originally "
             "distributed by Apple Inc. and ATI Technologies Inc. (AMD)."
@@ -36,6 +38,8 @@ ROM_INFO = {
         "title": "ATI Radeon 7000 Mac ROM",
         "card_label": "ATI Radeon 7000",
         "size_label": "128 KB",
+        "rom_type": "Mac FCode ROM",
+        "icon": "powermac_g5",
         "copyright": (
             "The ATI Radeon 7000 Mac FCode video ROM (128 KB) is copyrighted firmware originally "
             "distributed by Apple Inc. and ATI Technologies Inc. (AMD)."
@@ -44,6 +48,130 @@ ROM_INFO = {
             "RetroBoot does not bundle proprietary video ROMs. Download ROM fetches the verified 128 KB "
             "FCode ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy "
             "your own Radeon 7000 Mac ROM from a USB disk."
+        ),
+    },
+    "quadra800": {
+        "title": "Quadra 800 Mac ROM",
+        "card_label": "Quadra 800",
+        "size_label": "1 MB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh Quadra 800 ROM (1 MB, shared with the Quadra 610 and 650) is copyrighted "
+            "system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 1 MB Quadra 800 "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Quadra 800 ROM from a USB disk."
+        ),
+    },
+    "mac-128k": {
+        "title": "Macintosh 128K Mac ROM",
+        "card_label": "Macintosh 128K",
+        "size_label": "64 KB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh 128K ROM (64 KB) is copyrighted system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 64 KB Macintosh 128K "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Macintosh 128K ROM from a USB disk."
+        ),
+    },
+    "mac-512k": {
+        "title": "Macintosh 512K Mac ROM",
+        "card_label": "Macintosh 512K",
+        "size_label": "64 KB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh 512K ROM (64 KB) is copyrighted system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 64 KB Macintosh 512K "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Macintosh 512K ROM from a USB disk."
+        ),
+    },
+    "mac-plus": {
+        "title": "Macintosh Plus Mac ROM",
+        "card_label": "Macintosh Plus",
+        "size_label": "128 KB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh Plus v3 ROM (128 KB) is copyrighted system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 128 KB Macintosh Plus "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Macintosh Plus ROM from a USB disk."
+        ),
+    },
+    "mac-se-fdhd": {
+        "title": "Macintosh SE (FDHD) Mac ROM",
+        "card_label": "Macintosh SE (FDHD)",
+        "size_label": "256 KB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh SE (FDHD) ROM (256 KB) is copyrighted system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 256 KB Macintosh SE "
+            "FDHD ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Macintosh SE ROM from a USB disk."
+        ),
+    },
+    "mac-classic": {
+        "title": "Macintosh Classic Mac ROM",
+        "card_label": "Macintosh Classic",
+        "size_label": "512 KB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Macintosh Classic ROM (512 KB, including the built-in System 6.0.3 ROM disk) is copyrighted "
+            "system firmware originally distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 512 KB Macintosh Classic "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Macintosh Classic ROM from a USB disk."
+        ),
+    },
+    "pmac-7500": {
+        "title": "Power Mac 7500/8500/9500 Mac ROM",
+        "card_label": "Power Mac 7500",
+        "size_label": "4 MB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Power Macintosh 7200/7500/8500/9500 v2 ROM (4 MB) is copyrighted system firmware originally "
+            "distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 4 MB Power Mac 7500 "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Power Mac 7500 ROM from a USB disk."
+        ),
+    },
+    "pmac-g3-beige": {
+        "title": "Power Mac G3 (Beige) Mac ROM",
+        "card_label": "Power Mac G3 (Beige)",
+        "size_label": "4 MB",
+        "rom_type": "Mac ROM",
+        "icon": "mac",
+        "copyright": (
+            "The Power Macintosh G3 (Beige) v3 ROM (4 MB) is copyrighted system firmware originally "
+            "distributed by Apple Inc."
+        ),
+        "detail": (
+            "RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 4 MB Power Mac G3 Beige "
+            "ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can copy your "
+            "own Power Mac G3 ROM from a USB disk."
         ),
     },
 }
@@ -415,7 +543,7 @@ class G5HardwareGraphicsScreen(Screen):
 
 
 class RomDownloadScreen(Screen):
-    """Walkthrough for acquiring a 128 KB ATI Radeon 9800 / 7000 Mac FCode ROM."""
+    """Walkthrough for acquiring a Quadra 800 or 128 KB ATI Radeon 9800 / 7000 Mac ROM."""
 
     doc_id = "g5-rom-download"
     guest_background_ok = False
@@ -442,14 +570,15 @@ class RomDownloadScreen(Screen):
     def doc(self) -> dict:
         meta = ROM_INFO[self.kind]
         have = rom_available(self.app, self.kind)
+        rom_type = meta.get("rom_type", "Mac FCode ROM")
         sub = (
-            f"“{self.machine_name}” uses {meta['card_label']}, which needs its {meta['size_label']} Mac FCode ROM."
+            f"“{self.machine_name}” uses {meta['card_label']}, which needs its {meta['size_label']} {rom_type}."
             if self.machine_name
-            else f"{meta['title']} ({meta['size_label']} Mac FCode ROM)"
+            else f"{meta['title']} ({meta['size_label']} {rom_type})"
         )
         items = [
             ui.columns(
-                ui.icon("powermac_g5", 32),
+                ui.icon(meta.get("icon", "powermac_g5"), 32),
                 ui.stack(
                     ui.text(meta["title"], "emphasis"),
                     ui.text(sub, "small"),

@@ -13,6 +13,7 @@ from retroboot.panel.controller import (
     CatalogList,
     DisplaySound,
     MacOptions,
+    NewBlankDisk,
     Panel,
     SetupWelcome,
     StartupDisk,
@@ -234,7 +235,7 @@ def make_fake_app(
     app.remove_blocked = lambda mid: None
     app.display_mode = lambda: (1280, 720)
     app.host_modes = lambda: ["1920x1080@60", "1280x720@60"]
-    app.updates = SimpleNamespace(public=lambda: {"available": False, "state": "idle", "current": "5.2.2", "latest": "5.2.2"})
+    app.updates = SimpleNamespace(public=lambda: {"available": False, "state": "idle", "current": "6.0.1", "latest": "6.0.1"})
     app.lab_auth = None
     app.catalog = SimpleNamespace(url="")
 
@@ -773,6 +774,14 @@ class TestPanelIconsValid(unittest.TestCase):
                         ChooseSystemScreen(panel),
                         G5HardwareGraphicsScreen(panel, "Mac OS X 10.4", back=lambda: None, on_selected=lambda *a: None),
                         RomDownloadScreen(panel, kind="ati-radeon-9800", back=lambda: None),
+                        RomDownloadScreen(panel, kind="quadra800", back=lambda: None),
+                        RomDownloadScreen(panel, kind="mac-128k", back=lambda: None),
+                        RomDownloadScreen(panel, kind="mac-512k", back=lambda: None),
+                        RomDownloadScreen(panel, kind="mac-plus", back=lambda: None),
+                        RomDownloadScreen(panel, kind="mac-se-fdhd", back=lambda: None),
+                        RomDownloadScreen(panel, kind="mac-classic", back=lambda: None),
+                        RomDownloadScreen(panel, kind="pmac-7500", back=lambda: None),
+                        RomDownloadScreen(panel, kind="pmac-g3-beige", back=lambda: None),
                     ):
                         doc = scr.doc()
                         for item in _flatten_items(doc):
@@ -786,6 +795,115 @@ class TestPanelIconsValid(unittest.TestCase):
             loop.run_until_complete(check())
         finally:
             loop.close()
+
+    def test_quadra_rom_download_screen(self):
+        async def run():
+            app = make_fake_app(arch="x86_64")
+            try:
+                panel = Panel(app)
+                scr = RomDownloadScreen(panel, kind="quadra800", back=lambda: panel.show(OobeWelcome(panel)))
+                await panel.show(scr)
+                doc = scr.doc()
+                text = json.dumps(doc)
+                self.assertIn("Quadra 800 Mac ROM", text)
+                self.assertIn("1 MB Mac ROM", text)
+                self.assertNotIn("Mac FCode ROM", text)
+                self.assertIn("Apple Inc.", text)
+                self.assertIn("mcchord.net", text)
+                self.assertEqual([x.get("icon") for x in _flatten_items(doc) if x.get("icon")], ["mac"])
+                dl_btn = next(x for x in _flatten_items(doc) if x.get("id") == "download")
+                self.assertTrue(dl_btn.get("disabled"))
+
+                await scr.change("copyright_accepted", True)
+                dl_btn = next(x for x in _flatten_items(scr.doc()) if x.get("id") == "download")
+                self.assertFalse(dl_btn.get("disabled"))
+
+                calls = []
+                def fake_job(kind, copyright_accepted=True, origin="panel"):
+                    calls.append((kind, copyright_accepted, origin))
+                    from retroboot.jobs import Job
+                    j = Job("j1", "roms.download", ("roms",))
+                    j.state = "succeeded"
+                    j.done.set()
+                    return j
+                app.roms_download_job = fake_job
+                await scr.action("download", {"copyright_accepted": True})
+                self.assertEqual(calls, [("quadra800", True, "panel")])
+            finally:
+                app._td.cleanup()
+
+        asyncio.run(run())
+
+    def test_guided_rom_flow_and_compact_blank_disk(self):
+        async def run():
+            app = make_fake_app(
+                arch="x86_64",
+                families={"powermac", "quadra800", "compact68k", "oldworld-ppc"},
+            )
+            app.blank_kinds = lambda: [
+                {"family": "powermac", "label": "Power Mac", "supported": True, "available": True,
+                 "sizes_gb": [8, 32], "default_gb": 32, "guest_os_choices": [], "note": ""},
+                {"family": "quadra800", "label": "68k Quadra 800", "supported": True, "available": True,
+                 "sizes_gb": [2], "default_gb": 2, "guest_os_choices": [], "note": ""},
+                {"family": "compact68k", "label": "Compact 68k", "supported": True, "available": False,
+                 "reason": "Compact Macs need a Macintosh 128K–Classic ROM. Download or copy one below.",
+                 "sizes_gb": [1], "default_gb": 1, "guest_os_choices": [], "note": "",
+                 "compact_models": [{"value": "macclassic", "label": "Macintosh Classic",
+                                     "has_scsi": True, "rom_kind": "mac-classic", "rom_available": False}]},
+                {"family": "oldworld-ppc", "label": "Old World Power Mac 7500", "supported": True,
+                 "available": False, "reason": "Power Mac 7500 needs a 4 MB Power Mac 7500 ROM.",
+                 "sizes_gb": [4], "default_gb": 4, "guest_os_choices": [], "note": ""},
+            ]
+            app.paths.machines = app.paths.root / "machines"
+            app.paths.machines.mkdir(parents=True, exist_ok=True)
+            app.create_blank_machine = lambda *a, **kw: None
+            try:
+                panel = Panel(app)
+                # 1. ChooseSystemScreen highlights System 1-9 & Mac OS X
+                choose = ChooseSystemScreen(panel)
+                self.assertIn("System 1", json.dumps(choose.doc()))
+                self.assertIn("Mac OS X", json.dumps(choose.doc()))
+
+                # 2. CatalogList: missing ROM redirects cleanly to RomDownloadScreen(kind="mac-plus")
+                compact_entry = {
+                    "catalog": "internet", "id": "sys11", "name": "System 1.1",
+                    "summary": "System 1.1 on Macintosh Plus.", "osVersion": "1.1",
+                    "archiveURL": "https://example.invalid/sys11.tar.gz",
+                    "archiveBytes": 400_000, "installedBytes": 400_000, "sha256": "0" * 64,
+                    "machineFamily": "compact68k", "compactModel": "macplus",
+                }
+                cat = CatalogList(panel, back=lambda: panel.show(choose))
+                cat.items = [catalogs.Listed(source="internet", entry=compact_entry)]
+                cat.selected = "internet:sys11"
+                await panel.show(cat)
+                await cat.action("install", {"entry": "internet:sys11", "era": "all"})
+                self.assertIsInstance(panel.screen, RomDownloadScreen)
+                self.assertEqual(panel.screen.kind, "mac-plus")
+
+                # 3. NewBlankDisk exposes compact68k + oldworld-ppc when enabled, and guides to ROM if missing
+                sd = StartupDisk(panel, back=lambda: panel.show(choose))
+                nb = NewBlankDisk(panel, sd)
+                await panel.show(nb)
+                nb_doc = nb.doc()
+                self.assertNotIn("Compact Macs need", json.dumps(nb_doc))
+                self.assertNotIn("Power Mac 7500 needs", json.dumps(nb_doc))
+                family_items = next(x for x in _flatten_items(nb_doc) if x.get("id") == "family")["options"]
+                self.assertEqual([i["id"] for i in family_items], ["powermac", "quadra800", "compact68k", "oldworld-ppc"])
+                await nb.change("family", "compact68k")
+                await nb.change("compact_model", "macclassic")
+                self.assertIn("Macintosh Classic needs its Mac ROM", json.dumps(nb.doc()))
+                await nb.change("family", "oldworld-ppc")
+                self.assertIn("Power Mac 7500 needs", json.dumps(nb.doc()))
+                self.assertNotIn("Compact Macs need", json.dumps(nb.doc()))
+                await nb.change("family", "compact68k")
+                await nb.change("compact_model", "macclassic")
+                await nb.action("create", {"name": "Classic Blank"})
+                self.assertIsInstance(panel.screen, RomDownloadScreen)
+                self.assertEqual(panel.screen.kind, "mac-classic")
+            finally:
+                app._td.cleanup()
+
+        asyncio.run(run())
 
 
 if __name__ == "__main__":

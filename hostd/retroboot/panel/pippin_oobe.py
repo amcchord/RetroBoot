@@ -1216,7 +1216,7 @@ class PippinGameChooser(Screen):
             ),
         ]
         if rows:
-            items.append(ui.lst("game", rows, self.selected, rows=6, activate="click"))
+            items.append(ui.lst("game", rows, self.selected, rows=6))
         else:
             items.append(
                 ui.text(
@@ -1280,7 +1280,7 @@ class PippinGameChooser(Screen):
         if id == "settings":
             await p.show(PippinSettingsScreen(p, back=me))
             return
-        if id in ("play", "game"):
+        if id == "play":
             gid = (values or {}).get("game") or self.selected
             if not gid:
                 return

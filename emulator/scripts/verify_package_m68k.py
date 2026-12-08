@@ -35,10 +35,11 @@ QFB_SLOT = 0xD                      # after the virtio card (slot C)
 QFB_SCREEN_BASE = 0x10000
 
 
-def stand_in_rom(path: Path):
-    """1 MiB: SSP 0x2000, PC 0x40800008, then BRA.S * (no Apple code)."""
-    rom = bytearray(1 << 20)
-    rom[0:8] = struct.pack('>II', 0x2000, 0x40800008)
+def stand_in_rom(path: Path, size: int = 1 << 20):
+    """SSP 0x2000, PC at ROM+8, then BRA.S * (no Apple code)."""
+    rom = bytearray(size)
+    pc_base = 0x400000 if size <= 512 * 1024 else 0x40800000
+    rom[0:8] = struct.pack('>II', 0x2000, pc_base + 8)
     rom[8:10] = bytes.fromhex('60fe')
     path.write_bytes(bytes(rom))
 
@@ -110,12 +111,20 @@ def main():
     checks['version'] = output('--version').splitlines()[0]
     assert '11.0.2' in checks['version']
     assert re.search(r'^q800\s', output('-machine', 'help'), re.M)
+    for compact in ('mac128k', 'mac512k', 'macplus', 'macse', 'macclassic'):
+        assert re.search(rf'^{compact}\s', output('-machine', 'help'), re.M), compact
+    assert 'rom-disk=' in output('-M', 'macclassic,help')
+    assert 'audiodev=' in output('-M', 'macclassic,help')
     m = output('-M', 'q800,help')
     for prop in ('audiodev=', 'easc='):
         assert prop in m, prop
     # fb= is an instance property (qfb/integration.patch); the paused machine below uses fb=none
     for dev in ('nubus-qfb', 'nubus-virtio-mmio', 'virtio-tablet-device', 'virtio-9p-device'):
         assert f'name "{dev}"' in output('-device', 'help'), dev
+    assert 'addr-24bit=<bool>' in output('-device', 'm68000-m68k-cpu,help')
+    assert re.search(r'addr-24bit=<bool>.*default: off', output('-device', 'm68000-m68k-cpu,help'))
+    assert 'is-swim=<bool>' in output('-device', 'mac-iwm,help')
+    output('-device', 'ncr5380,help')
     qfb = output('-device', 'nubus-qfb,help')
     for prop in ('width=', 'height=', 'depth=', 'host-resize-request=', 'mode='):
         assert prop in qfb, prop
@@ -347,6 +356,77 @@ def main():
             except subprocess.TimeoutExpired:
                 proc640.kill()
             listener640.close()
+    checks['compact_mac'] = {}
+    with tempfile.TemporaryDirectory(prefix='retroboot-compact68k-') as ctmp:
+        ctmp = Path(ctmp)
+        stand_in_rom(ctmp / 'rom.bin', size=512 * 1024)
+        (ctmp / 'pram.img').write_bytes(bytes(256))
+        sock_c = ctmp / 'display.sock'
+        qmp_c = ctmp / 'qmp.sock'
+        listener_c = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        listener_c.bind(str(sock_c))
+        listener_c.listen(1)
+        listener_c.settimeout(10)
+        args_c = [
+            str(qemu), '-M', 'macclassic,rom-disk=on,audiodev=snd0', '-m', '4M',
+            '-bios', str(ctmp / 'rom.bin'), '-L', str(share),
+            '-drive', f'file={ctmp}/pram.img,if=mtd,format=raw',
+            '-audiodev', 'none,id=snd0',
+            '-display', f'retroboot,socket={sock_c}',
+            '-qmp', f'unix:{qmp_c},server=on,wait=off',
+            '-serial', 'null', '-S',
+        ]
+        proc_c = subprocess.Popen(args_c, stderr=subprocess.PIPE, text=True,
+                                  env={**os.environ, 'RETROBOOT_SESSION': 'package-check-compact'})
+        try:
+            qc = QMP(qmp_c)
+            assert qc('qom-get', path='/machine/cpu', property='addr-24bit') is True
+            conn_c, _ = listener_c.accept()
+            conn_c.settimeout(10)
+            mtype, payload, _ = (lambda: (lambda d: (struct.unpack_from('=II', d)[0], d[8:], []))(conn_c.recv(65536)))()
+            assert mtype == 1
+            data, anc, _, _ = conn_c.recvmsg(65536, socket.CMSG_SPACE(16))
+            fds = array.array('i')
+            for level, kind, cdata in anc:
+                if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                    fds.frombytes(cdata[:len(cdata) - len(cdata) % 4])
+            mtype, length = struct.unpack_from('=II', data)
+            assert mtype == 2 and len(fds) == 1
+            w, h, stride, fmt, size_ = struct.unpack_from('=IIIIQ', data[8:])
+            assert [w, h] == [512, 342], [w, h]
+            os.close(fds[0])
+            conn_c.close()
+            qc('quit')
+            checks['compact_mac'] = {'surface': [w, h], 'addr_24bit': True, 'pram_256': True}
+        finally:
+            try:
+                proc_c.wait(10)
+            except subprocess.TimeoutExpired:
+                proc_c.kill()
+            listener_c.close()
+
+        # Verify macplus launches cleanly with a 256-byte raw PRAM MTD drive (sector-aligned len=512).
+        stand_in_rom(ctmp / 'plus-rom.bin', size=128 * 1024)
+        qmp_p = ctmp / 'qmp-plus.sock'
+        plus_r = subprocess.Popen([
+            str(qemu), '-M', 'macplus,audiodev=snd0', '-m', '4M',
+            '-bios', str(ctmp / 'plus-rom.bin'), '-L', str(share),
+            '-drive', f'file={ctmp}/pram.img,if=mtd,format=raw',
+            '-audiodev', 'none,id=snd0', '-display', 'none',
+            '-qmp', f'unix:{qmp_p},server=on,wait=off',
+            '-serial', 'null', '-S',
+        ], stderr=subprocess.PIPE, text=True)
+        try:
+            qp = QMP(qmp_p)
+            assert qp('qom-get', path='/machine/cpu', property='addr-24bit') is True
+            qp('quit')
+        finally:
+            try:
+                plus_r.wait(10)
+            except subprocess.TimeoutExpired:
+                plus_r.kill()
+            assert plus_r.returncode == 0, plus_r.stderr.read()
+
     checks['runtime_qualification'] = 'not run (lab: emulator/tools/rbd_quadra_lab.py)'
     print(json.dumps(checks, indent=2))
 

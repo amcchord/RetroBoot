@@ -36,7 +36,7 @@ class AirPortSources(unittest.TestCase):
                                                      'retroboot-screamer-', 'retroboot-vga-',
                                                      'retroboot-hid-', 'retroboot-ati-', 'retroboot-ide-srst-',
                                                      'retroboot-via-', 'retroboot-relative-', 'retroboot-tcg-'))
-                            or Path(p).name.startswith('qemu-pippin-')
+                            or Path(p).name.startswith(('qemu-pippin-', 'qemu-oldworld-'))
                             or p in ('emulator/patches/retroboot-macosx-nvram.patch',
                                      'emulator/patches/retroboot-macosx-agp.patch',
                                      'emulator/patches/retroboot-macosx-flash.patch',

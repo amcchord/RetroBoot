@@ -201,12 +201,14 @@ class ChooseSystemScreen(Screen):
         pip_ok, pip_reason = pippin_supported(self.app)
         g5_ok, g5_reason = g5_supported(self.app)
         mac_detail = (
-            "Classic Mac OS 7.5.5–9.2.2 and Power Mac G4 / G5 Mac OS X 10.2–10.4"
+            "System 1–9 & Mac OS X 10.2–10.4"
             if g5_ok
-            else "Classic Mac OS (68k Quadra 800 on Zero 2 W; Power Mac on Pi 4/5)"
+            else "68k Quadra 800 (System 7.5.5–8.1)"
+            if getattr(getattr(self.app, "platform", None), "is_zero2w", False)
+            else "System 1–9 & Mac OS X 10.2–10.4 (No G5)"
         )
         pip_detail = (
-            "Play Bandai Pippin @WORLD / Atmark CD games with AppleJack & Bluetooth controllers"
+            "Pippin @WORLD / Atmark CD games"
             if pip_ok
             else (pip_reason or "Requires x86_64 PC or Raspberry Pi 4 / 5")
         )
@@ -246,7 +248,7 @@ class ChooseSystemScreen(Screen):
         elif g5_ok:
             items.append(
                 ui.text(
-                    "Includes Power Mac G4 for Mac OS 9 and Power Mac G5 (with ATI Radeon 9800 3D) for Mac OS X 10.4 Tiger.",
+                    "Includes Compact 68k (System 1–7.5), Quadra 800, Power Mac 7500/G4, and Power Mac G5 (ATI Radeon 9800 3D for 10.4 Tiger).",
                     "small",
                 )
             )

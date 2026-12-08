@@ -53,7 +53,7 @@ from ..network import NetworkError
 from ..security import qr_matrix
 from ..util import atomic_write_json, run as run_cmd
 from . import ui
-from .controller import JobScreen, KeepSetting, Panel, Screen, TimeZone, WiFi
+from .controller import JobScreen, KeepSetting, Panel, Screen, TimeZone, VM_NAT_NOTE, WiFi, is_vm_nat_only
 from .picker import ChooseMacs
 
 log = logging.getLogger("retroboot.installer")
@@ -765,6 +765,8 @@ class NetworkStep(IScreen):
             info.append(ui.text("Browsers paired now must pair again after the restart.", "small"))
             matrix = qr_matrix(url)
             items.append(ui.columns(ui.group("Web Access", info), ui.qr(matrix)) if matrix else ui.group("Web Access", info))
+            if is_vm_nat_only(self.primary, self.addresses, getattr(getattr(self.app, "platform", None), "model", None)):
+                items.append(ui.text(VM_NAT_NOTE, "small"))
         else:
             items.append(ui.text("Not connected to a network.", "small"))
         media = netconf.describe(self.st.media_network, self.st.media_network_error)

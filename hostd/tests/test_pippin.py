@@ -255,12 +255,12 @@ class WebApiG5PippinRomTests(unittest.IsolatedAsyncioTestCase):
     async def test_roms_create_pippin_family_switch_and_pippin_api(self):
         import asyncio
 
-        # 1. GET /api/v1/roms keeps present-only roms=[] while exposing 4 kinds
+        # 1. GET /api/v1/roms keeps present-only roms=[] while exposing full ROM catalog
         r = await self.client.get("/api/v1/roms", headers=self._headers())
         self.assertEqual(r.status, 200)
         body = await r.json()
         self.assertEqual(body["roms"], [])
-        self.assertEqual(len(body["kinds"]), 4)
+        self.assertEqual(len(body["kinds"]), len(roms.ROM_SPECS))
         self.assertTrue(body["emulator_g5"])
         self.assertTrue(body["emulator_pippin"])
 

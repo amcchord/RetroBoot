@@ -170,7 +170,9 @@ export function machineFamily(defs, id) {
 export const FAMILY_TEXT = {
   powermac: { short: 'PowerPC', cpu: 'PowerPC G4 or G3', machine: 'Power Mac G4' },
   'powermac-g5': { short: 'PowerPC G5', cpu: 'PowerPC 970FX (G5)', machine: 'Power Mac G5' },
+  'oldworld-ppc': { short: 'Power Mac 7500', cpu: 'PowerPC 604e', machine: 'Power Mac 7500' },
   quadra800: { short: '68k', cpu: 'Motorola 68040', machine: 'Quadra 800' },
+  compact68k: { short: 'Compact 68k', cpu: 'Motorola 68000', machine: 'Compact Macintosh' },
   pippin: { short: 'Pippin', cpu: 'PowerPC 603', machine: 'Apple / Bandai Pippin' },
 };
 

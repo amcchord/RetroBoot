@@ -64,7 +64,7 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def verify(archive: Path, facts: dict, src_disk: Path, want: str | None, where: Path) -> dict:
+def verify(archive: Path, facts: dict, machine_dir: Path, want: str | None, where: Path) -> dict:
     from retroboot import catalog
     work = Path(tempfile.mkdtemp(prefix='.verify-', dir=where))
     try:
@@ -72,11 +72,19 @@ def verify(archive: Path, facts: dict, src_disk: Path, want: str | None, where: 
         info = catalog.extract_archive(archive, work / 'm', catalog.ExtractLimits(
             facts['installedBytes'], facts['requiredStorageBytes']))
         took = time.monotonic() - t0
-        got = sha256_file(work / 'm' / 'disk.img')
-        want = want or sha256_file(src_disk)
-        st = (work / 'm' / 'disk.img').stat()
+        disk_out = work / 'm' / 'disk.img'
+        if disk_out.is_file():
+            got = sha256_file(disk_out)
+            want = want or sha256_file(machine_dir / 'disk.img')
+            st = disk_out.stat()
+            alloc = st.st_blocks * 512
+        else:
+            primary = next((n for n in ('floppy.img', 'config.json') if (work / 'm' / n).is_file()), 'config.json')
+            got = sha256_file(work / 'm' / primary)
+            want = want or sha256_file(machine_dir / primary)
+            alloc = sum((work / 'm' / n).stat().st_blocks * 512 for n in info['files'])
         return {'ok': got == want, 'disk_sha256': got, 'expected_sha256': want, 'extract_s': round(took, 2),
-                'allocated_bytes': st.st_blocks * 512, 'stored_bytes': info['stored_bytes']}
+                'allocated_bytes': alloc, 'stored_bytes': info['stored_bytes']}
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -94,13 +102,31 @@ def main() -> int:
     a = ap.parse_args()
     if not a.out.name.endswith('.tar.gz'):
         ap.error('OUT must end in .tar.gz (hostd and its archive sources look for that name)')
-    names = ['config.json', 'disk.img'] + (['preview.png'] if a.preview else [])
     try:
-        family = json.loads((a.machine_dir / 'config.json').read_text()).get('machineFamily')
+        cfg = json.loads((a.machine_dir / 'config.json').read_text())
     except (OSError, ValueError):
-        family = None
-    if family == 'quadra800':
-        names += [n for n in ('Quadra800.rom', 'pram.img') if (a.machine_dir / n).is_file()]
+        cfg = {}
+    family = cfg.get('machineFamily') if isinstance(cfg, dict) else None
+    compact_families = {'compact68k', 'mac128k', 'mac512k', 'macplus', 'macse', 'macclassic'}
+    oldworld_families = {'oldworldPpc', 'pmac7500'}
+    names = ['config.json']
+    if family in compact_families:
+        has_disk = (a.machine_dir / 'disk.img').is_file()
+        has_floppy = (a.machine_dir / 'floppy.img').is_file()
+        has_rom_disk = bool(isinstance(cfg, dict) and cfg.get('romDisk') is True)
+        if not (has_disk or has_floppy or has_rom_disk):
+            ap.error('compact68k machine_dir must contain disk.img, floppy.img, or config.json romDisk=true')
+        for n in ('disk.img', 'floppy.img', 'floppy2.img', 'pram.img'):
+            if (a.machine_dir / n).is_file():
+                names.append(n)
+    else:
+        names.append('disk.img')
+        if family == 'quadra800':
+            names += [n for n in ('Quadra800.rom', 'pram.img') if (a.machine_dir / n).is_file()]
+        elif family in oldworld_families:
+            names += [n for n in ('nvram.img', 'pram.img') if (a.machine_dir / n).is_file()]
+    if a.preview:
+        names.append('preview.png')
     files = []
     for n in names:
         p = a.machine_dir / n
@@ -120,7 +146,7 @@ def main() -> int:
     os.replace(part, a.out)
     side = a.out.with_name(a.out.name + '.sha256')
     side.write_text(f"{facts['sha256']}  {a.out.name}\n")
-    keep = {k: facts[k] for k in ('installedBytes', 'diskCapacityBytes', 'requiredStorageBytes')}
+    keep = {k: facts[k] for k in ('installedBytes', 'diskCapacityBytes', 'requiredStorageBytes') if k in facts}
     arc = {'archiveBytes': facts['archiveBytes'], 'sha256': facts['sha256']}
     if a.url:
         arc = {'archiveURL': a.url, **arc}
@@ -128,7 +154,7 @@ def main() -> int:
         out = {**arc, **keep}
     else:
         out = {'thinArchive': {'format': facts['format'], **arc}, **keep,
-               'storedBytes': facts['storedBytes'], 'extents': facts['extents']}
+               'storedBytes': facts.get('storedBytes', 0), 'extents': facts.get('extents', 0)}
     out['build_s'] = round(time.monotonic() - t0, 1)
     if a.verify:
         fixture = a.machine_dir / 'fixture.json'
@@ -136,7 +162,7 @@ def main() -> int:
         if fixture.is_file():
             want = json.loads(fixture.read_text()).get('disk_sha256')
         out['verify'] = verify(a.out, keep,
-                               a.machine_dir / 'disk.img', want, a.verify)
+                               a.machine_dir, want, a.verify)
     text = json.dumps(out, indent=1)
     print(text)
     if a.json:

@@ -35,8 +35,9 @@ def prepare_m68k(work, lock_path):
         if lock[key]!=ppc[key]:
             raise SystemExit(f'm68k lock {key} pin differs from the PowerPC lock')
     q=work/'qemu'; c=work/'classicmac'; stamp=work/'prepared.json'
+    retroboot_assets=lock.get('retroboot_assets',[])
     retroboot=[(ROOT/e['path'],e['sha256']) for e in lock['retroboot_patches']]
-    identity=':'.join([sha(lock_path)]+[sha(path) for path,_ in retroboot])
+    identity=':'.join([sha(lock_path)]+[sha(ROOT/a['path']) for a in retroboot_assets]+[sha(path) for path,_ in retroboot])
     if stamp.exists():
         state=json.loads(stamp.read_text())
         if state['identity']!=identity or any(not (q/p).is_file() or sha(q/p)!=v for p,v in state['files'].items()):
@@ -57,6 +58,12 @@ def prepare_m68k(work, lock_path):
         if sha(patch)!=entry['sha256']:
             raise SystemExit(f'Patch hash mismatch: {patch}')
         run('git','-C',str(q),'apply',str(patch))
+    for asset in retroboot_assets:
+        src=ROOT/asset['path']
+        if sha(src)!=asset['sha256']:
+            raise SystemExit(f'RetroBoot asset hash mismatch: {src}')
+        dest=q/asset['destination'];dest.parent.mkdir(parents=True,exist_ok=True)
+        shutil.copy2(src,dest)
     for path,digest in retroboot:
         if sha(path)!=digest:
             raise SystemExit(f'RetroBoot patch hash mismatch: {path}')
@@ -64,6 +71,7 @@ def prepare_m68k(work, lock_path):
     changed=subprocess.check_output(['git','-C',str(q),'diff','--name-only'],text=True).splitlines()
     changed+=subprocess.check_output(['git','-C',str(q),'ls-files','--others','--exclude-standard'],text=True).splitlines()
     changed+=[a['destination'] for a in lock['assets']]
+    changed+=[a['destination'] for a in retroboot_assets]
     state={'identity':identity,'flavor':'m68k','lock':str(lock_path.relative_to(ROOT)),'classicmac_commit':lock['classicmac']['commit'],
            'qemu_commit':lock['qemu']['commit'],'files':{p:sha(q/p) for p in sorted(set(changed))}}
     stamp.write_text(json.dumps(state,indent=2)+'\n')

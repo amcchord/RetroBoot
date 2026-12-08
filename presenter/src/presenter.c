@@ -5879,8 +5879,9 @@ int rb_presenter_main(const struct rb_opts *opts)
      * Mac OS's captured Happy Mac, else the Platinum bundle's (hostd's
      * startup_config confirms it). */
     if (!p->handoff_used && p->ind_cfg &&
-        rb_icon_art_load(&p->art, "/var/lib/retroboot/state/startup-icon.rbi") != RB_ICON_MACOS)
-        rb_icon_art_load(&p->art, "/var/lib/retroboot/assets/platinum/icons/overview-32.rbi");
+        rb_icon_art_load(&p->art, "/var/lib/retroboot/state/startup-icon.rbi") != RB_ICON_MACOS &&
+        rb_icon_art_load(&p->art, "/var/lib/retroboot/assets/platinum/icons/overview-32.rbi") != RB_ICON_MACOS)
+        rb_icon_art_load(&p->art, "/usr/lib/retroboot/platinum-theme/icons/overview-32.rbi");
     scan_outputs(p);
     if (p->have_out) {
         compose(p);

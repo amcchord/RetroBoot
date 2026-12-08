@@ -15,6 +15,8 @@ enum rb_guest_family {
     RB_FAMILY_QUADRA800 = 1,
     RB_FAMILY_POWERMAC_G5 = 2,
     RB_FAMILY_PIPPIN = 3,
+    RB_FAMILY_COMPACT68K = 4,
+    RB_FAMILY_OLDWORLD_PPC = 5,
 };
 
 const char *rb_scene_name(enum rb_scene s);

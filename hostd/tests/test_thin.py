@@ -339,6 +339,68 @@ class ThinArchiveTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(sparsetar.Unsafe):
             g.seek(g.tell() + 2 * MiB)                      # long skip
 
+    def test_compact68k_and_oldworld_archives_extract_and_validate(self):
+        # Diskless compact68k floppy + pram entry passes validation and extracts cleanly.
+        compact_cfg = json.dumps({
+            "name": "System 1.1", "machineFamily": "compact68k", "compactModel": "macplus", "romDisk": False,
+        }).encode()
+        floppy_data = b"FLOPPY1" + bytes(4096)
+        pram_data = bytes(256)
+        arc_compact = archive(
+            self.root / "sys11.tar.gz",
+            plain("config.json", compact_cfg),
+            plain("floppy.img", floppy_data),
+            plain("pram.img", pram_data),
+        )
+        entry_compact = catalog.validate_entry({
+            "id": "sys11", "name": "System 1.1", "summary": "System 1.1", "osVersion": "1.1",
+            "archiveURL": "https://example.invalid/sys11.tar.gz", "archiveBytes": arc_compact.stat().st_size,
+            "sha256": hashlib.sha256(arc_compact.read_bytes()).hexdigest(),
+            "installedBytes": len(compact_cfg) + len(floppy_data) + len(pram_data),
+            "machineFamily": "compact68k", "compactModel": "macplus",
+        })
+        self.assertEqual(entry_compact["compactModel"], "macplus")
+        res, st = self.extract(arc_compact, catalog.ExtractLimits(
+            len(compact_cfg) + len(floppy_data) + len(pram_data), 1024 * 1024))
+        self.assertEqual(json.loads((st / "config.json").read_text())["compactModel"], "macplus")
+        self.assertEqual((st / "floppy.img").read_bytes(), floppy_data)
+
+        # Old World PPC nvram + pram + thin disk.img
+        ow_cfg = json.dumps({"name": "Mac OS 8.1", "machineFamily": "oldworldPpc"}).encode()
+        nvram_data = bytes(8192)
+        arc_ow = archive(
+            self.root / "os81.tar.gz",
+            plain("config.json", ow_cfg),
+            plain("nvram.img", nvram_data),
+            plain("pram.img", pram_data),
+            sparse(MiB, [(0, 512)]),
+        )
+        res_ow, st_ow = self.extract(arc_ow, catalog.ExtractLimits(
+            len(ow_cfg) + len(nvram_data) + len(pram_data) + MiB, MiB))
+        self.assertEqual((st_ow / "nvram.img").read_bytes(), nvram_data)
+        self.assertEqual((st_ow / "pram.img").read_bytes(), pram_data)
+
+        # CLI catalog_archive.py handles diskless compact68k (no KeyError: 'storedBytes') and verifies cleanly.
+        cli = Path(__file__).resolve().parents[2] / "guest" / "build" / "catalog_archive.py"
+        mdir = self.root / "compact_cli"
+        mdir.mkdir()
+        (mdir / "config.json").write_bytes(compact_cfg)
+        (mdir / "floppy.img").write_bytes(floppy_data)
+        (mdir / "pram.img").write_bytes(pram_data)
+        out_arc = self.root / "compact_cli.thin.tar.gz"
+        vdir = self.root / "verify_scratch"
+        vdir.mkdir()
+        env = dict(os.environ, PYTHONPATH=f"{Path(__file__).resolve().parents[1]}")
+        proc = subprocess.run(
+            [os.environ.get("PYTHON", "python3"), str(cli), str(mdir), str(out_arc), "--verify", str(vdir)],
+            env=env, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        facts = json.loads(proc.stdout)
+        self.assertEqual(facts["storedBytes"], 0)
+        self.assertEqual(facts["extents"], 0)
+        self.assertTrue(facts["verify"]["ok"], facts)
+
 
 class ThinUploadTests(unittest.IsolatedAsyncioTestCase):
     """The web "Import from a File" path (POST /api/v1/machines/import, streamed upload) takes thin archives."""

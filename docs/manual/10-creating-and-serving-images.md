@@ -2,7 +2,7 @@
 
 # Chapter 10 — Creating and Serving Custom Mac Images
 
-RetroBoot includes 14 ready-to-run Macintosh editions out of the box, and also lets you author, package, and host your own Mac OS disk images—either for offline distribution on a USB flash drive or over HTTPS via up to eight custom image catalogs.
+RetroBoot includes 24 ready-to-run Macintosh editions out of the box, and also lets you author, package, and host your own Mac OS disk images—either for offline distribution on a USB flash drive or over HTTPS via up to eight custom image catalogs.
 
 This chapter walks through the complete workflow from a blank disk to a verified, resumable HTTPS catalog entry.
 
@@ -156,11 +156,12 @@ RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIE
 | Member | Required | Maximum Size | Rules & Constraints |
 | --- | --- | --- | --- |
 | `config.json` | **Yes** | `64 KiB` (65,536 B) | Valid JSON object; unknown keys stripped by `sanitize_template_config` |
-| `disk.img` | **Yes** | `140 GiB` | Positive multiple of `512` bytes; regular or GNU PAX sparse `1.0` |
+| `disk.img` | **Usually** | `140 GiB` | Positive multiple of `512` bytes; regular or GNU PAX sparse `1.0` (optional only for `compact68k` with `floppy.img` or `romDisk: true`) |
+| `floppy.img` / `floppy2.img` | No | `2 MiB` | Allowed **only** for `machineFamily: "compact68k"`; raw `400K`/`800K`/`1.44M` floppy image auto-attached to QEMU floppy drive `0` / `1` |
 | `preview.png` | No | `16 MiB` | Optional preview image |
 | `Quadra800.rom` | No | `4 MiB` (must be `1 MiB`) | Allowed **only** for `machineFamily: "quadra800"`; SHA-256 verified |
-| `pram.img` | No | `4 KiB` (`256` or `512` B) | Allowed **only** for `machineFamily: "quadra800"` |
-| `nvram.img` | No | `16 KiB` (`16,384` B) | Allowed **only** when `guestOS` starts with `macosx-`; two-bank flash verified |
+| `pram.img` | No | `4 KiB` (`256` or `512` B) | Allowed for `quadra800`, `compact68k`, and `oldworld-ppc` (`oldworldPpc`/`pmac7500`) |
+| `nvram.img` | No | `16 KiB` (`16,384` B) | Allowed for `powerMacOSX` (`guestOS: macosx-*`) and `oldworld-ppc` (`8 KiB` or `16 KiB` Open Firmware/XPRAM flash) |
 
 ### Complete `config.json` Field Reference
 
@@ -169,7 +170,9 @@ RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIE
 | Field | Type | Allowed Values / Notes |
 | --- | --- | --- |
 | `name` | string | Display name for the machine (truncated to 100 characters) |
-| `machineFamily` | string | `"powerMacG4"` (default if omitted), `"quadra800"`, or `"powerMacOSX"` |
+| `machineFamily` | string | `"powerMacG4"` (default if omitted), `"quadra800"`, `"compact68k"`, `"oldworldPpc"` (`"oldworld-ppc"` / `"pmac7500"`), or `"powerMacOSX"` |
+| `compactModel` | string | For `compact68k`: `"mac128k"`, `"mac512k"`, `"macplus"`, `"macse-fdhd"`, or `"macclassic"` |
+| `romDisk` | boolean | For `compact68k` (`"macclassic"`): enables Classic `rom-disk=on` built-in System 6.0.3 boot ROM |
 | `guestOS` | string | `"classic"` (default), `"macosx-10.2"`, `"macosx-10.3"`, or `"macosx-10.4"`. Must be `macosx-*` if and only if `machineFamily` is `"powerMacOSX"` |
 | `ramMB` | integer | Suggested RAM in MiB (e.g., `128`, `512`, `1024`, `2048`) |
 | `useG4CPU` | boolean | `true` for PowerPC G4 (`7400`); `false` sets default `cpu` to `"g3"` on PowerPC Classic |
@@ -296,9 +299,9 @@ RetroBoot enforces strict validation on `catalog.json` before displaying or impo
 - **URLs (`archiveURL`):** Valid `https://` URL (max 2,048 chars, no credentials, no fragments, no spaces/backslashes).
 - **Byte & capacity invariants:**
   - `0 < archiveBytes <= 140 GiB`
-  - `512 <= installedBytes <= 140 GiB`
-  - `diskCapacityBytes` (optional): positive multiple of `512`, strictly `< installedBytes`, and `installedBytes - diskCapacityBytes <= 16 MiB + 65536`.
-  - `requiredStorageBytes` (optional; requires `diskCapacityBytes`): positive multiple of `1 MiB`, `<= installedBytes + 3 MiB`.
+  - `1 <= installedBytes <= 140 GiB` for `compact68k` (`>= 512` for all other families)
+  - `diskCapacityBytes` (optional; omitted for diskless `compact68k` floppy/`romDisk` entries): positive multiple of `512`, strictly `< installedBytes`, and `installedBytes - diskCapacityBytes <= 16 MiB + 65536`.
+  - `requiredStorageBytes` (optional; requires `diskCapacityBytes` for non-`compact68k` entries): positive multiple of `1 MiB`, `<= installedBytes + 3 MiB`.
 - **Thin vs. Dual-Format Entries:**
   - For a **RetroBoot-only** catalog, copy `archiveURL`, `archiveBytes`, and `sha256` straight from `thinArchive` into the top-level fields (and optionally keep `thinArchive` as well).
   - For a **dual-format** catalog supporting ClassicMac too, run `catalog_archive.py --classic` for the top-level `archiveURL`/`archiveBytes`/`sha256`, and embed the `thinArchive` object alongside it; RetroBoot automatically prefers `thinArchive` while ClassicMac ignores it.

@@ -91,7 +91,7 @@ RetroBoot downloads selected Archive.org `.zip` archives with live speed/ETA pro
 In **Chooser** mode (`pippin.boot_mode = "chooser"`), RetroBoot opens the controller-navigable **Pippin Game Chooser** before launching QEMU:
 
 - **Controller navigation (`presenter/src/gamepad.c`):** Whenever a RetroBoot panel or Game Chooser is visible, **D-Pad / Left Stick** moves through lists and controls, **A (South)** or **Start** activates the default button (**Play Game**, **Open**, **Done**), **Y (North)** presses the focused button, checkbox or pop-up menu, **B (East)** triggers **Back / Cancel**, and **LB / RB** (`Shift+Tab` / `Tab`) move between controls. On numbered-button pads these are **2** / **10**, **4**, **3** and **5** / **6**.
-- **Quick actions:** Launch any installed game, click **Download More Games…** to open the Archive.org library, **Add from USB…**, **Bluetooth Controllers…**, **Pippin Settings…**, or **Shut Down**.
+- **Quick actions:** Select a game in the list and click **Play Game** (or press **A** / **Return**, or double-click) to launch it, or click **Download More Games…** to open the Archive.org library, **Add from USB…**, **Bluetooth Controllers…**, **Pippin Settings…**, or **Shut Down**.
 - **Direct Boot (`pippin.boot_mode = "direct"`):** Skips the Game Chooser at power-on and boots straight into the active disc (`pippin.active_disc`). Press **Home** / **Select+Start** / **Ctrl+Alt+Delete** anytime in-game and select **Switch Game…** to return to the Game Chooser.
 
 ---

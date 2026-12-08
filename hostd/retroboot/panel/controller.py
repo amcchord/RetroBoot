@@ -20,7 +20,8 @@ from .. import __version__, catalogs as _catalogs, hostinfo, schema
 from ..display import M68K_FAMILIES, SIZE_68K
 from ..catalog import download_of
 from ..jobs import Busy, FAILED, Job, SUCCEEDED
-from ..machines import BLANK_SIZES_GB, FAMILY_LABELS, POWERMAC, QUADRA800, MachineError  # noqa: F401
+from ..machines import (BLANK_SIZES_GB, COMPACT_68K, FAMILY_LABELS, OLDWORLD_PPC, POWERMAC, QUADRA800,
+                        MachineError)  # noqa: F401
 from ..network import NetworkError
 from ..security import qr_matrix
 from ..settings import NothingToConfirm
@@ -31,6 +32,76 @@ if TYPE_CHECKING:
     from ..hostd import Hostd
 
 log = logging.getLogger("retroboot.panel")
+
+
+def _rom_kind_for_entry(entry: dict) -> str | None:
+    fam = _catalogs.entry_family(entry)
+    if fam == QUADRA800:
+        return QUADRA800
+    if fam == OLDWORLD_PPC:
+        return "pmac-7500"
+    if fam == COMPACT_68K:
+        from .. import compact68k
+        rs = entry.get("recommendedSettings") if isinstance(entry.get("recommendedSettings"), dict) else {}
+        model = entry.get("compactModel") or rs.get("model") or entry.get("machineFamily")
+        if model not in compact68k.MODELS:
+            eid = str(entry.get("id") or "").lower()
+            if "128k" in eid:
+                model = "mac128k"
+            elif "512k" in eid:
+                model = "mac512k"
+            elif "plus" in eid:
+                model = "macplus"
+            elif "se" in eid:
+                model = "macse"
+            else:
+                model = "macclassic"
+        return compact68k.MODELS[model]["rom_kind"]
+    return None
+
+
+def _rom_kind_for_machine(m) -> str | None:
+    if m is None:
+        return None
+    fam = getattr(m, "family", None)
+    if fam == QUADRA800:
+        return QUADRA800
+    if fam == OLDWORLD_PPC:
+        return "pmac-7500"
+    if fam == COMPACT_68K:
+        from .. import compact68k
+        try:
+            model = compact68k.model_of(m)
+        except Exception:
+            model = compact68k.DEFAULT_MODEL
+        return compact68k.MODELS[model]["rom_kind"]
+    return None
+
+
+def _missing_rom_kind(app, kind: str | None) -> str | None:
+    if not kind:
+        return None
+    roms = getattr(app, "roms", None)
+    avail = getattr(roms, "available", None) if roms is not None else None
+    if not callable(avail):
+        return None
+    try:
+        return None if avail(kind) else kind
+    except Exception:
+        return None
+
+
+def _missing_rom_for_machine(app, m) -> str | None:
+    kind = _rom_kind_for_machine(m)
+    if not kind:
+        return None
+    rom_path = getattr(m, "rom", None)
+    try:
+        if rom_path is not None and rom_path.is_file():
+            return None
+    except OSError:
+        pass
+    return _missing_rom_kind(app, kind)
 
 
 class Screen:
@@ -668,6 +739,17 @@ class RetroBootWindow(Screen):
             if self.app.supervisor.paused:
                 await p.close()                      # Mac OS goes on starting
             else:
+                m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
+                miss = _missing_rom_for_machine(self.app, m)
+                if miss:
+                    from .g5_oobe import RomDownloadScreen
+                    await p.show(RomDownloadScreen(
+                        p, kind=miss, back=p.show_recovery,
+                        on_ready=lambda: p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
+                                                     "Starting Mac OS", self._after_start),
+                        machine_name=m.name if m else None,
+                    ))
+                    return
                 await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
                                   self._after_start)
         elif id in ("power", "poweroff"):
@@ -1003,9 +1085,17 @@ class FailureAlert(Screen):
         super().__init__(panel)
         self.message, self.detail, self.evidence = message, detail, evidence
 
+    def _missing_rom(self) -> tuple[str | None, Any]:
+        sup = self.app.supervisor
+        m = getattr(sup, "machine", None) or self.app.machines.get(self.app.settings.desired.get("machine.active"))
+        return _missing_rom_for_machine(self.app, m), m
+
     def doc(self):
         extra = [ui.text(f"Evidence ID: {self.evidence}", "small")] if self.evidence else []
-        if getattr(self.app.supervisor, "unavailable", None):
+        miss, _ = self._missing_rom()
+        if miss:
+            buttons = ui.buttons(ui.btn("disk", "Startup Disk…"), ui.btn("get-rom", "Get ROM…", default=True))
+        elif getattr(self.app.supervisor, "unavailable", None):
             # A Mac that can't start here (a 68k Mac without its emulator or ROM): another Mac,
             # or try again once the ROM was added on the web page.
             buttons = ui.buttons(ui.btn("disk", "Startup Disk…"), ui.btn("restart", "Try Again", default=True))
@@ -1018,7 +1108,27 @@ class FailureAlert(Screen):
             await self.panel.show_recovery()
         elif id == "disk":
             await self.panel.show(StartupDisk(self.panel, back=self.panel.show_recovery))
+        elif id == "get-rom":
+            miss, m = self._missing_rom()
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await self.panel.show(RomDownloadScreen(
+                    self.panel, kind=miss, back=lambda: self.panel.show(self),
+                    on_ready=lambda: self.panel.start_job(
+                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                    machine_name=m.name if m else None,
+                ))
         elif id == "restart":
+            miss, m = self._missing_rom()
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await self.panel.show(RomDownloadScreen(
+                    self.panel, kind=miss, back=lambda: self.panel.show(self),
+                    on_ready=lambda: self.panel.start_job(
+                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                    machine_name=m.name if m else None,
+                ))
+                return
             await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
                                        self._after)
 
@@ -1046,6 +1156,17 @@ class Stopped(Screen):
 
     async def action(self, id, values):
         if id == "start":
+            m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
+            miss = _missing_rom_for_machine(self.app, m)
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await self.panel.show(RomDownloadScreen(
+                    self.panel, kind=miss, back=lambda: self.panel.show(self),
+                    on_ready=lambda: self.panel.start_job(
+                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                    machine_name=m.name if m else None,
+                ))
+                return
             await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
                                        self._after)
         elif id == "poweroff":
@@ -1294,6 +1415,36 @@ class SpeedLimit(Screen):
             await back()
 
 
+_VM_MODEL_TOKENS = (
+    "virtualbox",
+    "qemu",
+    "kvm",
+    "vmware",
+    "parallels",
+    "bochs",
+    "virtual",
+    "hyper-v",
+    "xen",
+)
+
+VM_NAT_NOTE = (
+    "Virtual machine NAT (10.0.2.15) blocks browser access and retroboot.local "
+    "from the host. Switch the VM network to Bridged Adapter (or forward port 443) "
+    "to open Web Access."
+)
+
+
+def is_vm_nat_only(primary: str | None, addresses: list[str] | None, model: str | None = None) -> bool:
+    """Return True when the host only has a VM NAT address (10.0.2.15)."""
+    if primary != "10.0.2.15":
+        return False
+    if not all(a.startswith("10.0.2.") for a in (addresses or [primary]) if a):
+        return False
+    if model and not any(tok in model.lower() for tok in _VM_MODEL_TOKENS):
+        return False
+    return True
+
+
 class NetworkWeb(Screen):
     doc_id = "network-web"
     tick = 5.0
@@ -1336,16 +1487,19 @@ class NetworkWeb(Screen):
             items.append(ui.text("Connect an Ethernet cable or join a Wi-Fi network."))
         else:
             code, left = app.pairing.current_code()
+            mins = max(1, int(left // 60 + (1 if left % 60 else 0)))
             fp_lines = ui.format_fingerprint(app.web.fingerprint)
             info = [ui.text("On your phone or computer, open:"), ui.text(url, "emphasis"),
                     ui.text(f"or https://{app.mdns.display_name(host)}/", "small"),
                     ui.text("Pairing code:"), ui.text(" ".join(code), "large"),
-                    ui.text(f"Valid for {max(1, int(left // 60 + (1 if left % 60 else 0)))} more minutes.", "small")]
+                    ui.text(f"Valid for {mins} more {'minute' if mins == 1 else 'minutes'}.", "small")]
             if fp_lines:
                 info.append(ui.text("Certificate SHA-256:", "small"))
                 info += [ui.text(line, "small") for line in fp_lines]
             matrix = qr_matrix(url)
             items.append(ui.columns(ui.group("Web Access", info), ui.qr(matrix)) if matrix else ui.group("Web Access", info))
+            if is_vm_nat_only(self.primary, self.addresses, getattr(getattr(app, "platform", None), "model", None)):
+                items.append(ui.text(VM_NAT_NOTE, "small"))
             if len(self.addresses) > 1:
                 items.append(ui.text("Other addresses: " + ", ".join(a for a in self.addresses if a != self.primary),
                                      "small"))
@@ -2954,6 +3108,15 @@ class StartupDisk(Screen):
                 parts.append(os_label(m.meta.get("os_version")) or "Mac OS")    # "8.1" reads "Mac OS 8.1"
             if m.quadra:
                 parts.append(FAMILY_LABELS[QUADRA800])          # "Mac OS 8.1 · 68k"
+            elif getattr(m, "compact68k", False):
+                from .. import compact68k
+                try:
+                    cmodel = compact68k.model_of(m)
+                    parts.append(compact68k.MODELS[cmodel]["label"])
+                except Exception:
+                    parts.append(FAMILY_LABELS[COMPACT_68K])
+            elif getattr(m, "oldworld", False):
+                parts.append("Power Mac 7500")
             elif getattr(m, "family", None) == "powermac-g5":
                 parts.append("Power Mac G5")
             elif getattr(m, "family", None) == "pippin":
@@ -3034,9 +3197,33 @@ class StartupDisk(Screen):
         elif id in ("download", "install"):
             await p.show(CatalogList(p, back=lambda: self.reopen(), then=after_download))
         elif id == "use" and self.selected:
+            sel = self.app.machines.get(self.selected)
+            miss = _missing_rom_for_machine(self.app, sel)
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await p.show(RomDownloadScreen(
+                    p, kind=miss, back=lambda: self.reopen(self.selected),
+                    on_ready=lambda: p.start_job(
+                        lambda: self.app.select_machine_job(self.selected, origin="panel"),
+                        "Changing the startup Mac", self._after_use),
+                    machine_name=sel.name if sel else None,
+                ))
+                return
             await p.start_job(lambda: self.app.select_machine_job(self.selected, origin="panel"),
                               "Changing the startup Mac", self._after_use)
         elif id == "restart":
+            desired_m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
+            miss = _missing_rom_for_machine(self.app, desired_m)
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await p.show(RomDownloadScreen(
+                    p, kind=miss, back=lambda: self.reopen(self.selected),
+                    on_ready=lambda: p.start_job(
+                        lambda: self.app.lifecycle_job("restart", origin="panel"),
+                        "Restarting Mac OS", self._after_restart, allow_force=True),
+                    machine_name=desired_m.name if desired_m else None,
+                ))
+                return
             await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), "Restarting Mac OS",
                               self._after_restart, allow_force=True)
         elif id == "options" and self.selected:
@@ -3120,6 +3307,19 @@ class MacOptions(Screen):
         self.g5_gl_mode = str(cur.get("g5_gl_mode") or self.app.settings.desired.get("display.g5_gl_mode", "on"))
         self.pippin_ram_mb = str(cur.get("ram_mb") or self.app.settings.desired.get("pippin.ram_mb", 13))
         self.pippin_video = str(cur.get("video_out") or self.app.settings.desired.get("pippin.video_out", "ntsc"))
+        if m is not None and getattr(m, "compact68k", False):
+            from .. import compact68k
+            self.compact_model = compact68k.model_of(m)
+            spec = compact68k.MODELS[self.compact_model]
+            self.compact_ram_kb = str(cur.get("ram_kb") or spec["default_ram_kb"])
+            tpl = m.meta.get("template") if isinstance(m.meta.get("template"), dict) else {}
+            self.compact_rom_disk = bool(cur["rom_disk"] if isinstance(cur.get("rom_disk"), bool) else tpl.get("romDisk", False))
+        else:
+            self.compact_model = "macclassic"
+            self.compact_ram_kb = "4096"
+            self.compact_rom_disk = False
+        if m is not None and getattr(m, "oldworld", False):
+            self.ram = str(cur.get("ram_mb") or 128)
 
     def _load_settings(self) -> dict:
         fn = getattr(self.app, "machine_settings", None)
@@ -3134,7 +3334,10 @@ class MacOptions(Screen):
         return dict(m.meta.get("settings") or {}) if m is not None else {}
 
     def _ram_choices(self, m) -> list[tuple[str, str]]:
-        if m is not None and m.quadra:
+        if m is not None and getattr(m, "oldworld", False):
+            from .. import oldworld
+            opts = [(str(v), f"{v} MB") for v in oldworld.RAM_CHOICES]
+        elif m is not None and m.quadra:
             base = list(schema.BY_KEY["machine.quadra_ram_mb"].choices)
             opts = [(str(v), f"{v} MB") for v in base]
         elif m is not None and m.osx:
@@ -3180,6 +3383,31 @@ class MacOptions(Screen):
                 items.append(ui.text(self.error, "emphasis"))
             items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)))
             return ui.window(self.doc_id, "Pippin Options", items, width=460)
+        if getattr(m, "compact68k", False):
+            from .. import compact68k
+            from .g5_oobe import rom_available
+            spec = compact68k.MODELS[self.compact_model]
+            ram_opts = [(str(kb), f"{kb} KB" if kb < 1024 else f"{kb // 1024} MB") for kb in spec["ram_choices_kb"]]
+            rom_ok = rom_available(self.app, spec["rom_kind"])
+            items = [
+                ui.columns(
+                    ui.icon("mac", 32),
+                    ui.stack(
+                        ui.text(f"Options for “{m.name}”", "emphasis"),
+                        ui.text(f"{spec['label']} · Changes take effect the next time this Mac starts.", "small"),
+                    ),
+                ),
+                ui.popup("compact_ram_kb", "Memory (RAM):", ram_opts, self.compact_ram_kb),
+            ]
+            if spec["has_rom_disk"]:
+                items.append(ui.checkbox("compact_rom_disk", "Boot built-in System 6.0.3 ROM disk", self.compact_rom_disk))
+            items.append(ui.text("Mac ROM: Installed" if rom_ok else "Mac ROM: Not installed — click Download ROM…", "small"))
+            if self.error:
+                items.append(ui.text(self.error, "emphasis"))
+            btns = [ui.btn("download-rom", "Download ROM…", align="left")] if not rom_ok else []
+            btns += [ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)]
+            items.append(ui.buttons(*btns))
+            return ui.window(self.doc_id, "Mac Options", items, width=480)
         gfx = self.app.graphics.ui_context()
         gfx_ok = bool(gfx.get("available"))
         ram_opts = self._ram_choices(m)
@@ -3231,7 +3459,12 @@ class MacOptions(Screen):
                 ))
         else:
             items.append(ui.popup("ram", "Memory (RAM):", ram_opts, self.ram))
-            if m.quadra:
+            if getattr(m, "oldworld", False):
+                from .g5_oobe import rom_available
+                rom_ok = rom_available(self.app, "pmac-7500")
+                items.append(ui.text("Graphics: Built-in Control display", "small"))
+                items.append(ui.text("Power Mac 7500 ROM: Installed" if rom_ok else "Power Mac 7500 ROM: Not installed — click Download ROM…", "small"))
+            elif m.quadra:
                 items.append(ui.text("Graphics: Built-in 68k display", "small"))
             else:
                 gfx_opts = [("standard", "Standard VGA"), ("ati-radeon", "ATI Radeon (3D)")]
@@ -3244,6 +3477,10 @@ class MacOptions(Screen):
         btns = []
         if g5_eligible and self.family == "powermac-g5" and self.g5_graphics in ("ati-radeon9800", "ati-radeon7000"):
             btns.append(ui.btn("download-rom", "Download ROM…", align="left"))
+        elif getattr(m, "oldworld", False):
+            from .g5_oobe import rom_available
+            if not rom_available(self.app, "pmac-7500"):
+                btns.append(ui.btn("download-rom", "Download ROM…", align="left"))
         btns += [ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)]
         items.append(ui.buttons(*btns))
         return ui.window(self.doc_id, "Mac Options", items, width=480)
@@ -3270,6 +3507,10 @@ class MacOptions(Screen):
             self.pippin_ram_mb = str(value)
         elif id == "pippin_video":
             self.pippin_video = str(value)
+        elif id == "compact_ram_kb":
+            self.compact_ram_kb = str(value)
+        elif id == "compact_rom_disk":
+            self.compact_rom_disk = bool(value)
 
     async def action(self, id, values):
         if id == "cancel":
@@ -3277,8 +3518,14 @@ class MacOptions(Screen):
             return
         if id == "download-rom":
             from .g5_oobe import CARD_TO_ROM_KIND, RomDownloadScreen
-            kind = CARD_TO_ROM_KIND.get(self.g5_graphics, "ati-radeon-9800")
             m = self.app.machines.get(self.machine_id)
+            if m is not None and getattr(m, "compact68k", False):
+                from .. import compact68k
+                kind = compact68k.MODELS[self.compact_model]["rom_kind"]
+            elif m is not None and getattr(m, "oldworld", False):
+                kind = "pmac-7500"
+            else:
+                kind = CARD_TO_ROM_KIND.get(self.g5_graphics, "ati-radeon-9800")
             await self.panel.show(RomDownloadScreen(
                 self.panel,
                 kind=kind,
@@ -3292,7 +3539,14 @@ class MacOptions(Screen):
         if m is None:
             await self.disk.reopen()
             return
-        if getattr(m, "family", None) == "pippin":
+        if getattr(m, "compact68k", False):
+            from .. import compact68k
+            changes = {"ram_kb": int(values.get("compact_ram_kb", self.compact_ram_kb))}
+            if compact68k.MODELS[self.compact_model]["has_rom_disk"]:
+                changes["rom_disk"] = bool(values.get("compact_rom_disk", self.compact_rom_disk))
+        elif getattr(m, "oldworld", False):
+            changes = {"ram_mb": int(values.get("ram", self.ram))}
+        elif getattr(m, "family", None) == "pippin":
             changes = {
                 "ram_mb": int(values.get("pippin_ram_mb", self.pippin_ram_mb)),
                 "video_out": str(values.get("pippin_video", self.pippin_video)),
@@ -3436,6 +3690,7 @@ class NewBlankDisk(Screen):
         default_kind = next((k for k in kinds if k.get("available")), kinds[0])
         self.family = default_kind["family"]
         self.guest_os = "classic"
+        self.compact_model = "macclassic"
         self.size = str(default_kind["default_gb"])
         self.error: str | None = None
 
@@ -3455,6 +3710,32 @@ class NewBlankDisk(Screen):
         kinds = self.kinds()
         return next((k for k in kinds if k["family"] == self.family), kinds[0])
 
+    def _missing_quadra_rom(self, kinds: list[dict]) -> bool:
+        q_kind = next((k for k in kinds if k["family"] == "quadra800"), None)
+        if q_kind is None or q_kind["available"] or not q_kind.get("supported", True):
+            return False
+        roms = getattr(self.app, "roms", None)
+        paths = getattr(self.app, "paths", None)
+        if roms is not None and paths is not None:
+            from .. import quadra
+            return quadra.package_present(paths) and not roms.available("quadra800")
+        return "Quadra 800 ROM" in (q_kind.get("reason") or "")
+
+    def _compact_model_info(self, kind: dict) -> dict | None:
+        models = kind.get("compact_models") or []
+        if not models:
+            return None
+        return next((m for m in models if m["value"] == self.compact_model), models[-1])
+
+    def _selected_missing_rom(self, kind: dict) -> str | None:
+        if kind["family"] == COMPACT_68K:
+            cm = self._compact_model_info(kind)
+            if cm and not cm.get("rom_available"):
+                return cm["rom_kind"]
+        elif kind["family"] == OLDWORLD_PPC and not kind.get("rom_available"):
+            return kind.get("rom_kind") or "pmac-7500"
+        return None
+
     def doc(self):
         try:
             free = shutil.disk_usage(self.app.paths.machines).free
@@ -3466,9 +3747,36 @@ class NewBlankDisk(Screen):
             self.family = kind["family"]
         if self.size not in [str(g) for g in kind["sizes_gb"]]:
             self.size = str(kind["default_gb"])
-        unavailable = next((k for k in kinds if not k["available"]), None)
-        family_item = (ui.radio("family", "Kind of Mac:", [(k["family"], k["label"], not k["available"]) for k in kinds],
-                                self.family)
+        compact_models = kind.get("compact_models") or []
+        cm_info = self._compact_model_info(kind) if self.family == COMPACT_68K else None
+        if cm_info:
+            self.compact_model = cm_info["value"]
+        has_scsi = cm_info["has_scsi"] if cm_info else True
+        sel_miss_rom = self._selected_missing_rom(kind)
+        from .g5_oobe import ROM_INFO
+        rom_btn_label = f"Download {ROM_INFO[sel_miss_rom]['card_label']} ROM…" if sel_miss_rom in ROM_INFO else None
+        if self.family == COMPACT_68K:
+            reason_text = (
+                f"{cm_info['label']} needs its Mac ROM to start. Download or copy it below."
+                if sel_miss_rom and cm_info else None
+            )
+        elif self.family == OLDWORLD_PPC:
+            reason_text = (
+                kind.get("reason") or "Power Mac 7500 needs a 4 MB Power Mac 7500 ROM."
+                if sel_miss_rom else None
+            )
+        else:
+            unavailable = next(
+                (k for k in kinds
+                 if k["family"] not in (COMPACT_68K, OLDWORLD_PPC) and not k["available"] and k.get("reason")),
+                None,
+            )
+            reason_text = unavailable["reason"] if unavailable else None
+        family_opts = [
+            (k["family"], k["label"], False if k["family"] in (COMPACT_68K, OLDWORLD_PPC) else not k["available"])
+            for k in kinds
+        ]
+        family_item = (ui.radio("family", "Kind of Mac:", family_opts, self.family)
                        if len(kinds) > 1 else ui.text(f"Kind of Mac: {kind['label']}", "small"))
         items = [ui.columns(ui.icon("disk", 32),
                             ui.stack(ui.text("Make an empty disk for a new Mac.", "emphasis"),
@@ -3477,18 +3785,26 @@ class NewBlankDisk(Screen):
                                              "To install Mac OS on it, start it up from a Mac OS CD."))),
                  ui.field("name", "Name:", self.name, max_length=63),
                  family_item,
-                 ui.text(unavailable["reason"], "small") if unavailable else None,
+                 ui.text(reason_text, "small") if reason_text else None,
+                 ui.buttons(ui.btn("download-quadra-rom", "Download Quadra 800 ROM…"))
+                 if self._missing_quadra_rom(kinds) and self.family not in (COMPACT_68K, OLDWORLD_PPC) else None,
+                 ui.popup("compact_model", "Model:",
+                          [(m["value"], m["label"]) for m in compact_models], self.compact_model)
+                 if self.family == COMPACT_68K and compact_models else None,
+                 ui.buttons(ui.btn("download-selected-rom", rom_btn_label))
+                 if rom_btn_label else None,
                  ui.popup("guest_os", "Operating system:",
                           [(c["value"], c["label"]) for c in kind["guest_os_choices"]], self.guest_os)
                  if kind.get("guest_os_choices") else None,
-                 ui.popup("size", "Size:", [(str(g), f"{g} GB") for g in kind["sizes_gb"]], self.size),
+                 ui.popup("size", "Size:", [(str(g), f"{g} GB") for g in kind["sizes_gb"]], self.size)
+                 if has_scsi else ui.text("This Compact Mac uses floppy disks (no SCSI hard disk).", "small"),
                  ui.text(kind["note"], "small") if kind.get("note") else None,
                  ui.text("The disk takes space on this computer only as Mac OS fills it."
                          + (f" {ui.human_bytes(free)} available." if free is not None else ""), "small")]
         if self.error:
             items.append(ui.text(self.error, "small"))
         items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("create", "Create", default=True)))
-        return ui.window(self.doc_id, "New Blank Disk", items, width=440, focus="name")
+        return ui.window(self.doc_id, "New Blank Disk", items, width=480, focus="name")
 
     async def change(self, id, value):
         if id == "name":
@@ -3496,11 +3812,21 @@ class NewBlankDisk(Screen):
         elif id == "size":
             self.size = str(value)
             await self.panel.refresh()
-        elif id == "family" and value in [k["family"] for k in self.kinds() if k["available"]]:
+        elif id == "compact_model":
+            models = self.kind().get("compact_models") or []
+            if value in [m["value"] for m in models]:
+                self.compact_model = str(value)
+                self.error = None
+            await self.panel.refresh()
+        elif id == "family" and value in [
+            k["family"] for k in self.kinds()
+            if k["available"] or k["family"] in (COMPACT_68K, OLDWORLD_PPC)
+        ]:
             if value != self.family:
                 self.family = str(value)
                 self.guest_os = "classic"
                 self.size = str(self.kind()["default_gb"])
+                self.error = None
             await self.panel.refresh()
         elif id == "guest_os" and value in [c["value"] for c in self.kind().get("guest_os_choices", [])]:
             self.guest_os = value
@@ -3510,12 +3836,57 @@ class NewBlankDisk(Screen):
         if id == "cancel":
             await self.disk.reopen()
             return
+        if id == "download-quadra-rom":
+            from .g5_oobe import RomDownloadScreen
+
+            async def on_ready():
+                self.family = "quadra800"
+                self.guest_os = "classic"
+                self.size = str(self.kind()["default_gb"])
+                await self.panel.show(self)
+
+            await self.panel.show(RomDownloadScreen(
+                self.panel,
+                kind="quadra800",
+                back=lambda: self.panel.show(self),
+                on_ready=on_ready,
+            ))
+            return
+        if id == "download-selected-rom":
+            miss = self._selected_missing_rom(self.kind())
+            if miss:
+                from .g5_oobe import RomDownloadScreen
+                await self.panel.show(RomDownloadScreen(
+                    self.panel,
+                    kind=miss,
+                    back=lambda: self.panel.show(self),
+                    on_ready=lambda: self.panel.show(self),
+                ))
+            return
         if id != "create":
             return
         name = values.get("name", self.name)
+        miss = self._selected_missing_rom(self.kind())
+        if miss:
+            from .g5_oobe import RomDownloadScreen
+
+            async def create_after_rom():
+                await self.panel.show(self)
+                await self.action("create", {"name": name})
+
+            await self.panel.show(RomDownloadScreen(
+                self.panel,
+                kind=miss,
+                back=lambda: self.panel.show(self),
+                on_ready=create_after_rom,
+                machine_name=str(name or "").strip() or None,
+            ))
+            return
         try:
-            m = self.app.create_blank_machine(name, int(self.size), origin="panel", family=self.family,
-                                               guest_os=self.guest_os)
+            kwargs = {"origin": "panel", "family": self.family, "guest_os": self.guest_os}
+            if self.family == COMPACT_68K:
+                kwargs["compact_model"] = self.compact_model
+            m = self.app.create_blank_machine(name, int(self.size), **kwargs)
         except (MachineError, ValueError) as exc:
             self.name, self.error = str(name or ""), str(exc)
             await self.panel.refresh()
@@ -3875,6 +4246,7 @@ class CatalogList(Screen):
         self.error: str | None = None           # every catalog failed
         self.selected: str | None = None
         self.show_older = False
+        self.era = "all"
         self.show_library: bool | None = None
         self.on_installed = on_installed
         self.then = then
@@ -3922,8 +4294,25 @@ class CatalogList(Screen):
             if self.panel.screen is self:
                 await self.panel.refresh()
 
+    @staticmethod
+    def _entry_era(entry: dict) -> str:
+        from ..catalogs import _os_version_key, entry_family
+        from ..machines import OSX_CATALOG_FAMILY, POWERMAC_G5
+        fam = entry_family(entry)
+        ver = _os_version_key(entry.get("osVersion"))
+        if fam in (OSX_CATALOG_FAMILY, POWERMAC_G5) or (ver and ver[0] >= 10):
+            return "osx"
+        if ver and ver < (7, 0):
+            return "system1-6"
+        if ver and ver <= (8, 4):
+            return "system7-8"
+        return "macos8-9"
+
     def visible(self) -> list:
-        return [it for it in self.items or [] if self.show_older or not it.older or it.key == self.selected]
+        out = [it for it in self.items or [] if self.show_older or not it.older or it.key == self.selected]
+        if self.era != "all":
+            out = [it for it in out if self._entry_era(it.entry) == self.era]
+        return out
 
     def find(self, key: str | None):
         return next((it for it in self.items or [] if it.key == key), None)
@@ -3989,8 +4378,15 @@ class CatalogList(Screen):
         osl = os_label(e["osVersion"])
         if osl and osl.lower() not in e["name"].lower():
             parts.append(osl)
-        if entry_family(e) == QUADRA800:
+        efam = entry_family(e)
+        if efam == QUADRA800:
             parts.append(FAMILY_LABELS[QUADRA800])
+        elif efam == COMPACT_68K:
+            parts.append("Compact")
+        elif efam == OLDWORLD_PPC:
+            parts.append("7500")
+        if _missing_rom_kind(self.app, _rom_kind_for_entry(e)):
+            parts.append("Needs ROM")
         if it is self.recommended:
             parts.append("Recommended")
         have, total = self._partial_info(it)
@@ -4050,9 +4446,21 @@ class CatalogList(Screen):
                 ]))
                 items.append(ui.checkbox("library", f"Browse all {len(self.items)} Library Macs", show_lib))
             if show_lib:
+                eras_present = {self._entry_era(it.entry) for it in self.items}
+                if len(eras_present) > 1 and len(self.items) > 4:
+                    era_choices = [("all", "All Eras")]
+                    for eid, elabel in (
+                        ("system1-6", "System 1–6 (Compact)"),
+                        ("system7-8", "System 7–8.1"),
+                        ("macos8-9", "Mac OS 8.6–9.2.2"),
+                        ("osx", "Mac OS X 10.2–10.4"),
+                    ):
+                        if eid in eras_present:
+                            era_choices.append((eid, elabel))
+                    items.append(ui.popup("era", "Era:", era_choices, self.era))
                 rows = [ui.row(it.key, it.entry["name"], self.detail(it), "mac")
                         for it in self.visible()]
-                if pippin_ok:
+                if pippin_ok and self.era == "all":
                     rows.append(self._pippin_row())
                 items.append(ui.lst("entry", rows, self.selected, rows=5 if hero_shown else 7))
                 if any(it.older for it in self.items):
@@ -4078,7 +4486,7 @@ class CatalogList(Screen):
                                 ui.btn("retry", "Try Again") if self.error or self.errors else None,
                                 ui.btn("cancel", "Cancel" if self.then else "Back"),
                                 ui.btn("install", install_label, default=True, disabled=not (sel or pippin_sel))))
-        return ui.window(self.doc_id, "Download a Mac", items, width=540)
+        return ui.window(self.doc_id, "Download a Mac", items, width=580)
 
     async def change(self, id, value):
         if id == "hero_pick" and self.find(value):
@@ -4092,6 +4500,12 @@ class CatalogList(Screen):
             await self.panel.refresh()
         elif id == "older":
             self.show_older = bool(value)
+            await self.panel.refresh()
+        elif id == "era" and value in ("all", "system1-6", "system7-8", "macos8-9", "osx"):
+            self.era = str(value)
+            vis = self.visible()
+            if self.selected not in [it.key for it in vis] and not (self.era == "all" and self.selected == PIPPIN_CATALOG_KEY):
+                self.selected = vis[0].key if vis else None
             await self.panel.refresh()
 
     async def action(self, id, values):
@@ -4139,7 +4553,7 @@ class CatalogList(Screen):
                                   (lambda job: after_import(p, job, back(job), self.on_installed)),
                                   allow_cancel=True)
 
-            from .g5_oobe import G5HardwareGraphicsScreen, g5_wizard_eligible
+            from .g5_oobe import G5HardwareGraphicsScreen, RomDownloadScreen, g5_wizard_eligible
             if g5_wizard_eligible(self.app, entry_id=it.entry.get("id"), name=it.entry.get("name"),
                                   os_version=it.entry.get("osVersion"), guest_os=it.entry.get("guestOS")):
                 await p.show(G5HardwareGraphicsScreen(
@@ -4148,6 +4562,16 @@ class CatalogList(Screen):
                     back=lambda: p.show(self),
                     on_selected=lambda fam, g5_settings: start_import({"family": fam, "settings": g5_settings}),
                     os_version=it.entry.get("osVersion"),
+                ))
+                return
+            miss_rom = _missing_rom_kind(self.app, _rom_kind_for_entry(it.entry))
+            if miss_rom:
+                await p.show(RomDownloadScreen(
+                    p,
+                    kind=miss_rom,
+                    back=lambda: p.show(self),
+                    on_ready=lambda: start_import(),
+                    machine_name=it.entry["name"],
                 ))
                 return
             await start_import()

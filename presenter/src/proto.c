@@ -45,6 +45,8 @@ const char *rb_guest_family_name(enum rb_guest_family f)
     case RB_FAMILY_QUADRA800: return "quadra800";
     case RB_FAMILY_POWERMAC_G5: return "powermac-g5";
     case RB_FAMILY_PIPPIN: return "pippin";
+    case RB_FAMILY_COMPACT68K: return "compact68k";
+    case RB_FAMILY_OLDWORLD_PPC: return "oldworld-ppc";
     case RB_FAMILY_POWERMAC:
     default: return "powermac";
     }
@@ -62,6 +64,10 @@ int rb_guest_family_parse(const char *s)
         return RB_FAMILY_POWERMAC_G5;
     if (!strcmp(s, "pippin"))
         return RB_FAMILY_PIPPIN;
+    if (!strcmp(s, "compact68k"))
+        return RB_FAMILY_COMPACT68K;
+    if (!strcmp(s, "oldworld-ppc"))
+        return RB_FAMILY_OLDWORLD_PPC;
     return -1;
 }
 
@@ -454,7 +460,8 @@ int rb_parse_set_config(const cJSON *req, struct rb_set_config_req *out, char *e
     if (gf) {
         int f = cJSON_IsString(gf) ? rb_guest_family_parse(gf->valuestring) : -1;
         if (f < 0) {
-            snprintf(err, errlen, "guest_family must be powermac, quadra800, powermac-g5 or pippin");
+            snprintf(err, errlen,
+                     "guest_family must be powermac, quadra800, compact68k, oldworld-ppc, powermac-g5 or pippin");
             return -1;
         }
         out->has_guest_family = true;

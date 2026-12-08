@@ -55,6 +55,23 @@ class PlatinumServeTests(unittest.IsolatedAsyncioTestCase):
             r = await self.client.get(bad)
             self.assertEqual(r.status, 404, bad)
 
+    async def test_falls_back_to_builtin_platinum_theme_when_assets_missing(self):
+        theme = self.app.paths.platinum_theme
+        (theme / "fonts").mkdir(parents=True)
+        (theme / "manifest.json").write_text(json.dumps({"format": 1, "source": "theme"}))
+        (theme / "fonts" / "Charcoal.ttf").write_bytes(b"\0\1\0\0charcoal")
+        r = await self.client.get("/assets/platinum/manifest.json")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(await r.json(), {"format": 1, "source": "theme"})
+        r = await self.client.get("/assets/platinum/fonts/Charcoal.ttf")
+        self.assertEqual(r.status, 200)
+        # Runtime platinum_assets takes precedence over built-in theme when present.
+        self.app.paths.platinum_assets.mkdir(parents=True)
+        (self.app.paths.platinum_assets / "manifest.json").write_text(json.dumps({"format": 1, "source": "runtime"}))
+        r = await self.client.get("/assets/platinum/manifest.json")
+        self.assertEqual(r.status, 200)
+        self.assertEqual(await r.json(), {"format": 1, "source": "runtime"})
+
 
 class PlatinumBuildTests(unittest.IsolatedAsyncioTestCase):
     async def test_builds_once_and_never_raises(self):

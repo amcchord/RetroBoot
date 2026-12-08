@@ -598,6 +598,40 @@
         "hw/misc/macio/cuda.c",
         "include/hw/misc/macio/cuda.h"
       ]
+    },
+    {
+      "path": "emulator/oldworld/qemu-oldworld-build.patch",
+      "sha256": "dfc17fd509f96d34c4bd660fd912d27d08babb4a049bdc349198988d15581e00",
+      "purpose": "Power Macintosh 7500/8500/9500 (pmac7500) build integration: Kconfig and meson entries for bandit, mac_control, mac_pmac7500",
+      "files": [
+        "hw/display/Kconfig",
+        "hw/display/meson.build",
+        "hw/pci-host/Kconfig",
+        "hw/pci-host/meson.build",
+        "hw/ppc/Kconfig",
+        "hw/ppc/meson.build"
+      ]
+    },
+    {
+      "path": "emulator/oldworld/qemu-oldworld-604-spr.patch",
+      "sha256": "d0667d8d034a19d563c4201a33089545aaf9127df4784408b78a57835daf4516",
+      "purpose": "PowerPC 604/604e supervisor write support for SPR_7XX_SIAR and SPR_SDA probed by Apple Old World ROMs",
+      "files": [
+        "target/ppc/cpu_init.c"
+      ]
+    },
+    {
+      "path": "emulator/oldworld/qemu-oldworld-grandcentral.patch",
+      "sha256": "2f8c35588f8f6a22456223ef8a5d30783543de34d6e0f761a23b61cc3bc802a9",
+      "purpose": "Opt-in Old World pmac7500 extensions on GrandCentral/CUDA/MOS6522 (nvram-le, board-id, curio-stub, swim3-stub, treq-on-tip-abort, t2-boot-cap-us); all default off/0 so Pippin and mac99 are unchanged",
+      "files": [
+        "hw/misc/macio/cuda.c",
+        "hw/misc/macio/grandcentral.c",
+        "hw/misc/mos6522.c",
+        "include/hw/misc/macio/cuda.h",
+        "include/hw/misc/macio/grandcentral.h",
+        "include/hw/misc/mos6522.h"
+      ]
     }
   ],
   "retroboot_assets": [
@@ -653,8 +687,8 @@
     {
       "path": "emulator/pippin/hw_scsi_mac_mesh.c",
       "destination": "hw/scsi/mac_mesh.c",
-      "sha256": "817ca93a74bf92a4fe45d53e6929d454fe6499de7dbac4a65f4004950ad62854",
-      "bytes": 26719,
+      "sha256": "90ddcf7a112c804359689db6ad411b8335426c4b009ac4d806a6ce6cf935707b",
+      "bytes": 27516,
       "binary_private_input": false
     },
     {
@@ -662,6 +696,48 @@
       "destination": "include/hw/scsi/mac_mesh.h",
       "sha256": "1198518387878e75e80ebf7a598427d659494ac3c8c9f576196bad6a820d5e36",
       "bytes": 1708,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/hw_pci-host_bandit.c",
+      "destination": "hw/pci-host/bandit.c",
+      "sha256": "0d7f75ebe32fa5e85a6f5203da13f393578104150a8e40f892fd13c0ed096682",
+      "bytes": 11049,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/include_hw_pci-host_bandit.h",
+      "destination": "include/hw/pci-host/bandit.h",
+      "sha256": "1e56a5c448b35163eb741fbb9f9c5d588745702b8811e41999748cf91ca9c335",
+      "bytes": 1328,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/hw_display_mac_control.c",
+      "destination": "hw/display/mac_control.c",
+      "sha256": "e089d6037ef4de8f93f5f1d558bc1b5558ef906361d779f5ab6e94d71f1e861c",
+      "bytes": 22893,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/include_hw_display_mac_control.h",
+      "destination": "include/hw/display/mac_control.h",
+      "sha256": "a714172ceb1987beabea2648d67ac36d9497098335e318ebff6fba60d318cadb",
+      "bytes": 1945,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/hw_ppc_mac_pmac7500.c",
+      "destination": "hw/ppc/mac_pmac7500.c",
+      "sha256": "fd0737d8bad012a65dcc2d586090d2241b90473397409935d0bbb1475bba85da",
+      "bytes": 8844,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/oldworld/include_hw_ppc_mac_pmac7500.h",
+      "destination": "include/hw/ppc/mac_pmac7500.h",
+      "sha256": "3b7f90611953dcd6b929e38d65e72b0a287c6440a75e991bbad110c422ed2f57",
+      "bytes": 741,
       "binary_private_input": false
     }
   ],

@@ -57,12 +57,18 @@ def family_of(machine_id: str | None) -> tuple[str | None, int | None]:
 
 
 def os_label(version: str | None) -> str | None:
-    """A catalog's bare "9.2.2" reads "Mac OS 9.2.2"; "Copland D11E4" stays."""
+    """A catalog's bare "9.2.2" reads "Mac OS 9.2.2", "6.0.8" / "7.5.5" reads "System ...";
+    "Copland D11E4" stays."""
     if not version:
         return None
-    if re.fullmatch(r"10\.[234](?:\.\d+)*", version):
+    if re.fullmatch(r"10\.[2345](?:\.\d+)*", version):
         return f"Mac OS X {version}"
-    return f"Mac OS {version}" if version[:1].isdigit() else version
+    if version[:1].isdigit():
+        ver = _os_version_key(version)
+        if ver and ver <= (7, 5, 99):
+            return f"System {version}"
+        return f"Mac OS {version}"
+    return version
 
 
 @dataclass
@@ -122,11 +128,12 @@ def arrange(results: list[tuple[str, list[dict]]], known_ids=frozenset(),
 def entry_family(entry: dict) -> str:
     """The capability-filtered catalog kind; OS X is separate so an older emulator
     never downloads a Mac that would receive classic disk preparation."""
-    from .machines import PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY
+    from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY,
+                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES)
     fam = entry.get("machineFamily") or entry.get("family")
     if fam in (OSX_TEMPLATE_FAMILY, OSX_CATALOG_FAMILY):
         return OSX_CATALOG_FAMILY
-    if fam in (POWERMAC, QUADRA800, POWERMAC_G5, PIPPIN):
+    if fam in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN):
         return fam
     return TEMPLATE_FAMILIES.get(fam, POWERMAC)
 
@@ -282,15 +289,21 @@ def recommended(items):
 
 def runnable_families(paths, platform=None) -> set[str]:
     """The kinds of Mac this computer can start: Power Macs always, 68k Macs with the 68k
-    emulator package, OS X, Power Mac G5, and Apple Pippin when capable."""
-    from . import g5, pippin
-    from .machines import POWERMAC, POWERMAC_G5, PIPPIN, QUADRA800, OSX_CATALOG_FAMILY
+    emulator package, Compact 68k, Old World PPC, OS X, Power Mac G5, and Apple Pippin when capable."""
+    from . import compact68k, g5, oldworld, pippin
+    from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY,
+                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800)
     from .osx import package_capable as osx_capable
     from .quadra import package_present
     families = {POWERMAC, QUADRA800} if package_present(paths) else {POWERMAC}
     osx_pkg = getattr(paths, "qemu_osx_package", None)
     g5_pkg = getattr(paths, "qemu_g5_package", None)
     ppc_pkg = getattr(paths, "qemu_package", None)
+    m68k_pkg = getattr(paths, "qemu_m68k_package", None)
+    if m68k_pkg is not None and compact68k.package_capable(m68k_pkg):
+        families.add(COMPACT_68K)
+    if ppc_pkg is not None and oldworld.package_capable(ppc_pkg):
+        families.add(OLDWORLD_PPC)
     if osx_pkg is not None and osx_capable(osx_pkg):
         families.add(OSX_CATALOG_FAMILY)
     if g5_pkg is not None and g5.package_capable(g5_pkg):

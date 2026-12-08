@@ -20,7 +20,7 @@ def touched(rel: str) -> list[str]:
 class PippinSources(unittest.TestCase):
     def test_retroboot_assets_match_hashes(self):
         assets = LOCK.get('retroboot_assets', [])
-        self.assertEqual(len(assets), 9)
+        self.assertEqual(len(assets), 15)
         for entry in assets:
             p = ROOT / entry['path']
             self.assertTrue(p.is_file(), entry['path'])

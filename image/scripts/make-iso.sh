@@ -73,19 +73,31 @@ fi
 
 startup_initrd=
 machine_dir=${machines[0]:-}   # the first embedded machine (the one that starts first)
-if [ "$first_style" != macosx ] && [ -n "$machine_dir" ] && [ -d "$root/usr/lib/retroboot/platinum/rbplatinum" ]; then
-  # Apple-derived (D012): only in private ISOs, never in a public build.
+bundle_rbis=${RB_PLATINUM_BUNDLE:+$RB_PLATINUM_BUNDLE/startup/installer-startup.rbis}
+if [ -z "$bundle_rbis" ] || [ ! -f "$bundle_rbis" ]; then
+  bundle_rbis=$root/usr/lib/retroboot/platinum-theme/startup/installer-startup.rbis
+fi
+if [ "$first_style" != macosx ]; then
   art=$(mktemp -d "$RB_WORK_ROOT/work/isplash.XXXXXX")
   mkdir -p "$art/retroboot"
-  if PYTHONPATH="$root/usr/lib/retroboot/platinum" RB_GUESTPREP_PATH="$root/usr/lib/retroboot/guestprep" \
-      python3 -m rbplatinum startup --source "$machine_dir/disk.img" --out "$art/retroboot/installer-startup.rbis" \
-      ${RB_STARTUP_WORDMARK_KIT:+--wordmark-kit "$RB_STARTUP_WORDMARK_KIT"} >&2; then
+  if [ -f "$bundle_rbis" ]; then
+    cp "$bundle_rbis" "$art/retroboot/installer-startup.rbis"
     cp "$art/retroboot/installer-startup.rbis" "$tree/live/installer-startup.rbis"
     (cd "$art" && find retroboot | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0 --reproducible) > "$tree/live/startup.cpio"
     startup_initrd=" /live/startup.cpio"
-    log "installer startup box: Mac OS's own (private)${RB_STARTUP_WORDMARK_KIT:+, RetroBoot wordmark from the kit}"
-  else
-    log "installer startup box: RetroBoot's own art (the guest disk has none)"
+    log "installer startup box: Platinum bundle ($bundle_rbis)"
+  elif [ -n "$machine_dir" ] && [ -d "$root/usr/lib/retroboot/platinum/rbplatinum" ]; then
+    # Apple-derived (D012): only in private ISOs, never in a public build.
+    if PYTHONPATH="$root/usr/lib/retroboot/platinum" RB_GUESTPREP_PATH="$root/usr/lib/retroboot/guestprep" \
+        python3 -m rbplatinum startup --source "$machine_dir/disk.img" --out "$art/retroboot/installer-startup.rbis" \
+        ${RB_STARTUP_WORDMARK_KIT:+--wordmark-kit "$RB_STARTUP_WORDMARK_KIT"} >&2; then
+      cp "$art/retroboot/installer-startup.rbis" "$tree/live/installer-startup.rbis"
+      (cd "$art" && find retroboot | LC_ALL=C sort | cpio --quiet -o -H newc -R 0:0 --reproducible) > "$tree/live/startup.cpio"
+      startup_initrd=" /live/startup.cpio"
+      log "installer startup box: Mac OS's own (private)${RB_STARTUP_WORDMARK_KIT:+, RetroBoot wordmark from the kit}"
+    else
+      log "installer startup box: RetroBoot's own art (the guest disk has none)"
+    fi
   fi
   rm -rf "$art"
 fi

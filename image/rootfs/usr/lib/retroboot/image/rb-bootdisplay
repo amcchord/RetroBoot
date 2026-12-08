@@ -76,7 +76,11 @@ TIMING = '/var/lib/retroboot/state/startup-timing.json'
 # at ATI's own 640x480, so the startup indicator and the anchor use that size.
 GRAPHICS = '/var/lib/retroboot/state/graphics.json'
 # Mac OS's own Happy Mac (captured by the presenter), else the Platinum bundle's.
-ARTS = ('/var/lib/retroboot/state/startup-icon.rbi', '/var/lib/retroboot/assets/platinum/icons/overview-32.rbi')
+ARTS = (
+    '/var/lib/retroboot/state/startup-icon.rbi',
+    '/var/lib/retroboot/assets/platinum/icons/overview-32.rbi',
+    '/usr/lib/retroboot/platinum-theme/icons/overview-32.rbi',
+)
 GUEST_SIZES = ('auto', '512x384', '640x480', '800x600', '1024x768', '1152x870', '1280x1024')
 # ARCHITECTURE 4.5, the same rule as presenter/src/scale.c and hostd/retroboot/display.py
 GUEST_MIN = (640, 480)

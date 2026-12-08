@@ -162,10 +162,21 @@ if [ -d "$comp/apps/rbapps" ]; then
 else
   note_component apps '{"name":"apps","kind":"absent"}'
 fi
+if [ -n "${RB_PLATINUM_BUNDLE:-}" ]; then
+  [ -d "$RB_PLATINUM_BUNDLE" ] && [ -f "$RB_PLATINUM_BUNDLE/manifest.json" ] ||
+    die "RB_PLATINUM_BUNDLE is not a valid Platinum bundle: $RB_PLATINUM_BUNDLE"
+  install -d "$root/usr/lib/retroboot/platinum-theme"
+  cp -a "$RB_PLATINUM_BUNDLE/." "$root/usr/lib/retroboot/platinum-theme/"
+  find "$root/usr/lib/retroboot/platinum-theme" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
+  chmod -R a+rX "$root/usr/lib/retroboot/platinum-theme"
+  log "platinum-theme: embedded pre-built bundle from $RB_PLATINUM_BUNDLE"
+fi
 if [ -d "$comp/platinum/rbplatinum" ]; then
-  # Install the default local theme independently of the optional guest bundle.
-  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$comp/platinum" \
-    python3 -m rbplatinum builtin --out "$root/usr/lib/retroboot/platinum-theme"
+  if [ -z "${RB_PLATINUM_BUNDLE:-}" ]; then
+    # Install the default local theme independently of the optional guest bundle.
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$comp/platinum" \
+      python3 -m rbplatinum builtin --out "$root/usr/lib/retroboot/platinum-theme"
+  fi
   install -d "$root/usr/lib/retroboot/platinum"
   cp -a "$comp/platinum/rbplatinum" "$root/usr/lib/retroboot/platinum/"
   find "$root/usr/lib/retroboot/platinum" -name __pycache__ -prune -exec rm -rf {} +

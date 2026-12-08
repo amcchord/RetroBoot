@@ -50,8 +50,8 @@ from . import audio as hostaudio, finder, pointer, powerdlg, power_osx
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
 from .jobs import Job, JobFailed
-from .machines import (PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, LaunchOptions, MachineError,
-                       MachineUnavailable, build_argv, guest_geometry, launch_spec)
+from .machines import (COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, LaunchOptions,
+                       MachineError, MachineUnavailable, build_argv, guest_geometry, launch_spec)
 from .qmp import (NONBLACK_FRACTION, SETTLED_CHANGE, QMPClient, QMPError, encode_png, frame_samples,
                   genuine_content, read_ppm, samples_changed)
 from .util import atomic_write_json, mono, read_json, run as run_cmd, wall
@@ -421,8 +421,10 @@ class Supervisor:
         """After a hostd restart: the battery bridge and the keys follow what the
         adopted session was started with (its argv.json), not this hostd's defaults."""
         from .battery import pmu_in_argv
+        from .compact68k import in_argv as compact_in_argv
         from .keys import buttons_in_argv
         from .machines import verify_ndrv_overlay
+        from .oldworld import in_argv as oldworld_in_argv
         from .quadra import in_argv as m68k_in_argv
         argv: list[str] = []
         ndrv = None
@@ -436,8 +438,14 @@ class Supervisor:
         except Exception as exc:
             log.info("adopted session's launch arguments unreadable: %s", exc)
         # A running q800 (a 68k Mac): no PMU or buttons in its argv, so the host keeps its keys.
-        self.family = QUADRA800 if m68k_in_argv(argv) else \
-            (self.machine.family if self.machine is not None and not argv else POWERMAC)
+        if compact_in_argv(argv):
+            self.family = COMPACT_68K
+        elif oldworld_in_argv(argv):
+            self.family = OLDWORLD_PPC
+        elif m68k_in_argv(argv):
+            self.family = QUADRA800
+        else:
+            self.family = self.machine.family if self.machine is not None and not argv else POWERMAC
         self.app.battery.launched(session, pmu_in_argv(argv), adopted=True)
         self.app.keys.launched(session, buttons_in_argv(argv), ndrv)
 
@@ -446,9 +454,9 @@ class Supervisor:
         """The guest preparation calls for ``machine``'s kind: the Mac OS 9 (HFS+) ones, or a
         68k Mac's (rbguestprep's 68k module through guestprep.GuestPrep.for_family)."""
         gp = self.app.guestprep
-        if getattr(machine, "osx", False):
+        if getattr(machine, "osx", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
             async def unavailable(_image):
-                return {"result": UNAVAILABLE, "reason": "Mac OS X manages its own disk and drivers"}
+                return {"result": UNAVAILABLE, "reason": "This Mac family manages its own disk and drivers"}
             return {"apply": unavailable, "repair": unavailable, "version": lambda: None}
         if getattr(machine, "quadra", False):
             if hasattr(gp, "for_family"):
@@ -511,7 +519,7 @@ class Supervisor:
         """Before a launch (guest stopped).  Returns a prep failure to tell the user about once.
         A blank disk without Mac OS yet (``no_system``: it starts up from a CD) has nothing
         to prepare: its preparation runs at the first start after Mac OS is installed."""
-        if getattr(machine, "pippin", False):
+        if getattr(machine, "pippin", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
             await self.app.ensure_guest_isolation()
             return None
         if getattr(machine, "osx", False):
@@ -1038,7 +1046,9 @@ class Supervisor:
             settings = hostgraphics.machine_settings(self.app.settings.applied, machine, pkg_dir)
         boot = plan["boot"]
         quadra = getattr(machine, "quadra", False)
-        if boot and not quadra and not pippin_m and not g5_m and settings.get("machine.cpu") != "7400":
+        compact_m = getattr(machine, "compact68k", False)
+        oldworld_m = getattr(machine, "oldworld", False)
+        if boot and not quadra and not compact_m and not oldworld_m and not pippin_m and not g5_m and settings.get("machine.cpu") != "7400":
             settings["machine.cpu"] = "7400"     # the CD route is qualified on the G4 only
         display = self.app.presenter.display
         try:
@@ -1058,6 +1068,22 @@ class Supervisor:
                 if prepared.get("rom") or prepared.get("pram") or startup:
                     self.log.event("quadra_prepared", machine=machine.id, rom=prepared.get("rom"),
                                    pram=prepared.get("pram"), startup_device=startup)
+            elif compact_m:
+                from . import compact68k, quadra as q
+                if not compact68k.package_present(self.paths):
+                    raise MachineUnavailable(compact68k.NO_PACKAGE)
+                try:
+                    await asyncio.to_thread(self.app.package_m68k.verify)
+                except MachineError as exc:
+                    log.error("68k emulator package: %s", exc)
+                    raise MachineUnavailable(q.BAD_PACKAGE) from None
+                ndrv = loader = None
+                await asyncio.to_thread(compact68k.prepare, machine, self.paths.qemu_m68k_package, self.paths)
+            elif oldworld_m:
+                await asyncio.to_thread(self.app.package_for(machine).verify)
+                ndrv = loader = None
+                from . import oldworld
+                await asyncio.to_thread(oldworld.prepare, machine, self.paths.qemu_package, self.paths)
             elif pippin_m:
                 await asyncio.to_thread(self.app.package_for(machine).verify)
                 ndrv = loader = None
@@ -1092,7 +1118,7 @@ class Supervisor:
             screamer = (hostaudio.screamer_options(self.app.platform.profile.get("screamer"),
                                                    getattr(self.cfg, "audio_host_lead_ms", -1),
                                                    hostaudio.package_features(self.paths.qemu_package))
-                        if audio_capable and not quadra and not pippin_m else {})
+                        if audio_capable and not quadra and not compact_m and not oldworld_m and not pippin_m else {})
             if audio_out:
                 extra = ({"connector": audio_out.get("connector"), "alsa": audio_out.get("alsa"),
                           "softvol": audio_out.get("softvol")}
@@ -1127,7 +1153,7 @@ class Supervisor:
                 else:
                     await self.play_startup_chime(machine, audio_out=audio_out)
             self.chime_played = True
-            if quadra or machine.osx or pippin_m:   # OS X / Pippin: no OS9 device hooks
+            if quadra or compact_m or oldworld_m or machine.osx or pippin_m:   # OS X / Pippin / Compact / Old World: no OS9 device hooks
                 power_socket = buttons = cities = None
                 usb_mouse, wheel = False, None
             else:

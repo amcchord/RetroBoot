@@ -286,7 +286,6 @@ static int load_assets(const char *dir)
 {
     int n = 0;
     g_tried = 1;
-    if (g_use_builtin) load_chrome(RBUI_BUILTIN_ASSETS);
     if (!dir || !*dir) return 0;
     if (dir != g_dir) snprintf(g_dir, sizeof(g_dir), "%s", dir);
     g_stamp = manifest_stamp(dir);
@@ -346,13 +345,28 @@ void assets_reset(void)
     pt_theme_update();
 }
 
+static void load_builtin_and_default(void)
+{
+    struct stat st;
+    load_assets(RBUI_BUILTIN_ASSETS);
+    if (stat(RBUI_ASSETS_DEFAULT, &st) == 0 && S_ISDIR(st.st_mode))
+        load_assets(RBUI_ASSETS_DEFAULT);
+    snprintf(g_dir, sizeof(g_dir), "%s", RBUI_ASSETS_DEFAULT);
+    g_stamp = manifest_stamp(RBUI_ASSETS_DEFAULT);
+}
+
 int assets_refresh(void)
 {
     if (!g_tried || !g_dir[0]) return 0;
     long long now = manifest_stamp(g_dir);
     if (now == g_stamp) return 0;
     assets_reset();
-    load_assets(g_dir);
+    if (g_use_builtin) {
+        g_tried = 1;
+        load_builtin_and_default();
+    } else {
+        load_assets(g_dir);
+    }
     return 1;
 }
 
@@ -360,8 +374,13 @@ void assets_auto(void)
 {
     if (g_tried) return;
     const char *env = getenv("RBUI_ASSETS");
-    g_use_builtin = env == NULL;
-    load_assets(env ? env : RBUI_ASSETS_DEFAULT);
+    if (env) {
+        g_use_builtin = 0;
+        load_assets(env);
+        return;
+    }
+    g_use_builtin = 1;
+    load_builtin_and_default();
 }
 
 const rbf_font *assets_font(const char *name)

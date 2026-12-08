@@ -39,10 +39,10 @@ from .guestrun import make_runner
 from .jobs import Job, JobFailed, JobManager
 from .laptop import Laptop
 from .lifecycle import LifecycleLog
-from .machines import (FAMILIES, FAMILY_CHOICES, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, QUADRA_BLANK_DEFAULT_GB,
-                       QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache, blank_sizes_gb,
-                       default_machine_settings, validate_machine_settings)
-from . import g5, g5_graphics, pippin, pippin_catalog, quadra, roms
+from .machines import (COMPACT_68K, FAMILIES, FAMILY_CHOICES, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800,
+                       QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache,
+                       blank_sizes_gb, default_machine_settings, validate_machine_settings)
+from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, quadra, roms
 from .display import M68K_FAMILIES
 from .osx import relative_mouse_only as osx_relative_mouse_only
 from .media import MediaError, MediaLibrary
@@ -1063,12 +1063,19 @@ class Hostd:
 
     def blank_kinds(self) -> list[dict]:
         """New Blank Disk's kinds of Mac (panel and web): each with its disk sizes and whether
-        it can be made here (a 68k Mac needs the 68k emulator and a Quadra 800 ROM)."""
+        it can be made here (a 68k Mac needs the 68k emulator and its ROM)."""
         out = []
-        from .machines import G5_OS_CHOICES, GUEST_OS_CHOICES
+        from . import compact68k, oldworld
+        from .machines import (COMPACT_68K, COMPACT_BLANK_DEFAULT_GB, COMPACT_BLANK_NOTE,
+                               OLDWORLD_BLANK_DEFAULT_GB, OLDWORLD_BLANK_NOTE, OLDWORLD_PPC,
+                               G5_OS_CHOICES, GUEST_OS_CHOICES)
         from .osx import package_capable as osx_capable
         for family in FAMILIES:
             if family == PIPPIN:
+                continue
+            if family == COMPACT_68K and not compact68k.package_capable(self.paths.qemu_m68k_package):
+                continue
+            if family == OLDWORLD_PPC and not oldworld.package_capable(self.paths.qemu_package):
                 continue
             if family == POWERMAC_G5 and not g5.package_capable(self.paths.qemu_g5_package):
                 continue
@@ -1078,16 +1085,50 @@ class Hostd:
                 if not quadra.package_present(self.paths):
                     why = "This RetroBoot doesn't have the 68k emulator yet."
                 elif not self.roms.available(QUADRA800):
-                    why = ("A 68k Mac needs a Quadra 800 ROM. Add the ROM on the web page (Storage & Media), "
-                           "or install a 68k Mac that comes with its ROM.")
+                    why = ("A 68k Mac needs a Quadra 800 ROM. Download or copy it here, add it on the web page "
+                           "(Storage & Media), or install a 68k Mac that comes with its ROM.")
+            elif why is None and family == COMPACT_68K:
+                if not any(self.roms.available(spec["rom_kind"]) for spec in compact68k.MODELS.values()):
+                    why = "Compact Macs need a Macintosh 128K–Classic ROM. Download or copy one below."
+            elif why is None and family == OLDWORLD_PPC:
+                if not self.roms.available(roms.PMAC_7500_KIND):
+                    why = "Power Mac 7500 needs the 4 MB Power Mac 7500 ROM. Download or copy it below."
             elif why is None and family == POWERMAC_G5:
                 if not g5.package_capable(self.paths.qemu_g5_package):
                     why = g5.NO_PACKAGE
             sizes = list(blank_sizes_gb(family))
-            out.append({"family": family, "label": FAMILY_CHOICES[family], "available": why is None, "reason": why,
-                        "supported": board_why is None,
-                        "sizes_gb": sizes, "default_gb": QUADRA_BLANK_DEFAULT_GB if family == QUADRA800 else (16 if family == POWERMAC_G5 else 8),
-                        "note": QUADRA_BLANK_NOTE if family == QUADRA800 else None})
+            default_gb = (
+                QUADRA_BLANK_DEFAULT_GB if family == QUADRA800
+                else COMPACT_BLANK_DEFAULT_GB if family == COMPACT_68K
+                else OLDWORLD_BLANK_DEFAULT_GB if family == OLDWORLD_PPC
+                else (16 if family == POWERMAC_G5 else 8)
+            )
+            note = (
+                QUADRA_BLANK_NOTE if family == QUADRA800
+                else COMPACT_BLANK_NOTE if family == COMPACT_68K
+                else OLDWORLD_BLANK_NOTE if family == OLDWORLD_PPC
+                else None
+            )
+            entry = {
+                "family": family, "label": FAMILY_CHOICES[family], "available": why is None, "reason": why,
+                "supported": board_why is None,
+                "sizes_gb": sizes, "default_gb": default_gb, "note": note,
+            }
+            if family == COMPACT_68K:
+                entry["compact_models"] = [
+                    {
+                        "value": mid,
+                        "label": spec["label"],
+                        "rom_kind": spec["rom_kind"],
+                        "rom_available": bool(self.roms.available(spec["rom_kind"])),
+                        "has_scsi": bool(spec["has_scsi"]),
+                    }
+                    for mid, spec in compact68k.MODELS.items()
+                ]
+            elif family == OLDWORLD_PPC:
+                entry["rom_kind"] = roms.PMAC_7500_KIND
+                entry["rom_available"] = bool(self.roms.available(roms.PMAC_7500_KIND))
+            out.append(entry)
             if family == POWERMAC and osx_capable(self.paths.qemu_osx_package):
                 out[-1]["label"] = "PowerPC Mac"
                 out[-1]["guest_os_choices"] = [{"value": k, "label": v} for k, v in GUEST_OS_CHOICES.items()]
@@ -1096,15 +1137,37 @@ class Hostd:
         return out
 
     def create_blank_machine(self, name: str, size_gb: int, origin: str = "panel", family: str = POWERMAC,
-                             guest_os: str = "classic") -> dict:
+                             guest_os: str = "classic", compact_model: str = "macclassic") -> dict:
         """New Blank Disk: a Mac with an empty disk, for Mac OS installed from a CD.  Quick
-        (a sparse file), so no job.  Raises MachineError with a sentence for the user.  A 68k
-        Mac (``family`` quadra800) gets a copy of the ROM store's Quadra 800 ROM."""
+        (a sparse file), so no job.  Raises MachineError with a sentence for the user."""
         if family not in FAMILIES or family == PIPPIN:
             raise MachineError("Choose the kind of Mac.")
-        from .machines import CLASSIC, G5_OS_CHOICES, OSX_PROFILES, OSX_TEMPLATE_FAMILY, guest_os_of_template
+        from . import compact68k, oldworld
+        from .machines import (CLASSIC, COMPACT_68K, G5_OS_CHOICES, OLDWORLD_PPC, OSX_PROFILES,
+                               OSX_TEMPLATE_FAMILY, guest_os_of_template)
         from . import osx
-        if family == POWERMAC_G5:
+        if family == COMPACT_68K:
+            if compact_model not in compact68k.MODELS:
+                raise MachineError("Choose a Compact Macintosh model.")
+            if guest_os != CLASSIC:
+                raise MachineError("Compact Macs run Classic System 1.0–7.5.5.")
+            profile = CLASSIC
+            if not compact68k.package_capable(self.paths.qemu_m68k_package):
+                raise MachineError(compact68k.NO_PACKAGE)
+            spec = compact68k.MODELS[compact_model]
+            rom = self.roms.find(spec["rom_kind"])
+            if rom is None:
+                raise MachineError(f"{spec['label']} needs its ROM before creating it.")
+        elif family == OLDWORLD_PPC:
+            if guest_os != CLASSIC:
+                raise MachineError("Power Mac 7500 runs System 7.5.2–Mac OS 8.1.")
+            profile = CLASSIC
+            if not oldworld.package_capable(self.paths.qemu_package):
+                raise MachineError(oldworld.NO_PACKAGE)
+            rom = self.roms.find(roms.PMAC_7500_KIND)
+            if rom is None:
+                raise MachineError(oldworld.NO_ROM)
+        elif family == POWERMAC_G5:
             if guest_os == CLASSIC:
                 guest_os = "macosx-10.4"
             if guest_os not in G5_OS_CHOICES:
@@ -1112,6 +1175,7 @@ class Hostd:
             profile = guest_os
             if not g5.package_capable(self.paths.qemu_g5_package):
                 raise MachineError(g5.NO_PACKAGE)
+            rom = None
         else:
             tag = OSX_TEMPLATE_FAMILY if isinstance(guest_os, str) and guest_os in OSX_PROFILES else \
                 "powerMacG4" if family == POWERMAC else family
@@ -1121,20 +1185,30 @@ class Hostd:
                                             "guestOS": guest_os})
             if profile != CLASSIC and not osx.package_capable(self.paths.qemu_osx_package):
                 raise MachineError(osx.NO_PACKAGE)
-        kind = next(k for k in self.blank_kinds() if k["family"] == family)
+            rom = self.roms.find(QUADRA800) if family == QUADRA800 else None
+        kind = next((k for k in self.blank_kinds() if k["family"] == family), None)
+        if kind is None:
+            raise MachineError("This kind of Mac is not available on this RetroBoot.")
         if not kind["available"]:
             raise MachineError(kind["reason"])
-        if type(size_gb) is not int or size_gb not in blank_sizes_gb(family):
+        needs_disk = not (family == COMPACT_68K and not compact68k.MODELS[compact_model]["has_scsi"])
+        if needs_disk and (type(size_gb) is not int or size_gb not in blank_sizes_gb(family)):
             raise MachineError("Choose one of the disk sizes.")
         free = shutil.disk_usage(self.paths.machines if self.paths.machines.exists() else self.paths.root).free
         if free < 2 * 1024 ** 3:
             raise MachineError("There isn't enough free space on this computer for a new Mac. "
                                "Delete a Mac you don't use, then try again.")
-        rom = self.roms.find(QUADRA800) if family == QUADRA800 else None
-        m = self.machines.create_blank(name, size_gb * 1024 ** 3, family=family, rom=rom, guest_os=profile)
+        m = self.machines.create_blank(
+            name,
+            (size_gb * 1024 ** 3) if needs_disk else 0,
+            family=family,
+            rom=rom,
+            guest_os=profile,
+            compact_model=compact_model,
+        )
         if family != POWERMAC:
-            self.lifecycle.event("machine_created", machine=m.id, kind="blank", size_gb=size_gb, origin=origin,
-                                 family=family)
+            self.lifecycle.event("machine_created", machine=m.id, kind="blank", size_gb=size_gb if needs_disk else 0,
+                                 origin=origin, family=family)
         else:
             self.lifecycle.event("machine_created", machine=m.id, kind="blank", size_gb=size_gb, origin=origin)
         return m.public()
@@ -1154,14 +1228,16 @@ class Hostd:
         return info
 
     def roms_download_job(self, kind: str, copyright_accepted: bool = True, origin: str = "panel") -> Job:
-        """Download and verify a G5 ATI or Pippin ROM with copyright acceptance."""
+        """Download and verify a Quadra 800, G5 ATI, or Pippin ROM with copyright acceptance."""
         async def body(job: Job):
             if kind not in roms.ROM_SPECS:
                 raise JobFailed(f"Unknown ROM kind: {kind}", None, "invalid")
             if not copyright_accepted:
                 raise JobFailed("Please confirm that you own the rights or a copy before downloading this ROM.",
                                 None, "copyright_required")
-            job.update(0.0, f"Downloading {roms.ROM_SPECS[kind]['label']} ROM…")
+            lbl = roms.ROM_SPECS[kind]["label"]
+            rom_name = lbl if lbl.upper().endswith("ROM") else f"{lbl} ROM"
+            job.update(0.0, f"Downloading {rom_name}…")
 
             def _progress(frac, msg):
                 job.update(frac, msg)
@@ -1177,7 +1253,8 @@ class Hostd:
                 raise JobFailed(str(exc), None, "rom_download_failed") from exc
             self.lifecycle.event("rom_added", sha256=info["sha256"][:16], family=info["family"],
                                  kind=info.get("kind"), added=info["added"], origin=origin)
-            job.outcome = f"{info['label']} ROM is ready."
+            out_lbl = info["label"]
+            job.outcome = f"{out_lbl} is ready." if out_lbl.upper().endswith("ROM") else f"{out_lbl} ROM is ready."
             return info
 
         return self.jobs.start("roms.download", body, resources=("roms",), params={"kind": kind}, dedupe=False)
@@ -1557,6 +1634,18 @@ class Hostd:
                         await asyncio.to_thread(osx_mod.prepare, m, self.paths.qemu_osx_package)
                     except Exception as exc:
                         log.debug("deferring OS X NVRAM seed before Fresh Install checkpoint: %s", exc)
+                elif m.compact68k and not os.path.lexists(m.pram):
+                    try:
+                        from . import compact68k as compact_mod
+                        await asyncio.to_thread(compact_mod.prepare, m, self.paths.qemu_m68k_package, self.paths)
+                    except Exception as exc:
+                        log.debug("deferring Compact 68k PRAM seed before Fresh Install checkpoint: %s", exc)
+                elif m.oldworld and (not os.path.lexists(m.nvram) or not os.path.lexists(m.pram)):
+                    try:
+                        from . import oldworld as oldworld_mod
+                        await asyncio.to_thread(oldworld_mod.prepare, m, self.paths.qemu_package, self.paths)
+                    except Exception as exc:
+                        log.debug("deferring Old World NVRAM/PRAM seed before Fresh Install checkpoint: %s", exc)
                 if m.state().get("clean", True):
                     try:
                         pkg_sum = self.package_for(m).summary().get("files")
@@ -1583,11 +1672,19 @@ class Hostd:
                             first_patch["display.g5_graphics"] = seeded["g5_graphics"]
                         if seeded.get("g5_gl_mode") in ("fast", "on", "off"):
                             first_patch["display.g5_gl_mode"] = seeded["g5_gl_mode"]
-                    else:
+                    elif m.osx:
                         if seeded.get("osx_ram_mb") is not None:
                             first_patch["machine.osx_ram_mb"] = seeded["osx_ram_mb"]
-                        elif seeded.get("ram_mb") is not None:
-                            first_patch["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = seeded["ram_mb"]
+                        if seeded.get("graphics") == "ati-radeon" and gl_avail:
+                            first_patch["display.graphics"] = "ati-radeon"
+                        elif seeded.get("graphics") in ("vga", "standard"):
+                            first_patch["display.graphics"] = "standard"
+                    elif m.quadra:
+                        if seeded.get("ram_mb") is not None:
+                            first_patch["machine.quadra_ram_mb"] = seeded["ram_mb"]
+                    elif m.family == POWERMAC:
+                        if seeded.get("ram_mb") is not None:
+                            first_patch["machine.ram_mb"] = seeded["ram_mb"]
                         if seeded.get("graphics") == "ati-radeon" and gl_avail:
                             first_patch["display.graphics"] = "ati-radeon"
                         elif seeded.get("graphics") in ("vga", "standard"):
@@ -2134,7 +2231,7 @@ class Hostd:
             pass
         try:
             m = self.supervisor.active_machine()
-            if m is not None and m.quadra and quadra.package_present(self.paths):
+            if m is not None and (m.quadra or m.compact68k) and quadra.package_present(self.paths):
                 self.package_m68k.verify()
             elif m is not None and m.g5 and g5.package_present(self.paths):
                 self.package_g5.verify()
@@ -2143,13 +2240,15 @@ class Hostd:
 
     def package_for(self, machine) -> PackageCache:
         """The emulator package a Mac starts with."""
-        if getattr(machine, "pippin", False):
+        if getattr(machine, "pippin", False) or getattr(machine, "oldworld", False):
             return self.package
         if getattr(machine, "g5", False):
             return self.package_g5
         if getattr(machine, "osx", False):
             return self.package_osx
-        return self.package_m68k if getattr(machine, "quadra", False) else self.package
+        if getattr(machine, "quadra", False) or getattr(machine, "compact68k", False):
+            return self.package_m68k
+        return self.package
 
     async def _start_services(self) -> None:
         """What Mac OS doesn't need to start: the web server, the Modern Web Helper (a

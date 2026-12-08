@@ -1,0 +1,35 @@
+--- a/target/ppc/cpu_init.c
++++ b/target/ppc/cpu_init.c
+@@ -178,7 +178,7 @@
+ 
+     spr_register(env, SPR_7XX_SIAR, "SIAR",
+                  SPR_NOACCESS, SPR_NOACCESS,
+-                 &spr_read_generic, SPR_NOACCESS,
++                 &spr_read_generic, &spr_write_generic,
+                  0x00000000);
+ 
+     spr_register(env, SPR_7XX_UMMCR0, "UMMCR0",
+@@ -314,12 +314,12 @@
+ 
+     spr_register(env, SPR_7XX_SIAR, "SIAR",
+                  SPR_NOACCESS, SPR_NOACCESS,
+-                 &spr_read_generic, SPR_NOACCESS,
++                 &spr_read_generic, &spr_write_generic,
+                  0x00000000);
+ 
+     spr_register(env, SPR_SDA, "SDA",
+                  SPR_NOACCESS, SPR_NOACCESS,
+-                 &spr_read_generic, SPR_NOACCESS,
++                 &spr_read_generic, &spr_write_generic,
+                  0x00000000);
+     /* External access control */
+     spr_register(env, SPR_EAR, "EAR",
+@@ -555,7 +555,7 @@
+ 
+     spr_register(env, SPR_7XX_SIAR, "SIAR",
+                  SPR_NOACCESS, SPR_NOACCESS,
+-                 &spr_read_generic, SPR_NOACCESS,
++                 &spr_read_generic, &spr_write_generic,
+                  0x00000000);
+ 
+     spr_register(env, SPR_7XX_UMMCR0, "UMMCR0",

@@ -14,20 +14,86 @@ const importJobs = new Map(); // "catalog:id" (lab or internet) -> job id (this 
 const entryKey = (c) => `${c.catalog || 'internet'}:${c.id}`;
 const osxMachine = (m) => ['macosx-10.2', 'macosx-10.3', 'macosx-10.4'].includes(m.guest_os);
 
-/** "9.2.2" (a bare catalog osVersion) reads better as "Mac OS 9.2.2". */
+/** "9.2.2" -> "Mac OS 9.2.2"; "1.1".."7.5.5" -> "System ..."; "10.2.8" -> "Mac OS X 10.2.8". */
 const systemName = (s) => {
   if (typeof s !== 'string') return s;
   const v = s.trim();
-  if (/^10\.[234](\.\d+)*$/.test(v)) return `Mac OS X ${v}`;
-  return /^\d+(\.\d+)*$/.test(v) ? `Mac OS ${v}` : s;
+  if (/^10\.[2345](\.\d+)*$/.test(v)) return `Mac OS X ${v}`;
+  if (/^\d+(\.\d+)*$/.test(v)) {
+    const parts = v.split('.').map(Number);
+    const key = (parts[0] || 0) * 10000 + (parts[1] || 0) * 100 + (parts[2] || 0);
+    return key <= 70599 ? `System ${v}` : `Mac OS ${v}`;
+  }
+  return s;
 };
 /** A machine family suffix where distinct from a classic Power Mac. */
 const withFamily = (text, family) => {
   if (family === 'quadra800') return [text, '68k'].filter(Boolean).join(' · ');
+  if (family === 'compact68k') return [text, 'Compact 68k'].filter(Boolean).join(' · ');
+  if (family === 'oldworld-ppc') return [text, 'Power Mac 7500'].filter(Boolean).join(' · ');
   if (family === 'powermac-g5') return [text, 'Power Mac G5'].filter(Boolean).join(' · ');
   if (family === 'pippin') return [text, 'Apple Pippin'].filter(Boolean).join(' · ');
   return text;
 };
+
+const COMPACT_MODEL_TO_ROM = {
+  mac128k: 'mac-128k',
+  mac512k: 'mac-512k',
+  macplus: 'mac-plus',
+  macse: 'mac-se-fdhd',
+  macclassic: 'mac-classic',
+};
+
+function romKindForCatalog(c) {
+  if (!c) return null;
+  if (c.machine_family === 'quadra800') return 'quadra800';
+  if (c.machine_family === 'oldworld-ppc') return 'pmac-7500';
+  if (c.machine_family === 'compact68k') {
+    const rs = c.recommendedSettings || {};
+    const m = c.compactModel || rs.model || c.machineFamily;
+    if (COMPACT_MODEL_TO_ROM[m]) return COMPACT_MODEL_TO_ROM[m];
+    const id = String(c.id || '').toLowerCase();
+    if (id.includes('128k')) return 'mac-128k';
+    if (id.includes('512k')) return 'mac-512k';
+    if (id.includes('plus')) return 'mac-plus';
+    if (id.includes('se')) return 'mac-se-fdhd';
+    return 'mac-classic';
+  }
+  return null;
+}
+
+function romKindForMachine(m) {
+  if (!m) return null;
+  if (m.family === 'quadra800') return 'quadra800';
+  if (m.family === 'oldworld-ppc') return 'pmac-7500';
+  if (m.family === 'compact68k') {
+    const model = m.settings?.model || 'macclassic';
+    return COMPACT_MODEL_TO_ROM[model] || 'mac-classic';
+  }
+  return null;
+}
+
+const ERAS = [
+  ['all', 'All'],
+  ['system1-6', 'System 1–6'],
+  ['system7-8', 'System 7–8.1'],
+  ['macos8-9', 'Mac OS 8.6–9.2.2'],
+  ['osx', 'Mac OS X'],
+];
+
+function catalogEra(c) {
+  const mf = c.machine_family;
+  const v = String(c.system || c.osVersion || '').trim();
+  if (mf === 'powermac-osx' || mf === 'powermac-g5' || /^10\./.test(v)) return 'osx';
+  const nums = (v.match(/\d+/g) || []).map(Number);
+  if (nums.length) {
+    const maj = nums[0];
+    const min = nums[1] || 0;
+    if (maj < 7) return 'system1-6';
+    if (maj === 7 || (maj === 8 && min <= 4)) return 'system7-8';
+  }
+  return 'macos8-9';
+}
 
 export function render() {
   const scope = new Scope();
@@ -41,6 +107,7 @@ export function render() {
   let catalogError = null;
   let appliedImageServers = JSON.stringify(store.settings?.applied?.['catalog.urls'] || []);
   let showOlder = false; // older versions of a family (Deluxe v1–v3 beside v4) stay hidden until asked
+  let catalogEraFilter = 'all';
 
   const machinesEl = h('div', null, loading());
   const catalogEl = h('div', null, loading());
@@ -64,7 +131,7 @@ export function render() {
     romInput.value = '';
     if (file) addRom(file);
   });
-  const romWin = win({ title: '68k Macs', icon: 'mac' }, romEl, romInput);
+  const romWin = win({ title: 'Mac & Hardware ROMs', icon: 'mac' }, romEl, romInput);
 
   // Apple Pippin Console & Games
   let pippinData = null;
@@ -111,9 +178,9 @@ export function render() {
     renderCatalog();
     renderFileImport();
     if (data && data.catalog_state === 'loading' && !catalogError) waitForCatalog();
-    loadRoms();
-    loadPippin();
-    await loadCheckpoints();
+    await Promise.all([loadRoms(), loadPippin(), loadCheckpoints()]);
+    renderCatalog();
+    renderMachines();
   }
 
   async function loadRoms() {
@@ -125,18 +192,80 @@ export function render() {
     renderRoms();
   }
 
+  function hasRomKind(kind) {
+    if (!kind || !roms) return true;
+    const byKinds = (roms.kinds || []).find((k) => k.kind === kind);
+    if (byKinds) return !!byKinds.present;
+    return (roms.roms || []).some((r) => r.kind === kind || r.family === kind);
+  }
+
   function renderRoms() {
     if (!roms) return swap(romEl, h('p', { class: 'muted small' }, 'Not available.'));
-    const have = (roms.roms || []).find((r) => r.family === 'quadra800');
+    const kindsById = new Map((roms.kinds || []).map((k) => [k.kind, k]));
+    const haveQuadra = (roms.roms || []).find((r) => r.family === 'quadra800') || kindsById.get('quadra800')?.present;
+    const groups = [
+      {
+        title: 'Compact 68k (System 1–7.5.5)',
+        kinds: ['mac-128k', 'mac-512k', 'mac-plus', 'mac-se-fdhd', 'mac-classic'],
+      },
+      {
+        title: 'Quadra 68k (System 7.1–Mac OS 8.1)',
+        kinds: ['quadra800'],
+      },
+      {
+        title: 'Old World PowerPC (System 7.5.2–Mac OS 8.1)',
+        kinds: ['pmac-7500', 'pmac-g3-beige'],
+      },
+      {
+        title: 'Power Mac G5 (ATI 3D Graphics)',
+        kinds: ['ati-radeon-9800', 'ati-radeon-7000'],
+      },
+      {
+        title: 'Apple / Bandai Pippin',
+        kinds: ['pippin'],
+      },
+    ];
+    const groupEls = groups
+      .map((g) => {
+        const rows = g.kinds.map((id) => kindsById.get(id)).filter(Boolean);
+        if (!rows.length) return null;
+        return h(
+          'div',
+          { class: 'rom-group' },
+          h('p', { class: 'rom-group-title' }, g.title),
+          ...rows.map((k) =>
+            h(
+              'div',
+              { class: 'rom-row' },
+              h('div', { class: 'rom-row-meta' }, h('span', null, k.label), badge(k.present ? 'Installed' : 'Not installed', k.present ? 'ok' : 'quiet')),
+              button(k.present ? 'Replace…' : 'Get ROM…', {
+                className: 'btn-small',
+                focusKey: k.kind === 'quadra800' ? 'download-quadra-rom' : `rom-${k.kind}`,
+                onClick: () => openRomModal({ kind: k.kind, onDone: () => load() }),
+              }),
+            ),
+          ),
+        );
+      })
+      .filter(Boolean);
+
     swap(
       romEl,
-      h('p', { class: 'win-intro' }, 'A 68k Mac runs Mac OS 7.5 to 8.1 on an emulated Quadra 800. It needs the Quadra 800 ROM (the same ROM as the Quadra 610 and 650), which Apple made and RetroBoot doesn’t include. A 68k Mac you import may bring its own.'),
+      h('p', { class: 'win-intro' }, 'Apple system and video ROMs are copyrighted firmware and are not bundled in RetroBoot. Download verified ROMs over HTTPS or upload your own .rom files.'),
       kv([
         ['68k emulator', roms.emulator_68k ? 'Installed' : 'Not in this version of RetroBoot'],
-        ['Quadra 800 ROM', have ? 'On this computer' : 'Not added yet'],
+        ['Quadra 800 ROM', haveQuadra ? 'On this computer' : 'Not added yet'],
       ]),
-      h('div', { class: 'row-actions' }, button(have ? 'Replace ROM File…' : 'Add ROM File…', { className: 'btn-small', focusKey: 'add-rom', onClick: () => romInput.click() })),
-      h('p', { class: 'muted small' }, 'New Blank Disk offers a 68k Mac once the ROM is here. RetroBoot checks the file before keeping it.'),
+      h(
+        'div',
+        { class: 'row-actions' },
+        button(haveQuadra ? 'Replace Quadra ROM…' : 'Add Quadra ROM File…', {
+          className: 'btn-small',
+          focusKey: 'add-rom',
+          onClick: () => romInput.click(),
+        }),
+      ),
+      ...groupEls,
     );
   }
 
@@ -529,7 +658,12 @@ export function render() {
             ? button('Use at Startup', {
                 className: 'btn-small',
                 focusKey: `use-${m.id}`,
-                onClick: () => {
+                onClick: async () => {
+                  const needRom = romKindForMachine(m);
+                  if (needRom && !hasRomKind(needRom)) {
+                    const got = await openRomModal({ kind: needRom, machineName: m.name, onDone: () => loadRoms() });
+                    if (!got) return;
+                  }
                   setDraft('machine.active', m.id);
                   toast(`${m.name} will be the startup machine after you apply and restart. Review the change at the bottom of the page.`, { level: 'info', timeout: 7000 });
                   renderMachines();
@@ -579,9 +713,20 @@ export function render() {
     const seenTags = new Set(rawTags.map((t) => String(t).toLowerCase()));
     const extraTags = [];
     if (c.machine_family === 'quadra800' && !seenTags.has('68k')) extraTags.push('68k');
+    if (c.machine_family === 'compact68k' && !seenTags.has('compact 68k')) extraTags.push('Compact 68k');
+    if (c.machine_family === 'oldworld-ppc' && !seenTags.has('power mac 7500')) extraTags.push('Power Mac 7500');
+    const romKind = romKindForCatalog(c);
+    const romMissing = romKind && roms ? !hasRomKind(romKind) : false;
     const paused = !job && !c.imported && c.partial_bytes > 0 && !c.partial_complete;
     const pctPartial = paused && c.download_bytes ? Math.min(1, c.partial_bytes / c.download_bytes) : null;
     const highlights = Array.isArray(c.highlights) ? c.highlights : [];
+    const familySuffix = c.machine_family === 'quadra800'
+      ? ' · 68k Mac'
+      : c.machine_family === 'compact68k'
+        ? ' · Compact 68k'
+        : c.machine_family === 'oldworld-ppc'
+          ? ' · Power Mac 7500'
+          : '';
     return h(
       'li',
       { class: 'catalog-item' },
@@ -596,6 +741,7 @@ export function render() {
           c.recommended ? badge('Recommended', 'ok') : null,
           ...rawTags.map((t) => tagBadge(t)),
           ...extraTags.map((t) => tagBadge(t)),
+          romMissing ? badge('Needs ROM', 'pending') : null,
           c.older ? badge('Older version', 'quiet') : null,
           c.imported ? badge('Imported', 'ok') : null,
         ),
@@ -604,7 +750,7 @@ export function render() {
       highlights.length
         ? h('div', { class: 'catalog-highlights' }, ...highlights.map((item) => badge(item, 'quiet')))
         : null,
-      h('p', { class: 'muted small' }, `Download ${formatBytes(c.download_bytes)}`, c.disk_bytes || c.installed_bytes ? ` · ${formatBytes(c.disk_bytes || c.installed_bytes)} disk` : '', c.machine_family === 'quadra800' ? ' · 68k Mac' : ''),
+      h('p', { class: 'muted small' }, `Download ${formatBytes(c.download_bytes)}`, c.disk_bytes || c.installed_bytes ? ` · ${formatBytes(c.disk_bytes || c.installed_bytes)} ${c.machine_family === 'compact68k' && !c.diskCapacityBytes ? 'installed' : 'disk'}` : '', familySuffix),
       paused
         ? h(
             'div',
@@ -667,7 +813,26 @@ export function render() {
     const catalogs = data.catalogs || [];
     const several = catalogs.length > 1;
     const olderCount = all.filter((c) => c.older).length;
-    const items = all.filter((c) => showOlder || !c.older || importJobs.has(entryKey(c)));
+    const baseItems = all.filter((c) => showOlder || !c.older || importJobs.has(entryKey(c)));
+    const erasPresent = new Set(baseItems.map(catalogEra));
+    if (catalogEraFilter !== 'all' && !erasPresent.has(catalogEraFilter)) catalogEraFilter = 'all';
+    const items = catalogEraFilter === 'all' ? baseItems : baseItems.filter((c) => catalogEra(c) === catalogEraFilter);
+    const eraBar = erasPresent.size > 1
+      ? h(
+          'div',
+          { class: 'catalog-eras', role: 'group', 'aria-label': 'Filter Macs by era' },
+          ...ERAS.filter(([id]) => id === 'all' || erasPresent.has(id)).map(([id, label]) =>
+            button(label, {
+              className: `btn-small era-pill${catalogEraFilter === id ? ' is-selected' : ''}`,
+              attrs: { 'aria-pressed': String(catalogEraFilter === id) },
+              onClick: () => {
+                catalogEraFilter = id;
+                renderCatalog();
+              },
+            }),
+          ),
+        )
+      : null;
     const fetching = data.catalog_state === 'loading' && !all.length;
     const pippinOk = pippinSupported();
     const olderId = 'catalog-older';
@@ -686,13 +851,13 @@ export function render() {
     let body;
     if (items.length) {
       const listChildren = items.map((c) => catalogItem(c, several));
-      if (pippinOk) listChildren.push(pippinCatalogItem());
+      if (pippinOk && catalogEraFilter === 'all') listChildren.push(pippinCatalogItem());
       body = h('ul', { class: 'catalog-list' }, ...listChildren);
     } else if (err) {
       const errBlock = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
       body = pippinOk ? h('div', null, errBlock, h('ul', { class: 'catalog-list' }, pippinCatalogItem())) : errBlock;
     } else if (fetching) body = loading('Loading the catalog…');
-    else if (pippinOk) body = h('ul', { class: 'catalog-list' }, pippinCatalogItem());
+    else if (pippinOk && catalogEraFilter === 'all') body = h('ul', { class: 'catalog-list' }, pippinCatalogItem());
     else body = emptyState('The catalog has no machines right now.', 'network');
     swap(
       catalogEl,
@@ -703,6 +868,7 @@ export function render() {
           ? 'Download a ready-made Mac OS machine from RetroBoot downloads or the internet catalog. RetroBoot checks the file’s SHA-256 checksum before using it. Mac OS keeps running meanwhile.'
           : 'Download a ready-made Mac OS machine. RetroBoot checks the file’s SHA-256 checksum before using it. Imports need an internet connection; Mac OS keeps running meanwhile.',
       ),
+      eraBar,
       body,
       olderToggle,
       ...failed.map((k) => notice({ level: 'warning', title: `${k.label} couldn’t be loaded`, message: k.error || '' })),
@@ -786,6 +952,11 @@ export function render() {
     const resuming = !c.imported && c.partial_bytes > 0 && !c.partial_complete;
     const rem = resuming && c.download_bytes ? Math.max(0, c.download_bytes - c.partial_bytes) : c.download_bytes;
     const payload = c.catalog ? { catalog_id: c.id, catalog: c.catalog } : { catalog_id: c.id };
+    const needRom = romKindForCatalog(c);
+    if (!resuming && needRom && roms && !hasRomKind(needRom)) {
+      const got = await openRomModal({ kind: needRom, machineName: c.name, onDone: () => loadRoms() });
+      if (!got) return;
+    }
     if (!resuming && isG5CompatibleOsx(c) && isX86Host()) {
       const g5Choice = await openG5ImportModal(c, { status: store.status });
       if (!g5Choice) return;
@@ -959,24 +1130,60 @@ export function render() {
         : 'Install Mac OS from a Mac OS CD in a connected CD-ROM drive, or a CD image in Files.';
     };
     osSelect.addEventListener('change', fillOsHelp);
+    const sizeField = h('div', { class: 'field' }, h('label', { for: sizeId }, 'Size'), h('div', { class: 'select-wrap' }, select));
+    const modelId = uid('bcm');
+    const modelSelect = h('select', { id: modelId });
+    const modelRow = h('div', { class: 'field' }, h('label', { for: modelId }, 'Model'), h('div', { class: 'select-wrap' }, modelSelect));
+    const inlineRomRow = h('div', { class: 'rom-inline-note' });
+    const fillModelHelp = () => {
+      const models = kind.compact_models || [];
+      const cm = models.find((m) => m.value === modelSelect.value) || models[models.length - 1];
+      const hasScsi = cm ? cm.has_scsi : true;
+      sizeField.hidden = !hasScsi;
+      const missingKind = kind.family === 'compact68k' && cm && !hasRomKind(cm.rom_kind)
+        ? cm.rom_kind
+        : (kind.family === 'oldworld-ppc' && !hasRomKind(kind.rom_kind || 'pmac-7500'))
+          ? (kind.rom_kind || 'pmac-7500')
+          : null;
+      if (missingKind) {
+        inlineRomRow.replaceChildren(
+          h('p', { class: 'muted small' }, 'Requires its Apple ROM before creating.'),
+          button('Download / Upload ROM…', {
+            className: 'btn-small',
+            onClick: () => openRomModal({ kind: missingKind, onDone: async () => { await loadRoms(); await load(); fillModelHelp(); } }),
+          }),
+        );
+      } else {
+        inlineRomRow.replaceChildren();
+      }
+    };
+    modelSelect.addEventListener('change', fillModelHelp);
     const fillSizes = () => {
       select.replaceChildren(...kind.sizes_gb.map((g) => h('option', { value: String(g), selected: g === kind.default_gb }, `${g} GB`)));
       note.textContent = kind.note || '';
       note.hidden = !kind.note;
       osRow.hidden = !kind.guest_os_choices;
       osSelect.replaceChildren(...(kind.guest_os_choices || [{ value: 'classic', label: 'Mac OS' }]).map((c) => h('option', { value: c.value }, c.label)));
+      const models = kind.compact_models || [];
+      modelRow.hidden = !models.length;
+      modelSelect.replaceChildren(...models.map((m) => h('option', { value: m.value, selected: m.value === 'macclassic' }, m.label)));
       fillOsHelp();
+      fillModelHelp();
     };
     const kindName = uid('bk');
     const kindRows = kinds.map((k) =>
       h(
         'label',
         { class: 'radio' },
-        h('input', { type: 'radio', name: kindName, value: k.family, checked: k.family === kind.family, disabled: !k.available, onchange: () => ((kind = k), fillSizes()) }),
+        h('input', {
+          type: 'radio', name: kindName, value: k.family, checked: k.family === kind.family,
+          disabled: !(k.available || k.family === 'compact68k' || k.family === 'oldworld-ppc'),
+          onchange: () => ((kind = k), fillSizes()),
+        }),
         h('span', null, k.label),
       ),
     );
-    const why = kinds.filter((k) => !k.available && k.reason).map((k) => h('p', { class: 'muted small' }, k.reason));
+    const why = kinds.filter((k) => !k.available && k.reason && k.family === 'quadra800').map((k) => h('p', { class: 'muted small' }, k.reason));
     fillSizes();
     const kindField = kinds.length > 1
       ? h('div', { class: 'field', role: 'radiogroup', 'aria-label': 'Kind of Mac' }, h('span', { class: 'setting-label' }, 'Kind of Mac'), h('div', { class: 'radio-row' }, ...kindRows), ...why)
@@ -990,9 +1197,11 @@ export function render() {
         null,
         h('div', { class: 'field' }, h('label', { for: nameId }, 'Name'), input),
         kindField,
+        modelRow,
+        inlineRomRow,
         osRow,
         how,
-        h('div', { class: 'field' }, h('label', { for: sizeId }, 'Size'), h('div', { class: 'select-wrap' }, select)),
+        sizeField,
         note,
       ),
       buttons: [
@@ -1002,8 +1211,10 @@ export function render() {
       onOpen: () => input.select(),
     });
     if (choice !== 'ok') return;
+    const reqBody = { name: input.value.trim(), size_gb: Number(select.value), family: kind.family, guest_os: osSelect.value };
+    if (kind.family === 'compact68k') reqBody.compact_model = modelSelect.value || 'macclassic';
     try {
-      const res = await post('/api/v1/machines/blank', { name: input.value.trim(), size_gb: Number(select.value), family: kind.family, guest_os: osSelect.value });
+      const res = await post('/api/v1/machines/blank', reqBody);
       const m = res && res.machine;
       const osx = osSelect.value !== 'classic';
       toast(`${m ? m.name : 'The new Mac'} is ready. Choose Start Up from ${osx ? 'Disc' : 'CD'} to install ${osx ? 'Mac OS X' : 'Mac OS'} on it.`, { level: 'ok', timeout: 9000 });
@@ -1016,6 +1227,11 @@ export function render() {
 
   /** POST /api/v1/machines/{id}/start-cd: this Mac starts up from a CD once (Mac OS restarts if it runs). */
   async function startFromCd(m) {
+    const needRom = romKindForMachine(m);
+    if (needRom && !hasRomKind(needRom)) {
+      const got = await openRomModal({ kind: needRom, machineName: m.name, onDone: () => loadRoms() });
+      if (!got) return;
+    }
     await load();
     const osx = osxMachine(m);
     const disc = osx ? 'disc' : 'CD';

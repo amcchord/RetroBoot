@@ -1,0 +1,135 @@
+diff --git a/hw/block/Kconfig b/hw/block/Kconfig
+index 1111111..2222222 100644
+--- a/hw/block/Kconfig
++++ b/hw/block/Kconfig
+@@ -33,3 +33,6 @@ config VHOST_USER_BLK
+ 
+ config SWIM
+     bool
++
++config MAC_IWM
++    bool
+diff --git a/hw/block/meson.build b/hw/block/meson.build
+index 1111111..2222222 100644
+--- a/hw/block/meson.build
++++ b/hw/block/meson.build
+@@ -11,6 +11,7 @@ system_ss.add(when: 'CONFIG_PFLASH_CFI02', if_true: files('pflash_cfi02.c'))
+ system_ss.add(when: 'CONFIG_SSI_M25P80', if_true: files('m25p80.c'))
+ system_ss.add(when: 'CONFIG_SSI_M25P80', if_true: files('m25p80_sfdp.c'))
+ system_ss.add(when: 'CONFIG_SWIM', if_true: files('swim.c'))
++system_ss.add(when: 'CONFIG_MAC_IWM', if_true: files('mac_iwm.c'))
+ system_ss.add(when: 'CONFIG_XEN_BUS', if_true: files('xen-block.c'))
+ 
+ system_ss.add(when: 'CONFIG_VIRTIO_BLK', if_true: files('virtio-blk.c'))
+diff --git a/hw/m68k/Kconfig b/hw/m68k/Kconfig
+index 1111111..2222222 100644
+--- a/hw/m68k/Kconfig
++++ b/hw/m68k/Kconfig
+@@ -37,6 +37,18 @@ config Q800
+     select IOSB
+     select ASC
+ 
++config MAC_COMPACT
++    bool
++    default y
++    depends on M68K
++    select MOS6522
++    select ESCC
++    select ADB
++    select OR_IRQ
++    select MAC_IWM
++    select NCR5380
++    select FRAMEBUFFER
++
+ config M68K_VIRT
+     bool
+     default y
+diff --git a/hw/m68k/meson.build b/hw/m68k/meson.build
+index 1111111..2222222 100644
+--- a/hw/m68k/meson.build
++++ b/hw/m68k/meson.build
+@@ -3,6 +3,7 @@ m68k_ss.add(when: 'CONFIG_AN5206', if_true: files('an5206.c', 'mcf5206.c'))
+ m68k_ss.add(when: 'CONFIG_MCF5208', if_true: files('mcf5208.c', 'mcf_intc.c'))
+ m68k_ss.add(when: 'CONFIG_NEXTCUBE', if_true: files('next-kbd.c', 'next-cube.c'))
+ m68k_ss.add(when: 'CONFIG_Q800', if_true: files('q800.c', 'q800-glue.c'))
++m68k_ss.add(when: 'CONFIG_MAC_COMPACT', if_true: files('mac_compact.c'))
+ m68k_ss.add(when: 'CONFIG_M68K_VIRT', if_true: files('virt.c'))
+ 
+ hw_arch += {'m68k': m68k_ss}
+diff --git a/hw/scsi/Kconfig b/hw/scsi/Kconfig
+index 1111111..2222222 100644
+--- a/hw/scsi/Kconfig
++++ b/hw/scsi/Kconfig
+@@ -34,6 +34,10 @@ config ESP
+     bool
+     select SCSI
+ 
++config NCR5380
++    bool
++    select SCSI
++
+ config ESP_PCI
+     bool
+     default y if PCI_DEVICES
+diff --git a/hw/scsi/meson.build b/hw/scsi/meson.build
+index 1111111..2222222 100644
+--- a/hw/scsi/meson.build
++++ b/hw/scsi/meson.build
+@@ -9,6 +9,7 @@ scsi_ss.add(files(
+   'scsi-generic.c',
+ ))
+ scsi_ss.add(when: 'CONFIG_ESP', if_true: files('esp.c'))
++scsi_ss.add(when: 'CONFIG_NCR5380', if_true: files('ncr5380.c'))
+ scsi_ss.add(when: 'CONFIG_ESP_PCI', if_true: files('esp-pci.c'))
+ scsi_ss.add(when: 'CONFIG_LSI_SCSI_PCI', if_true: files('lsi53c895a.c'))
+ scsi_ss.add(when: 'CONFIG_NCR710_SCSI', if_true: files('ncr53c710.c', 'lasi_ncr710.c'))
+diff --git a/target/m68k/cpu.c b/target/m68k/cpu.c
+index 1111111..2222222 100644
+--- a/target/m68k/cpu.c
++++ b/target/m68k/cpu.c
+@@ -644,6 +644,7 @@ static const Property m68k_cpu_properties[] = {
+     DEFINE_PROP_BOOL("fast-branch", M68kCPU, fast_branch, false),
+     DEFINE_PROP_UINT32("x-fast-branch-mask", M68kCPU, fast_branch_mask,
+                        M68K_FAST_BRANCH_ALL),
++    DEFINE_PROP_BOOL("addr-24bit", M68kCPU, addr_24bit, false),
+ };
+ #endif
+ 
+diff --git a/target/m68k/cpu.h b/target/m68k/cpu.h
+index 1111111..2222222 100644
+--- a/target/m68k/cpu.h
++++ b/target/m68k/cpu.h
+@@ -179,6 +179,7 @@ struct ArchCPU {
+     bool restart_resets;
+     bool fast_branch;
+     uint32_t fast_branch_mask;
++    bool addr_24bit;
+     uint32_t reset_insns;
+ };
+ 
+diff --git a/target/m68k/helper.c b/target/m68k/helper.c
+index 1111111..2222222 100644
+--- a/target/m68k/helper.c
++++ b/target/m68k/helper.c
+@@ -917,7 +917,8 @@ hwaddr m68k_cpu_get_phys_page_debug(CPUState *cs, vaddr addr)
+ 
+     if ((env->mmu.tcr & M68K_TCR_ENABLED) == 0) {
+         /* MMU disabled */
+-        return addr;
++        return M68K_CPU(cs)->addr_24bit
++               ? (addr & 0x00ffffffu) : addr;
+     }
+ 
+     access_type = ACCESS_DATA | ACCESS_DEBUG;
+@@ -966,8 +967,10 @@ bool m68k_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+ 
+     if ((env->mmu.tcr & M68K_TCR_ENABLED) == 0) {
+         /* MMU disabled */
++        hwaddr phys = M68K_CPU(cs)->addr_24bit
++                      ? (address & 0x00ffffffu) : address;
+         tlb_set_page(cs, address & TARGET_PAGE_MASK,
+-                     address & TARGET_PAGE_MASK,
++                     phys & TARGET_PAGE_MASK,
+                      PAGE_READ | PAGE_WRITE | PAGE_EXEC,
+                      mmu_idx, TARGET_PAGE_SIZE);
+         return true;

@@ -37,11 +37,21 @@ class RomManagerTests(unittest.TestCase):
         status = {item["kind"]: item for item in self.store.catalog_status()}
         self.assertEqual(
             set(status),
-            {roms.QUADRA_KIND, roms.RADEON_9800_KIND, roms.RADEON_7000_KIND, roms.PIPPIN_KIND},
+            {
+                roms.QUADRA_KIND,
+                roms.RADEON_9800_KIND,
+                roms.RADEON_7000_KIND,
+                roms.PIPPIN_KIND,
+                *roms.SYSTEM_ROM_KINDS,
+            },
         )
-        self.assertFalse(status[roms.QUADRA_KIND]["downloadable"])
+        self.assertTrue(status[roms.QUADRA_KIND]["downloadable"])
+        self.assertTrue(status[roms.QUADRA_KIND]["copyright_required"])
         self.assertTrue(status[roms.RADEON_9800_KIND]["downloadable"])
         self.assertTrue(status[roms.PIPPIN_KIND]["copyright_required"])
+        for kind in roms.SYSTEM_ROM_KINDS:
+            self.assertTrue(status[kind]["downloadable"])
+            self.assertTrue(status[kind]["copyright_required"])
         self.assertFalse(any(item["present"] for item in status.values()))
 
     def test_quadra_add_bytes_preserves_single_arg_add_file_path(self):
@@ -97,6 +107,44 @@ class RomManagerTests(unittest.TestCase):
                 roms.resolved_download_urls(roms.RADEON_9800_KIND)
         with mock.patch.dict(os.environ, {"RETROBOOT_PIPPIN_ROM_URL": "https://mirror.example/pippin.rom"}):
             self.assertEqual(roms.resolved_download_urls(roms.PIPPIN_KIND), ("https://mirror.example/pippin.rom",))
+        with mock.patch.dict(os.environ, {"RETROBOOT_QUADRA_ROM_URL": "http://insecure.example/q800.rom"}):
+            with self.assertRaises(roms.RomError):
+                roms.resolved_download_urls(roms.QUADRA_KIND)
+        with mock.patch.dict(os.environ, {"RETROBOOT_QUADRA_ROM_URL": "https://mirror.example/q800.rom"}):
+            self.assertEqual(roms.resolved_download_urls(roms.QUADRA_KIND), ("https://mirror.example/q800.rom",))
+        with mock.patch.dict(os.environ, {"RETROBOOT_MAC_CLASSIC_ROM_URL": "https://mirror.example/classic.rom"}):
+            self.assertEqual(roms.resolved_download_urls(roms.MAC_CLASSIC_KIND), ("https://mirror.example/classic.rom",))
+        with mock.patch.dict(os.environ, {"RETROBOOT_PMAC_7500_ROM_URL": "http://insecure.example/7500.rom"}):
+            with self.assertRaises(roms.RomError):
+                roms.resolved_download_urls(roms.PMAC_7500_KIND)
+
+    def test_system_1_to_9_rom_validation_and_autodetect(self):
+        for kind in roms.SYSTEM_ROM_KINDS:
+            spec = roms.ROM_SPECS[kind]
+            payload = (f"retroboot-{kind}-".encode() * (spec["size_bytes"] // 8 + 1))[:spec["size_bytes"]]
+            sha = hashlib.sha256(payload).hexdigest()
+            with mock.patch.dict(roms.KNOWN_SYSTEM_ROM_SHA256, {sha: (kind, spec["label"])}):
+                res = self.store.add_bytes(payload)
+                self.assertEqual(res["kind"], kind)
+                self.assertEqual(res["family"], spec["family"])
+                self.assertTrue(self.store.available(kind))
+                self.assertEqual(self.store.find(kind), self.store._slot_path(kind))
+                # Ensure 4 MB Old World PPC ROMs are never misidentified as Pippin.
+                if spec["size_bytes"] == roms.PIPPIN_ROM_BYTES:
+                    with self.assertRaises(roms.RomError):
+                        roms.validate_pippin_rom_bytes(payload)
+            self.store.remove_kind(kind)
+
+        # Wrong size rejected
+        with self.assertRaises(roms.RomError):
+            self.store.add_bytes(b"too-short", kind=roms.MAC_128K_KIND)
+
+        # Known 512K ROM rejected if explicitly uploaded to 128K slot (both are 64 KB)
+        rom512 = b"\x55" * roms.MAC_512K_ROM_BYTES
+        sha512 = hashlib.sha256(rom512).hexdigest()
+        with mock.patch.dict(roms.KNOWN_SYSTEM_ROM_SHA256, {sha512: (roms.MAC_512K_KIND, "Mac 512K")}):
+            with self.assertRaises(roms.RomError):
+                self.store.add_bytes(rom512, kind=roms.MAC_128K_KIND)
 
 
 class RomDownloadTests(unittest.IsolatedAsyncioTestCase):
@@ -183,6 +231,146 @@ class RomDownloadTests(unittest.IsolatedAsyncioTestCase):
                 expected_bytes=len(payload),
                 verify_tls=False,
             )
+
+    async def test_quadra_download_stores_at_romstore_path_and_verifies(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+        import ssl
+        import stat
+        import subprocess
+
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = Path(td.name)
+        store = roms.RomManager(root / "roms")
+
+        async def handle_q800(req):
+            return web.Response(body=helpers.TEST_ROM, content_type="application/octet-stream")
+
+        app = web.Application()
+        app.router.add_get("/quadra-800-v1.rom", handle_q800)
+
+        cert = root / "cert.pem"
+        key = root / "key.pem"
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(key), "-out", str(cert), "-days", "1",
+                "-subj", "/CN=127.0.0.1",
+            ],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        srv_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        srv_ssl.load_cert_chain(str(cert), str(key))
+
+        server = TestServer(app)
+        await server.start_server(ssl=srv_ssl)
+        self.addCleanup(server.close)
+
+        url = f"https://127.0.0.1:{server.port}/quadra-800-v1.rom"
+        with helpers.test_rom():
+            with self.assertRaises(roms.RomError):
+                await store.download(roms.QUADRA_KIND, copyright_accepted=False, urls=(url,), verify_tls=False)
+
+            res = await store.download(
+                roms.QUADRA_KIND,
+                copyright_accepted=True,
+                urls=(url,),
+                verify_tls=False,
+            )
+            self.assertTrue(res["added"])
+            self.assertEqual(res["kind"], roms.QUADRA_KIND)
+            self.assertEqual(res["family"], roms.QUADRA800)
+            self.assertEqual(res["sha256"], helpers.TEST_ROM_SHA256)
+
+            expected_path = store.path(helpers.TEST_ROM_SHA256)
+            self.assertEqual(store._slot_path(roms.QUADRA_KIND), expected_path)
+            self.assertEqual(Path(res["path"]), expected_path)
+            self.assertEqual(stat.S_IMODE(expected_path.stat().st_mode), 0o600)
+            self.assertEqual(quadra.RomStore(store.root).find(roms.QUADRA800), expected_path)
+            self.assertEqual(len(store.list()), 1)
+            cat = {c["kind"]: c for c in store.catalog_status()}
+            self.assertTrue(cat[roms.QUADRA_KIND]["present"])
+            self.assertTrue(cat[roms.QUADRA_KIND]["downloadable"])
+            self.assertTrue(cat[roms.QUADRA_KIND]["copyright_required"])
+
+            res2 = await store.download(
+                roms.QUADRA_KIND,
+                copyright_accepted=True,
+                urls=(url,),
+                verify_tls=False,
+            )
+            self.assertFalse(res2["added"])
+
+    async def test_compact_and_oldworld_roms_download_and_verify(self):
+        from aiohttp import web
+        from aiohttp.test_utils import TestServer
+        import ssl
+        import stat
+        import subprocess
+
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = Path(td.name)
+        store = roms.RomManager(root / "roms")
+
+        classic_payload = b"MacClassicTestROM" + bytes(roms.MAC_CLASSIC_ROM_BYTES - 17)
+        classic_sha = hashlib.sha256(classic_payload).hexdigest()
+        pmac_payload = b"Pmac7500TestROM!" + bytes(roms.PMAC_7500_ROM_BYTES - 16)
+        pmac_sha = hashlib.sha256(pmac_payload).hexdigest()
+
+        async def handle_classic(req):
+            return web.Response(body=classic_payload, content_type="application/octet-stream")
+
+        async def handle_pmac(req):
+            return web.Response(body=pmac_payload, content_type="application/octet-stream")
+
+        app = web.Application()
+        app.router.add_get("/mac-classic-v1.rom", handle_classic)
+        app.router.add_get("/pmac-7500-v2.rom", handle_pmac)
+
+        cert = root / "cert.pem"
+        key = root / "key.pem"
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-keyout", str(key), "-out", str(cert), "-days", "1",
+                "-subj", "/CN=127.0.0.1",
+            ],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        srv_ssl = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        srv_ssl.load_cert_chain(str(cert), str(key))
+
+        server = TestServer(app)
+        await server.start_server(ssl=srv_ssl)
+        self.addCleanup(server.close)
+
+        base = f"https://127.0.0.1:{server.port}"
+        res_c = await store.download(
+            roms.MAC_CLASSIC_KIND,
+            copyright_accepted=True,
+            urls=(f"{base}/mac-classic-v1.rom",),
+            expected_sha256=classic_sha,
+            expected_bytes=len(classic_payload),
+            verify_tls=False,
+        )
+        self.assertTrue(res_c["added"])
+        self.assertEqual(res_c["kind"], roms.MAC_CLASSIC_KIND)
+        self.assertEqual(stat.S_IMODE(Path(res_c["path"]).stat().st_mode), 0o600)
+
+        res_p = await store.download(
+            roms.PMAC_7500_KIND,
+            copyright_accepted=True,
+            urls=(f"{base}/pmac-7500-v2.rom",),
+            expected_sha256=pmac_sha,
+            expected_bytes=len(pmac_payload),
+            verify_tls=False,
+        )
+        self.assertTrue(res_p["added"])
+        self.assertEqual(res_p["kind"], roms.PMAC_7500_KIND)
+        self.assertEqual(stat.S_IMODE(Path(res_p["path"]).stat().st_mode), 0o600)
+        self.assertEqual({x["kind"] for x in store.list()}, {roms.MAC_CLASSIC_KIND, roms.PMAC_7500_KIND})
 
 
 if __name__ == "__main__":

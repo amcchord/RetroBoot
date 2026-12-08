@@ -72,6 +72,50 @@
       ]
     }
   ],
+  "retroboot_assets": [
+    {
+      "path": "emulator/compact68k/hw_m68k_mac_compact.c",
+      "destination": "hw/m68k/mac_compact.c",
+      "sha256": "87a990f60723c57adc87a137f4e61d48c087e8aa9ca82803ca0661f26d229561",
+      "bytes": 70882,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/compact68k/include_hw_m68k_mac_compact.h",
+      "destination": "include/hw/m68k/mac_compact.h",
+      "sha256": "009a9ef099f43292da5f5a563ee212e55bd5c6f6f077f2280550303887a92d0a",
+      "bytes": 4824,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/compact68k/hw_block_mac_iwm.c",
+      "destination": "hw/block/mac_iwm.c",
+      "sha256": "18018ecc037f38858efe93755c6410b3c5053c9b28b52953a302c1c62aa94baf",
+      "bytes": 41053,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/compact68k/include_hw_block_mac_iwm.h",
+      "destination": "include/hw/block/mac_iwm.h",
+      "sha256": "b863222cc78b78aa754ebdfd5f98ab63e801b09a8807dad515f23324f0aa16fd",
+      "bytes": 2752,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/compact68k/hw_scsi_ncr5380.c",
+      "destination": "hw/scsi/ncr5380.c",
+      "sha256": "b1e976f0b7c793f44f2eee3dbc439199ec803cb8aa3ad1bb11b35d9bb235bcc9",
+      "bytes": 19768,
+      "binary_private_input": false
+    },
+    {
+      "path": "emulator/compact68k/include_hw_scsi_ncr5380.h",
+      "destination": "include/hw/scsi/ncr5380.h",
+      "sha256": "35955888e6b0945271f9bb3c65f6c570fa49edf0cae1ac6c5e5dbc2529e29d58",
+      "bytes": 1392,
+      "binary_private_input": false
+    }
+  ],
   "retroboot_patches": [
     {
       "path": "emulator/patches/retroboot-display.patch",
@@ -260,6 +304,15 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-m68k-scsi-cd.patch",
+      "sha256": "8ca3adfc95ab21639bcf13156db37aaf681636ab9cdd03aa1714ccd4a1575a29",
+      "shared_with_ppc": false,
+      "purpose": "Apple CD-ROM scsi-cd quirks for compact68k/m68k: MODE SENSE page 0x31 (.App), MODE SELECT Apple vendor acceptance, READ TOC format 2/subchannel and MSF lead-in, and SET_CD_SPEED",
+      "files": [
+        "hw/scsi/scsi-disk.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-m68k-tcg-dispatch-branch-cache.patch",
       "sha256": "454339f256018a4d00e4716a7c96957d4137b2ba72f8a9b32c963140a399c187",
       "shared_with_ppc": false,
@@ -289,6 +342,23 @@
         "target/m68k/helper.h",
         "target/m68k/op_helper.c",
         "target/m68k/translate.c"
+      ]
+    },
+    {
+      "path": "emulator/compact68k/qemu-compact68k-build.patch",
+      "sha256": "c628e23b9aa240f11d67327f3be1ed05cedef1dff94bc099cb5926b66fdf4577",
+      "shared_with_ppc": false,
+      "purpose": "Compact Macintosh machines (mac128k, mac512k, macplus, macse, macclassic), IWM/SWIM floppy, NCR 5380 SCSI, and opt-in m68k addr-24bit CPU property",
+      "files": [
+        "hw/block/Kconfig",
+        "hw/block/meson.build",
+        "hw/m68k/Kconfig",
+        "hw/m68k/meson.build",
+        "hw/scsi/Kconfig",
+        "hw/scsi/meson.build",
+        "target/m68k/cpu.c",
+        "target/m68k/cpu.h",
+        "target/m68k/helper.c"
       ]
     },
     {
@@ -444,6 +514,7 @@
     "tcg-relaxed-guest-order": "retroboot-m68k-relaxed-guest-order.patch",
     "tcg-tb-evict": "retroboot-m68k-tb-evict.patch",
     "q800-scsi-disk-ibm": "classicmac-q800-scsi-disk.patch",
-    "nubus-qfb-placeholder-surface": "retroboot-qfb-placeholder-surface.patch"
+    "nubus-qfb-placeholder-surface": "retroboot-qfb-placeholder-surface.patch",
+    "compact-mac-1": "qemu-compact68k-build.patch"
   }
 }

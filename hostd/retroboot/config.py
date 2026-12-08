@@ -95,6 +95,11 @@ class Paths:
         return self.platinum_override or self.lib / "platinum"
 
     @property
+    def platinum_theme(self) -> Path:
+        """Image-embedded Platinum bundle (/usr/lib/retroboot/platinum-theme), fallback before user extraction."""
+        return self.lib / "platinum-theme"
+
+    @property
     def platinum_assets(self) -> Path:
         """Generated Platinum bundle (Apple-derived, from the user's own disk; served at /assets/platinum/)."""
         return self.data / "assets" / "platinum"

@@ -691,6 +691,7 @@ static const char *const art_search[] = {
     RB_ISPLASH_RUN_ART,                                                 /* the splash's copy */
     "/run/retroboot/live/medium/live/installer-startup.rbis",           /* the installer medium */
     "/var/lib/retroboot/assets/platinum/startup/installer-startup.rbis", /* the Platinum bundle */
+    "/usr/lib/retroboot/platinum-theme/startup/installer-startup.rbis", /* embedded Platinum theme */
 };
 
 bool rb_isplash_run_start(struct rb_isplash_run *r, struct rb_loop *loop, const char *art_path, uint64_t now,

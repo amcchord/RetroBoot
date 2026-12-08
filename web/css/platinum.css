@@ -2490,6 +2490,48 @@ button.net-row:disabled {
   margin-top: 4px;
 }
 
+.catalog-eras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.era-pill.is-selected {
+  background: var(--pt-highlight);
+  box-shadow: inset 1px 1px 0 #777, inset -1px -1px 0 #fff;
+  font-weight: bold;
+}
+
+.rom-group {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid #bbb;
+}
+
+.rom-group-title {
+  margin: 0 0 4px;
+  font: bold 11px/14px var(--small);
+  color: var(--ink);
+}
+
+.rom-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 3px 0;
+}
+
+.rom-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font: 12px/15px var(--app);
+}
+
 .badge-kids {
   background: #ffe6cc;
   border-color: #995500;

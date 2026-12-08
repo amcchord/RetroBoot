@@ -1,0 +1,379 @@
+--- a/include/hw/misc/mos6522.h
++++ b/include/hw/misc/mos6522.h
+@@ -169,6 +169,8 @@
+     uint32_t t2_hold_max_us;
+     bool t2_watch;              /* translation bookkeeping is on */
+     int64_t t2_held_since;      /* T2 due but held since (0: not held) */
++    uint32_t t2_boot_cap_us;    /* opt-in cap for 1ms ROM T2 calibration */
++    uint8_t t2_boot_calib_left;
+ };
+ 
+ #define TYPE_MOS6522 "mos6522"
+--- a/hw/misc/mos6522.c
++++ b/hw/misc/mos6522.c
+@@ -175,6 +175,14 @@
+ {
+     trace_mos6522_set_counter(1 + ti->index, val);
+     if (ti->index == 1) {
++        if (s->t2_boot_cap_us && s->t2_boot_calib_left > 0 &&
++            (s->ier & T2_INT) && val == 0x030c && ti->frequency) {
++            uint32_t cap = muldiv64(s->t2_boot_cap_us, ti->frequency, 1000000);
++            if (cap > 0 && val > cap) {
++                val = cap;
++            }
++            s->t2_boot_calib_left--;
++        }
+         s->t2_held_since = 0;
+         if (s->t2_hold && !s->t2_watch && s->coherent_timers) {
+             s->t2_watch = cpu_translation_watch();
+@@ -798,6 +806,7 @@
+     s->timers[1].latch = 0xffff;
+     s->t2_fired = s->coherent_timers;   /* not loaded since reset */
+     s->t2_held_since = 0;
++    s->t2_boot_calib_left = 4;
+     s->timers[1].next_irq_time = s->coherent_timers ? INT64_MAX : 0;
+     timer_del(s->timers[1].timer);
+ }
+--- a/include/hw/misc/macio/cuda.h
++++ b/include/hw/misc/macio/cuda.h
+@@ -107,6 +107,7 @@
+     bool sync_sr_unseen;    /* it was raised and the host has not seen it yet */
+     /* RetroBoot: ADB Talk replies carry the command byte (see cuda.c) */
+     bool adb_reply_cmd;
++    bool treq_on_tip_abort;
+ 
+     int data_in_size;
+     int data_in_index;
+--- a/hw/misc/macio/cuda.c
++++ b/hw/misc/macio/cuda.c
+@@ -181,6 +181,10 @@
+                     /* Host terminated open-ended transfer by negating TIP */
+                     s->data_in_size = 0;
+                     s->data_in_index = 0;
++                    if (s->treq_on_tip_abort) {
++                        ms->b |= TREQ;
++                        adb_autopoll_unblock(adb_bus);
++                    }
+                 }
+                 packet_received = (s->data_out_index > 0);
+                 /* always an IRQ at the end of transfer */
+@@ -966,6 +970,7 @@
+     DEFINE_PROP_BOOL("sync-sr-hold", CUDAState, sync_sr_hold, true),
+     /* RetroBoot: ADB Talk replies as command byte + data (Pippin) */
+     DEFINE_PROP_BOOL("adb-reply-cmd", CUDAState, adb_reply_cmd, false),
++    DEFINE_PROP_BOOL("treq-on-tip-abort", CUDAState, treq_on_tip_abort, false),
+ };
+ 
+ static void cuda_class_init(ObjectClass *oc, const void *data)
+@@ -1015,6 +1020,7 @@
+     DEFINE_PROP_BOOL("t2-hold", MOS6522State, t2_hold, true),
+     DEFINE_PROP_UINT32("x-t2-hold-quiet-us", MOS6522State, t2_hold_quiet_us, 100),
+     DEFINE_PROP_UINT32("x-t2-hold-max-us", MOS6522State, t2_hold_max_us, 4000),
++    DEFINE_PROP_UINT32("t2-boot-cap-us", MOS6522State, t2_boot_cap_us, 0),
+ };
+ 
+ static void mos6522_cuda_class_init(ObjectClass *oc, const void *data)
+--- a/include/hw/misc/macio/grandcentral.h
++++ b/include/hw/misc/macio/grandcentral.h
+@@ -68,6 +68,7 @@
+     MemoryRegion mace_mr;
+     MemoryRegion swim3_mr;
+     MemoryRegion enet_rom_mr;
++    MemoryRegion board_id_mr;
+     MemoryRegion nvram_addr_mr;
+     MemoryRegion nvram_data_mr;
+ 
+@@ -89,6 +90,22 @@
+     uint8_t nvram_data[GC_NVRAM_SIZE];
+     BlockBackend *nvram_blk;
+     uint64_t frequency;
++
++    /* Opt-in Old World PowerMac properties (false/0 keeps Pippin defaults) */
++    bool nvram_le;
++    uint32_t board_id;
++    bool curio_stub;
++    bool swim3_stub;
++    bool treq_on_tip_abort;
++    uint32_t t2_boot_cap_us;
++
++    uint8_t curio_regs[16];
++    uint8_t curio_fifo[16];
++    int curio_fifo_len;
++    uint8_t curio_stat;
++    uint8_t curio_intr;
++    uint8_t swim3_regs[16];
++    uint8_t swim3_mode;
+ };
+ 
+ #endif /* HW_MISC_MACIO_GRANDCENTRAL_H */
+--- a/hw/misc/macio/grandcentral.c
++++ b/hw/misc/macio/grandcentral.c
+@@ -143,6 +143,163 @@
+     return gc_mac_address[(addr >> 4) & 7];
+ }
+ 
++static uint64_t gc_curio_read(void *opaque, hwaddr addr, unsigned size)
++{
++    GrandCentralState *s = GRANDCENTRAL(opaque);
++    uint32_t reg = (addr >> 4) & 0x0FU;
++    uint8_t val = 0;
++
++    switch (reg) {
++    case 0x02: /* FIFO */
++        if (s->curio_fifo_len > 0) {
++            val = s->curio_fifo[0];
++            memmove(s->curio_fifo, s->curio_fifo + 1, --s->curio_fifo_len);
++        }
++        break;
++    case 0x04: /* RSTAT */
++        val = s->curio_stat;
++        break;
++    case 0x05: /* RINTR */
++        val = s->curio_intr;
++        s->curio_stat &= ~0x80U;
++        s->curio_intr = 0;
++        break;
++    case 0x06: /* RSEQ */
++        val = 0;
++        break;
++    case 0x07: /* RFLAGS */
++        val = s->curio_fifo_len & 0x1FU;
++        break;
++    default:
++        val = s->curio_regs[reg];
++        break;
++    }
++    return val;
++}
++
++static void gc_curio_write(void *opaque, hwaddr addr, uint64_t val64, unsigned size)
++{
++    GrandCentralState *s = GRANDCENTRAL(opaque);
++    uint32_t reg = (addr >> 4) & 0x0FU;
++    uint8_t val = (uint8_t)val64;
++
++    if (reg == 0x02) {
++        if (s->curio_fifo_len < (int)sizeof(s->curio_fifo)) {
++            s->curio_fifo[s->curio_fifo_len++] = val;
++        }
++        return;
++    }
++    if (reg == 0x03) { /* CMD */
++        uint8_t cmd = val & 0x7FU;
++        switch (cmd) {
++        case 0x01: /* FLUSH */
++            s->curio_fifo_len = 0;
++            break;
++        case 0x02: /* CHIP RESET */
++            memset(s->curio_regs, 0, sizeof(s->curio_regs));
++            s->curio_fifo_len = 0;
++            s->curio_stat = 0;
++            s->curio_intr = 0;
++            break;
++        case 0x03: /* BUS RESET */
++            s->curio_fifo_len = 0;
++            if (!(s->curio_regs[0x08] & 0x40U)) {
++                s->curio_stat = 0x80U;
++                s->curio_intr = 0x80U;
++            }
++            break;
++        case 0x41: /* SEL */
++        case 0x42: /* SELATN */
++        case 0x43: /* SELATNS */
++        case 0x44: /* ENABLE SEL */
++            /* No external targets attached: selection timeout (INTR_DC) */
++            s->curio_fifo_len = 0;
++            s->curio_stat = 0x80U;
++            s->curio_intr = 0x20U;
++            break;
++        default:
++            break;
++        }
++        return;
++    }
++    s->curio_regs[reg] = val;
++}
++
++static const MemoryRegionOps gc_curio_ops = {
++    .read = gc_curio_read,
++    .write = gc_curio_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 1 },
++};
++
++static uint64_t gc_board_id_read(void *opaque, hwaddr addr, unsigned size)
++{
++    GrandCentralState *s = GRANDCENTRAL(opaque);
++    return s->board_id;
++}
++
++static const MemoryRegionOps gc_board_id_ops = {
++    .read = gc_board_id_read,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static uint64_t gc_swim3_read(void *opaque, hwaddr addr, unsigned size)
++{
++    GrandCentralState *s = GRANDCENTRAL(opaque);
++    uint32_t reg = (addr >> 4) & 0x0FU;
++
++    switch (reg) {
++    case 0x02: { /* error: clear on read */
++        uint8_t err = s->swim3_regs[0x02];
++        s->swim3_regs[0x02] = 0;
++        return err;
++    }
++    case 0x06: /* mode0 / control */
++        return s->swim3_mode;
++    case 0x07: /* status / mode1: bit 2 = SENSE high (no floppy drive) */
++        return (s->swim3_mode & ~0x04U) | 0x04U;
++    case 0x08: { /* intr: clear on read */
++        uint8_t intr = s->swim3_regs[0x08];
++        s->swim3_regs[0x08] = 0;
++        return intr;
++    }
++    default:
++        return s->swim3_regs[reg];
++    }
++}
++
++static void gc_swim3_write(void *opaque, hwaddr addr, uint64_t val64, unsigned size)
++{
++    GrandCentralState *s = GRANDCENTRAL(opaque);
++    uint32_t reg = (addr >> 4) & 0x0FU;
++    uint8_t val = (uint8_t)val64;
++
++    switch (reg) {
++    case 0x06: /* control_bic / mode0 */
++        s->swim3_mode &= ~val;
++        break;
++    case 0x07: /* control_bis / mode1 */
++        s->swim3_mode |= val;
++        break;
++    case 0x08: /* intr (read-only flags) */
++        break;
++    default:
++        s->swim3_regs[reg] = val;
++        break;
++    }
++}
++
++static const MemoryRegionOps gc_swim3_ops = {
++    .read = gc_swim3_read,
++    .write = gc_swim3_write,
++    .endianness = DEVICE_BIG_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 1 },
++};
++
+ static const MemoryRegionOps gc_enet_rom_ops = {
+     .read = gc_enet_rom_read,
+     .endianness = DEVICE_BIG_ENDIAN,
+@@ -174,6 +331,20 @@
+     },
+ };
+ 
++static const MemoryRegionOps gc_nvram_addr_le_ops = {
++    .read = gc_nvram_addr_read,
++    .write = gc_nvram_addr_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++    },
++};
++
+ static uint64_t gc_nvram_data_read(void *opaque, hwaddr addr, unsigned size)
+ {
+     GrandCentralState *s = GRANDCENTRAL(opaque);
+@@ -257,7 +428,8 @@
+     memory_region_add_subregion(&s->bar, 0x08000,
+                                 sysbus_mmio_get_region(sbd, 0));
+ 
+-    memory_region_init_io(&s->curio_mr, OBJECT(d), &gc_stub_ops, s,
++    memory_region_init_io(&s->curio_mr, OBJECT(d),
++                          s->curio_stub ? &gc_curio_ops : &gc_stub_ops, s,
+                           "gc-curio-stub", 0x1000);
+     memory_region_add_subregion(&s->bar, 0x10000, &s->curio_mr);
+ 
+@@ -292,7 +464,8 @@
+     sysbus_connect_irq(sbd, 2, qdev_get_gpio_in(dev, GC_IRQ_DMA_AUDIO_IN));
+     macio_screamer_register_dma(&s->screamer, &s->dbdma, 0x10, 0x12);
+ 
+-    memory_region_init_io(&s->swim3_mr, OBJECT(d), &gc_stub_ops, s,
++    memory_region_init_io(&s->swim3_mr, OBJECT(d),
++                          s->swim3_stub ? &gc_swim3_ops : &gc_stub_ops, s,
+                           "gc-swim3-stub", 0x1000);
+     memory_region_add_subregion(&s->bar, 0x15000, &s->swim3_mr);
+ 
+@@ -299,6 +472,13 @@
+     /* The Pippin ROM reads ADB Talk replies as command byte + data, as Cuda
+      * sends them (qemu-pippin-cuda-adb-reply.patch, RetroBoot issue #14). */
+     qdev_prop_set_bit(DEVICE(&s->cuda), "adb-reply-cmd", true);
++    if (s->treq_on_tip_abort) {
++        qdev_prop_set_bit(DEVICE(&s->cuda), "treq-on-tip-abort", true);
++    }
++    if (s->t2_boot_cap_us) {
++        qdev_prop_set_uint32(DEVICE(&s->cuda.mos6522_cuda),
++                             "t2-boot-cap-us", s->t2_boot_cap_us);
++    }
+     if (!qdev_realize(DEVICE(&s->cuda), BUS(&s->macio_bus), errp)) {
+         return;
+     }
+@@ -321,6 +501,12 @@
+                           "gc-enet-rom", 0x1000);
+     memory_region_add_subregion(&s->bar, 0x19000, &s->enet_rom_mr);
+ 
++    if (s->board_id) {
++        memory_region_init_io(&s->board_id_mr, OBJECT(d), &gc_board_id_ops, s,
++                              "gc-board-id", 0x1000);
++        memory_region_add_subregion(&s->bar, 0x1A000, &s->board_id_mr);
++    }
++
+     if (s->nvram_blk) {
+         int64_t len = blk_getlength(s->nvram_blk);
+         if (len != GC_NVRAM_SIZE) {
+@@ -338,7 +524,9 @@
+         }
+     }
+ 
+-    memory_region_init_io(&s->nvram_addr_mr, OBJECT(d), &gc_nvram_addr_ops, s,
++    memory_region_init_io(&s->nvram_addr_mr, OBJECT(d),
++                          s->nvram_le ? &gc_nvram_addr_le_ops : &gc_nvram_addr_ops,
++                          s,
+                           "gc-nvram-addr", 0x1000);
+     memory_region_add_subregion(&s->bar, 0x1D000, &s->nvram_addr_mr);
+ 
+@@ -357,6 +545,12 @@
+     s->int_mask = 0;
+     s->int_levels = 0;
+     s->nvram_addr_hi = 0;
++    memset(s->curio_regs, 0, sizeof(s->curio_regs));
++    s->curio_fifo_len = 0;
++    s->curio_stat = 0;
++    s->curio_intr = 0;
++    memset(s->swim3_regs, 0, sizeof(s->swim3_regs));
++    s->swim3_mode = 0;
+     gc_update_cpu_irq(s);
+ }
+ 
+@@ -378,6 +572,12 @@
+ static const Property grandcentral_properties[] = {
+     DEFINE_PROP_UINT64("frequency", GrandCentralState, frequency, 16500000),
+     DEFINE_PROP_DRIVE("nvram-drive", GrandCentralState, nvram_blk),
++    DEFINE_PROP_BOOL("nvram-le", GrandCentralState, nvram_le, false),
++    DEFINE_PROP_UINT32("board-id", GrandCentralState, board_id, 0),
++    DEFINE_PROP_BOOL("curio-stub", GrandCentralState, curio_stub, false),
++    DEFINE_PROP_BOOL("swim3-stub", GrandCentralState, swim3_stub, false),
++    DEFINE_PROP_BOOL("treq-on-tip-abort", GrandCentralState, treq_on_tip_abort, false),
++    DEFINE_PROP_UINT32("t2-boot-cap-us", GrandCentralState, t2_boot_cap_us, 0),
+ };
+ 
+ static const VMStateDescription vmstate_grandcentral = {

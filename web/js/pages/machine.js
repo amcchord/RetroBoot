@@ -28,6 +28,14 @@ function summary() {
   let rows;
   if (fam === 'quadra800') {
     rows = [['Computer', FAMILY_TEXT.quadra800.machine], ['Processor', cpuLabel || FAMILY_TEXT.quadra800.cpu], row('machine.quadra_ram_mb')];
+  } else if (fam === 'compact68k') {
+    const model = appliedMachine?.settings?.model || 'macclassic';
+    const ramKb = appliedMachine?.settings?.ram_kb;
+    const ramStr = ramKb ? (ramKb < 1024 ? `${ramKb} KB` : `${ramKb / 1024} MB`) : null;
+    rows = [['Computer', FAMILY_TEXT.compact68k.machine], ['Model', model], ['Processor', cpuLabel || FAMILY_TEXT.compact68k.cpu], ramStr ? ['Memory', ramStr] : null];
+  } else if (fam === 'oldworld-ppc') {
+    const ramMb = appliedMachine?.settings?.ram_mb || 128;
+    rows = [['Computer', FAMILY_TEXT['oldworld-ppc'].machine], ['Processor', cpuLabel || FAMILY_TEXT['oldworld-ppc'].cpu], ['Memory', `${ramMb} MB`]];
   } else if (fam === 'powermac-g5') {
     rows = [
       ['Computer', FAMILY_TEXT['powermac-g5'].machine],
@@ -97,6 +105,11 @@ export function render() {
             const fam = startupFamily();
             if (fam === 'quadra800') {
               swap(el, h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.quadra800.cpu} (a 68k Mac is a ${FAMILY_TEXT.quadra800.machine}).`));
+              return;
+            }
+            if (fam === 'compact68k' || fam === 'oldworld-ppc') {
+              const ft = FAMILY_TEXT[fam];
+              swap(el, h('p', { class: 'muted small' }, `Processor: ${ft.cpu} (${ft.machine}).`));
               return;
             }
             const activeId = currentValue('machine.active');

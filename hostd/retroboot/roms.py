@@ -19,7 +19,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from . import quadra
-from .machines import POWERMAC_G5, PIPPIN, QUADRA800, MachineError, sha256_file
+from .machines import COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN, QUADRA800, MachineError, sha256_file
 from .util import TransferMeter, format_transfer_progress
 
 log = logging.getLogger("retroboot.roms")
@@ -28,20 +28,49 @@ ROM_MAX_BYTES = 4 * 1024 * 1024
 ATI_ROM_BYTES = 131_072
 ATI_MAX_USER_BYTES = 1_048_576
 PIPPIN_ROM_BYTES = 4_194_304
+MAC_128K_ROM_BYTES = 65_536
+MAC_512K_ROM_BYTES = 65_536
+MAC_PLUS_ROM_BYTES = 131_072
+MAC_SE_FDHD_ROM_BYTES = 262_144
+MAC_CLASSIC_ROM_BYTES = 524_288
+PMAC_7500_ROM_BYTES = 4_194_304
+PMAC_G3_BEIGE_ROM_BYTES = 4_194_304
 ATI_VENDOR_ID = 0x1002
 
 RADEON_9800_KIND = "ati-radeon-9800"
 RADEON_7000_KIND = "ati-radeon-7000"
 PIPPIN_KIND = "pippin"
 QUADRA_KIND = QUADRA800
+MAC_128K_KIND = "mac-128k"
+MAC_512K_KIND = "mac-512k"
+MAC_PLUS_KIND = "mac-plus"
+MAC_SE_FDHD_KIND = "mac-se-fdhd"
+MAC_CLASSIC_KIND = "mac-classic"
+PMAC_7500_KIND = "pmac-7500"
+PMAC_G3_BEIGE_KIND = "pmac-g3-beige"
 
 RADEON_9800_SHA256 = "55bfd73835cd358c5ea8a3ae9fa2f5589e22c83e5a5249229de8c7f042004dbb"
 RADEON_9800_SE_SHA256 = "66ac3e934736bce76155964cf9c5244d00611a8a2b610bdac3a57dc55edf9393"
 RADEON_7000_SHA256 = "471cfd4e58b0fddf7befc72ccf79ffd06460edc6a4c34cbae23ed9f329aebc0f"
 PIPPIN_KINKA13_SHA256 = "4e13dbbc5d9cc3e2169e52257a876bc60788fba262b7462347b3e7340b527365"
+MAC_128K_SHA256 = "13fe8312cf6167a2bb4351297b48cc1ee29c523b788e58270434742bfeda864c"
+MAC_512K_SHA256 = "fe6a1ceff5b3eefe32f20efea967cdf8cd4cada291ede040600e7f6c9e2dfc0e"
+MAC_PLUS_SHA256 = "dd908e2b65772a6b1f0c859c24e9a0d3dcde17b1c6a24f4abd8955846d7895e7"
+MAC_SE_FDHD_SHA256 = "bb0cb4786e2e004b701dda9bec475598bc82a4f27eb7b11e6b78dfcee1434f71"
+MAC_CLASSIC_SHA256 = "c1c47260bacac2473e21849925fbfdf48e5ab584aaef7c6d54569d0cb6b41cce"
+PMAC_7500_SHA256 = "098b588dbe12fdfa3d388636e431ccae69cd1c6e984801267b9b2602babbfd22"
+PMAC_G3_BEIGE_SHA256 = "6e389f7f2621d0a8e0302a68946cb49eef4fe17a650a0b5da1c0314e53b5c55c"
 
 RADEON_9800_URL = "https://mcchord.net/classicmac/roms/ati-radeon-9800-g5-v1.rom"
 RADEON_7000_URL = "https://mcchord.net/classicmac/roms/ati-radeon-7000-g5-v1.rom"
+QUADRA_ROM_URL = "https://mcchord.net/classicmac/roms/quadra-800-v1.rom"
+MAC_128K_URL = "https://mcchord.net/classicmac/roms/mac-128k-v1.rom"
+MAC_512K_URL = "https://mcchord.net/classicmac/roms/mac-512k-v1.rom"
+MAC_PLUS_URL = "https://mcchord.net/classicmac/roms/mac-plus-v3.rom"
+MAC_SE_FDHD_URL = "https://mcchord.net/classicmac/roms/mac-se-fdhd-v1.rom"
+MAC_CLASSIC_URL = "https://mcchord.net/classicmac/roms/mac-classic-v1.rom"
+PMAC_7500_URL = "https://mcchord.net/classicmac/roms/pmac-7500-v2.rom"
+PMAC_G3_BEIGE_URL = "https://mcchord.net/classicmac/roms/pmac-g3-beige-v3.rom"
 PIPPIN_ROM_URLS = (
     "https://archive.org/download/mame-0.221-roms-merged/pippin.zip/bandai%20pippin%2C19960920%20-%20kinka%201.3%2C-%203e6b3ee4-a52528e9ce8c.rom",
     "https://archive.org/download/mame-0.205-roms-merged/pippin.zip/bandai%20pippin%2C19960920%20-%20kinka%201.3%2C-%203e6b3ee4-a52528e9ce8c.rom",
@@ -60,6 +89,18 @@ KNOWN_PIPPIN_SHA1: dict[str, str] = {
 }
 
 ROM_SPECS: dict[str, dict[str, Any]] = {
+    QUADRA_KIND: {
+        "kind": QUADRA_KIND,
+        "family": QUADRA800,
+        "filename": f"{quadra.ROM_SHA256}.rom",
+        "urls": (QUADRA_ROM_URL,),
+        "env_override": "RETROBOOT_QUADRA_ROM_URL",
+        "sha256": quadra.ROM_SHA256,
+        "size_bytes": quadra.ROMS[quadra.ROM_SHA256]["bytes"],
+        "label": quadra.ROMS[quadra.ROM_SHA256]["label"],
+        "models": quadra.ROMS[quadra.ROM_SHA256]["models"],
+        "downloadable": True,
+    },
     RADEON_9800_KIND: {
         "kind": RADEON_9800_KIND,
         "family": POWERMAC_G5,
@@ -96,7 +137,112 @@ ROM_SPECS: dict[str, dict[str, Any]] = {
         "models": "Apple / Bandai Pippin",
         "downloadable": True,
     },
+    MAC_128K_KIND: {
+        "kind": MAC_128K_KIND,
+        "family": COMPACT_68K,
+        "filename": "mac-128k.rom",
+        "urls": (MAC_128K_URL,),
+        "env_override": "RETROBOOT_MAC_128K_ROM_URL",
+        "sha256": MAC_128K_SHA256,
+        "size_bytes": MAC_128K_ROM_BYTES,
+        "label": "Macintosh 128K ROM (64 KB)",
+        "models": "Macintosh 128K",
+        "downloadable": True,
+    },
+    MAC_512K_KIND: {
+        "kind": MAC_512K_KIND,
+        "family": COMPACT_68K,
+        "filename": "mac-512k.rom",
+        "urls": (MAC_512K_URL,),
+        "env_override": "RETROBOOT_MAC_512K_ROM_URL",
+        "sha256": MAC_512K_SHA256,
+        "size_bytes": MAC_512K_ROM_BYTES,
+        "label": "Macintosh 512K ROM (64 KB)",
+        "models": "Macintosh 512K",
+        "downloadable": True,
+    },
+    MAC_PLUS_KIND: {
+        "kind": MAC_PLUS_KIND,
+        "family": COMPACT_68K,
+        "filename": "mac-plus.rom",
+        "urls": (MAC_PLUS_URL,),
+        "env_override": "RETROBOOT_MAC_PLUS_ROM_URL",
+        "sha256": MAC_PLUS_SHA256,
+        "size_bytes": MAC_PLUS_ROM_BYTES,
+        "label": "Macintosh Plus v3 ROM (128 KB)",
+        "models": "Macintosh Plus",
+        "downloadable": True,
+    },
+    MAC_SE_FDHD_KIND: {
+        "kind": MAC_SE_FDHD_KIND,
+        "family": COMPACT_68K,
+        "filename": "mac-se-fdhd.rom",
+        "urls": (MAC_SE_FDHD_URL,),
+        "env_override": "RETROBOOT_MAC_SE_FDHD_ROM_URL",
+        "sha256": MAC_SE_FDHD_SHA256,
+        "size_bytes": MAC_SE_FDHD_ROM_BYTES,
+        "label": "Macintosh SE (FDHD) ROM (256 KB)",
+        "models": "Macintosh SE (FDHD)",
+        "downloadable": True,
+    },
+    MAC_CLASSIC_KIND: {
+        "kind": MAC_CLASSIC_KIND,
+        "family": COMPACT_68K,
+        "filename": "mac-classic.rom",
+        "urls": (MAC_CLASSIC_URL,),
+        "env_override": "RETROBOOT_MAC_CLASSIC_ROM_URL",
+        "sha256": MAC_CLASSIC_SHA256,
+        "size_bytes": MAC_CLASSIC_ROM_BYTES,
+        "label": "Macintosh Classic ROM (512 KB)",
+        "models": "Macintosh Classic",
+        "downloadable": True,
+    },
+    PMAC_7500_KIND: {
+        "kind": PMAC_7500_KIND,
+        "family": OLDWORLD_PPC,
+        "filename": "pmac-7500.rom",
+        "urls": (PMAC_7500_URL,),
+        "env_override": "RETROBOOT_PMAC_7500_ROM_URL",
+        "sha256": PMAC_7500_SHA256,
+        "size_bytes": PMAC_7500_ROM_BYTES,
+        "label": "Power Mac 7500/8500/9500 v2 ROM (4 MB)",
+        "models": "Power Macintosh 7200, 7500, 8500 and 9500",
+        "downloadable": True,
+    },
+    PMAC_G3_BEIGE_KIND: {
+        "kind": PMAC_G3_BEIGE_KIND,
+        "family": OLDWORLD_PPC,
+        "filename": "pmac-g3-beige.rom",
+        "urls": (PMAC_G3_BEIGE_URL,),
+        "env_override": "RETROBOOT_PMAC_G3_BEIGE_ROM_URL",
+        "sha256": PMAC_G3_BEIGE_SHA256,
+        "size_bytes": PMAC_G3_BEIGE_ROM_BYTES,
+        "label": "Power Mac G3 Beige v3 ROM (4 MB)",
+        "models": "Power Macintosh G3 (Beige)",
+        "downloadable": True,
+    },
 }
+
+SYSTEM_ROM_KINDS: tuple[str, ...] = (
+    MAC_128K_KIND,
+    MAC_512K_KIND,
+    MAC_PLUS_KIND,
+    MAC_SE_FDHD_KIND,
+    MAC_CLASSIC_KIND,
+    PMAC_7500_KIND,
+    PMAC_G3_BEIGE_KIND,
+)
+
+KNOWN_SYSTEM_ROM_SHA256: dict[str, tuple[str, str]] = {
+    ROM_SPECS[k]["sha256"]: (k, ROM_SPECS[k]["label"]) for k in SYSTEM_ROM_KINDS
+}
+
+SLOT_KINDS: tuple[str, ...] = (
+    RADEON_9800_KIND,
+    RADEON_7000_KIND,
+    PIPPIN_KIND,
+    *SYSTEM_ROM_KINDS,
+)
 
 
 class RomError(quadra.RomError):
@@ -156,19 +302,57 @@ def validate_pippin_rom_bytes(data: bytes) -> tuple[str, str]:
     """Validate a 4 MiB Pippin Kinka ROM buffer; return ``(label, sha1_hex)``."""
     if len(data) != PIPPIN_ROM_BYTES:
         raise RomError(f"Pippin boot ROMs must be exactly 4 MB ({PIPPIN_ROM_BYTES} bytes).")
+    sha256 = hashlib.sha256(data).hexdigest()
+    if sha256 in KNOWN_SYSTEM_ROM_SHA256:
+        raise RomError("That is a Power Macintosh ROM, not an Apple Pippin ROM.")
     sha1 = hashlib.sha1(data).hexdigest()
     label = KNOWN_PIPPIN_SHA1.get(sha1, "Pippin Boot ROM (4 MB)")
     return label, sha1
+
+
+def validate_system_rom_bytes(data: bytes, kind: str) -> str:
+    """Validate a System 1–9 Compact 68k or Old World Power Mac ROM buffer; return its label."""
+    if kind not in SYSTEM_ROM_KINDS:
+        raise RomError(f"Unsupported system ROM kind: {kind!r}.")
+    spec = ROM_SPECS[kind]
+    want_bytes = int(spec["size_bytes"])
+    if len(data) != want_bytes:
+        kb = want_bytes // 1024
+        sz_lbl = f"{want_bytes // (1024 * 1024)} MB" if want_bytes >= 1024 * 1024 else f"{kb} KB"
+        raise RomError(f"{spec['models']} ROMs must be exactly {sz_lbl} ({want_bytes} bytes).")
+    digest = hashlib.sha256(data).hexdigest()
+    if digest in KNOWN_SYSTEM_ROM_SHA256:
+        actual_kind, label = KNOWN_SYSTEM_ROM_SHA256[digest]
+        if actual_kind != kind:
+            raise RomError(f"That ROM belongs to {ROM_SPECS[actual_kind]['models']}, not {spec['models']}.")
+        return label
+    return spec["label"]
 
 
 class RomManager(quadra.RomStore):
     """Stores and validates Quadra 800, Power Mac G5 ATI, and Pippin ROMs under ``paths.roms_dir``."""
 
     def _slot_path(self, kind: str) -> Path | None:
+        if kind == QUADRA_KIND:
+            return self.path(quadra.ROM_SHA256)
         spec = ROM_SPECS.get(kind)
         return self.root / spec["filename"] if spec else None
 
     def _valid_slot_info(self, kind: str) -> dict | None:
+        if kind == QUADRA_KIND:
+            sha = quadra.ROM_SHA256
+            info = quadra.rom_info(sha)
+            if info is None or not self._good(sha):
+                return None
+            return {
+                "kind": QUADRA_KIND,
+                "sha256": sha,
+                "family": info["family"],
+                "label": info["label"],
+                "models": info["models"],
+                "bytes": info["bytes"],
+                "size_bytes": info["bytes"],
+            }
         spec = ROM_SPECS.get(kind)
         p = self._slot_path(kind)
         if spec is None or p is None:
@@ -189,6 +373,8 @@ class RomManager(quadra.RomStore):
                 resolved_kind, label = validate_ati_rom_bytes(data, kind)
                 if resolved_kind != kind and sha256 in KNOWN_ATI_SHA256:
                     return None
+            elif kind in SYSTEM_ROM_KINDS:
+                label = validate_system_rom_bytes(data, kind)
             else:
                 label, _ = validate_pippin_rom_bytes(data)
         except RomError:
@@ -206,7 +392,7 @@ class RomManager(quadra.RomStore):
     def list(self) -> list[dict]:
         """Return all verified ROMs currently present on disk (empty when none are installed)."""
         out = [dict(item, kind=QUADRA_KIND, size_bytes=item["bytes"]) for item in super().list()]
-        for kind in (RADEON_9800_KIND, RADEON_7000_KIND, PIPPIN_KIND):
+        for kind in SLOT_KINDS:
             info = self._valid_slot_info(kind)
             if info is not None:
                 out.append(info)
@@ -225,10 +411,10 @@ class RomManager(quadra.RomStore):
             "models": q_info["models"],
             "sha256": quadra.ROM_SHA256,
             "size_bytes": q_info["bytes"],
-            "downloadable": False,
-            "copyright_required": False,
+            "downloadable": True,
+            "copyright_required": True,
         })
-        for kind in (RADEON_9800_KIND, RADEON_7000_KIND, PIPPIN_KIND):
+        for kind in SLOT_KINDS:
             spec = ROM_SPECS[kind]
             present = self._valid_slot_info(kind)
             out.append({
@@ -289,6 +475,9 @@ class RomManager(quadra.RomStore):
                 if sha in KNOWN_ATI_SHA256:
                     k, lbl = KNOWN_ATI_SHA256[sha]
                     return self._store_slot_bytes(k, data, lbl)
+                if sha in KNOWN_SYSTEM_ROM_SHA256:
+                    k, lbl = KNOWN_SYSTEM_ROM_SHA256[sha]
+                    return self._store_slot_bytes(k, data, lbl)
                 if len(data) == PIPPIN_ROM_BYTES:
                     lbl, _ = validate_pippin_rom_bytes(data)
                     return self._store_slot_bytes(PIPPIN_KIND, data, lbl)
@@ -307,6 +496,9 @@ class RomManager(quadra.RomStore):
         if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
             resolved_kind, label = validate_ati_rom_bytes(data, kind)
             return self._store_slot_bytes(resolved_kind, data, label)
+        if kind in SYSTEM_ROM_KINDS:
+            label = validate_system_rom_bytes(data, kind)
+            return self._store_slot_bytes(kind, data, label)
         label, _ = validate_pippin_rom_bytes(data)
         return self._store_slot_bytes(PIPPIN_KIND, data, label)
 
@@ -323,6 +515,9 @@ class RomManager(quadra.RomStore):
             if sha in KNOWN_ATI_SHA256:
                 k, lbl = KNOWN_ATI_SHA256[sha]
                 return self._store_slot_bytes(k, data, lbl)
+            if sha in KNOWN_SYSTEM_ROM_SHA256:
+                k, lbl = KNOWN_SYSTEM_ROM_SHA256[sha]
+                return self._store_slot_bytes(k, data, lbl)
             if len(data) == PIPPIN_ROM_BYTES:
                 lbl, _ = validate_pippin_rom_bytes(data)
                 return self._store_slot_bytes(PIPPIN_KIND, data, lbl)
@@ -337,6 +532,9 @@ class RomManager(quadra.RomStore):
             raise RomError(f"Unsupported ROM kind: {kind}")
         if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
             _, label = validate_ati_rom_bytes(data, kind)
+            return self._store_slot_bytes(kind, data, label)
+        if kind in SYSTEM_ROM_KINDS:
+            label = validate_system_rom_bytes(data, kind)
             return self._store_slot_bytes(kind, data, label)
         label, _ = validate_pippin_rom_bytes(data)
         return self._store_slot_bytes(PIPPIN_KIND, data, label)
@@ -366,7 +564,7 @@ class RomManager(quadra.RomStore):
         verify_tls: bool = True,
         timeout: float = 30.0,
     ) -> dict:
-        """Download and SHA-256 verify a G5 Radeon or Pippin ROM over HTTPS."""
+        """Download and SHA-256 verify a Quadra 800, G5 Radeon, or Pippin ROM over HTTPS."""
         if kind not in ROM_SPECS:
             raise RomError(f"Automatic download is not supported for {kind!r}.")
         if not copyright_accepted:
@@ -374,8 +572,10 @@ class RomManager(quadra.RomStore):
 
         spec = ROM_SPECS[kind]
         targets = urls if urls is not None else resolved_download_urls(kind)
-        want_sha = (expected_sha256 or spec["sha256"]).lower()
-        want_bytes = int(expected_bytes or spec["size_bytes"])
+        default_sha = quadra.ROM_SHA256 if kind == QUADRA_KIND else spec["sha256"]
+        default_bytes = quadra.ROMS[quadra.ROM_SHA256]["bytes"] if kind == QUADRA_KIND else spec["size_bytes"]
+        want_sha = (expected_sha256 or default_sha).lower()
+        want_bytes = int(expected_bytes or default_bytes)
         dest = self._slot_path(kind)
         assert dest is not None
 
@@ -482,7 +682,7 @@ async def _https_get(session, url: str, headers: dict[str, str] | None = None):
     from yarl import URL
 
     current = url
-    req_headers = {"User-Agent": "RetroBoot/5.2.2", "Accept-Encoding": "identity", **(headers or {})}
+    req_headers = {"User-Agent": "RetroBoot/6.0.1", "Accept-Encoding": "identity", **(headers or {})}
     for _ in range(8):
         resp = await session.get(current, headers=req_headers, allow_redirects=False)
         if resp.status in (301, 302, 303, 307, 308):

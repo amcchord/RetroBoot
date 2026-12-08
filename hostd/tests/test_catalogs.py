@@ -363,6 +363,37 @@ class ArrangeTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_os_labels_and_family_gating_for_compact_and_oldworld(self):
+        for ver, expected in (
+            ("1.1", "System 1.1"),
+            ("6.0.8", "System 6.0.8"),
+            ("7.5.5", "System 7.5.5"),
+            ("7.6.1", "Mac OS 7.6.1"),
+            ("8.1", "Mac OS 8.1"),
+            ("9.2.2", "Mac OS 9.2.2"),
+            ("10.4.11", "Mac OS X 10.4.11"),
+        ):
+            self.assertEqual(catalogs.os_label(ver), expected)
+        self.assertEqual(catalogs.entry_family({"machineFamily": "compact68k"}), "compact68k")
+        self.assertEqual(catalogs.entry_family({"machineFamily": "oldworldPpc"}), "oldworld-ppc")
+        self.assertEqual(catalogs.entry_family({"machineFamily": "pmac7500"}), "oldworld-ppc")
+
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        helpers.make_package(root)
+        helpers.make_m68k_package(root)
+        paths = helpers.make_config(root).paths
+        self.assertEqual(catalogs.runnable_families(paths), {"powermac", "quadra800"})
+
+        for pkg_dir, feat in ((paths.qemu_m68k_package, "compact-mac-1"),
+                              (paths.qemu_package, "oldworld-pmac7500-1")):
+            mf = pkg_dir / "manifest.json"
+            data = json.loads(mf.read_text())
+            data["features"] = list(set(data.get("features", [])) | {feat, "display-retroboot"})
+            mf.write_text(json.dumps(data))
+        self.assertEqual(catalogs.runnable_families(paths),
+                         {"powermac", "quadra800", "compact68k", "oldworld-ppc"})
+
 
 if __name__ == "__main__":
     unittest.main()

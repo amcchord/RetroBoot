@@ -1,0 +1,79 @@
+--- a/hw/pci-host/Kconfig
++++ b/hw/pci-host/Kconfig
+@@ -112,3 +112,7 @@
+     select PCI
+     select EMPTY_SLOT
+     select I8259
++
++config BANDIT_PCI
++    bool
++    select PCI
+--- a/hw/pci-host/meson.build
++++ b/hw/pci-host/meson.build
+@@ -19,6 +19,7 @@
+ pci_ss.add(when: 'CONFIG_PPC440_PCIX', if_true: files('ppc440_pcix.c'))
+ pci_ss.add(when: 'CONFIG_RAVEN_PCI', if_true: files('raven.c'))
+ pci_ss.add(when: 'CONFIG_GRACKLE_PCI', if_true: files('grackle.c'))
++pci_ss.add(when: 'CONFIG_BANDIT_PCI', if_true: files('bandit.c'))
+ # NewWorld PowerMac
+ pci_ss.add(when: 'CONFIG_UNIN_PCI', if_true: files('uninorth.c'))
+ # PowerPC E500 boards
+--- a/hw/display/Kconfig
++++ b/hw/display/Kconfig
+@@ -137,6 +137,10 @@
+     bool
+     select FRAMEBUFFER
+ 
++config MAC_CONTROL
++    bool
++    select FRAMEBUFFER
++
+ config XLNX_DISPLAYPORT
+     bool
+     # defaults to "N", enabled by specific boards
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -32,6 +32,7 @@
+ system_ss.add(when: 'CONFIG_CG3', if_true: files('cg3.c'))
+ system_ss.add(when: 'CONFIG_MACFB', if_true: files('macfb.c'))
+ system_ss.add(when: 'CONFIG_PIPPIN_TAOS', if_true: files('pippin_taos.c'))
++system_ss.add(when: 'CONFIG_MAC_CONTROL', if_true: files('mac_control.c'))
+ system_ss.add(when: 'CONFIG_NEXTCUBE', if_true: files('next-fb.c'))
+ 
+ system_ss.add(when: 'CONFIG_VGA', if_true: files('vga.c'))
+--- a/hw/ppc/Kconfig
++++ b/hw/ppc/Kconfig
+@@ -148,6 +148,22 @@
+     select PIPPIN_TAOS
+     select GRANDCENTRAL
+ 
++config MAC_PMAC7500
++    bool
++    default y
++    depends on PPC
++    imply PCI_DEVICES
++    select ADB
++    select MACIO
++    select CUDA
++    select MAC_DBDMA
++    select ESCC
++    select SCREAMER
++    select MAC_MESH
++    select GRANDCENTRAL
++    select BANDIT_PCI
++    select MAC_CONTROL
++
+ config MAC_NEWWORLD
+     bool
+     default y
+--- a/hw/ppc/meson.build
++++ b/hw/ppc/meson.build
+@@ -75,6 +75,8 @@
+ ppc_ss.add(when: 'CONFIG_MAC_OLDWORLD', if_true: files('mac_oldworld.c'))
+ # Apple / Bandai Pippin
+ ppc_ss.add(when: 'CONFIG_MAC_PIPPIN', if_true: files('mac_pippin.c'))
++# Power Macintosh 7500/8500/9500 (TNT)
++ppc_ss.add(when: 'CONFIG_MAC_PMAC7500', if_true: files('mac_pmac7500.c'))
+ # NewWorld PowerMac
+ ppc_ss.add(when: 'CONFIG_MAC_NEWWORLD', if_true: files('mac_newworld.c'))
+ # e500

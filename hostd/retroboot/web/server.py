@@ -741,7 +741,7 @@ class WebServer:
         (GET /api/v1/machines ``blank_kinds``): powermac (default) or quadra800, a 68k Mac,
         which needs the 68k emulator and a Quadra 800 ROM (POST /api/v1/roms)."""
         data = await self.body(request, required=True)
-        unknown = set(data) - {"name", "size_gb", "family", "guest_os"}
+        unknown = set(data) - {"name", "size_gb", "family", "guest_os", "compact_model"}
         if unknown:
             raise ApiError(422, "invalid", "Unknown fields.", {k: "Unknown field." for k in sorted(unknown)})
         if self.hostd.mode != "normal":
@@ -749,9 +749,18 @@ class WebServer:
         family = data.get("family", "powermac")
         if not isinstance(family, str):
             raise ApiError(422, "invalid", "Choose the kind of Mac.", {"family": "powermac or quadra800."})
+        compact_model = data.get("compact_model", "macclassic")
+        if not isinstance(compact_model, str):
+            raise ApiError(422, "invalid", "Choose a Compact Macintosh model.")
         try:
-            m = self.hostd.create_blank_machine(data.get("name"), data.get("size_gb"), origin="web", family=family,
-                                                guest_os=data.get("guest_os", "classic"))
+            m = self.hostd.create_blank_machine(
+                data.get("name"),
+                data.get("size_gb", 1),
+                origin="web",
+                family=family,
+                guest_os=data.get("guest_os", "classic"),
+                compact_model=compact_model,
+            )
         except MachineError as exc:
             raise ApiError(422, "invalid", str(exc))
         return web.json_response({"machine": m}, status=201)
@@ -797,11 +806,13 @@ class WebServer:
     async def roms_list(self, request):
         """The Mac ROMs on this computer (hashes and names only, never their bytes) and slot catalog."""
         h = self.hostd
-        from .. import g5, pippin, quadra
+        from .. import compact68k, g5, oldworld, pippin, quadra
         return web.json_response({
             "roms": h.roms.list(),
             "kinds": h.roms.catalog_status(),
             "emulator_68k": quadra.package_present(h.paths),
+            "emulator_compact68k": compact68k.package_capable(h.paths.qemu_m68k_package),
+            "emulator_oldworld": oldworld.package_capable(h.paths.qemu_package),
             "emulator_g5": g5.package_capable(h.paths.qemu_g5_package),
             "emulator_pippin": pippin.package_capable(h.paths.qemu_package),
             "accepted": [{"label": i["label"], "models": i["models"]}
@@ -842,7 +853,7 @@ class WebServer:
         return web.json_response({"rom": info}, status=201 if info["added"] else 200)
 
     async def roms_download(self, request):
-        """Download a G5 ATI or Pippin ROM with copyright acceptance -> 202 Job."""
+        """Download a Quadra 800, G5 ATI, or Pippin ROM with copyright acceptance -> 202 Job."""
         from .. import roms
         if self.hostd.mode != "normal":
             raise ApiError(409, "installer", "ROMs can't be downloaded while the installer is running.")
@@ -1100,18 +1111,24 @@ class WebServer:
                             content_type="text/html")
 
     async def platinum_file(self, request):
-        """The generated Platinum bundle (fonts, icons, sprites).  The client versions every URL
-        with the manifest's build id, so everything but the manifest can be cached for good."""
+        """The generated Platinum bundle (fonts, icons, sprites), falling back to the
+        image-embedded theme (/usr/lib/retroboot/platinum-theme).  The client versions
+        every URL with the manifest's build id, so everything but the manifest can be
+        cached for good."""
         rel = request.match_info["path"]
-        root = self.hostd.paths.platinum_assets
         if "\0" in rel or any(part in ("..", "") or part.startswith(".") for part in rel.split("/")):
             raise web.HTTPNotFound()
-        try:
-            root = root.resolve(strict=True)
-            p = (root / rel).resolve(strict=True)
-        except (OSError, RuntimeError):
-            raise web.HTTPNotFound()
-        if not str(p).startswith(str(root) + os.sep) or not p.is_file():
+        p = None
+        for candidate_root in (self.hostd.paths.platinum_assets, self.hostd.paths.platinum_theme):
+            try:
+                root = candidate_root.resolve(strict=True)
+                cand = (root / rel).resolve(strict=True)
+            except (OSError, RuntimeError):
+                continue
+            if str(cand).startswith(str(root) + os.sep) and cand.is_file():
+                p = cand
+                break
+        if p is None:
             raise web.HTTPNotFound()
         cache = "no-cache" if rel == "manifest.json" else "public, max-age=31536000, immutable"
         ctype = {".ttf": "font/ttf", ".png": "image/png", ".json": "application/json"}.get(p.suffix, "application/octet-stream")

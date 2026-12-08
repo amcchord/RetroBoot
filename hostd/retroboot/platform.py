@@ -171,13 +171,13 @@ class Platform:
 
     @property
     def machine_families(self) -> frozenset[str]:
-        """512 MB Zero images run only the 68040 Mac; ARM64 Pi 4/5/Gemini run PowerPC/68k/Pippin;
+        """512 MB Zero images run only the 68040 Mac; ARM64 Pi 4/5/Gemini run PowerPC/68k/OldWorld/Pippin;
         x86_64 PCs additionally support Power Mac G5."""
         if self.is_zero2w:
             return frozenset(("quadra800",))
         if self.is_raspberry_pi or self.is_gemini or self.machine in ("aarch64", "arm64"):
-            return frozenset(("powermac", "quadra800", "pippin"))
-        return frozenset(("powermac", "quadra800", "powermac-g5", "pippin"))
+            return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "pippin"))
+        return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "powermac-g5", "pippin"))
 
     def machine_unavailable(self, family: str) -> str | None:
         if family not in self.machine_families:

@@ -443,6 +443,41 @@ def pippin_contract():
             proc.terminate();proc.wait(timeout=10)
     return 'pass'
 checks['pippin']=pippin_contract()
+def pmac7500_contract():
+    """Old World pmac7500 runtime: -M pmac7500 machine, bandit/hammerhead/mac-control
+    devices, and oldworld-pmac7500-1 package feature."""
+    assert 'pmac7500' in output('-machine', 'help')
+    for dev in ('bandit-pcihost', 'hammerhead', 'mac-control'):
+        output('-device', f'{dev},help')
+    if (p/'manifest.json').exists():
+        feats = set(json.loads((p/'manifest.json').read_text()).get('features', []))
+        assert 'oldworld-pmac7500-1' in feats, feats
+    with tempfile.TemporaryDirectory(prefix='retroboot-pmac7500-') as tmp:
+        rom = Path(tmp)/'pmac7500-dummy.rom'
+        rom.write_bytes(b'\x00'*(4*1024*1024))
+        args=[str(q),'-M','pmac7500','-m','128',
+              '-bios',str(rom),'-display','none',
+              '-qmp',f'unix:{tmp}/qmp.sock,server=on,wait=off','-S']
+        proc=subprocess.Popen(args,stderr=subprocess.PIPE,text=True)
+        try:
+            for _ in range(100):
+                if os.path.exists(f'{tmp}/qmp.sock'):
+                    break
+                time.sleep(0.05)
+            with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+                client.settimeout(10);client.connect(f'{tmp}/qmp.sock');f=client.makefile('rw');json.loads(f.readline())
+                def qmp(command,arguments=None):
+                    f.write(json.dumps({'execute':command,**({'arguments':arguments} if arguments else {})})+'\n');f.flush()
+                    return json.loads(f.readline())
+                assert 'return' in qmp('qmp_capabilities')
+                st = qmp('query-status')
+                assert 'return' in st and st['return'].get('status') in ('prelaunch', 'paused') and st['return'].get('running') is False, st
+                qdevs = qmp('query-pci')
+                assert 'return' in qdevs and len(qdevs['return']) >= 1, qdevs
+        finally:
+            proc.terminate();proc.wait(timeout=10)
+    return 'pass'
+checks['pmac7500']=pmac7500_contract()
 def screamer_dma_pacing():
     """Mac OS's double-buffered sound DMA must complete one half at a time at
     the codec's pace (QuickTime movies, alerts, Sound control panel), and a

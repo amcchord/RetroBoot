@@ -34,11 +34,10 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import sparsetar
-from .machines import (ALL_OSX_PROFILES, OSX_CATALOG_FAMILY, OSX_PROFILES, OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC,
-                       POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE, TEMPLATE_FAMILIES,
-                       MachineError, MachineRegistry,
-                       direct_framebuffer, family_fields, family_of_template, guest_os_of_template, unique_machine_id,
-                       validate_meta)
+from .machines import (ALL_OSX_PROFILES, COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_PROFILES,
+                       OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC, POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE,
+                       TEMPLATE_FAMILIES, MachineError, MachineRegistry, direct_framebuffer, family_fields,
+                       family_of_template, guest_os_of_template, unique_machine_id, validate_meta)
 from .util import TransferMeter, atomic_write_json, format_transfer_progress, run as run_cmd, wall
 
 log = logging.getLogger("retroboot.catalog")
@@ -82,6 +81,12 @@ def secure_url(url) -> bool:
 def validate_entry(e) -> dict:
     if not isinstance(e, dict):
         raise ImportError_("A machine contains invalid download information.", "invalid_catalog")
+    fam = e.get("machineFamily")
+    if fam is not None and (not isinstance(fam, str) or fam not in TEMPLATE_FAMILIES):
+        raise ImportError_("This kind of Mac isn't supported by this RetroBoot.", "unsupported")
+    resolved_fam = TEMPLATE_FAMILIES.get(fam, POWERMAC) if fam is not None else POWERMAC
+    is_compact = resolved_fam == COMPACT_68K
+    min_installed = 1 if is_compact else 512
     ok = (isinstance(e.get("id"), str) and ID_RE.fullmatch(e["id"]) and not e["id"].startswith(".")
           and _text(e.get("name"), 100) and _text(e.get("summary"), 1000)
           and _text(e.get("osVersion"), 80) and _text(e.get("gxMetalVersion", "n/a"), 80)
@@ -89,7 +94,7 @@ def validate_entry(e) -> dict:
           and VERSION_RE.fullmatch(e.get("minimumAppVersion", "3.0.0"))
           and secure_url(e.get("archiveURL"))
           and type(e.get("archiveBytes")) is int and 0 < e["archiveBytes"] <= MAX_ARCHIVE
-          and type(e.get("installedBytes")) is int and 512 <= e["installedBytes"] <= MAX_ARCHIVE
+          and type(e.get("installedBytes")) is int and min_installed <= e["installedBytes"] <= MAX_ARCHIVE
           and isinstance(e.get("sha256"), str) and SHA_RE.fullmatch(e["sha256"]))
     if not ok:
         raise ImportError_("A machine contains invalid download information.", "invalid_catalog")
@@ -100,12 +105,10 @@ def validate_entry(e) -> dict:
             raise ImportError_("Its disk capacity does not match the expanded files.", "invalid_catalog")
     req = e.get("requiredStorageBytes")
     if req is not None:
-        if not (cap is not None and type(req) is int and req >= MiB and req % MiB == 0
-                and req <= e["installedBytes"] + 3 * MiB):
+        max_req = max(e["installedBytes"], MiB) + 5 * MiB if (is_compact and cap is None) else e["installedBytes"] + 3 * MiB
+        if not ((cap is not None or is_compact) and type(req) is int and req >= MiB and req % MiB == 0
+                and req <= max_req):
             raise ImportError_("Its initial storage requirement is not valid.", "invalid_catalog")
-    fam = e.get("machineFamily")
-    if fam is not None and (not isinstance(fam, str) or fam not in TEMPLATE_FAMILIES):
-        raise ImportError_("This kind of Mac isn't supported by this RetroBoot.", "unsupported")
     try:
         profile = guest_os_of_template({"machineFamily": fam or "powerMacG4", **({"guestOS": e["guestOS"]} if "guestOS" in e else {})})
         if profile in OSX_PROFILES:
@@ -125,6 +128,10 @@ def validate_entry(e) -> dict:
         out["highlights"] = [str(x) for x in e["highlights"] if isinstance(x, str)][:16]
     if isinstance(e.get("recommendedSettings"), dict):
         out["recommendedSettings"] = dict(e["recommendedSettings"])
+    if isinstance(e.get("compactModel"), str):
+        out["compactModel"] = e["compactModel"]
+    if isinstance(e.get("romDisk"), bool):
+        out["romDisk"] = e["romDisk"]
     thin = _thin_archive(e.get("thinArchive"))
     if thin is not None:
         out["thinArchive"] = thin
@@ -376,9 +383,11 @@ def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
 
-# A 68k Mac's archive may also carry its ROM and PRAM (quadra.py; checked in install_machine).
-ALLOWED = {"config.json": 64 * 1024, "disk.img": MAX_ARCHIVE, "preview.png": 16 * MiB,
-           ROM_FILE: 4 * MiB, PRAM_FILE: 4096, "nvram.img": 16384}
+# A 68k/Old World Mac's archive may carry its ROM, PRAM, NVRAM, or floppies (checked in install_machine).
+FLOPPY_FILE = "floppy.img"
+FLOPPY2_FILE = "floppy2.img"
+ALLOWED = {"config.json": 64 * 1024, "disk.img": MAX_ARCHIVE, FLOPPY_FILE: 2 * MiB, FLOPPY2_FILE: 2 * MiB,
+           "preview.png": 16 * MiB, ROM_FILE: 4 * MiB, PRAM_FILE: 4096, "nvram.img": 16384}
 _DAMAGED = (tarfile.TarError, EOFError, OSError, ValueError, zlib.error)
 
 
@@ -547,7 +556,7 @@ def extract_archive(archive: Path, staging: Path, limits: ExtractLimits,
                     os.fsync(out.fileno())
                 if w.done != data_bytes:
                     raise ImportError_("The archive is damaged.", "unsafe_archive")
-                os.chmod(out_path, 0o660 if name == "disk.img" else 0o644)
+                os.chmod(out_path, 0o660 if name in ("disk.img", FLOPPY_FILE, FLOPPY2_FILE, PRAM_FILE, "nvram.img") else 0o644)
                 st = out_path.stat()
                 rec = {"bytes": member.size, "sha256": h.hexdigest() if h else None,
                        "allocated_bytes": st.st_blocks * 512}
@@ -555,8 +564,20 @@ def extract_archive(archive: Path, staging: Path, limits: ExtractLimits,
                     rec.update(format="sparse" if sparse else "regular", stored_bytes=w.stored - w.stored_before,
                                extents=len(extents) if sparse else None)
                 seen[name] = rec
-    if "config.json" not in seen or "disk.img" not in seen:
+    if "config.json" not in seen:
         raise ImportError_("The archive is missing required files.", "unsafe_archive")
+    if "disk.img" not in seen:
+        try:
+            cfg = json.loads((staging / "config.json").read_bytes())
+        except (OSError, ValueError):
+            cfg = {}
+        is_compact_media = (
+            isinstance(cfg, dict)
+            and family_of_template(cfg) == COMPACT_68K
+            and (FLOPPY_FILE in seen or cfg.get("romDisk") is True)
+        )
+        if not is_compact_media:
+            raise ImportError_("The archive is missing required files.", "unsafe_archive")
     if limits.installed_bytes is not None and expanded != limits.installed_bytes:
         raise ImportError_("The archive does not match its catalog description.", "unsafe_archive")
     return {"files": seen, "expanded_bytes": expanded, "stored_bytes": stored}
@@ -593,13 +614,27 @@ def sanitize_template_config(raw: bytes) -> dict:
         if profile != "macosx-10.4" or cfg["osxDisplaySetup"] != "firmware-desktop-1":
             raise ImportError_("The startup display settings aren't supported for this Mac.", "unsafe_archive")
         keep["osxDisplaySetup"] = cfg["osxDisplaySetup"]
+    if "compactModel" in cfg:
+        from . import compact68k
+        if not isinstance(cfg["compactModel"], str) or cfg["compactModel"] not in compact68k.MODELS:
+            raise ImportError_("Unsupported Compact Macintosh model in archive.", "unsafe_archive")
+        keep["compactModel"] = cfg["compactModel"]
+    if "romDisk" in cfg:
+        if type(cfg["romDisk"]) is not bool:
+            raise ImportError_("The Compact Macintosh ROM disk setting must be true or false.", "unsafe_archive")
+        keep["romDisk"] = cfg["romDisk"]
     rs = cfg.get("recommendedSettings")
     if isinstance(rs, dict):
-        clean_rs = {rk: (rs[rk][:40] if isinstance(rs[rk], str) else rs[rk])
-                    for rk in ("ram_mb", "osx_ram_mb", "graphics", "guest_adapter", "cpu",
-                               "g5_graphics", "g5_gl_mode", "g5_cpus", "g5_ram_mb",
-                               "video_out", "boot_mode")
-                    if rk in rs and isinstance(rs[rk], (int, str)) and not isinstance(rs[rk], bool)}
+        clean_rs = {}
+        for rk in ("ram_mb", "ram_kb", "model", "rom_disk", "osx_ram_mb", "graphics", "guest_adapter", "cpu",
+                   "g5_graphics", "g5_gl_mode", "g5_cpus", "g5_ram_mb", "video_out", "boot_mode"):
+            if rk not in rs:
+                continue
+            val = rs[rk]
+            if rk == "rom_disk" and type(val) is bool:
+                clean_rs[rk] = val
+            elif isinstance(val, (int, str)) and not isinstance(val, bool):
+                clean_rs[rk] = val[:40] if isinstance(val, str) else val
         if clean_rs:
             keep["recommendedSettings"] = clean_rs
     return keep
@@ -683,29 +718,43 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
 # Why a Mac can't be installed here (allowed_families).
 UNRUNNABLE = {QUADRA800: "This is a 68k Mac, and this RetroBoot doesn't have the 68k emulator to start it. "
                          "Install the latest RetroBoot update first.",
-             OSX_CATALOG_FAMILY: "This Mac needs Mac OS X support. Install the latest RetroBoot update first.",
-             POWERMAC_G5: "This Power Mac G5 requires an x86_64 RetroBoot with the Power Mac G5 emulator.",
-             PIPPIN: "This Apple Pippin requires an updated PowerPC emulator."}
+              COMPACT_68K: "This Compact Macintosh needs an updated 68k emulator. Install the latest RetroBoot update first.",
+              OLDWORLD_PPC: "This Old World PowerPC Mac needs an updated PowerPC emulator. Install the latest RetroBoot update first.",
+              OSX_CATALOG_FAMILY: "This Mac needs Mac OS X support. Install the latest RetroBoot update first.",
+              POWERMAC_G5: "This Power Mac G5 requires an x86_64 RetroBoot with the Power Mac G5 emulator.",
+              PIPPIN: "This Apple Pippin requires an updated PowerPC emulator."}
 
 
 def _check_family_files(staging: Path, template: dict, files: dict) -> None:
-    """A 68k Mac's ROM and PRAM: only in a 68k Mac's archive, the ROM one RetroBoot can use
-    (a Quadra Mac without one gets the ROM store's at its first start), the PRAM a PRAM."""
+    """Validate optional family-specific archive files (ROM, PRAM, NVRAM, floppies)."""
+    fam = family_of_template(template)
     if "nvram.img" in files:
-        from .osx import read_nvram
-        if not guest_os_of_template(template).startswith("macosx-"):
-            raise ImportError_("Only a Mac OS X archive can contain OS X startup memory.", "unsafe_archive")
-        try:
-            read_nvram(staging / "nvram.img")
-        except MachineError as exc:
-            raise ImportError_(str(exc), "unsafe_archive") from exc
+        if fam == OLDWORLD_PPC:
+            from .oldworld import NVRAM_BYTES
+            if files["nvram.img"]["bytes"] != NVRAM_BYTES:
+                raise ImportError_("The archive's Old World NVRAM file isn't valid.", "unsafe_archive")
+        elif guest_os_of_template(template).startswith("macosx-"):
+            from .osx import read_nvram
+            try:
+                read_nvram(staging / "nvram.img")
+            except MachineError as exc:
+                raise ImportError_(str(exc), "unsafe_archive") from exc
+        else:
+            raise ImportError_("Only a Mac OS X or Old World PowerPC archive can contain startup NVRAM.", "unsafe_archive")
         os.chmod(staging / "nvram.img", 0o660)
+    for fname in (FLOPPY_FILE, FLOPPY2_FILE):
+        if fname in files:
+            if fam != COMPACT_68K:
+                raise ImportError_("The archive contains unexpected floppy files.", "unsafe_archive")
+            if not (0 < files[fname]["bytes"] <= 2 * MiB):
+                raise ImportError_(f"The archive's {fname} has an invalid size.", "unsafe_archive")
+            os.chmod(staging / fname, 0o660)
     extra = [n for n in (ROM_FILE, PRAM_FILE) if n in files]
     if not extra:
         return
-    if family_of_template(template) != QUADRA800:
-        raise ImportError_("The archive contains unexpected files.", "unsafe_archive")
     if ROM_FILE in files:
+        if fam != QUADRA800:
+            raise ImportError_("The archive contains unexpected files.", "unsafe_archive")
         from .quadra import check_rom
         try:
             check_rom(staging / ROM_FILE)
@@ -713,8 +762,18 @@ def _check_family_files(staging: Path, template: dict, files: dict) -> None:
             raise ImportError_("The archive's Quadra 800 ROM isn't one RetroBoot can use.", "unsupported_rom") \
                 from None
     if PRAM_FILE in files:
-        from .quadra import PRAM_SIZES
-        if files[PRAM_FILE]["bytes"] not in PRAM_SIZES:
+        if fam == QUADRA800:
+            from .quadra import PRAM_SIZES
+            valid_sizes = PRAM_SIZES
+        elif fam == COMPACT_68K:
+            from .compact68k import PRAM_BYTES
+            valid_sizes = (PRAM_BYTES,)
+        elif fam == OLDWORLD_PPC:
+            from .oldworld import PRAM_BYTES
+            valid_sizes = (PRAM_BYTES,)
+        else:
+            raise ImportError_("The archive contains unexpected files.", "unsafe_archive")
+        if files[PRAM_FILE]["bytes"] not in valid_sizes:
             raise ImportError_("The archive's PRAM file isn't valid.", "unsafe_archive")
         os.chmod(staging / PRAM_FILE, 0o660)
 

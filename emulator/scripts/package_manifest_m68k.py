@@ -75,7 +75,8 @@ def main():
                                                  'alsa'], text=True).splitlines(),
         'runtime_needed': needed,
         'port_source_files': {str(f.relative_to(ROOT)): sha(f) for f in sorted(
-            [LOCK_PATH, *(ROOT / e['path'] for e in lock['retroboot_patches']),
+            [LOCK_PATH, *(ROOT / a['path'] for a in lock.get('retroboot_assets', [])),
+             *(ROOT / e['path'] for e in lock['retroboot_patches']),
              *(ROOT / 'emulator/scripts').glob('*m68k*'), ROOT / 'emulator/scripts/prepare_sources.py',
              ROOT / 'emulator/qfb/retroboot-gray-rows.patch', ROOT / 'emulator/qfb/build-qfb-rom.sh',
              ROOT / 'emulator/classicvirtio/build-declrom-68k.sh'])},

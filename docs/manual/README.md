@@ -1,6 +1,6 @@
-# RetroBoot 5.2.2 User Manual
+# RetroBoot 6.0.1 User Manual
 
-Welcome to the complete **RetroBoot 5.2.2** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 6.0.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -42,7 +42,7 @@ flowchart LR
 | 1 | [System Requirements & Supported Hardware](01-system-requirements.md) | Supported PCs, Intel Macs, Raspberry Pi 4/5/400/Zero 2 W, Gemini PDA, 4 runtimes (68k, G4, G5, Pippin), and hardware compatibility |
 | 2 | [Architecture & How RetroBoot Works](02-architecture-how-it-works.md) | Invisible Debian 13 host, 4-engine QEMU architecture (`qemu`, `qemu-osx`, `qemu-m68k`, `qemu-g5`), hardware cursor compositing, EGL GL 3.3 Core, A/B slots, and `RBDATA` |
 | 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, unified 4.0 OOBE (`OobeWelcome` → `TimeZone` → `Mac vs Pippin`), and G5 Tiger ROM setup |
-| 4 | [First Start & The 14-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
+| 4 | [First Start & The 24-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
 | 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, clean Shut Down and Restart (Mac OS X 10.2 Jaguar's power-key alert), keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, numbered-button pads, AppleJack, panel navigation), recovery keys without Ctrl+Alt, **Speed Limit** live CPU quota, Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
 | 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`, `512 × 384` for 68k Macs), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
 | 7 | [Networking, AirPort & Modern Web Helper](07-networking-airport-and-web-helper.md) | Wi-Fi, NAT Ethernet, native Apple AirPort emulation, HTTPS translation, search redirects, and whitelist passthrough |
@@ -54,6 +54,16 @@ flowchart LR
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
+
+---
+
+## What's New in RetroBoot 6.0.1
+
+RetroBoot 6.0.1 introduces authentic Apple Platinum theming, streamlined OOBE, expanded Systems 1–9 catalog coverage (`24` Macs), guided ROM downloads, and updated QEMU runtimes (`linux-ppc-r26`, `linux-m68k-r11`; `67`-key settings schema unchanged):
+
+- **Apple Platinum UI & OOBE Polish:** Embeds the Apple Platinum bundle across preboot splash artwork, local `Ctrl+Alt+Delete` panels, and Web Management, alongside cleaner OOBE defaults (one-click New Blank Disk and family-safe RAM defaults).
+- **Compact 68k System 1.1 (`mac512k`/`mac128k` via `linux-m68k-r11`):** Implements 64K ROM PWM motor-speed modulation of `SONY_TACHO`, resolving Sad Mac `0F0004` (`0x401ec0`) so System 1.1–7.1 boot cleanly across Compact 68k targets alongside guided copyright ROM downloads ([Chapter 4](04-first-start-and-mac-library.md)).
+- **Old World PowerPC Mac OS 8.6 (`pmac7500` via `linux-ppc-r26`):** Adds GrandCentral SWIM3 probe stubbing (`swim3-stub`), resolving Mac OS 8.6 `error type 41` (`dsFinderErr`) and rounding out the **24-Mac Library** across System 7.5.5, 7.6.1, 8.1, and 8.6 on Power Mac 7500.
 
 ---
 
@@ -83,7 +93,7 @@ RetroBoot 5.2.1 is a bug-fix release on top of 5.2.0 (the settings schema is unc
 
 | Your Goal | Jump Straight To |
 | --- | --- |
-| **Brand New User** | [Chapter 3: Installation & First Boot](03-installation.md) → [Chapter 4: First Start & The 14-Mac Library](04-first-start-and-mac-library.md) |
+| **Brand New User** | [Chapter 3: Installation & First Boot](03-installation.md) → [Chapter 4: First Start & The 24-Mac Library](04-first-start-and-mac-library.md) |
 | **Apple / Bandai Pippin** | [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) · [Chapter 5: Game Controllers](05-everyday-use-and-peripherals.md#game-controllers-arrow-keys-wasd-applejack-or-off) |
 | **Families & Kids** | [Families & Kids Guide](../guide/families-and-kids.md) · [Chapter 4: Mega Deluxe v7](04-first-start-and-mac-library.md) · [Chapter 8: Print-to-PDF & USB](08-files-usb-and-printing.md) |
 | **Raspberry Pi / Zero 2 W** | [Chapter 1: Hardware Support](01-system-requirements.md) · [Chapter 3: Pi Imager & Zero 2 W](03-installation.md) · [Chapter 6: Pi Displays](06-display-and-3d-graphics.md) |

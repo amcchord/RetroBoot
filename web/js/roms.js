@@ -7,6 +7,54 @@ import { track, doneMessage } from './jobs.js';
 import { store, refreshStatus, refreshSettings } from './store.js';
 
 export const ROM_DESCRIPTIONS = {
+  quadra800: {
+    title: 'Quadra 800 ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh Quadra 800 ROM (1 MB, shared with the Quadra 610 and 650) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 1 MB Quadra 800 ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'mac-128k': {
+    title: 'Macintosh 128K ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh 128K ROM (64 KB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 64 KB Macintosh 128K ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'mac-512k': {
+    title: 'Macintosh 512K ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh 512K ROM (64 KB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 64 KB Macintosh 512K ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'mac-plus': {
+    title: 'Macintosh Plus ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh Plus v3 ROM (128 KB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 128 KB Macintosh Plus ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'mac-se-fdhd': {
+    title: 'Macintosh SE (FDHD) ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh SE (FDHD) ROM (256 KB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 256 KB Macintosh SE FDHD ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'mac-classic': {
+    title: 'Macintosh Classic ROM',
+    icon: 'mac',
+    copyright: 'The Macintosh Classic ROM (512 KB, including the System 6.0.3 ROM disk) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 512 KB Macintosh Classic ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'pmac-7500': {
+    title: 'Power Mac 7500/8500/9500 ROM',
+    icon: 'mac',
+    copyright: 'The Power Macintosh 7200/7500/8500/9500 v2 ROM (4 MB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 4 MB Power Mac 7500 ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
+  'pmac-g3-beige': {
+    title: 'Power Mac G3 (Beige) ROM',
+    icon: 'mac',
+    copyright: 'The Power Macintosh G3 (Beige) v3 ROM (4 MB) is copyrighted system firmware originally distributed by Apple Inc.',
+    detail: 'RetroBoot does not bundle Apple ROMs. Download ROM fetches the verified 4 MB Power Mac G3 Beige ROM over HTTPS from mcchord.net and verifies its SHA-256 checksum, or you can upload your own .rom file.',
+  },
   'ati-radeon-9800': {
     title: 'ATI Radeon 9800 Mac ROM',
     icon: 'powermac_g5',
