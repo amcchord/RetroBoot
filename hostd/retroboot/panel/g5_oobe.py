@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 import logging
+import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -16,6 +17,176 @@ from . import ui
 from .controller import Screen, stopped_by_user
 
 log = logging.getLogger("retroboot.panel")
+
+_RAW_3D_REASONS = {
+    "software-only": "only software rendering is available; using built-in software graphics",
+    "software-renderer": "only software rendering is available; using built-in software graphics",
+    "no-libgl": "required host graphics libraries are missing; using built-in software graphics",
+    "no-libegl": "required host graphics libraries are missing; using built-in software graphics",
+    "no-libgles": "required host graphics libraries are missing; using built-in software graphics",
+    "gl-context": "3D graphics could not be initialized on this card; using built-in software graphics",
+    "gles-context": "3D graphics could not be initialized on this card; using built-in software graphics",
+    "egl-init": "3D graphics could not be initialized on this card; using built-in software graphics",
+    "egl-device-api": "3D graphics selection is not supported on this display adapter",
+    "egl-device-match": "no matching 3D graphics adapter was found",
+    "egl-device-identity": "graphics adapter verification failed; using built-in software graphics",
+    "probe-failed": "graphics hardware check did not complete; using built-in software graphics",
+    "probe-timeout": "graphics hardware check timed out; using built-in software graphics",
+    "guest-user": "graphics hardware check could not start; using built-in software graphics",
+    "checking": "checking graphics hardware support",
+    "gl=off": "using built-in software graphics",
+    "host-gl": "hardware 3D acceleration is not available on this computer",
+}
+
+
+def format_vram_label(card: dict) -> str:
+    """Format graphics RAM size cleanly for Platinum UI."""
+    lbl = card.get("vram_label")
+    if isinstance(lbl, str) and lbl.strip():
+        return sanitize_panel_text(lbl.strip()) or "Not reported"
+    vram_bytes = card.get("vram_bytes")
+    if isinstance(vram_bytes, int) and not isinstance(vram_bytes, bool) and vram_bytes > 0:
+        if vram_bytes >= 1024 ** 3:
+            gb = vram_bytes / (1024 ** 3)
+            return f"{int(gb)} GB" if abs(gb - round(gb)) < 0.05 else f"{gb:.1f} GB"
+        if vram_bytes >= 1024 ** 2:
+            return f"{round(vram_bytes / (1024 ** 2))} MB"
+        return f"{round(vram_bytes / 1024)} KB"
+    return "Not reported"
+
+
+def sanitize_panel_text(text: str | None) -> str:
+    """Strip internal probe codes, device paths, and Linux terminology from panel/OOBE text."""
+    if not text:
+        return ""
+    s = str(text)
+    s = re.sub(r"\(?\bno-render-node\b\)?", "no 3D graphics device", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bgl=off\b", "software graphics", s, flags=re.IGNORECASE)
+    s = re.sub(r"/dev/dri/\S+", "graphics device", s)
+    s = re.sub(r",?\s*\bDRM\s+[0-9][^\s,)]*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\blinux\b", "host", s, flags=re.IGNORECASE)
+    s = re.sub(r"\(\s*,\s*", "(", s)
+    s = re.sub(r",\s*\)", ")", s)
+    s = re.sub(r"\(\s*\)", "", s)
+    return " ".join(s.split()).strip(" .;")
+
+
+def clean_renderer_name(renderer: str | None) -> str | None:
+    """Return a clean GPU renderer name without Linux kernel/DRM suffixes."""
+    if not isinstance(renderer, str) or not renderer.strip():
+        return None
+    s = sanitize_panel_text(renderer)
+    return s or None
+
+
+def friendly_3d_reason(reason: str | None, *, cards: list[dict] | None = None) -> str:
+    """Convert a raw GL/GPU reason code or message into plain, jargon-free language."""
+    raw = (reason or "").strip()
+    key = raw.lower()
+    if key == "no-render-node":
+        ctrls = {c.get("virtualbox_controller") for c in (cards or []) if isinstance(c, dict) and c.get("virtualbox_controller")}
+        if "VBoxSVGA" in ctrls:
+            return "VirtualBox VBoxSVGA has no 3D device; switch to VMSVGA with 3D Acceleration enabled"
+        if "VBoxVGA" in ctrls:
+            return "VirtualBox VBoxVGA has no 3D device; switch to VMSVGA with 3D Acceleration enabled"
+        if "VMSVGA" in ctrls:
+            return "3D Acceleration is not enabled in VirtualBox; using built-in software graphics"
+        return "no 3D-capable graphics device detected; using built-in software graphics"
+    if key in _RAW_3D_REASONS:
+        return _RAW_3D_REASONS[key]
+    if raw and " " in raw:
+        cleaned = sanitize_panel_text(raw)
+        if cleaned:
+            return cleaned
+    try:
+        from ..gpuinfo import human_gl_reason
+
+        translated = human_gl_reason(raw or None, cards=cards)
+        if isinstance(translated, str) and translated.strip():
+            cleaned = sanitize_panel_text(translated)
+            if cleaned:
+                return cleaned
+    except Exception:
+        pass
+    if not raw:
+        return "using built-in software graphics"
+    cleaned = sanitize_panel_text(raw)
+    return cleaned or "using built-in software graphics"
+
+
+def get_host_graphics(app) -> dict:
+    """Read host graphics card and 3D acceleration info cleanly for panel & OOBE."""
+    fn = getattr(app, "host_graphics", None)
+    if callable(fn):
+        try:
+            got = fn()
+            if isinstance(got, dict):
+                return got
+        except Exception:
+            pass
+    cfg = getattr(app, "cfg", None)
+    sysfs_path = getattr(cfg, "sysfs_path", None) if cfg is not None else None
+    if sysfs_path:
+        try:
+            from .. import g5_graphics, graphics, osx_graphics
+            from ..gpuinfo import collect_host_graphics
+
+            kwargs: dict[str, Any] = {
+                "sysfs_drm": str(Path(sysfs_path) / "class" / "drm"),
+                "host_gl": graphics.host_gl(),
+                "g5_gl": g5_graphics.host_gl(),
+                "osx_gl": osx_graphics.host_gl(),
+            }
+            if "dmi_dir" in inspect.signature(collect_host_graphics).parameters:
+                kwargs["dmi_dir"] = str(Path(sysfs_path) / "class" / "dmi" / "id")
+            return collect_host_graphics(**kwargs)
+        except Exception:
+            pass
+    gl_st = g5_host_gl_status(app)
+    ready = bool(gl_st.get("hardware_ready"))
+    return {
+        "cards": [],
+        "accel_3d": {
+            "supported": ready,
+            "status": "supported" if ready else "unavailable",
+            "gles_supported": ready,
+            "gl33_supported": ready,
+            "renderer": gl_st.get("renderer"),
+            "version": None,
+            "reason": None if ready else gl_st.get("reason"),
+        },
+    }
+
+
+def format_3d_status_text(
+    gl_st: dict | None = None,
+    *,
+    accel_3d: dict | None = None,
+    host_gfx: dict | None = None,
+) -> str:
+    """Format '3D acceleration: Supported (...)' or 'Unavailable (...)' without jargon."""
+    accel = accel_3d if isinstance(accel_3d, dict) else (host_gfx or {}).get("accel_3d")
+    cards = (host_gfx or {}).get("cards") if isinstance(host_gfx, dict) else None
+    if isinstance(gl_st, dict) and ("hardware_ready" in gl_st or "ok" in gl_st):
+        ready = bool(gl_st.get("hardware_ready") if "hardware_ready" in gl_st else gl_st.get("ok"))
+        renderer = gl_st.get("renderer") or (accel or {}).get("renderer")
+        reason = gl_st.get("reason") or (accel or {}).get("reason")
+    elif isinstance(accel, dict):
+        ready = bool(accel.get("supported"))
+        renderer = accel.get("renderer")
+        reason = accel.get("reason")
+    else:
+        ready = False
+        renderer = None
+        reason = None
+    if ready:
+        clean = clean_renderer_name(renderer)
+        return f"3D acceleration: Supported ({clean})" if clean else "3D acceleration: Supported (Hardware OpenGL)"
+    if isinstance(accel, dict) and accel.get("status") == "checking" and not (
+        isinstance(gl_st, dict) and ("hardware_ready" in gl_st or "ok" in gl_st)
+    ):
+        return "3D acceleration: Checking…"
+    return f"3D acceleration: Unavailable ({friendly_3d_reason(reason, cards=cards)})"
 
 ROM_INFO = {
     "ati-radeon-9800": {
@@ -432,16 +603,20 @@ class G5HardwareGraphicsScreen(Screen):
         return {"osx_ram_mb": 1024, "graphics": "standard"}
 
     def doc(self) -> dict:
+        host_gfx = get_host_graphics(self.app)
         gl_st = g5_host_gl_status(self.app)
-        gl_ready = bool(gl_st.get("hardware_ready"))
-        renderer = gl_st.get("renderer")
-        gl_line = (
-            f"Host GPU 3D acceleration: Ready ({renderer})"
-            if gl_ready and renderer
-            else "Host GPU 3D acceleration: Ready (OpenGL 3.3 Core)"
-            if gl_ready
-            else f"Host GPU 3D acceleration: Unavailable ({gl_st.get('reason') or 'using software fallback'})"
-        )
+        gl_line = format_3d_status_text(gl_st, host_gfx=host_gfx)
+        cards = [c for c in (host_gfx.get("cards") or []) if isinstance(c, dict)]
+        host_gpu_line = None
+        if len(cards) == 1:
+            c = cards[0]
+            host_gpu_line = f"Host graphics: {sanitize_panel_text(c.get('name')) or 'Graphics card'} ({format_vram_label(c)})"
+        elif len(cards) > 1:
+            joined = ", ".join(
+                f"{sanitize_panel_text(c.get('name')) or f'Card {i}'} ({format_vram_label(c)})"
+                for i, c in enumerate(cards, 1)
+            )
+            host_gpu_line = f"Host graphics ({len(cards)}): {joined}"
         tiger = str(self.os_version or "").startswith("10.4") or "tiger" in self.machine_name.lower()
         hw_opts = [
             (
@@ -491,6 +666,7 @@ class G5HardwareGraphicsScreen(Screen):
                     "Graphics & Host Acceleration",
                     [
                         ui.radio("g5_graphics", "", gfx_opts, self.g5_graphics),
+                        ui.text(host_gpu_line, "small") if host_gpu_line else None,
                         ui.text(gl_line, "small"),
                         ui.text(rom_msg, "small"),
                     ],

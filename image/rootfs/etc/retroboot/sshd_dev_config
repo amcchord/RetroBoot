@@ -1,0 +1,22 @@
+# RetroBoot developer SSH server configuration.
+# Used exclusively by retroboot-dev-ssh.service when explicitly enabled in
+# Developer Tools. Standard ssh.service remains masked on product builds.
+
+Port 22
+HostKey /var/lib/retroboot/ssh/ssh_host_ed25519_key
+
+# Key-only authentication; passwords and keyboard-interactive are disabled.
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes
+AuthenticationMethods publickey
+AuthorizedKeysFile /var/lib/retroboot/ssh/authorized_keys
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+UsePAM yes
+UseDNS no
+
+AllowUsers root
+X11Forwarding no
+PidFile /run/retroboot-dev-ssh.pid
+Subsystem sftp /usr/lib/openssh/sftp-server

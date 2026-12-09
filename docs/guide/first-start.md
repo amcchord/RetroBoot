@@ -4,7 +4,7 @@ On most installs, power-on plays your startup chime (when staged) and boots stra
 
 ## Unified 4.0 OOBE: Choosing Mac or Apple Pippin
 
-If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot **6.0.1**'s unified onboarding (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`):
+If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot **6.0.2**'s unified onboarding (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`):
 
 <img src="../images/manual/oobe-choose-system.png" width="540" alt="RetroBoot 4.0 Set Up Mac or Pippin screen">
 

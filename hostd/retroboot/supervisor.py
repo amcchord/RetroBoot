@@ -525,6 +525,11 @@ class Supervisor:
         if getattr(machine, "osx", False):
             # OS X owns its HFS+/journal recovery and native drivers. The classic
             # preparation library must never mount, repair or personalize its volume.
+            if getattr(machine, "guest_os", None) == "macosx-10.2":
+                prep_osx = getattr(self.app.guestprep, "prepare_osx_finder", None)
+                if callable(prep_osx):
+                    res = await prep_osx(machine.disk)
+                    self.log.event("osx_finder_prep", machine=machine.id, **res)
             await self.app.graphics.prepare_launch(machine)
             await self.app.ensure_guest_isolation()
             return None

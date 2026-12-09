@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import struct
 
-from .image import Image
+from .image import Image, decode_png
 
 WHITE, BLACK = (255, 255, 255, 255), (0, 0, 0, 255)
 CLEAR = (0, 0, 0, 0)
@@ -297,6 +297,156 @@ def bundle_icon_id(rf, file_type: str) -> int | None:
                 icon_local = struct.unpack(">h", fr[4:6])[0]
                 return maps.get("ICN#", {}).get(icon_local)
     return None
+
+
+def decode_ico(data: bytes) -> dict[int, Image]:
+    """Decode a Windows .ico container into {size: Image} for square entries.
+
+    Supports PNG-compressed entries and uncompressed BMP DIBs (1, 4, 8, 24, 32 bpp)
+    with AND masks, selecting the highest color depth per icon dimension.
+    """
+    if len(data) < 6:
+        raise ValueError("ICO too short")
+    _reserved, typ, count = struct.unpack("<HHH", data[:6])
+    if typ != 1 or count < 1 or len(data) < 6 + 16 * count:
+        raise ValueError("not an ICO icon")
+    out: dict[int, Image] = {}
+    best_bpp: dict[int, int] = {}
+    for i in range(count):
+        w, h, _colors, _res, _planes, _bpp, size, off = struct.unpack("<BBBBHHII", data[6 + 16 * i:22 + 16 * i])
+        w = w or 256
+        h = h or 256
+        if w != h or off + size > len(data) or size < 8:
+            continue
+        chunk = data[off:off + size]
+        if chunk[:8] == b"\x89PNG\r\n\x1a\n":
+            img = decode_png(chunk)
+            if img.w == img.h:
+                out[img.w] = img
+                best_bpp[img.w] = 32
+            continue
+        if len(chunk) < 40:
+            continue
+        hdr_sz, bw, _bh, _pl, bbpp, comp, _imgsz, _xp, _yp, clr_used, _imp = struct.unpack(
+            "<IiiHHIIiiII", chunk[:40]
+        )
+        if comp != 0 or bw != w or hdr_sz < 40 or hdr_sz > len(chunk):
+            continue
+        pal_n = clr_used or (1 << bbpp if bbpp <= 8 else 0)
+        pal_off = hdr_sz
+        if pal_off + 4 * pal_n > len(chunk):
+            continue
+        pal = [
+            (chunk[pal_off + 4 * p + 2], chunk[pal_off + 4 * p + 1], chunk[pal_off + 4 * p])
+            for p in range(pal_n)
+        ]
+        xor_off = pal_off + 4 * pal_n
+        xor_rb = ((bw * bbpp + 31) // 32) * 4
+        and_off = xor_off + xor_rb * h
+        and_rb = ((bw + 31) // 32) * 4
+        if and_off > len(chunk):
+            continue
+        has_nz_alpha = False
+        if bbpp == 32:
+            for y in range(h):
+                sy = h - 1 - y
+                row = xor_off + sy * xor_rb
+                for x in range(w):
+                    if row + 4 * x + 3 < len(chunk) and chunk[row + 4 * x + 3] != 0:
+                        has_nz_alpha = True
+                        break
+                if has_nz_alpha:
+                    break
+        im = Image(w, h)
+        for y in range(h):
+            sy = h - 1 - y
+            xor_row = xor_off + sy * xor_rb
+            and_row = and_off + sy * and_rb
+            for x in range(w):
+                and_idx = and_row + x // 8
+                and_bit = (chunk[and_idx] >> (7 - x % 8)) & 1 if and_idx < len(chunk) else 0
+                if bbpp == 32:
+                    p = xor_row + 4 * x
+                    if p + 4 <= len(chunk):
+                        b, g, r, a = chunk[p:p + 4]
+                        if not has_nz_alpha:
+                            a = 0 if and_bit else 255
+                        if a > 0:
+                            im.set(x, y, (r, g, b, a))
+                elif bbpp == 24:
+                    p = xor_row + 3 * x
+                    if not and_bit and p + 3 <= len(chunk):
+                        b, g, r = chunk[p:p + 3]
+                        im.set(x, y, (r, g, b, 255))
+                elif bbpp == 8:
+                    p = xor_row + x
+                    if not and_bit and p < len(chunk):
+                        v = chunk[p]
+                        if v < len(pal):
+                            im.set(x, y, (*pal[v], 255))
+                elif bbpp == 4:
+                    p = xor_row + x // 2
+                    if not and_bit and p < len(chunk):
+                        byte = chunk[p]
+                        v = (byte >> 4) if x % 2 == 0 else (byte & 15)
+                        if v < len(pal):
+                            im.set(x, y, (*pal[v], 255))
+                elif bbpp == 1:
+                    p = xor_row + x // 8
+                    if not and_bit and p < len(chunk):
+                        v = (chunk[p] >> (7 - x % 8)) & 1
+                        if v < len(pal):
+                            im.set(x, y, (*pal[v], 255))
+        if w not in out or bbpp >= best_bpp.get(w, 0):
+            out[w] = im
+            best_bpp[w] = bbpp
+    return out
+
+
+def resize_nn(img: Image, size: int) -> Image:
+    """Resize a square icon by nearest-neighbor integer/rational sampling."""
+    if (img.w, img.h) == (size, size):
+        return img
+    out = Image(size, size)
+    for y in range(size):
+        sy = min(img.h - 1, (y * img.h + img.h // 2) // size)
+        for x in range(size):
+            sx = min(img.w - 1, (x * img.w + img.w // 2) // size)
+            out.set(x, y, img.px[sy * img.w + sx])
+    return out
+
+
+def crop_bbox(img: Image) -> Image:
+    """Crop a transparent image to the bounding box of its non-transparent pixels."""
+    xs = [x for y in range(img.h) for x in range(img.w) if img.px[y * img.w + x][3] > 0]
+    ys = [y for y in range(img.h) for x in range(img.w) if img.px[y * img.w + x][3] > 0]
+    if not xs:
+        return img
+    x0, x1 = min(xs), max(xs) + 1
+    y0, y1 = min(ys), max(ys) + 1
+    out = Image(x1 - x0, y1 - y0)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            out.set(x - x0, y - y0, img.px[y * img.w + x])
+    return out
+
+
+def pad_center(img: Image, size: int) -> Image:
+    """Center a smaller icon onto a transparent square canvas of `size`."""
+    if (img.w, img.h) == (size, size):
+        return img
+    out = Image(size, size)
+    ox = (size - img.w) // 2
+    oy = (size - img.h) // 2
+    for y in range(img.h):
+        dy = oy + y
+        if 0 <= dy < size:
+            for x in range(img.w):
+                dx = ox + x
+                if 0 <= dx < size:
+                    out.set(dx, dy, img.px[y * img.w + x])
+    return out
+
 
 
 def file_icon(rf, file_type: str, size: int = 32) -> Image | None:

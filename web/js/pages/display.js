@@ -175,14 +175,15 @@ function graphicsInfo(onInstall) {
     const activeCard = g5.running_card;
     const activeGl = g5.running_gl_mode;
     const romKind = card === 'ati-radeon7000' ? 'ati-radeon-7000' : 'ati-radeon-9800';
+    const activeGlLabel = activeGl === 'fast' ? 'Fast GL' : activeGl === 'on' ? 'Full GL' : 'Software';
     const activeText = activeCard
-      ? `${formatCard(activeCard)}${activeCard !== 'standard' ? ` · gl=${activeGl || 'off'}` : ''}`
+      ? `${formatCard(activeCard)}${activeCard !== 'standard' ? ` · ${activeGlLabel}` : ''}`
       : 'Not running';
-    const glFallbackWhy = g5.reason || (effCard === 'ati-radeon7000' && g5.hardware_ready && g5.rv100_hardware_ready === false ? 'OpenGL ES 3.0 unavailable' : 'host GL unavailable');
+    const glFallbackWhy = g5.reason || (effCard === 'ati-radeon7000' && g5.hardware_ready && g5.rv100_hardware_ready === false ? 'OpenGL ES 3.0 unavailable' : 'host 3D acceleration unavailable');
     const effNote = (effCard !== card)
       ? `Next launch falls back to ${formatCard(effCard)} (${g5.fallback || 'missing ROM'})`
       : (effGl !== glMode && effCard !== 'standard')
-        ? `Next launch falls back to gl=off (${glFallbackWhy})`
+        ? `Next launch falls back to software graphics (${glFallbackWhy})`
         : null;
     return h('div', null,
       kv([

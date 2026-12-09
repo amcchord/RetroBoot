@@ -31,7 +31,7 @@ Every RetroBoot runs a built-in HTTPS management server (`hostd`) outside the em
 
 ## 9.2 Complete 13-Page Tour
 
-The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's Charcoal/Geneva/Monaco assets when present, or RetroBoot's built-in MIT Platinum theme before setup). On desktop, the left **RetroBoot** window groups all 13 pages into three sections, alongside a classic menu bar (**RetroBoot**, **Mac OS**, **Go**, and **View**).
+The Web UI mirrors Classic Mac OS 9 Platinum (using the active Platinum bundle's Mac OS 9 / Iconfactory Copland assets and Charcoal/Geneva/Monaco fonts when present, or built-in fallback chrome before setup). On desktop, the left **RetroBoot** window groups all 13 pages into three sections, alongside a classic menu bar (**RetroBoot**, **Mac OS**, **Go**, and **View**).
 
 ### Primary Workspace
 
@@ -53,7 +53,7 @@ The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's C
 
 <img src="../images/manual/web-machine.png" width="760" alt="Web Machine and Startup page showing Startup machine, Memory, Processor, CPU speed limit, Power Mac G5 / Pippin options, Date and Time, and In Use Now">
 
-5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), Mac screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (G4 **Standard** / **3D acceleration (ATI Radeon)** + **Install ATI Software…**, or G5 **ATI Radeon 9800 (`gl=fast`/`on`/`off`)**, **ATI Radeon 7000**, **Standard VGA** + **Download / Upload Radeon ROM…**), display resolution, keyboard swaps, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **AppleJack Pippin Controller** stick/keyboard/button remapping (`#/display`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, and **Current Display** status.
+5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), Mac screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (G4 **Standard** / **3D acceleration (ATI Radeon)** + **Install ATI Software…**, or G5 **ATI Radeon 9800** Full GL / Fast / Software, **ATI Radeon 7000**, **Standard VGA** + **Download / Upload Radeon ROM…**), display resolution, keyboard swaps, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **AppleJack Pippin Controller** stick/keyboard/button remapping (`#/display`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, and **Current Display** status.
 
 <img src="../images/manual/web-display.png" width="760" alt="Web Display and Input page showing scaling, input settings, AppleJack controls, live Screen preview, Current Display, and 3D Acceleration status">
 
@@ -75,11 +75,12 @@ The Web UI mirrors Classic Mac OS 9 Platinum (using the active Mac OS system's C
 
 ### Maintenance
 
-10. **Diagnostics (`#/diagnostics`)** — One-click **Collect Evidence** bundle builder (logs, settings, status, and both outer and guest screenshots—with secrets redacted), live outer and Mac OS screen captures, **Versions**, **Startup Timeline**, and filterable **Log Viewer** (`hostd`, `lifecycle`, `guest`, `launcher`, `presenter`, `kernel`).
+10. **Diagnostics (`#/diagnostics`)** — One-click **Collect Evidence** bundle builder (logs, settings, status, and both outer and guest screenshots—with secrets redacted), **Graphics Hardware** summary (enumerating single or multiple host graphics cards via `pci.ids`, graphics RAM / VRAM per card, and hardware 3D acceleration status for OpenGL 3.3 Core and OpenGL ES 3.0 with plain-language VirtualBox/GPU guidance), live outer and Mac OS screen captures, **Versions** (including **Copy Version Info**), **Startup Timeline**, and filterable **Log Viewer** (`hostd`, `lifecycle`, `guest`, `launcher`, `presenter`, `kernel`).
 
-<img src="../images/manual/web-diagnostics.png" width="760" alt="Web Diagnostics page showing Evidence Bundle, Screenshots, Versions, Startup Timeline, and Log Viewer">
+<img src="../images/manual/web-diagnostics.png" width="760" alt="Web Diagnostics page showing Evidence Bundle, Graphics Hardware, Screenshots, Versions, Startup Timeline, and Log Viewer">
 
 11. **Recovery (`#/recovery`)** — Clean **Start Mac OS**, **Restart Mac OS**, and **Shut Down Mac OS…**, **Turn Off or Restart RetroBoot**, **Force Restart…** / **Force Shut Down…** (saves evidence first and warns before discarding unsaved work), **Restore Known Working Settings**, **Fresh Install** checkpoint restore, and a reminder of the physical recovery key chord.
+    - **Hidden Developer Tools (`#/developer`):** Tap the subtle version/build badge at the top of **Recovery** **5 times** (and confirm the warning prompt) to unlock **Developer Tools** (`developer.enabled`), revealing **Key-only SSH access** (`retroboot-dev-ssh.service` with validated OpenSSH public keys, `PasswordAuthentication no`), **Custom QEMU arguments** (`developer.qemu_extra_args` with live token preview), and a one-click **Turn Off Developer Access & Clear Keys** reset. Until unlocked, `#/developer` stays completely hidden from sidebar, Go, and mobile navigation.
 
 <img src="../images/manual/web-recovery.png" width="760" alt="Web Recovery page showing clean and force power actions, Known Working Settings, and Recovery on the Computer">
 

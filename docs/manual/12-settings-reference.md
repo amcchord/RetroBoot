@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 67 Keys)
+## Settings Schema Reference (All 71 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 67 settings keys. Each setting has one of three apply policies:
+Both the local Platinum panel and the Web UI read and validate the exact same 71 settings keys (`67` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -116,6 +116,17 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 | `catalog.urls` | Image server URLs | `[]` | List of up to `8` full `https://` catalog URLs (no credentials, `?`, or `#`) | Live | Custom HTTPS catalogs shown alongside the built-in 13-Mac library. |
 | `update.url` | Update server | `""` | Empty string `""` or `https://` URL (max 2,048 chars) | Live | Custom update feed URL (`retroboot-feed/1`); empty uses RetroBoot downloads feed when signed in. |
 
+### Developer Tools (`developer` — Hidden Settings)
+
+These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` and default Web UI navigation) are revealed only after unlocking **Developer Tools** via a 5-tap on the version/build badge in Web **Recovery (`#/recovery`)** or navigating directly to `#/developer`:
+
+| Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
+| --- | --- | --- | --- | --- | --- |
+| `developer.enabled` | Developer tools | `false` | `true`, `false` | Live | **Hidden / Developer Tools:** Reveals `#/developer` in Web Management navigation and allows key-only SSH and custom QEMU arguments. |
+| `developer.ssh_enabled` | Developer SSH server | `false` | `true`, `false` | Live | **Hidden / Developer Tools:** Starts key-only `retroboot-dev-ssh.service` on port `22` (`PasswordAuthentication no`, `KbdInteractiveAuthentication no`). Cross-validation requires at least one valid OpenSSH public key in `developer.ssh_authorized_keys`. |
+| `developer.ssh_authorized_keys` | Authorized SSH public keys | `""` | Newline-separated OpenSSH public keys (`ssh-ed25519`, `ssh-rsa`, `ecdsa-sha2-*`, `sk-ssh-ed25519@openssh.com`) | Live | **Hidden / Developer Tools:** Validated and written with `0600` permissions to `/var/lib/retroboot/ssh/authorized_keys` (`ConditionFileNotEmpty`). |
+| `developer.qemu_extra_args` | Custom QEMU arguments | `""` | Shell-tokenized string (`shlex.split`, no NUL bytes or control characters) | Mac OS Restart | **Hidden / Developer Tools:** Extra command-line flags appended to QEMU when Mac OS starts (logged as `developer_qemu_args` only when `developer.enabled` is `true` and non-empty). |
+
 ---
 
 ## Keyboard, Mouse, Touch & Pen Shortcuts Cheat Sheet
@@ -194,6 +205,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 | `/var/lib/retroboot/share/` | Host folder backing **RetroBoot Share** (`NAME`, `NAME.rdump`, `NAME.idump`, `Printed PDFs/`, `USB Drives/`) |
 | `/var/lib/retroboot/media/` | Registered Media Library (CD images, archives, disk images) |
 | `/var/lib/retroboot/network/connections/` | Root-only (`0700`/`0600`) NetworkManager Wi-Fi keyfiles |
+| `/var/lib/retroboot/ssh/` | Developer Tools key-only SSH state (`authorized_keys` `0600`, dedicated Ed25519/RSA host keys when `retroboot-dev-ssh.service` is active) |
 | `/var/lib/retroboot/bluetooth/` | BlueZ pairing store (`0700`), bind-mounted at `/var/lib/bluetooth` |
 | `/var/lib/retroboot/state/` | Pairing secrets, TLS cert/key, `known-good.json`, `startup-icon.rbi`, `startup-timing.json`, `airport-names.json` |
 | `/var/lib/retroboot/logs/` | Persistent `lifecycle.jsonl`, `hostd.log`, `guest-serial.log`, `evidence/<id>/`, `bundles/<id>.tar.gz` |
@@ -251,6 +263,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 67
 | **631 / TCP** | IPP (RFC 8010/8011) | Host loopback / guest NAT (`10.0.2.2`) | RetroBoot virtual IPP printer for Mac OS X / LPR IPP clients; host CUPS daemon itself communicates strictly over Unix socket `/run/cups/cups.sock`. |
 | **9100 / TCP** | AppSocket / JetDirect | Host loopback / guest NAT (`10.0.2.2`) | Raw PostScript / PDF print stream listener for RetroBoot virtual printer. |
 | **5353 / UDP** | mDNS / DNS-SD (Avahi) | LAN multicast | Publishes `<hostname>.local` (auto-disambiguates to `retroboot-<4hex>.local` on conflict) and browses network printers (`_ipp._tcp`, `_ipps._tcp`, `_pdl-datastream._tcp`, `_printer._tcp`). |
+| **22 / TCP** | OpenSSH (`retroboot-dev-ssh.service`) | `0.0.0.0` (only when unlocked & enabled) | Disabled and stopped by default on Product builds (`ssh.service` remains masked). When enabled in hidden **Developer Tools** (`#/developer`) with a valid public key, accepts key-only authentication (`PasswordAuthentication no`, `AuthenticationMethods publickey`). |
 | **QEMU NAT `10.0.2.0/24`** | User-mode NAT (`slirp`) | Guest `rbguest` UID | Default guest network (`network.guest = nat`). Permanent `nftables` table `inet retroboot_guest` permits `rbguest` access **only** to DNS (`53`, `8053`), Modern Web Helper (`8080`), and virtual printer ports (`515`, `631`, `9100`) on local host addresses—blocking `443`, `80`, SSH, and loopback services with TCP RST / ICMP admin-prohibited. |
 
 ---

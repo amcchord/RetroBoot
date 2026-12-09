@@ -28,7 +28,7 @@ RetroBoot **4.0.0** adds full **Apple / Bandai Pippin** (`-M pippin`) console em
 
 On a fresh x86-64 PC or Raspberry Pi 4/5 install, RetroBoot **4.0.0** presents the unified onboarding flow (**Welcome** → **Time Zone** → **Set Up Mac or Pippin**). Choosing **Apple / Bandai Pippin**—or selecting **Download a Mac → Apple / Bandai Pippin (Set Up…)**, **Startup Disk → Set Up Mac or Pippin…**, or **Set Up Pippin… / Use at Startup** in Web **`#/storage` → Import from Catalog** anytime later after installing Mac OS (such as **Mac OS 9.2.2**)—launches the 6-step Pippin wizard (`hostd/retroboot/panel/pippin_oobe.py`) and lets you switch cleanly between Mac OS and Pippin without replacing your existing Mac disks:
 
-<img src="../images/manual/oobe-pippin-wizard.png" width="560" alt="Apple / Bandai Pippin Setup Wizard rendered in RetroBoot MIT Platinum">
+<img src="../images/manual/oobe-pippin-wizard.png" width="560" alt="Apple / Bandai Pippin Setup Wizard rendered in RetroBoot Platinum">
 
 ```mermaid
 flowchart LR
@@ -86,7 +86,7 @@ RetroBoot downloads selected Archive.org `.zip` archives with live speed/ETA pro
 
 ## Pippin Game Chooser vs. Direct Boot
 
-<img src="../images/manual/pippin-game-chooser.png" width="560" alt="Controller-navigable Pippin Game Chooser rendered in RetroBoot MIT Platinum">
+<img src="../images/manual/pippin-game-chooser.png" width="560" alt="Controller-navigable Pippin Game Chooser rendered in RetroBoot Platinum">
 
 In **Chooser** mode (`pippin.boot_mode = "chooser"`), RetroBoot opens the controller-navigable **Pippin Game Chooser** before launching QEMU:
 

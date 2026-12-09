@@ -33,20 +33,24 @@ static const struct { const char *name, *file; } kFonts[] = {
 };
 #define NFONTS (int)(sizeof(kFonts) / sizeof(kFonts[0]))
 
-/* rbui icon name -> bundle icon name (icons without a counterpart keep the original art) */
+/* rbui icon name -> bundle icon name */
 static const struct { const char *name, *bundle; } kIcons[] = {
     {"mac", "overview"}, {"disk", "disk"}, {"cd", "cd"}, {"folder", "folder"}, {"network", "network"},
-    {"web", "network"}, {"wrench", "general"}, {"stop", "stop"}, {"caution", "caution"}, {"note", "note"},
-    {"display", "display"}, {"sound", "sound"}, {"power", "recovery"},
-    {"lock", "lock"},   /* 16 px only: the Keychain control strip's padlock (rbplatinum 3) */
+    {"wifi", "wifi"}, {"web", "web"}, {"wrench", "general"}, {"stop", "stop"}, {"caution", "caution"},
+    {"note", "note"}, {"display", "display"}, {"sound", "sound"}, {"power", "power"},
+    {"recovery", "recovery"}, {"usb", "usb"}, {"bluetooth", "bluetooth"},
+    {"lock", "lock"},   /* 16 px: Keychain Strip padlock, 32 px: Copland padlock */
+    {"battery", "battery"}, {"files", "files"}, {"screen", "screen"}, {"box", "box"},
+    {"pippin", "pippin"}, {"powermac_g5", "powermac_g5"}, {"gamepad", "gamepad"}, {"developer", "developer"},
     /* The RetroBoot window's panes: the matching control panels (update, datetime: rbplatinum 4) */
     {"startup", "machine"}, {"profiler", "diagnostics"}, {"update", "update"}, {"clock", "datetime"},
     {"printer", "printer"},
     {"chip", "memory"},   /* the computer's processors (About This Computer's meters): Memory's chip */
     /* Display & Sound (rbplatinum 6): Monitors' bevel buttons (40 px) and its display (64 px,
-     * as "display"), the Keyboard control panel, Sound's volume slider ends. */
+     * as "display"), the Keyboard control panel, Sound's volume/mute & brightness feedback ends. */
     {"monitor_page", "monitor-page"}, {"sound_page", "sound-page"}, {"keyboard", "keyboard"},
-    {"speaker_low", "speaker-low"}, {"speaker_high", "speaker-high"},
+    {"speaker_low", "speaker-low"}, {"speaker_high", "speaker-high"}, {"speaker_mute", "speaker-mute"},
+    {"sun_low", "sun-low"}, {"sun_high", "sun-high"},
 };
 #define NICONS (int)(sizeof(kIcons) / sizeof(kIcons[0]))
 

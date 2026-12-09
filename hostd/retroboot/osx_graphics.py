@@ -55,9 +55,8 @@ def hardware_ready(info: dict | None = None) -> bool:
     info = host_gl() if info is None else info
     return bool(info and info.get("ok") is True and info.get("software") is False
                 and node_path(info.get("render_node")) and isinstance(info.get("renderer"), str)
-                and info["renderer"]
-                and not is_software(info["renderer"])
-                and "software rasterizer" not in info["renderer"].lower())
+                and info["renderer"].strip()
+                and not is_software(info["renderer"]))
 
 
 def why_not(machine, package: Path) -> str | None:

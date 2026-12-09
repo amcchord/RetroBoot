@@ -441,5 +441,135 @@ class StartupTests(unittest.TestCase):
             startup.build(None, font, Palette(), None)
 
 
+class IconPackTests(unittest.TestCase):
+    @staticmethod
+    def synthetic_ico(entries: list[tuple[int, int, int]]) -> bytes:
+        """Build a multi-size BMP-DIB .ico: [(size, bpp, rgb_tuple)]."""
+        hdr = struct.pack("<HHH", 0, 1, len(entries))
+        dir_entries = b""
+        payloads = b""
+        offset = 6 + 16 * len(entries)
+        for size, bpp, (r, g, b) in entries:
+            if bpp == 8:
+                pal = struct.pack("<BBBB", 0, 0, 0, 0) + struct.pack("<BBBB", b, g, r, 0) + bytes(254 * 4)
+                xor_rb = ((size * 8 + 31) // 32) * 4
+                # Top-left pixel (row size-1 in bottom-up) transparent via AND mask, rest opaque index 1.
+                xor = bytearray()
+                and_rb = ((size + 31) // 32) * 4
+                and_mask = bytearray(and_rb * size)
+                for sy in range(size):
+                    row = bytearray([1] * size)
+                    xor += bytes(row).ljust(xor_rb, b"\0")
+                and_mask[(size - 1) * and_rb] = 0x80
+                dib = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 8, 0, 0, 0, 0, 256, 0) + pal + bytes(xor) + bytes(and_mask)
+            elif bpp == 32:
+                xor = bytearray()
+                for sy in range(size):
+                    for x in range(size):
+                        alpha = 0 if (sy == size - 1 and x == 0) else 255
+                        xor += bytes([b, g, r, alpha])
+                and_rb = ((size + 31) // 32) * 4
+                dib = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0) + bytes(xor) + bytes(and_rb * size)
+            else:
+                raise ValueError(bpp)
+            dir_entries += struct.pack("<BBBBHHII", size, size, 0, 0, 1, bpp, len(dib), offset + len(payloads))
+            payloads += dib
+        return hdr + dir_entries + payloads
+
+    def test_decode_ico_and_resize(self):
+        raw = self.synthetic_ico([(32, 8, (10, 20, 30)), (16, 32, (40, 50, 60))])
+        decoded = icons.decode_ico(raw)
+        self.assertEqual(sorted(decoded), [16, 32])
+        self.assertEqual(decoded[32].get(0, 0), (0, 0, 0, 0))
+        self.assertEqual(decoded[32].get(1, 0), (10, 20, 30, 255))
+        self.assertEqual(decoded[16].get(0, 0), (0, 0, 0, 0))
+        self.assertEqual(decoded[16].get(2, 2), (40, 50, 60, 255))
+        # PNG-encoded ICO entry
+        png_im = Image(16, 16, (70, 80, 90, 255))
+        png_bytes = encode_png(png_im)
+        png_ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", 16, 16, 0, 0, 1, 32, len(png_bytes), 22) + png_bytes
+        self.assertEqual(icons.decode_ico(png_ico)[16].get(3, 3), (70, 80, 90, 255))
+        down = icons.resize_nn(decoded[32], 16)
+        self.assertEqual((down.w, down.h), (16, 16))
+        box = Image(8, 8)
+        box.set(2, 2, (255, 0, 0, 255))
+        box.set(5, 4, (0, 255, 0, 255))
+        cropped = icons.crop_bbox(box)
+        self.assertEqual((cropped.w, cropped.h), (4, 3))
+        self.assertEqual(cropped.get(0, 0), (255, 0, 0, 255))
+        padded = icons.pad_center(Image(12, 12, (255, 200, 0, 255)), 16)
+        self.assertEqual((padded.w, padded.h), (16, 16))
+        self.assertEqual(padded.get(0, 0), (0, 0, 0, 0))
+        self.assertEqual(padded.get(8, 8), (255, 200, 0, 255))
+
+    def test_build_with_icon_pack_provenance_and_rbi(self):
+        import zipfile
+        from rbguestprep.hfsplus import build_resource_fork
+        from rbplatinum import __main__ as cli, bundle
+
+        cicn = (
+            struct.pack(">IHhhhhHHIIIHHHHIII", 0, 0x8004, 0, 0, 2, 2, 0, 0, 0, 72 << 16, 72 << 16, 0, 8, 1, 8, 0, 0, 0)
+            + bytes(4)
+            + struct.pack(">Hhhhh", 2, 0, 0, 2, 2) + bytes(4)
+            + struct.pack(">Hhhhh", 2, 0, 0, 2, 2) + bytes(4)
+            + bytes([0xC0, 0, 0xC0, 0]) + bytes(4)
+            + struct.pack(">IHH", 0, 0, 0) + struct.pack(">4H", 0, 0xFFFF, 0, 0) + bytes(8)
+        )
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "disk"
+            (src / "System Folder" / "Extensions").mkdir(parents=True)
+            (src / "System Folder" / "System.rsrc").write_bytes(build_resource_fork([]))
+            (src / "System Folder" / "Extensions" / "Appearance Extension.rsrc").write_bytes(
+                build_resource_fork([("cicn", 2, "", cicn)])
+            )
+            pack = Path(td) / "pack"
+            (pack / "woc5" / "Icons").mkdir(parents=True)
+            (pack / "woc5" / "License.txt").write_text("Personal desktop use only.")
+            (pack / "woc5" / "readme.html").write_text("ReadMe")
+            (pack / "woc5" / "Icons" / "DreamCast.ico").write_bytes(
+                self.synthetic_ico([(32, 8, (200, 200, 210)), (16, 32, (200, 200, 210))])
+            )
+            (pack / "webe" / "Icons").mkdir(parents=True)
+            (pack / "webe" / "Icons" / "stop1.ico").write_bytes(
+                self.synthetic_ico([(32, 8, (220, 0, 0)), (16, 32, (220, 0, 0))])
+            )
+            (pack / "webe" / "Icons" / "plugged in.ico").write_bytes(
+                self.synthetic_ico([(32, 8, (50, 120, 220)), (16, 32, (50, 120, 220))])
+            )
+            with zipfile.ZipFile(pack / "g4cd.zip", "w") as zf:
+                zf.writestr(
+                    "G4 v2 win/Icons/G4 Copland List View.ico",
+                    self.synthetic_ico([(32, 8, (180, 185, 195)), (16, 32, (180, 185, 195))]),
+                )
+            # Also seed stop 32px in System so stop has mixed mac-os-9 (32) + iconfactory-copland:webe (16).
+            cicn32 = (
+                struct.pack(">IHhhhhHHIIIHHHHIII", 0, 0x8020, 0, 0, 32, 32, 0, 0, 0, 72 << 16, 72 << 16, 0, 8, 1, 8, 0, 0, 0)
+                + bytes(4)
+                + struct.pack(">Hhhhh", 4, 0, 0, 32, 32) + bytes(4)
+                + struct.pack(">Hhhhh", 4, 0, 0, 32, 32) + bytes(4)
+                + bytes([0xFF] * 128) + bytes(128)
+                + struct.pack(">IHH", 0, 0, 0) + struct.pack(">4H", 0, 0xFFFF, 0, 0) + bytes(32 * 32)
+            )
+            (src / "System Folder" / "System.rsrc").write_bytes(build_resource_fork([("cicn", 0, "", cicn32)]))
+
+            out = Path(td) / "out"
+            rc = cli.main(["build", "--source", str(src), "--out", str(out), "--force", "--icon-pack", str(pack)])
+            self.assertEqual(rc, 0)
+            m = json.loads((out / "manifest.json").read_text())
+            self.assertEqual(m["icons"]["caution"]["source"], "mac-os-9")
+            self.assertEqual(m["icons"]["pippin"]["source"], "iconfactory-copland:woc5")
+            self.assertEqual(m["icons"]["powermac_g5"]["source"], "iconfactory-copland:g4cd")
+            self.assertEqual(m["icons"]["power"]["source"], "iconfactory-copland:webe")
+            self.assertEqual(m["icons"]["stop"]["source"], "mac-os-9 + iconfactory-copland:webe")
+            for name in ("pippin", "powermac_g5", "power"):
+                self.assertTrue((out / "icons" / f"{name}-32.png").is_file())
+                self.assertTrue((out / "icons" / f"{name}-16.png").is_file())
+                self.assertTrue((out / "icons" / f"{name}-32.rbi").is_file())
+                self.assertTrue((out / "icons" / f"{name}-16.rbi").is_file())
+            self.assertIn("woc5", m["icon_pack"]["sets"])
+            self.assertIn("g4cd", m["icon_pack"]["sets"])
+            self.assertIn("woc5/License.txt", m["icon_pack"]["notices"])
+
+
 if __name__ == "__main__":
     unittest.main()

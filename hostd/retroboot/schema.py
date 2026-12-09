@@ -210,13 +210,14 @@ class Setting:
     step: float | None = None
     hidden_choices: tuple = ()     # still valid (stored values, API) but never offered to people
     families: tuple | None = None  # the kinds of Mac it applies to (None: every Mac)
+    hidden: bool = False           # hidden from normal settings summaries & schema.describe()
 
     def describe(self, ctx: ValidationContext | None = None) -> dict:
         """Wire form for GET /api/v1/settings (dynamic kinds are presented as enums)."""
         wire_type = {"machine": "enum", "host_mode": "enum", "timezone": "enum", "media": "enum",
                      "audio_output": "enum", "float": "number", "pixel_scale": "enum",
                      "redirects": "list", "bypass_hosts": "list", "catalog_urls": "list",
-                     "gamepad_map": "object"}.get(self.type, self.type)
+                     "gamepad_map": "object", "ssh_keys": "string", "qemu_args": "string"}.get(self.type, self.type)
         d: dict[str, Any] = {
             "key": self.key, "type": wire_type, "kind": self.type, "default": self.default,
             "apply": self.apply, "capability": self.capability,
@@ -412,6 +413,12 @@ class Setting:
             return value
         if t == "gamepad_map":
             return validate_gamepad_map(value)
+        if t == "ssh_keys":
+            from .devaccess import validate_ssh_authorized_keys
+            return validate_ssh_authorized_keys(value)
+        if t == "qemu_args":
+            from .devaccess import validate_qemu_extra_args
+            return validate_qemu_extra_args(value)
         raise ValueError("Unsupported setting type.")
 
 
@@ -510,7 +517,7 @@ GROUP_TITLES = {"machine": "Machine", "system": "Date & Time", "startup": "Start
                 "input": "Keyboard & Mouse", "bluetooth": "Bluetooth", "audio": "Sound", "network": "Network",
                 "share": "Sharing", "storage": "Storage", "management": "Web Management", "media": "CD-ROM",
                 "remote": "Remote Screen", "update": "Software Update", "power": "Battery",
-                "pippin": "Apple Pippin"}
+                "pippin": "Apple Pippin", "developer": "Developer"}
 WARNING_DEFAULT = None
 WARNINGS = {
     "management.web": {"off": "Turning web management off ends this session. Only the RetroBoot panel on the "
@@ -1034,6 +1041,19 @@ SETTINGS: tuple[Setting, ...] = (
        help="The https:// address of an update list, or empty. Empty on a computer signed in to "
             "RetroBoot downloads uses its update list. RetroBoot checks it only when you "
             "choose Check for Updates, and installs only updates signed by RetroBoot."),
+    # Hidden developer access (devaccess.py): omitted from schema.describe() and normal views.
+    _s(key="developer.enabled", type="bool", default=False, apply=LIVE,
+       group="developer", hidden=True, label="Developer tools",
+       help="Unlock key-only SSH access and custom QEMU arguments in Web Management."),
+    _s(key="developer.ssh_enabled", type="bool", default=False, apply=LIVE,
+       group="developer", hidden=True, label="Developer SSH server",
+       help="Run key-only OpenSSH on port 22 using authorized public keys. Password authentication is disabled."),
+    _s(key="developer.ssh_authorized_keys", type="ssh_keys", default="", apply=LIVE,
+       group="developer", hidden=True, label="Authorized SSH public keys",
+       help="One OpenSSH public key per line (ssh-ed25519, ssh-rsa, ecdsa-sha2-*, or sk-ssh-ed25519@openssh.com)."),
+    _s(key="developer.qemu_extra_args", type="qemu_args", default="", apply=GUEST_RESTART,
+       group="developer", hidden=True, label="Custom QEMU arguments",
+       help="Extra command-line arguments appended to QEMU when Mac OS starts."),
 )
 
 BY_KEY: dict[str, Setting] = {s.key: s for s in SETTINGS}
@@ -1106,6 +1126,10 @@ def cross_validate(values: dict) -> dict[str, str]:
     errors = {}
     if values.get("machine.cpu") == "g3" and values.get("machine.ram_mb", 0) > 768:
         errors["machine.ram_mb"] = "The G3 profile supports up to 768 MB."
+    if values.get("developer.ssh_enabled"):
+        from .devaccess import parse_ssh_authorized_keys
+        if not parse_ssh_authorized_keys(values.get("developer.ssh_authorized_keys", "")):
+            errors["developer.ssh_enabled"] = "Add at least one valid OpenSSH public key before enabling SSH."
     return errors
 
 
@@ -1150,7 +1174,7 @@ def describe(ctx: ValidationContext | None = None) -> list[dict]:
         active = (ctx.values or {}).get("machine.active")
         profile = (ctx.machine_guest_os or {}).get(active, "classic") if isinstance(active, str) else "classic"
         hidden.add("machine.ram_mb" if profile.startswith("macosx-") else "machine.osx_ram_mb")
-    return [s.describe(ctx) for s in SETTINGS if s.key not in hidden]
+    return [s.describe(ctx) for s in SETTINGS if s.key not in hidden and not s.hidden]
 
 
 def parse_size(value: str) -> tuple[int, int] | None:

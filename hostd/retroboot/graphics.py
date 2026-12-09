@@ -177,8 +177,8 @@ def render_nodes(dev: str = "/dev/dri") -> list[str]:
 
 
 def is_software(renderer: str | None) -> bool:
-    r = (renderer or "").lower()
-    return any(s in r for s in ("llvmpipe", "softpipe", "swrast", "lavapipe"))
+    from .gpuinfo import is_software_renderer
+    return is_software_renderer(renderer)
 
 
 def probe_host_gl(run_as: str | None = None, allow_software: bool = False,
@@ -648,7 +648,7 @@ class Graphics:
             from . import g5_graphics
             g5_why = g5_graphics.why_not(self.app.paths, getattr(self.app, "roms", None))
             return {"available": g5_why is None, "reason": g5_why,
-                    "message": g5_graphics.AVAILABILITY.get(g5_why) if g5_why else None}
+                    "message": g5_graphics.availability_message(g5_why) if g5_why else None}
         if getattr(m, "osx", False):
             from . import osx_graphics
             why = osx_graphics.why_not(m, self.app.paths.qemu_osx_package)
@@ -666,7 +666,21 @@ class Graphics:
             why = "guest-software"
         else:
             why = None
-        return {"available": why is None, "reason": why, "message": AVAILABILITY.get(why)}
+        msg = AVAILABILITY.get(why)
+        if why == "host-gl":
+            from . import gpuinfo
+            gl_info = host_gl() or {}
+            if gl_info.get("reason") == "no-render-node":
+                host_gfx = gpuinfo.collect_host_graphics(
+                    sysfs_drm=gpuinfo.DEFAULT_SYSFS_DRM,
+                    dmi_dir=gpuinfo.DEFAULT_DMI_DIR,
+                )
+                if any(
+                    c.get("virtualbox_controller") or c.get("driver") in ("vmwgfx", "vboxvideo")
+                    for c in host_gfx.get("cards") or ()
+                ):
+                    msg = f"{msg} {gpuinfo.human_gl_reason('no-render-node', cards=host_gfx['cards'], dmi_dir=gpuinfo.DEFAULT_DMI_DIR)}"
+        return {"available": why is None, "reason": why, "message": msg}
 
     def _pkg_for(self, machine) -> Path:
         if getattr(machine, "g5", False):
@@ -906,23 +920,50 @@ class Graphics:
                 if res.get("card") == g5.RADEON_7000 and g5_gl.get("ok") and g5_gl.get("gles_ok") is False:
                     detail = "OpenGL ES 3.0 (libGLESv2.so.2) could not be initialized on the GPU"
                 else:
+                    from . import gpuinfo
                     reason = g5_gl.get("reason") or "host-gl"
+                    no_node_detail = "no hardware 3D graphics device was found"
+                    if reason == "no-render-node":
+                        host_gfx = gpuinfo.collect_host_graphics(
+                            sysfs_drm=gpuinfo.DEFAULT_SYSFS_DRM,
+                            dmi_dir=gpuinfo.DEFAULT_DMI_DIR,
+                        )
+                        cards = host_gfx.get("cards") or ()
+                        if any(c.get("driver") == "vboxvideo" or c.get("pci_id") == "80ee:beef" for c in cards):
+                            no_node_detail = (
+                                "VirtualBox VBoxVGA provides 2D display only without 3D acceleration "
+                                "(switch to VMSVGA with 3D Acceleration enabled and 128 MB Video Memory on VirtualBox 7.0 or newer)"
+                            )
+                        elif any(
+                            c.get("virtualbox_controller") == "VMSVGA"
+                            or c.get("driver") == "vmwgfx"
+                            or c.get("pci_id") in ("15ad:0405", "15ad:0406")
+                            for c in cards
+                        ):
+                            no_node_detail = (
+                                "the virtual display adapter did not expose a 3D render device "
+                                "(in VirtualBox, use VMSVGA — not VBoxVGA or VBoxSVGA — with 3D Acceleration "
+                                "and 128 MB Video Memory; VirtualBox 7.0 or newer is required for Linux SVGA3D)"
+                            )
                     detail = {
                         "no-libgl": "the host OpenGL library (libOpenGL.so.0) is missing",
                         "no-libegl": "the host EGL library is missing",
-                        "no-render-node": "no hardware GPU render device was found",
+                        "no-render-node": no_node_detail,
                         "software-only": "only software rendering is available",
-                        "gl-context": "OpenGL 3.3 Core could not be initialized on the GPU",
-                        "egl-init": "EGL could not be initialized on the GPU",
+                        "gl-context": "OpenGL 3.3 Core could not be initialized on the graphics adapter",
+                        "gles-context": "OpenGL ES 3.0 could not be initialized on the graphics adapter",
+                        "egl-init": "EGL could not be initialized on the graphics adapter",
                         "egl-device-api": "EGL device selection is unsupported",
-                        "egl-device-match": "no matching hardware GPU render device was found",
-                        "egl-device-identity": "GPU device identity check failed",
-                    }.get(reason, f"host OpenGL acceleration is unavailable ({reason})")
+                        "egl-device-match": "no matching hardware 3D graphics device was found",
+                        "egl-device-identity": "graphics device identity check failed",
+                        "probe-timeout": "checking host graphics hardware timed out",
+                        "probe-failed": "checking host graphics hardware failed",
+                    }.get(reason, "host OpenGL acceleration is unavailable")
                 card_name = "ATI Radeon 9800" if res.get("card") == g5.RADEON_9800 else "ATI Radeon 7000"
                 out.append({
                     "id": "graphics-fallback",
                     "level": "warning",
-                    "message": f"{card_name} runs without 3D acceleration (gl=off) because {detail}.",
+                    "message": f"{card_name} runs without 3D acceleration because {detail}.",
                 })
         elif not getattr(m, "pippin", False):
             pkg = self._pkg_for(m)

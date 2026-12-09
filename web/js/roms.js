@@ -185,7 +185,7 @@ export async function openG5ImportModal(c) {
   const famName = uid('g5f');
   const gfxName = uid('g5g');
   const gfxBox = h('div', { class: 'field' });
-  const glNote = h('p', { class: 'muted small' }, glReady ? `Host GPU acceleration: Ready (${g5Status.renderer || 'OpenGL 3.3 Core'})` : `Host GPU acceleration: ${g5Status.reason || 'Unavailable (runs with gl=off fallback)'}`);
+  const glNote = h('p', { class: 'muted small' }, glReady ? `Host GPU acceleration: Ready (${g5Status.renderer || 'OpenGL 3.3 Core'})` : `Host GPU acceleration: ${g5Status.reason || 'Unavailable (using built-in software graphics)'}`);
   const romRow = h('div', { class: 'rom-inline-note' });
 
   const renderGfx = () => {

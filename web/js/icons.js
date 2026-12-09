@@ -367,6 +367,10 @@ onPlatinum(() => {
     const icon = guestIcon(decodeURIComponent(svg.dataset.platinumIcon), Number(svg.getAttribute('width')));
     if (icon) svg.outerHTML = icon;
   }
+  for (const svg of document.querySelectorAll('svg[data-platinum-line]')) {
+    const icon = bundleLineIcon(decodeURIComponent(svg.dataset.platinumLine), Number(svg.getAttribute('width')) || 16);
+    if (icon) svg.outerHTML = icon;
+  }
 });
 
 // ---- Wordmark: a chunky 5×7 pixel face, emboldened by smearing one pixel right.
@@ -422,6 +426,7 @@ const LINE = {
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   refresh: '<path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   chevron: '<path d="M9 6l6 6-6 6"/>',
   down: '<path d="M6 9l6 6 6-6"/>',
@@ -540,10 +545,21 @@ function linePixels(rows) {
   return `<svg class="li px-line" viewBox="0 0 ${w} ${hgt}" width="${w}" height="${hgt}" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true" focusable="false"><path d="${d}"/></svg>`;
 }
 
-/** A small monochrome icon (currentColor); pixel art when there is a Platinum version. */
+function bundleLineIcon(name, size = 16) {
+  const b = bundleIcon(name, 16);
+  if (!b) return '';
+  const px = size <= 14 ? 12 : 16;
+  return `<img class="pt-icon pt-line-icon" src="${b.src}" width="${px}" height="${px}" alt="" draggable="false">`;
+}
+
+/** A small monochrome icon (currentColor); bundle icon when loaded, else pixel/line art. */
 export function lineIcon(name, size = 18) {
-  if (LINE_PIXELS[name]) return linePixels(LINE_PIXELS[name]);
-  return `<svg class="li" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${LINE[name] || ''}</svg>`;
+  const bundled = bundleLineIcon(name, size);
+  if (bundled) return bundled;
+  if (LINE_PIXELS[name]) {
+    return linePixels(LINE_PIXELS[name]).replace('<svg ', `<svg data-platinum-line="${encodeURIComponent(name)}" `);
+  }
+  return `<svg class="li" data-platinum-line="${encodeURIComponent(name)}" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${LINE[name] || ''}</svg>`;
 }
 
 /** Markup for the favicon-sized compact computer used as the app glyph. */

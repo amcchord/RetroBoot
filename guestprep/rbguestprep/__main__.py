@@ -21,6 +21,9 @@ def main() -> int:
     if sys.argv[1:2] == ["control-strip"]:
         from . import controlstrip
         return controlstrip.main(sys.argv[2:])
+    if sys.argv[1:2] == ["osx"]:
+        from . import osxprep
+        return osxprep.main(sys.argv[2:])
     ap = argparse.ArgumentParser(prog="rbguestprep", description="Prepare a stopped Mac OS 9 disk image for RetroBoot.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("apply", help="apply guest preparation (root; guest must be stopped)")

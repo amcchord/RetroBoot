@@ -6,7 +6,7 @@ The version you had before stays on the computer. If the new one doesn't start p
 
 <img src="../images/manual/web-update.png" width="760" alt="The web page's Software Update: This RetroBoot with the installed and previous versions and an Updated notice, Install an Update File with Choose Update File…, USB Disk with Look Again, Update Server with an available update and Download and Install, Previous Version with Go Back, History">
 
-<sub>Rendered in RetroBoot's MIT Platinum theme showing an active Software Update state.</sub>
+<sub>Rendered in RetroBoot's Platinum theme showing an active Software Update state.</sub>
 
 On the computer, the same controls are in **Ctrl+Alt+Delete ▸ Software Update…**:
 
@@ -14,7 +14,7 @@ On the computer, the same controls are in **Ctrl+Alt+Delete ▸ Software Update�
 
 ## Where updates come from
 
-An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-6.0.1-product.rbu` (x86-64 PC), `retroboot-update-6.0.1-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-6.0.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
+An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-6.0.2-product.rbu` (x86-64 PC), `retroboot-update-6.0.2-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-6.0.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
 
 | Way | How |
 | --- | --- |

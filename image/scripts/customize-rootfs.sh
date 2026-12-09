@@ -402,7 +402,7 @@ log "initramfs for $kver"
 # sr_mod/usb-storage/uas: a USB CD-ROM drive for Mac OS and Start Up from CD (retroboot/optical.py)
 # mac-roman (Debian's Mac OS Roman codepage): rbguestprep.prep68k mounts a 68k Mac's HFS volume
 # with codepage=macroman
-kmods="hfs hfsplus mac-roman xfs squashfs overlay bochs virtio-gpu i915 amdgpu sr_mod usb-storage uas"
+kmods="hfs hfsplus mac-roman xfs squashfs overlay bochs virtio-gpu vmwgfx vboxvideo i915 amdgpu sr_mod usb-storage uas"
 [ "$board" = rpi ] && kmods="hfs hfsplus xfs squashfs overlay vc4 v3d sr_mod usb-storage uas"
 for m in $kmods; do
   find "$root/lib/modules/$kver" -name "${m//-/[-_]}.ko*" | grep -q . && continue

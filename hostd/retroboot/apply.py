@@ -190,6 +190,11 @@ class ApplyEngine:
             results["remote"] = self.settings.applied["remote.screen"]
         if "machine.cpu_limit" in keys and callable(getattr(self.app, "sync_cpu_limit", None)):
             results["cpu_limit"] = await self.app.sync_cpu_limit("setting")
+        if any(k.startswith("developer.") for k in keys):
+            from . import devaccess
+            results["developer_ssh"] = await devaccess.sync_ssh(
+                self.app.paths, self.settings.applied, self.app.cfg, lifecycle=self.app.lifecycle
+            )
         return results
 
     async def update_boot_display(self, why: str = "display.pixel_scale") -> bool:
@@ -277,6 +282,10 @@ class ApplyEngine:
         reboot_keys = self.settings.pending_by_policy()[schema.HOST_REBOOT]
         if reboot_keys:
             self.settings.mark_applied(reboot_keys)
+        from . import devaccess
+        await devaccess.sync_ssh(
+            self.app.paths, self.settings.applied, self.app.cfg, lifecycle=self.app.lifecycle
+        )
 
     # -- apply ---------------------------------------------------------------------
     async def apply(self, revision, restart: bool, job: Job | None, origin: str = "web") -> dict:

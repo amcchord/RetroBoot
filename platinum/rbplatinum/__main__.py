@@ -1,6 +1,6 @@
 """rbplatinum command line.
 
-    python3 -m rbplatinum build --source DISK.img|FOLDER --out DIR [--force] [--wordmark-kit DIR]
+    python3 -m rbplatinum build --source DISK.img|FOLDER --out DIR [--force] [--wordmark-kit DIR] [--icon-pack DIR]
     python3 -m rbplatinum builtin [--out DIR] [--web-css FILE]
     python3 -m rbplatinum startup --source DISK.img --out FILE.rbis [--wordmark-kit DIR] [--previews DIR]
     python3 -m rbplatinum list  --source DISK.img PATH          # resources in a file
@@ -22,6 +22,7 @@ def main(argv=None) -> int:
     b.add_argument("--out", required=True)
     b.add_argument("--force", action="store_true")
     b.add_argument("--wordmark-kit", help="private folder with kit.json (startup.py); default $RB_STARTUP_WORDMARK_KIT")
+    b.add_argument("--icon-pack", help="folder containing Iconfactory Copland icon sets")
     bi = sub.add_parser("builtin", help="build RetroBoot chrome without a Mac OS disk")
     bi.add_argument("--out", type=Path, help="local panel asset directory")
     bi.add_argument("--web-css", type=Path, help="web stylesheet")
@@ -50,9 +51,12 @@ def main(argv=None) -> int:
     if a.cmd == "build":
         from .bundle import build
 
-        m = build(a.source, a.out, force=a.force, wordmark_kit=a.wordmark_kit)
-        print(json.dumps({"fonts": sorted(m["fonts"]), "icons": sorted(m["icons"]), "chrome": len(m["chrome"]),
-                          "missing": m["missing"]}, indent=1))
+        m = build(a.source, a.out, force=a.force, wordmark_kit=a.wordmark_kit, icon_pack=a.icon_pack)
+        summary = {"fonts": sorted(m["fonts"]), "icons": sorted(m["icons"]), "chrome": len(m["chrome"]),
+                   "missing": m["missing"]}
+        if "icon_pack" in m:
+            summary["icon_pack"] = sorted(m["icon_pack"].get("sets", {}))
+        print(json.dumps(summary, indent=1))
         return 0
     from .macdisk import open_disk
     from .rsrc import ResourceFile

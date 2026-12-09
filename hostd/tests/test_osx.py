@@ -824,6 +824,22 @@ class Profiles(unittest.TestCase):
         app.graphics.prepare_launch.assert_awaited_once_with(m)
         app.ensure_guest_isolation.assert_awaited_once()
 
+    def test_jaguar_finder_prep_hook_only_runs_for_10_2(self):
+        from retroboot.guestprep import GuestPrep
+        jag = self.mac(profile="macosx-10.2")
+        tiger = self.mac(profile="macosx-10.4")
+        seen = []
+        gp = GuestPrep(self.root, module=helpers.FakePrepModule())
+        gp.osx_prep_module = SimpleNamespace(apply=lambda path: (seen.append(path), {"result": "applied", "changes": []})[1])
+        sup = object.__new__(Supervisor)
+        sup.log = SimpleNamespace(event=lambda *a, **kw: None)
+        sup.app = SimpleNamespace(guestprep=gp, graphics=SimpleNamespace(prepare_launch=AsyncMock()),
+                                  ensure_guest_isolation=AsyncMock())
+        self.assertIsNone(asyncio.run(sup.prepare_disk(tiger)))
+        self.assertEqual(seen, [])
+        self.assertIsNone(asyncio.run(sup.prepare_disk(jag)))
+        self.assertEqual(seen, [str(jag.disk)])
+
     def test_preboot_style_follows_selected_mac(self):
         m = self.mac()
         app = SimpleNamespace(machines=self.reg, settings=SimpleNamespace(applied={"machine.active": m.id}),

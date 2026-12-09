@@ -63,6 +63,8 @@ avahi-daemon
 systemd-timesyncd
 ca-certificates
 openssl
+# Key-only developer SSH server (retroboot-dev-ssh.service, stopped/disabled by default on product; ssh.service remains masked)
+openssh-server
 # Bluetooth keyboards, mice, trackpads and game controllers (hostd/retroboot/bluetooth.py):
 # BlueZ with only its input plugins (etc/systemd/system/bluetooth.service.d) and hostd's
 # D-Bus client. Adapter firmware comes from the packages above: Intel (firmware-iwlwifi:
@@ -107,10 +109,12 @@ libfdt1
 libzstd1
 # Emulated ATI Radeon (R100 EGL/GLES3 and G5 Radeon 9800/7000 EGL/Desktop OpenGL
 # 3.3 Core): QEMU dlopen()s libEGL/libGLESv2/libOpenGL to draw 3D on the host GPU
-# through Mesa (render node, EGL surfaceless). libopengl0 adds ~220 KB without X11.
+# through Mesa (render node, EGL surfaceless; includes Mesa SVGA3D via vmwgfx_dri.so).
+# libopengl0 adds ~220 KB without X11; pci.ids supplies friendly GPU names in Diagnostics.
 libegl1
 libegl-mesa0
 libgles2
 libopengl0
 libglvnd0
 libgl1-mesa-dri
+pci.ids

@@ -1,0 +1,3 @@
+# RetroBoot: ensure DRM render nodes are accessible to the render group (rbguest)
+# for hardware 3D acceleration (Mesa EGL/GLES/OpenGL, including vmwgfx SVGA3D).
+SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="render", MODE="0660"

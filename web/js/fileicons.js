@@ -2,7 +2,7 @@
 // from the Platinum bundle when it has them (folder, generic document, disks); the rest are
 // RetroBoot's original pixel art in the same palette (see icons.js).
 
-import { bundleIcon } from './platinum.js';
+import { bundleIcon, onPlatinum } from './platinum.js';
 
 const PALETTE = { '#': 'ink', g: 'mid', l: 'light', w: 'white', b: 'blue', d: 'navy', y: 'yellow', r: 'red', G: 'green' };
 
@@ -189,8 +189,12 @@ const PIXELS = {
   ],
 };
 
-// Our icon names -> the Platinum bundle's (the user's own Mac OS icons) where one fits.
-const BUNDLE = { folder: 'folder', document: 'document', disk: 'disk', cd: 'cd', application: 'application', text: 'text' };
+// Our icon names -> the Platinum bundle's (Mac OS 9 / Iconfactory Copland).
+const BUNDLE = {
+  folder: 'folder', document: 'document', disk: 'disk', cd: 'cd',
+  application: 'application', text: 'text', picture: 'picture',
+  movie: 'movie', sound: 'sound-file', archive: 'archive', pdf: 'document',
+};
 
 const cache = new Map();
 
@@ -223,9 +227,19 @@ export function fileIcon(name, size = 16) {
   const b = BUNDLE[kind] ? bundleIcon(BUNDLE[kind], size) : null;
   if (b) return `<img class="pt-icon" src="${b.src}" width="16" height="16" alt="" draggable="false">`;
   const key = `${kind}:${size}`;
-  if (!cache.has(key)) cache.set(key, pixelSvg(PIXELS[kind], size));
+  if (!cache.has(key)) {
+    cache.set(key, pixelSvg(PIXELS[kind], size).replace('<svg ', `<svg data-platinum-file="${encodeURIComponent(kind)}" `));
+  }
   return cache.get(key);
 }
+
+onPlatinum(() => {
+  for (const svg of document.querySelectorAll('svg[data-platinum-file]')) {
+    const kind = decodeURIComponent(svg.dataset.platinumFile);
+    const b = BUNDLE[kind] ? bundleIcon(BUNDLE[kind], Number(svg.getAttribute('width')) || 16) : null;
+    if (b) svg.outerHTML = `<img class="pt-icon" src="${b.src}" width="16" height="16" alt="" draggable="false">`;
+  }
+});
 
 /** The icon for a file the browser is about to copy (from its name only). */
 export function iconForName(name, isFolder = false) {

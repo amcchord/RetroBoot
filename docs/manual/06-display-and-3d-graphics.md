@@ -132,11 +132,12 @@ Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting i
 - **Mac OS X Panther & Tiger (`Quartz Extreme` & `OpenGL`):** On qualified x86-64 builds (`hostd/retroboot/osx_graphics.py`), **Mac OS X 10.3.9 Panther (`7W98`)** and **10.4.11 Tiger (`8S165`)** support hardware-accelerated **Quartz Extreme** and **OpenGL** through the emulated ATI Radeon. Desktop resolution is managed inside Mac OS X **System Preferences → Displays** (when `Best for this display` is selected, `osx_ati_screen` avoids sub-`1024×600` modes like `960×540` and defaults to `1024×768` or `800×600`). **Tiger Deluxe** enables ATI Radeon automatically on capable PCs.
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
 
-### Host GPU Requirement (`EGL` / `GLES 3`)
+### Host GPU Requirement (`EGL` / `GLES 3`), VirtualBox `VMSVGA` / `SVGA3D` & Diagnostics
 
-At startup, `hostd` probes the host GPU as the unprivileged `rbguest` user (`graphics.probe_host_gl()`):
-- Requires `libEGL.so.1`, `libGLESv2.so.2`, an accessible `/dev/dri/renderD*` hardware render node, and an EGL surfaceless **OpenGL ES 3** context (non-software renderer in normal product builds; lab VMs with `graphics_allow_software` can test with Mesa software GL).
-- If the host lacks hardware GL or the Mac lacks ATI drivers, RetroBoot disables the option with an explicit explanation and boots safely with the standard card.
+At startup, `hostd` probes the host GPU as the unprivileged `rbguest` user (`graphics.probe_host_gl()`, `g5_graphics.probe_host_gl()`, `osx_graphics.probe_host_gl()`), and `gpuinfo.collect_host_graphics()` enumerates every DRM graphics card (`pci.ids` + sysfs VRAM/BARs) for **Diagnostics** and **Display & Sound**:
+
+- Requires `libEGL.so.1`, `libGLESv2.so.2` (or `libOpenGL.so.0` for G5 Radeon 9800), an accessible `/dev/dri/renderD*` hardware render node (`73-retroboot-drm.rules`), and a non-software renderer (RetroBoot always rejects software rasterizers such as `llvmpipe`, `softpipe`, and `swrast` rather than mislabeling them as hardware 3D).
+- **VirtualBox `VMSVGA` + `SVGA3D`:** RetroBoot includes the `vmwgfx` and `vboxvideo` kernel modules and Mesa's **SVGA3D** driver (`vmwgfx_dri.so`). On **VirtualBox 7.0+**, selecting **VMSVGA**, **Enable 3D Acceleration**, and **128 MB Video Memory** exposes a real `SVGA3D` render node for hardware 3D acceleration. On **VirtualBox 6.0** `VMSVGA` or **VBoxVGA**/**VBoxSVGA**, no hardware 3D render device is exposed; RetroBoot boots safely with built-in software graphics and shows clear, jargon-free guidance in **Display & Sound**, **Diagnostics**, and OOBE.
 
 ### Supported ATI Resolutions & 162 MHz Pixel-Clock Cap
 
@@ -156,7 +157,7 @@ Because Mac OS 9's OpenGL and RAVE geometry pipeline runs on the emulated PowerP
 - ***Quake III Arena* Timedemo (Mac OS 9.2.2, Physical Hardware):** **88 fps** on the AMD Ryzen AI 9 HX 370 mini PC (package r18), **17 fps** on the Intel Celeron N5105 laptop (r18), and **7.2 fps** on the GPD MicroPC Celeron N4100 (r16). *(Unplayable in Apple's software renderer on the standard VGA card.)*
 - ***Cro-Mag Rally* (Mac OS 9.2.2, Ryzen HX 370, `1920 × 1080`):** Runs with full sound at **~175 fps** in menus and **30–36 fps** in races (RetroBoot `2.0.0+` non-blocking GPU readback and GPU back-buffer clear), bounded by Mac OS OpenGL on the emulated G4.
 - ***Speedometer 4.02* Monochrome Graphics Test:** When ATI Radeon 3D acceleration is enabled, Speedometer skips its monochrome Graphics benchmark (*“does not support monochrome graphics”*). Switch back to Standard graphics if you want a full 4-part Speedometer score.
-- **VM vs. Physical Hardware Caveat:** Proxmox VM QA verifies driver loading, modesetting, and rendering correctness (typically via Mesa software GL when no GPU is passed through); real 3D frame rates and display sync require testing on physical GPU hardware.
+- **VM vs. Physical Hardware Caveat:** Proxmox VM QA verifies driver loading, modesetting, and rendering correctness (typically via Mesa software GL when no GPU is passed through, or VirtualBox `7.0+` `VMSVGA` `SVGA3D`); real 3D frame rates and display sync require testing on physical GPU hardware.
 
 ---
 

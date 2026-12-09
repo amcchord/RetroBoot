@@ -19,7 +19,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-6.0.1-product.rbu` (x86-64 PC), `retroboot-update-6.0.1-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-6.0.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-6.0.2-product.rbu` (x86-64 PC), `retroboot-update-6.0.2-rpi-product.rbu` (Raspberry Pi 4/5/400), or `retroboot-update-6.0.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -170,9 +170,9 @@ Every settings change is written atomically via temp file + `fsync` + rename (`s
 
 ## Troubleshooting & FAQ
 
-### Evidence IDs & Redacted Diagnostics Bundles
+### Evidence IDs, Host Graphics Diagnostics & Redacted Bundles
 
-When an unexpected error occurs, RetroBoot assigns an **Evidence ID** such as `RB-20261124-054255-3944`. To collect a complete diagnostics archive:
+When an unexpected error occurs, RetroBoot assigns an **Evidence ID** such as `RB-20261124-054255-3944`. Both **Ctrl+Alt+Delete → Diagnostics…** and Web **`#/diagnostics`** display RetroBoot versions, Mac OS status, display mode, network addresses, and a **Graphics** / **Graphics Hardware** section listing each detected host graphics card (`pci.ids`), its Graphics RAM (VRAM), and hardware 3D acceleration readiness (`Supported` vs. plain-language guidance if unavailable, such as VirtualBox `VBoxVGA` vs. `VMSVGA`). To collect a complete diagnostics archive:
 
 - **On the computer:** **Ctrl+Alt+Delete → Diagnostics… → Capture Evidence**.
 - **In a paired browser:** **Diagnostics → Collect Evidence**, then download the `.tar.gz` bundle.
@@ -214,13 +214,13 @@ RetroBoot Idle 1.1 lets the Quadra wait sooner while the standard Mac OS 8.1 **L
 RetroBoot starts the Linux kernel, display compositor, audio, and Mac emulator silently underneath so you never see console text or half-painted boot frames. The Happy Mac progress bar scales dynamically to your computer's learned boot time.
 
 **Can I open a Linux terminal or boot menu?**
-No. Product builds mask `getty@tty1` and hide GRUB (`timeout=0`) so Linux stays invisible, including during recovery. Developer Debug builds provide SSH and serial console access (`docs/dev/README.md`).
+No. Product builds mask `getty@tty1` and `ssh.service`, and hide GRUB (`timeout=0`) so Linux stays invisible, including during recovery. Developers who intentionally need shell diagnostics or custom emulator flags on a Product appliance can unlock the hidden **Developer Tools (`#/developer`)** page by tapping the subtle version/build badge in Web **Recovery (`#/recovery`)** **5 times**, then adding an OpenSSH public key for key-only SSH (`retroboot-dev-ssh.service`, password logins disabled) or setting custom QEMU arguments—and can clear keys and turn access back off in one click. Developer Debug builds continue to provide pre-enabled SSH and serial console access (`docs/dev/README.md`).
 
 **Why did Rufus produce an unbootable USB installer on Windows?**
 Always choose **DD Image mode** when Rufus prompts. ISO mode alters the partition layout and breaks dual UEFI/BIOS boot and the `RBINSTEFI` partition.
 
 **Why does VirtualBox fail to boot the raw `.img` or stop at `UEFI Interactive Shell`?**
-Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-6.0.1-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
+Check three settings: (1) use a **64-bit Linux** guest type (e.g. `Debian (64-bit)`, never `Mac OS X (32-bit)` or 32-bit templates), (2) boot `retroboot-installer-6.0.2-product.iso` or a SATA/IDE raw VMDK rather than raw USB whenever possible, and (3) if attaching over virtual USB under VirtualBox EFI, disable **USB 1.1 (OHCI)** and use **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** because VirtualBox's UEFI firmware does not include an OHCI driver.
 
 **How do I open the RetroBoot window inside VirtualBox, QEMU, or another virtual machine?**
 Many VM windows and Linux desktops keep **Ctrl+Alt** for themselves: VirtualBox never passes Ctrl+Alt+Delete from the keyboard, and QEMU's windows use Ctrl+Alt to release the mouse. Either send the keys through the VM's own menu (VirtualBox: **Input → Keyboard → Insert Ctrl-Alt-Del**, or **Host+Delete**, where Host is Right Ctrl by default), or (RetroBoot `5.2.1` and later) open **Display & Sound → Keyboard** once that way and set **Recovery keys** to **Control-Shift-Delete**, **F12**, **F13** (Print Screen), or **Pause/Break**. A single key then no longer reaches Mac OS. A game controller's **Home** or **Select+Start** and the web **Screen** page's **Recovery…** button also open the window.
@@ -231,8 +231,11 @@ With **Input → Mouse Integration** on, VirtualBox gives the VM an absolute poi
 **Why can't I open Web Access (`https://10.0.2.15/` or `https://retroboot.local/`) when running in VirtualBox?**
 VirtualBox's default **NAT** network places the VM behind an isolated `10.0.2.15` address that blocks incoming browser connections and mDNS (`retroboot.local`) from the host computer. Switch the VM's **Network → Attached to** setting from **NAT** to **Bridged Adapter** so RetroBoot receives a reachable LAN address, or add a VirtualBox NAT **Port Forwarding** rule (for example Host Port `8443` → Guest Port `443`) and open `https://localhost:8443/` in your browser.
 
-**Why does the VirtualBox screen flash when I move the mouse?**
-In the VM's **Display** settings, set **Graphics Controller** to **VMSVGA** (and power-cycle the VM). VirtualBox's **VBoxVGA** and **VBoxSVGA** virtual display adapters can flash or flicker whenever the mouse pointer moves or updates.
+**Why does the VirtualBox screen flash when I move the mouse, or why is 3D acceleration unavailable in VirtualBox?**
+In the VM's **Display** settings, set **Graphics Controller** to **VMSVGA**, allocate **128 MB Video Memory**, and power-cycle the VM. VirtualBox's **VBoxVGA** and **VBoxSVGA** virtual display adapters are 2D-only for RetroBoot and can flash or flicker whenever the mouse pointer moves or updates. For hardware 3D acceleration (**SVGA3D** via `vmwgfx`), enable **3D Acceleration** on **VirtualBox 7.0 or newer**; VirtualBox **6.0** `VMSVGA` lacks full Linux SVGA3D render-node support and falls back cleanly to built-in software graphics (reported in **Diagnostics**).
+
+**Why did double-clicking `Macintosh HD` or folders in Mac OS X 10.2 Jaguar open a tiny window in earlier builds (`#17` fix)?**
+Jaguar's `Finder` spawns `TWindowZoomRectOpenerThread` (`ZoomRects` / `AnimateWindowZoom`) when opening desktop icons, which can stall mid-animation under emulation and leave the window stuck at a tiny frame over the icon. RetroBoot now prepares unjournaled Mac OS X `10.2` volumes safely in place before launch (`rbguestprep osx apply`, `guestprep/rbguestprep/osxprep.py`) to set `ZoomRects = false` and `AnimateWindowZoom = false` in `com.apple.finder.plist` and expand any tiny or off-screen `.DS_Store` / Finder bounds to `615 × 405`.
 
 **Why couldn't RetroBoot shut down or restart Mac OS X 10.2 Jaguar in earlier releases (`5.2.2` fix)?**
 RetroBoot answers Mac OS X's own Shut Down question and presses Return only after it recognizes it. RetroBoot `5.2.1` and earlier opened that question with **Control-F2** and **Apple ▸ Shut Down…**, but Jaguar ships with Full Keyboard Access off, so Control-F2 did nothing: every Shut Down, Restart and Restart to Update ended with *"Mac OS X's Shut Down controls could not be verified"*, and Jaguar kept running until you shut it down in Jaguar or chose **Force Shut Down**. RetroBoot `5.2.2` presses the keyboard's power key instead, which opens Jaguar's **Restart / Sleep / Cancel / Shut Down** alert as on a real Mac, recognizes that alert, and chooses **Shut Down** (a Restart then starts Mac OS again). Before that it moves Jaguar's cursor to the left edge of the screen, out of the alert's way. From `5.2.2` the power button shows the same alert for you to answer.

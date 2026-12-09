@@ -18,12 +18,30 @@ export const pt = { ready: false, manifest: null, version: '', icons: {}, k: 1, 
 const listeners = new Set();
 export const onPlatinum = (fn) => (listeners.add(fn), () => listeners.delete(fn));
 
-// Our icon names -> bundle icon names.
+// Our icon names -> bundle icon names (Mac OS 9 + Iconfactory Copland).
 const ICON_MAP = {
-  mac: 'overview', overview: 'overview', machine: 'machine', display: 'display', sound: 'sound', storage: 'storage',
-  network: 'network', wifi: 'network', web: 'network', diagnostics: 'diagnostics', recovery: 'recovery',
-  devices: 'devices', note: 'note', caution: 'caution', stop: 'stop', folder: 'folder', disk: 'disk', cd: 'cd',
-  document: 'document', trash: 'trash', printer: 'printer', pippin: 'pippin', powermac_g5: 'powermac_g5',
+  mac: 'overview', overview: 'overview', machine: 'machine', startup: 'machine',
+  display: 'display', screen: 'screen', sound: 'sound', storage: 'storage',
+  network: 'network', wifi: 'wifi', web: 'web', ethernet: 'ethernet',
+  diagnostics: 'diagnostics', profiler: 'diagnostics', recovery: 'recovery',
+  devices: 'devices', update: 'update', datetime: 'datetime', clock: 'datetime',
+  general: 'general', wrench: 'general', memory: 'memory', chip: 'memory',
+  appearance: 'appearance', keyboard: 'keyboard', printer: 'printer',
+  files: 'files', usb: 'usb', battery: 'battery', box: 'box', lock: 'lock',
+  search: 'search', bluetooth: 'bluetooth', pippin: 'pippin', powermac_g5: 'powermac_g5',
+  gamepad: 'gamepad', developer: 'developer',
+  note: 'note', caution: 'caution', alert: 'caution', stop: 'stop', info: 'info',
+  folder: 'folder', disk: 'disk', cd: 'cd', document: 'document', trash: 'trash', floppy: 'floppy',
+  application: 'application', text: 'text', picture: 'picture', movie: 'movie',
+  sound_file: 'sound-file', 'sound-file': 'sound-file', archive: 'archive',
+  power: 'power', restart: 'restart', refresh: 'refresh', plus: 'plus',
+  download: 'download', upload: 'upload', check: 'check', ok: 'check',
+  close: 'close', copy: 'copy', camera: 'camera', expand: 'expand',
+  pause: 'pause', play: 'play', signout: 'signout', up: 'up', down: 'down',
+  chevron: 'chevron', menu: 'menu',
+  monitor_page: 'monitor-page', sound_page: 'sound-page',
+  speaker_low: 'speaker-low', speaker_high: 'speaker-high', speaker_mute: 'speaker-mute',
+  sun_low: 'sun-low', sun_high: 'sun-high',
 };
 
 // MIT-licensed original 16x16 pixel art icons for RetroBoot 4.0 hardware (Pippin & Power Mac G5).

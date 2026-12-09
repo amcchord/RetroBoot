@@ -27,3 +27,23 @@ RetroBoot-built components:
 Guest operating system software (Mac OS ROMs, disks, applications) is never part
 of a distributable image. Private lab images that embed a guest fixture stay in
 private lab storage.
+
+## Platinum Icon Pack Attribution (Iconfactory Copland Freeware)
+
+When building a local Platinum asset bundle (`python3 -m rbplatinum build --icon-pack DIR`),
+icons not present in the user's Mac OS 9 system resources can be sourced from
+**The Iconfactory** Copland-style freeware collections
+(<https://freeware.iconfactory.com/search/copland>):
+
+- **World of Copland: 1, 2, 3, 4, 5, 6** (`woc1`–`woc6`) — Copyright © The Iconfactory, Inc.
+- **Total Web Elements** (`webe`) — Copyright © The Iconfactory, Inc.
+- **IF 200th Set** (`200t`) — Copyright © The Iconfactory, Inc.
+- **G4 2.0** (`g4cd`) — Copyright © The Iconfactory / Apple Computer
+- **The Folder Collection** (`fldc`) — by Craig Hockenberry, Copyright © The Iconfactory, Inc.
+- **Toy Factory** (`toyf`) — by Talos Tsui, Copyright © The Iconfactory (subject property trademarks remain with their respective holders)
+
+Per The Iconfactory's `License.txt` and ReadMe terms included with each archive,
+these freeware icons are intended for personal desktop use only, may not be
+redistributed or sold in physical or electronic form, and must retain their
+ReadMe and `License.txt` files. RetroBoot does not include Iconfactory binary
+assets in its source repository or redistributable public artifacts.

@@ -65,6 +65,7 @@ class GuestPrep:
         self.airport_module = None          # rbguestprep.airport (imported on first use)
         self.control_strip_module = None    # rbguestprep.controlstrip (tests inject a fake)
         self.printer_module = None          # rbguestprep.printer (tests inject a fake)
+        self.osx_prep_module = None         # rbguestprep.osxprep (tests inject a fake)
 
     def module(self):
         if self._mod is None and self._load_error is None:
@@ -359,6 +360,33 @@ class GuestPrep:
         res, failed = await self._on_copy(image, mod.ensure_printer, **kw)
         if failed is not None:
             return failed
+        if isinstance(res, dict):
+            return {**res, "seconds": round(time.monotonic() - t0, 3)}
+        return {"result": str(res), "seconds": round(time.monotonic() - t0, 3)}
+
+    def _osx_prep_module(self):
+        if self.osx_prep_module is not None:                     # tests inject a fake
+            return self.osx_prep_module
+        if self.module() is None or getattr(self._mod, "RETROBOOT_TEST_FAKE", False):
+            return None
+        try:
+            return importlib.import_module("rbguestprep.osxprep")
+        except Exception:                                        # an older library
+            return None
+
+    async def prepare_osx_finder(self, image: Path) -> dict:
+        """Sanitize Jaguar 10.2 Finder zoom-animation/window-bounds settings in place
+        (rbguestprep.osxprep.apply). Pure-Python HFS+ I/O; never mounts or fscks. Never raises."""
+        ok, why = self.available()
+        mod = self._osx_prep_module() if ok else None
+        if mod is None:
+            return {"result": UNAVAILABLE, "reason": why or "rbguestprep.osxprep not available"}
+        t0 = time.monotonic()
+        try:
+            res = await asyncio.to_thread(mod.apply, str(image))
+        except Exception as exc:
+            return {"result": "failed", "error": f"{type(exc).__name__}: {str(exc)[:300]}",
+                    "seconds": round(time.monotonic() - t0, 3)}
         if isinstance(res, dict):
             return {**res, "seconds": round(time.monotonic() - t0, 3)}
         return {"result": str(res), "seconds": round(time.monotonic() - t0, 3)}

@@ -831,6 +831,19 @@ class Hostd:
                 rows["Power and temperature"] = t
         return rows
 
+    def host_graphics(self) -> dict:
+        """Detect host graphics adapters, graphics RAM, and 3D acceleration support."""
+        from . import g5_graphics, gpuinfo, graphics, osx_graphics
+
+        sysfs_root = Path(self.cfg.sysfs_path)
+        return gpuinfo.collect_host_graphics(
+            sysfs_drm=str(sysfs_root / "class" / "drm"),
+            dmi_dir=str(sysfs_root / "class" / "dmi" / "id"),
+            host_gl=graphics.host_gl(),
+            g5_gl=g5_graphics.host_gl(),
+            osx_gl=osx_graphics.host_gl(),
+        )
+
     def _merged_gamepads(self) -> list[dict]:
         """Merge presenter, BlueZ, and sysfs input gamepad lists without duplicate entries.
         Once the presenter has reported the controllers it reads, the kernel's list is left out:
@@ -974,6 +987,7 @@ class Hostd:
             "evidence": {"last": self.diagnostics.last_evidence},
             "airport": self.airport.public(),
             "graphics": self.graphics.public(),
+            "host_graphics": self.host_graphics(),
             "battery_passthrough": self.battery.public(),
             "keys": self.keys.public(),
             "web_proxy": self.webproxy.public(),
@@ -2070,7 +2084,7 @@ class Hostd:
     def bundle_job(self, origin: str = "web") -> Job:
         async def body(job: Job):
             extra = {"emulator": self.package.summary(), "machines": [m.public() for m in self.machines.list()],
-                     "origin": origin}
+                     "host_graphics": self.host_graphics(), "origin": origin}
             info = await self.diagnostics.bundle(self.settings.snapshot(None, with_schema=False), extra, job.update)
             self.lifecycle.event("diagnostics_bundle", bundle=info["id"], origin=origin)
             return dict(info, filename=f"{info['id']}.tar.gz", size_bytes=info["bytes"],

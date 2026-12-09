@@ -10,7 +10,7 @@ Whenever you modify any source area listed below, update the corresponding manua
 
 | Source File / Directory | Manual Chapters Affected | Guide / Root Docs Affected | Screenshots to Refresh (`docs/images/manual/`) |
 | --- | --- | --- | --- |
-| `hostd/retroboot/schema.py` | `12-settings-reference.md` (all `67` keys, types, defaults, apply policies, capabilities); also `05-everyday-use-and-peripherals.md`, `06-display-and-3d-graphics.md`, `07-networking-airport-and-web-helper.md`, `08-files-usb-and-printing.md`, `09-web-management-and-remote-screen.md`, `13-apple-bandai-pippin.md` | `docs/guide/web-management.md` | Affected `panel-*.png` / `web-*.png` |
+| `hostd/retroboot/schema.py` | `12-settings-reference.md` (all `71` keys, types, defaults, apply policies, capabilities); also `05-everyday-use-and-peripherals.md`, `06-display-and-3d-graphics.md`, `07-networking-airport-and-web-helper.md`, `08-files-usb-and-printing.md`, `09-web-management-and-remote-screen.md`, `13-apple-bandai-pippin.md` | `docs/guide/web-management.md` | Affected `panel-*.png` / `web-*.png` |
 | `hostd/retroboot/platform.py` | `01-system-requirements.md`, `02-architecture-how-it-works.md`, `03-installation.md`, `05-everyday-use-and-peripherals.md`, `11-updates-recovery-and-troubleshooting.md`, `13-apple-bandai-pippin.md` | `README.md`, `docs/guide/installing.md`, `docs/guide/upgrading.md` | `pi45-first-setup.png`, `zero2w-system755.png`, `oobe-choose-system.png` |
 | `hostd/retroboot/g5.py`, `hostd/retroboot/g5_graphics.py` | `01-system-requirements.md`, `02-architecture-how-it-works.md`, `04-first-start-and-mac-library.md`, `06-display-and-3d-graphics.md`, `09-web-management-and-remote-screen.md`, `12-settings-reference.md` | `README.md`, `docs/guide/disk-library.md`, `docs/guide/display-scaling.md` | `oobe-g5-tiger.png`, `web-machine.png`, `web-display.png` |
 | `hostd/retroboot/pippin.py`, `hostd/retroboot/pippin_catalog.py`, `hostd/retroboot/web/pippin_api.py` | `13-apple-bandai-pippin.md`, `01-system-requirements.md`, `02-architecture-how-it-works.md`, `09-web-management-and-remote-screen.md`, `12-settings-reference.md` | `README.md`, `docs/guide/README.md`, `docs/guide/web-management.md` | `oobe-pippin-wizard.png`, `pippin-game-chooser.png`, `web-storage.png` |
@@ -29,18 +29,18 @@ Whenever you modify any source area listed below, update the corresponding manua
 
 ---
 
-## Privacy and Provenance Rules (D012, D079, D082)
+## Privacy and Provenance Rules (D079)
 
 Follow these non-negotiable rules before generating or committing any screenshot or text change:
 
-1. **Never use `RBUI_ASSETS` or `--platinum` when capturing UI screenshots.**
-   - RetroBoot's public manual and Web UI renders must use the built-in **MIT-licensed Platinum theme** (`docs/manual/scripts/capture_manual_shots.py` does this by default).
-   - Never commit proprietary Apple fonts, pixmaps, icons, ROMs, disk images, or binaries (decision **D012** / **D082**).
+1. **Use the Apple Platinum + Iconfactory Copland bundle for manual UI screenshots; never commit private guest assets.**
+   - RetroBoot's User Manual and Web UI renders use RetroBoot's Apple Platinum + Iconfactory Copland bundle (`--platinum-bundle`, defaulting to `private/platinum-bundle` / `RB_PLATINUM_BUNDLE` / `RBUI_ASSETS` in `docs/manual/scripts/capture_manual_shots.py`).
+   - Never commit guest ROMs, OS media, machine disks, raw font/icon source binaries, or generated code derived from proprietary guest software (keep `RBUI_ASSETS=""` when running unit tests).
 2. **Never publish private secrets or live credentials.**
-   - Never include live pairing codes, session tokens, cookie secrets, real Wi-Fi SSIDs/passwords, private hostnames/IPs, or personal user data in screenshots, examples, or captions (decision **D079**).
+   - Never include live pairing codes, session tokens, cookie secrets, SSH keys, real Wi-Fi SSIDs/passwords, private hostnames/IPs, or personal user data in screenshots, examples, or captions (decision **D079**).
    - Pairing dialogs in public documentation must show synthetic/example codes only.
 3. **Label provenance honestly.**
-   - Separate unit tests, local MIT Platinum renders, Proxmox VM captures, and physical hardware measurements. Never present a VM screenshot or offline render as physical-hardware validation.
+   - Separate unit tests, local Platinum panel/Web renders, Proxmox VM captures, and physical hardware measurements. Never present a VM screenshot or offline render as physical-hardware validation.
 4. **Keep Linux invisible in user-facing instructions.**
    - Document user workflows through the installer, local **Ctrl+Alt+Delete** Platinum panel, and paired browser Web UI rather than shell commands on the host OS (except documented Pi migration / Gemini installer / custom archive developer workflows).
 
@@ -56,13 +56,7 @@ Run all commands from the repository (or worktree) root.
 python3 docs/manual/scripts/capture_manual_shots.py
 ```
 
-Ensure `RBUI_ASSETS` is **unset** in your environment before running:
-
-```sh
-env -u RBUI_ASSETS python3 docs/manual/scripts/capture_manual_shots.py
-```
-
-Verify that every updated PNG under `docs/images/manual/` renders cleanly with MIT Platinum chrome and contains no real pairing codes or Wi-Fi credentials.
+By default, `capture_manual_shots.py` uses `--platinum-bundle` (resolving `RB_PLATINUM_BUNDLE`, `RBUI_ASSETS`, or `private/platinum-bundle`) for both Web UI (`/assets/platinum/*`) and local Platinum panel (`rbui-render`) captures. Verify that every updated PNG under `docs/images/manual/` renders cleanly with Apple Platinum + Iconfactory Copland chrome and contains no real pairing codes, SSH keys, or Wi-Fi credentials.
 
 ### 2. Verify All Links, Anchors, and Image Widths
 
@@ -117,4 +111,4 @@ When cutting a release or publishing manual updates:
 2. Inspect `private/releases/<ver>/sync_public.py`:
    - `doc_prefixes = ("docs/images/",)` automatically syncs `docs/images/manual/*.png` and `docs/images/*`.
    - `keep_manual_docs` (or an updated `doc_prefixes` entry) controls which Markdown documentation files are retained/synced into `public-source`. Ensure `docs/manual/` chapters and updated `docs/guide/` files are included when publishing the manual publicly.
-3. Run the release's `sync_public.py` script, inspect the `public-source` diff to confirm zero private ROMs, `.wav` chimes, credentials, `RBUI_ASSETS`, or broken `../screenshots/...` links exist, and run `check_links.py` inside the public checkout before pushing `amcchord/RetroBoot`.
+3. Run the release's `sync_public.py` script, inspect the `public-source` diff to confirm zero private ROMs, OS media, machine disks, `.wav` chimes, credentials, or broken `../screenshots/...` links exist, and run `check_links.py` inside the public checkout before pushing `amcchord/RetroBoot`.

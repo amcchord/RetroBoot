@@ -1286,6 +1286,13 @@ class Diagnostics(Screen):
             await self.panel.refresh()
 
     def doc(self):
+        from .g5_oobe import (
+            format_3d_status_text,
+            format_vram_label,
+            get_host_graphics,
+            sanitize_panel_text,
+        )
+
         app = self.app
         sup = app.supervisor
         pkg = app.package.summary()
@@ -1300,21 +1307,52 @@ class Diagnostics(Screen):
             display = f"{mode[0]} × {mode[1]} at {mode[2]} Hz, scale {disp.get('suggested_scale', 1)}×"
         else:
             display = "no display mode"
-        lines = [f"RetroBoot {__version__}",
-                 *(f"{k}: {v}" for k, v in app.computer_rows().items()),
-                 f"Emulator: QEMU {pkg.get('qemu') or 'not installed'} "
-                 f"({(pkg.get('files') or {}).get('bin/qemu-system-ppc', '')[:12]})",
-                 f"Display: {display}",
-                 f"Mac: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}"]
+        sys_lines = [
+            f"RetroBoot {__version__}",
+            *(f"{k}: {v}" for k, v in app.computer_rows().items()),
+            f"Emulator: QEMU {pkg.get('qemu') or 'not installed'} "
+            f"({(pkg.get('files') or {}).get('bin/qemu-system-ppc', '')[:12]})",
+            f"Display: {display}",
+            f"Mac: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}",
+        ]
         if "guest_content" in timeline:
-            lines.append(f"Startup: Mac OS screen at {timeline['guest_content']:.1f} s"
-                         + (f", Finder at {timeline['finder_detected']:.1f} s" if "finder_detected" in timeline else
-                            f", started at {timeline['mac_os_started']:.1f} s" if "mac_os_started" in timeline else ""))
-        lines.append("Addresses: " + (", ".join(self.addresses) or "none"))
+            sys_lines.append(
+                f"Startup: Mac OS screen at {timeline['guest_content']:.1f} s"
+                + (
+                    f", Finder at {timeline['finder_detected']:.1f} s"
+                    if "finder_detected" in timeline
+                    else f", started at {timeline['mac_os_started']:.1f} s"
+                    if "mac_os_started" in timeline
+                    else ""
+                )
+            )
+        sys_lines.append("Addresses: " + (", ".join(self.addresses) or "none"))
         last = app.diagnostics.last_evidence
-        lines.append(f"Last evidence ID: {last or 'none'}")
-        items = [ui.text(l) for l in lines]
-        items.append(ui.buttons(ui.btn("capture", "Capture Evidence"), ui.btn("cancel", "Done", default=True)))
+        sys_lines.append(f"Last evidence ID: {last or 'none'}")
+
+        host_gfx = get_host_graphics(app)
+        cards = [c for c in (host_gfx.get("cards") or []) if isinstance(c, dict)]
+        gfx_items: list = []
+        if not cards:
+            gfx_items.append(ui.text("Graphics card: Not detected"))
+            gfx_items.append(ui.text("Graphics RAM: Not reported"))
+        elif len(cards) == 1:
+            card = cards[0]
+            name = sanitize_panel_text(card.get("name")) or "Unknown graphics card"
+            gfx_items.append(ui.text(f"Graphics card: {name}"))
+            gfx_items.append(ui.text(f"Graphics RAM: {format_vram_label(card)}"))
+        else:
+            gfx_items.append(ui.text(f"Graphics cards ({len(cards)}):"))
+            for idx, card in enumerate(cards, 1):
+                name = sanitize_panel_text(card.get("name")) or f"Graphics card {idx}"
+                gfx_items.append(ui.text(f"{idx}. {name} — Graphics RAM: {format_vram_label(card)}"))
+        gfx_items.append(ui.text(format_3d_status_text(host_gfx=host_gfx)))
+
+        items = [
+            ui.group("System", [ui.text(l) for l in sys_lines]),
+            ui.group("Graphics", gfx_items),
+            ui.buttons(ui.btn("capture", "Capture Evidence"), ui.btn("cancel", "Done", default=True)),
+        ]
         return ui.window(self.doc_id, "Diagnostics", items, width=520)
 
     async def action(self, id, values):
@@ -2682,7 +2720,15 @@ class DisplaySound(Screen):
         startup_mac = app.machines.get(v.get("machine.active"))
         quadra = startup_mac is not None and startup_mac.quadra
         is_g5 = startup_mac is not None and getattr(startup_mac, "family", None) == "powermac-g5"
-        from .g5_oobe import CARD_TO_ROM_KIND, g5_host_gl_status, g5_wizard_eligible, rom_available
+        from .g5_oobe import (
+            CARD_TO_ROM_KIND,
+            format_3d_status_text,
+            g5_host_gl_status,
+            g5_wizard_eligible,
+            get_host_graphics,
+            rom_available,
+            sanitize_panel_text,
+        )
         osx_g5_ready = is_g5 or (
             startup_mac is not None and getattr(startup_mac, "osx", False)
             and g5_wizard_eligible(app, guest_os=(startup_mac.meta or {}).get("guest_os"),
@@ -2699,11 +2745,7 @@ class DisplaySound(Screen):
             gl_st = g5_host_gl_status(app)
             rom_kind = CARD_TO_ROM_KIND.get(g5_card)
             rom_ok = rom_available(app, rom_kind) if rom_kind else True
-            g5_note = (
-                f"Host GL: {gl_st.get('renderer') or 'Ready'}"
-                if gl_st.get("hardware_ready")
-                else f"Host GL unavailable ({gl_st.get('reason') or 'gl=off'}) — runs with gl=off"
-            )
+            g5_note = format_3d_status_text(gl_st, host_gfx=get_host_graphics(app))
             graphics = ui.stack(
                 ui.popup("display.g5_graphics", "G5 Graphics:", [
                     ("ati-radeon9800", "ATI Radeon 9800 (Recommended)"),
@@ -2722,7 +2764,7 @@ class DisplaySound(Screen):
         else:
             ati_on = v.get("display.graphics", "standard") == "ati-radeon"
             if not gfx.get("available"):
-                gfx_note = gfx.get("message")
+                gfx_note = sanitize_panel_text(gfx.get("message")) or gfx.get("message")
             elif getattr(startup_mac, "osx", False):
                 gfx_note = "Quartz Extreme and OpenGL. Choose the desktop size in Mac OS X Displays."
             elif ati_on and (app.presenter.display or {}).get("mode"):
@@ -3428,7 +3470,13 @@ class MacOptions(Screen):
                 ("powermac", "Power Mac G4"),
             ], self.family))
         if g5_eligible and self.family == "powermac-g5":
-            from .g5_oobe import CARD_TO_ROM_KIND, g5_host_gl_status, rom_available
+            from .g5_oobe import (
+                CARD_TO_ROM_KIND,
+                format_3d_status_text,
+                g5_host_gl_status,
+                get_host_graphics,
+                rom_available,
+            )
             gl_st = g5_host_gl_status(self.app)
             rom_kind = CARD_TO_ROM_KIND.get(self.g5_graphics)
             rom_ok = rom_available(self.app, rom_kind) if rom_kind else True
@@ -3445,12 +3493,7 @@ class MacOptions(Screen):
                     ("fast", "Fast"),
                     ("off", "Software (Off)"),
                 ], self.g5_gl_mode, disabled=self.g5_graphics == "standard"),
-                ui.text(
-                    f"Host GPU: {gl_st.get('renderer') or 'Ready'}"
-                    if gl_st.get("hardware_ready")
-                    else f"Host GPU unavailable ({gl_st.get('reason') or 'gl=off'}) — runs with gl=off",
-                    "small",
-                ),
+                ui.text(format_3d_status_text(gl_st, host_gfx=get_host_graphics(self.app)), "small"),
             ]
             if rom_kind:
                 items.append(ui.text(

@@ -1,0 +1,21 @@
+[Unit]
+Description=RetroBoot Developer SSH Server
+Documentation=man:sshd(8) man:sshd_config(5)
+After=network.target local-fs.target retroboot-data-layout.service
+ConditionPathExists=/etc/retroboot/sshd_dev_config
+ConditionFileNotEmpty=/var/lib/retroboot/ssh/authorized_keys
+
+[Service]
+Type=simple
+ExecStartPre=/bin/mkdir -p /run/sshd /var/lib/retroboot/ssh
+ExecStartPre=/bin/chmod 0700 /var/lib/retroboot/ssh
+ExecStartPre=/bin/sh -c '[ -s /var/lib/retroboot/ssh/ssh_host_ed25519_key ] || /usr/bin/ssh-keygen -q -t ed25519 -N "" -f /var/lib/retroboot/ssh/ssh_host_ed25519_key'
+ExecStartPre=/usr/sbin/sshd -t -f /etc/retroboot/sshd_dev_config
+ExecStart=/usr/sbin/sshd -D -f /etc/retroboot/sshd_dev_config
+ExecReload=/usr/sbin/sshd -t -f /etc/retroboot/sshd_dev_config
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

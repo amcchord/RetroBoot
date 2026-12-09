@@ -158,10 +158,12 @@ def valid_g5_egl_selection(spec: dict) -> bool:
 
 
 class Launcher:
-    def __init__(self, spec: dict, lifecycle: LifecycleLog, verify: bool = True):
+    def __init__(self, spec: dict, lifecycle: LifecycleLog, verify: bool = True,
+                 settings_path: Path | None = None):
         self.spec = spec
         self.lifecycle = lifecycle
         self.verify = verify
+        self.settings_path = settings_path
         self.session = spec["session"]
         self.status_path = Path(spec["status"])
         self.proc: asyncio.subprocess.Process | None = None
@@ -356,6 +358,18 @@ class Launcher:
             else:
                 argv.extend(("-name", "debug-threads=on"))
         try:
+            extra_args = self._developer_extra_args()
+        except ValueError as exc:
+            err.close()
+            self.lifecycle.event("launcher_invalid_developer_args", session=self.session, error=str(exc))
+            self.write_status("exited", exit={"code": 1, "reason": "crash", "mono": mono(),
+                                              "detail": f"Invalid developer QEMU arguments: {exc}"})
+            return 1
+        if extra_args:
+            argv = list(argv) + extra_args
+            log.info("developer extra QEMU args: %s", extra_args)
+            self.lifecycle.event("developer_qemu_args", session=self.session, args=extra_args)
+        try:
             self.proc = await asyncio.create_subprocess_exec(
                 *argv, stdin=asyncio.subprocess.DEVNULL, stdout=err, stderr=err,
                 cwd=self.spec.get("cwd") or "/", env=env, start_new_session=True, umask=0o007, **kwargs)
@@ -395,6 +409,23 @@ class Launcher:
                              runtime_s=round(mono() - self.started_mono, 3))
         return code
 
+    def _developer_extra_args(self) -> list[str]:
+        from . import devaccess
+
+        dev_spec = self.spec.get("developer")
+        if isinstance(dev_spec, dict):
+            dev_cfg = {
+                "enabled": bool(dev_spec.get("enabled", False)),
+                "qemu_extra_args": str(dev_spec.get("qemu_extra_args") or ""),
+            }
+        elif self.settings_path is not None:
+            dev_cfg = devaccess.read_applied_developer(self.settings_path)
+        else:
+            return []
+        if not dev_cfg.get("enabled"):
+            return []
+        return devaccess.parse_qemu_extra_args(dev_cfg.get("qemu_extra_args") or "")
+
     def _on_signal(self, sig) -> None:
         self.host_requested = True
         if self.proc and self.proc.returncode is None:
@@ -431,7 +462,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("cannot read launch specification: %s", exc)
         return 1
     lifecycle = LifecycleLog(Path(spec.get("lifecycle_log") or cfg.paths.lifecycle_log), source="launcher")
-    launcher = Launcher(spec, lifecycle, verify=not args.no_verify)
+    launcher = Launcher(spec, lifecycle, verify=not args.no_verify, settings_path=cfg.paths.settings)
     return asyncio.run(launcher.run())
 
 

@@ -2,12 +2,13 @@ import { get, post, asJob, friendlyMessage } from '../api.js';
 import { h, swap, Scope, fmtDateTime, sameValue, plural } from '../util.js';
 import { win, button, pageHeader, guestStateInfo, led, loading, confirm, toast } from '../ui.js';
 import { pixelIcon } from '../icons.js';
-import { store, subscribe, refreshStatus } from '../store.js';
+import { store, subscribe, refreshStatus, refreshSettings } from '../store.js';
 import { lifecycle, lifecycleAvailability, collectEvidence, hostPower } from '../actions.js';
 import { restoreKnownGood } from '../settings.js';
 import { track, doneMessage } from '../jobs.js';
 import { formatValue } from '../schema.js';
 import { hw } from '../words.js';
+import { enableDeveloperAccess } from './developer.js';
 
 export const meta = { title: 'Recovery', icon: 'recovery' };
 
@@ -79,14 +80,22 @@ function settingsBlock() {
 
 const CHORD_TEXT = { 'ctrl+alt+delete': 'Control-Alt-Delete', 'ctrl+alt+backspace': 'Control-Alt-Backspace', 'ctrl+alt+escape': 'Control-Alt-Escape', 'ctrl+shift+delete': 'Control-Shift-Delete', f12: 'F12', f13: 'F13 or Print Screen', pause: 'Pause/Break' };
 
-function laptopBlock() {
+function laptopBlock(status, onBadgeClick) {
   const m = store.settings;
   const chord = m && (m.applied['input.recovery_chord'] || m.desired['input.recovery_chord']);
   const def = m && m.defs.get('input.recovery_chord');
   const keys = chord ? (def ? formatValue(def, chord) : CHORD_TEXT[chord] || chord) : 'the recovery keys';
+  const ver = (status && ((status.update && status.update.current && status.update.current.label) || (status.host && status.host.version) || (status.versions && status.versions['RetroBoot service']))) || '';
+  const buildId = status && status.host && status.host.boot_id ? String(status.host.boot_id).slice(0, 8) : '';
+  const badgeText = ver ? (buildId ? `RetroBoot ${ver} (${buildId})` : `RetroBoot ${ver}`) : 'RetroBoot';
   return [
     h('p', null, 'Press ', h('kbd', null, keys), ` on ${hw().the} to open the RetroBoot window, even if Mac OS is frozen. It works without a network or this page.`),
     h('p', { class: 'muted' }, 'From there you can restart Mac OS, restore a checkpoint, collect evidence, and show this page’s address and a new pairing code.'),
+    h(
+      'p',
+      { class: 'row-actions' },
+      h('button', { type: 'button', class: 'badge', dataset: { versionBadge: '1' }, onclick: onBadgeClick }, badgeText),
+    ),
   ];
 }
 
@@ -102,6 +111,39 @@ export function render() {
   let freshCp = null;
   let freshBlocked = null;
   let freshLoaded = false;
+  let badgeTaps = 0;
+  let badgeLastTap = 0;
+  let unlockingDev = false;
+
+  async function onVersionBadgeClick() {
+    if (unlockingDev) return;
+    const now = Date.now();
+    if (now - badgeLastTap > 5000) badgeTaps = 0;
+    badgeLastTap = now;
+    badgeTaps += 1;
+    if (badgeTaps < 5) return;
+    badgeTaps = 0;
+    unlockingDev = true;
+    try {
+      const ok = await confirm({
+        title: 'Enable Developer Tools?',
+        icon: 'caution',
+        message: [
+          'Developer Tools unlock key-only Linux SSH access and custom QEMU launch arguments for debugging and development.',
+          'Normal Mac OS use does not require these options.',
+        ],
+        acknowledge: 'I understand these tools are for debugging and development.',
+        confirmLabel: 'Enable & Open',
+      });
+      if (!ok) return;
+      await enableDeveloperAccess();
+      location.hash = '#/developer';
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error' });
+    } finally {
+      unlockingDev = false;
+    }
+  }
 
   async function loadFresh() {
     try {
@@ -217,7 +259,8 @@ export function render() {
     const m = store.settings;
     patch('settings', settingsEl, JSON.stringify(m ? [m.knownGood, m.desired] : null), settingsBlock);
     patch('fresh', freshEl, JSON.stringify([freshLoaded, activeMachine && activeMachine.id, freshCp && freshCp.id, freshBlocked, g.state]), () => freshBlock(s));
-    patch('laptop', laptopEl, JSON.stringify(m ? [m.applied['input.recovery_chord']] : null), laptopBlock);
+    const vSig = s ? [s.host && s.host.version, s.host && s.host.boot_id, s.update && s.update.current && s.update.current.label] : null;
+    patch('laptop', laptopEl, JSON.stringify([m ? m.applied['input.recovery_chord'] : null, vSig]), () => laptopBlock(s, onVersionBadgeClick));
   };
   update();
   loadFresh();

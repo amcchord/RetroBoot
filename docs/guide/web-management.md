@@ -4,7 +4,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 6.0.1 in RetroBoot's MIT Platinum theme.</sub>
+<sub>Rendered from RetroBoot 6.0.2 in RetroBoot's Platinum theme.</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 
@@ -42,13 +42,13 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **[Screen](screen.md)** | Seeing, hearing, and controlling Mac OS from a browser |
 | **[Files](files.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
 | **Machine & Startup** | Default Mac or Pippin console, per-Mac memory & G4/G5 hardware switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit** (live post-startup quota), time zone, battery display, automatic start and startup indicator |
-| **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration & GL modes), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
+| **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration & Full GL / Fast / Software modes), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
 | **Printers** | Configure physical/network/USB **CUPS** printers, switch Mac output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
 | **Storage & Media** | Your Macs, automatic **Fresh Install** & manual checkpoints, 14-Mac catalog imports, **Apple Pippin Console & Archive.org Game Library**, USB drive sharing, and CD-ROM disc |
 | **Network** | Quick-jump sections, **Modern Web Helper** with **Sites not to help (whitelist)** passthrough, Wi-Fi, Mac OS AirPort networking, and the remote screen |
-| **Diagnostics** | Versions, screenshots, the startup timeline, logs and evidence bundles |
-| **Recovery** | Clean and forced restarts and shutdowns, and the last settings that worked |
+| **Diagnostics** | Versions, host graphics card(s) / VRAM / 3D acceleration status, screenshots, the startup timeline, logs and evidence bundles |
+| **Recovery** | Clean and forced restarts and shutdowns, the last settings that worked, and hidden **Developer Tools** unlock (5-tap version badge) |
 | **[Software Update](software-update.md)** | Installing a newer RetroBoot, or going back |
 | **Devices & Controllers** | Connected USB & Bluetooth game controllers (`AppleJack` link) and the browsers paired to manage this RetroBoot |
 
@@ -111,9 +111,13 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 
 ## Diagnostics
 
-*Diagnostics* shows versions, the startup timeline, two screenshots (what the computer's screen shows, and Mac OS's own screen) and the logs. **Collect Evidence** builds a bundle you can download. It contains logs, settings, status and both screenshots. Wi-Fi passwords, session tokens and pairing codes are removed from logs, pages and bundles.
+*Diagnostics* shows versions, a **Graphics Hardware** section listing every detected host graphics card, its Graphics RAM (VRAM), and hardware 3D acceleration status (with plain-language VirtualBox/GPU guidance when unavailable), the startup timeline, two screenshots (what the computer's screen shows, and Mac OS's own screen), and the logs. **Collect Evidence** builds a bundle you can download. It contains logs, settings, status (including `host_graphics`) and both screenshots. Wi-Fi passwords, session tokens and pairing codes are removed from logs, pages and bundles.
 
-<img src="../images/manual/web-diagnostics.png" width="760" alt="Diagnostics: Evidence Bundle with Collect Evidence, Screenshots of the outer screen and of Mac OS, Versions, Startup Timeline">
+<img src="../images/manual/web-diagnostics.png" width="760" alt="Diagnostics: Evidence Bundle with Collect Evidence, Graphics Hardware, Screenshots of the outer screen and of Mac OS, Versions, Startup Timeline">
+
+### Hidden Developer Tools (`#/developer`)
+
+On Product builds, RetroBoot keeps Linux invisible and keeps SSH disabled (`ssh.service` masked). If you intentionally need shell diagnostics or custom QEMU flags, open **Recovery** (`#/recovery`) and tap the subtle version/build badge **5 times** (confirming the prompt) to unlock **Developer Tools (`#/developer`)** for key-only OpenSSH (`retroboot-dev-ssh.service`) and custom QEMU arguments, or click **Turn Off Developer Access & Clear Keys** to disable it and remove authorized keys at any time.
 
 ## Security
 
@@ -123,4 +127,4 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 - Wi-Fi passwords go to the computer's network manager and are never shown, logged or given to Mac OS.
 - Mac OS itself can't reach this page or any other service on the computer.
 
-<sub>Screenshots on this page are rendered from RetroBoot 6.0.1's MIT Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>
+<sub>Screenshots on this page are rendered from RetroBoot 6.0.2's Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>

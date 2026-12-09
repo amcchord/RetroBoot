@@ -169,6 +169,10 @@ class WebServer:
         register_printer(self, r)
         from .pippin_api import register as register_pippin
         register_pippin(self, r)
+        r.add_get("/api/v1/developer", self.developer_get)
+        r.add_patch("/api/v1/developer", self.developer_update)
+        r.add_post("/api/v1/developer", self.developer_update)
+        r.add_post("/api/v1/developer/reset", self.developer_reset)
         r.add_route("*", "/api/{tail:.*}", self.api_not_found)
         r.add_get("/assets/platinum/{path:.+}", self.platinum_file)
         r.add_get("/", self.static_index)
@@ -1100,6 +1104,59 @@ class WebServer:
 
     async def api_not_found(self, request):
         raise ApiError(404, "not_found", "RetroBoot doesn't support that request.")
+
+    # -- hidden developer access ---------------------------------------------------
+    async def developer_get(self, request):
+        from .. import devaccess
+        return web.json_response(await devaccess.status_payload(self.hostd))
+
+    async def developer_update(self, request):
+        from .. import devaccess
+        data = await self.body(request, required=True)
+        allowed = {"enabled", "ssh_enabled", "ssh_authorized_keys", "qemu_extra_args",
+                   "developer.enabled", "developer.ssh_enabled", "developer.ssh_authorized_keys",
+                   "developer.qemu_extra_args", "revision", "restart"}
+        unknown = set(data) - allowed
+        if unknown:
+            raise ApiError(422, "invalid", "Some fields aren't recognized.",
+                           {k: "Unknown field." for k in sorted(unknown)})
+        restart = data.get("restart", False)
+        if type(restart) is not bool:
+            raise ApiError(422, "invalid", "restart must be true or false.", {"restart": "Must be a boolean."})
+        changes: dict[str, Any] = {}
+        mapping = {
+            "enabled": "developer.enabled",
+            "ssh_enabled": "developer.ssh_enabled",
+            "ssh_authorized_keys": "developer.ssh_authorized_keys",
+            "qemu_extra_args": "developer.qemu_extra_args",
+        }
+        for short_k, full_k in mapping.items():
+            if full_k in data:
+                changes[full_k] = data[full_k]
+            elif short_k in data:
+                changes[full_k] = data[short_k]
+        if not changes:
+            return web.json_response(await devaccess.status_payload(self.hostd))
+        rev = data["revision"] if "revision" in data else self.hostd.settings.revision
+        try:
+            new_rev = self.hostd.settings.patch(rev, changes, self.hostd.validation_context())
+        except StaleRevision as e:
+            raise ApiError(409, "stale_revision", str(e), extra={"revision": e.current})
+        except schema.ValidationError as e:
+            raise ApiError(422, "invalid-settings", "Some settings are not valid.", e.fields)
+        self.hostd.lifecycle.event("settings_changed", revision=new_rev, keys=sorted(changes.keys()), origin="web")
+        if restart and self.hostd.supervisor.active:
+            return self.jobres(self.begin(lambda: self.hostd.apply_job(new_rev, True, origin="web")))
+        apply_result = await self.hostd.apply_engine.apply(new_rev, False, None, origin="web")
+        payload = await devaccess.status_payload(self.hostd)
+        payload["apply_result"] = apply_result
+        return web.json_response(payload)
+
+    async def developer_reset(self, request):
+        from .. import devaccess
+        await self.body(request, required=False)
+        payload = await devaccess.reset_developer(self.hostd, origin="web")
+        return web.json_response(payload)
 
     # -- static client -------------------------------------------------------------------------
     async def static_index(self, request):

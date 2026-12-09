@@ -22,9 +22,38 @@ _host_gl: dict | None = None
 AVAILABILITY = {
     "package": "Power Mac G5 emulator package is not installed on this system.",
     "checking": "Checking this system's graphics hardware…",
-    "host-gl": "No hardware OpenGL 3.3 DRM render node is available on this system; Radeon 9800 runs without host GL acceleration.",
+    "host-gl": "No hardware OpenGL 3.3 graphics device is available on this system; Radeon 9800 runs without 3D acceleration.",
     "rom": "ATI Radeon 9800 G5 FCode ROM is missing; install or download the ROM to enable Radeon 9800 graphics.",
 }
+
+
+def human_reason(
+    reason: str | None,
+    *,
+    sysfs_drm: str | Path | None = None,
+    dmi_dir: str | Path | None = None,
+) -> str | None:
+    """Return a clean, jargon-free explanation for a G5 host GL status reason."""
+    if reason is None:
+        return None
+    if reason == "checking":
+        return AVAILABILITY["checking"]
+    from . import gpuinfo
+    drm_path = gpuinfo.DEFAULT_SYSFS_DRM if sysfs_drm is None else sysfs_drm
+    dmi_path = gpuinfo.DEFAULT_DMI_DIR if dmi_dir is None else dmi_dir
+    cards = gpuinfo.collect_host_graphics(sysfs_drm=drm_path, dmi_dir=dmi_path).get("cards") or ()
+    return gpuinfo.human_gl_reason(reason, cards=cards, dmi_dir=dmi_path)
+
+
+def availability_message(why: str | None) -> str | None:
+    """Return a user-facing availability message for ``why_not()``."""
+    if why is None:
+        return None
+    if why == "host-gl":
+        info = host_gl()
+        if info and info.get("reason"):
+            return human_reason(info.get("reason"))
+    return AVAILABILITY.get(why)
 
 
 def why_not(paths, roms=None) -> str | None:
@@ -232,13 +261,17 @@ def ui_status(
     r7000 = bool(roms.available(rom_mod.RADEON_7000_KIND)) if roms is not None else False
     pkg_ok = g5.package_capable(paths.qemu_g5_package) if package_present is None else bool(package_present)
     rv100_cap = g5.rv100_gl_capable(paths.qemu_g5_package) if package_present is not False else False
+    raw_reason = None if ready else (info.get("reason") if info else "checking")
+    friendly_reason = None if ready else human_reason(raw_reason)
     out = {
         "emulator_present": pkg_ok,
         "hardware_ready": ready,
         "rv100_gl_capable": rv100_cap,
         "rv100_hardware_ready": rv100_hardware_ready(info),
         "checked": info is not None,
-        "reason": None if ready else (info.get("reason") if info else "checking"),
+        "reason": friendly_reason,
+        "reason_code": raw_reason,
+        "message": friendly_reason,
         "renderer": info.get("renderer") if info else None,
         "version": info.get("version") if info else None,
         "render_node": info.get("render_node") if info else None,

@@ -25,13 +25,24 @@ import * as recovery from './pages/recovery.js';
 import * as devices from './pages/devices.js';
 import * as files from './pages/files.js';
 import * as update from './pages/update.js';
+import * as developer from './pages/developer.js';
 
-const PAGES = { overview, screen, files, machine, display, sound, printers, storage, network, diagnostics, recovery, update, devices };
+const PAGES = { overview, screen, files, machine, display, sound, printers, storage, network, diagnostics, recovery, update, devices, developer };
 const NAV = [
   { label: null, items: ['overview', 'screen', 'files'] },
   { label: 'Settings', items: ['machine', 'display', 'sound', 'printers', 'storage', 'network'] },
-  { label: 'Maintenance', items: ['diagnostics', 'recovery', 'update', 'devices'] },
+  { label: 'Maintenance', items: ['diagnostics', 'recovery', 'update', 'devices', 'developer'] },
 ];
+
+function isDeveloperEnabled() {
+  const m = store.settings;
+  return !!(m && ((m.applied && m.applied['developer.enabled']) || (m.desired && m.desired['developer.enabled'])));
+}
+
+function visibleNavItems(items) {
+  const devOn = isDeveloperEnabled();
+  return items.filter((n) => n !== 'developer' || devOn);
+}
 
 const root = document.getElementById('app');
 let shell = null;
@@ -108,6 +119,7 @@ const MOBILE_NAV_LABELS = {
   storage: 'Storage',
   update: 'Updates',
   devices: 'Devices',
+  developer: 'Developer',
 };
 
 function mobileNavPill(name) {
@@ -132,7 +144,7 @@ function aboutRetroBoot() {
 
 function buildMenus() {
   const pageItems = () =>
-    NAV.flatMap((g, i) => [i > 0 ? 'separator' : null, ...g.items.map((n) => ({ label: PAGES[n].meta.title, icon: PAGES[n].meta.icon, href: `#/${n}`, checked: currentPage() === n }))]).filter(Boolean);
+    NAV.flatMap((g, i) => [i > 0 ? 'separator' : null, ...visibleNavItems(g.items).map((n) => ({ label: PAGES[n].meta.title, icon: PAGES[n].meta.icon, href: `#/${n}`, checked: currentPage() === n }))]).filter(Boolean);
   const sizes = () => {
     const pref = pixelPref();
     const auto = autoScale();
@@ -191,14 +203,41 @@ function buildShell() {
   const offline = h('div', { class: 'offline-banner', hidden: true, role: 'alert' });
   const confirmEl = h('div', { class: 'confirm-host', hidden: true });
   const whoami = h('p', { class: 'nav-foot' });
+  let devNavItem = null;
+  let maintList = null;
   const navList = h(
     'div',
     { class: 'nav-lists' },
-    ...NAV.map((g) => h('div', { class: 'nav-group' }, g.label ? h('h2', { class: 'nav-heading' }, g.label) : null, h('ul', null, ...g.items.map(navItem)))),
+    ...NAV.map((g) => {
+      const ul = h('ul', null, ...g.items.map((n) => {
+        const item = navItem(n);
+        if (n === 'developer') devNavItem = item;
+        return item;
+      }));
+      if (g.label === 'Maintenance') maintList = ul;
+      return h('div', { class: 'nav-group' }, g.label ? h('h2', { class: 'nav-heading' }, g.label) : null, ul);
+    }),
     whoami,
   );
   const nav = h('nav', { id: 'nav', class: 'sidenav', 'aria-label': 'Sections' }, docWindow({ title: 'RetroBoot', icon: 'mac', className: 'nav-window' }, navList));
-  const mobileNav = h('nav', { class: 'mobile-nav', 'aria-label': 'Sections' }, ...NAV.flatMap((g) => g.items.map(mobileNavPill)));
+  let devMobilePill = null;
+  const mobileNav = h('nav', { class: 'mobile-nav', 'aria-label': 'Sections' }, ...NAV.flatMap((g) => g.items.map((n) => {
+    const pill = mobileNavPill(n);
+    if (n === 'developer') devMobilePill = pill;
+    return pill;
+  })));
+  const syncDeveloperNav = () => {
+    const show = isDeveloperEnabled();
+    if (devNavItem && maintList) {
+      if (show && !devNavItem.isConnected) maintList.append(devNavItem);
+      else if (!show && devNavItem.isConnected) devNavItem.remove();
+    }
+    if (devMobilePill) {
+      if (show && !devMobilePill.isConnected) mobileNav.append(devMobilePill);
+      else if (!show && devMobilePill.isConnected) devMobilePill.remove();
+    }
+  };
+  syncDeveloperNav();
   const main = h('main', { id: 'main', class: 'main', tabindex: '-1' });
   const toasts = h('div', { class: 'toasts' });
   const tray = h('section', { class: 'tray', hidden: true, 'aria-label': 'Activity' });
@@ -230,6 +269,7 @@ function buildShell() {
     );
   };
   cleanups.push(subscribe('status', updateHeader));
+  cleanups.push(subscribe('settings', syncDeveloperNav));
   updateHeader();
 
   let offlineTimer = null;

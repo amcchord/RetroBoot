@@ -1,6 +1,6 @@
-# RetroBoot 6.0.1 User Manual
+# RetroBoot 6.0.2 User Manual
 
-Welcome to the complete **RetroBoot 6.0.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 6.0.2** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -44,26 +44,30 @@ flowchart LR
 | 3 | [Installation & First Boot](03-installation.md) | Flashing ISO/USB/SD images (Etcher, Pi Imager JSON, Rufus DD), BitLocker recovery keys, unified 4.0 OOBE (`OobeWelcome` → `TimeZone` → `Mac vs Pippin`), and G5 Tiger ROM setup |
 | 4 | [First Start & The 24-Mac Library](04-first-start-and-mac-library.md) | Unified 4.0 setup, Power Mac G5 Tiger + Radeon 9800 recommendation, **Mega Deluxe v7**, clean OS 9, 68k, Mac OS X, and **Fresh Install** checkpoints |
 | 5 | [Everyday Use, Input & Peripherals](05-everyday-use-and-peripherals.md) | Startup chimes, clean Shut Down and Restart (Mac OS X 10.2 Jaguar's power-key alert), keyboard/mouse DPI, Bluetooth & USB game controllers (`UserspaceHID`, numbered-button pads, AppleJack, panel navigation), recovery keys without Ctrl+Alt, **Speed Limit** live CPU quota, Pi Zero 2 W Finder idle/mouse fixes, and laptop controls |
-| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`, `512 × 384` for 68k Macs), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
+| 6 | [Display Scaling & 3D Graphics](06-display-and-3d-graphics.md) | Integer scaling (`1×`–`4×`, `512 × 384` for 68k Macs), G5 ATI Radeon 9800 & 7000 hardware 3D (`Full GL`, EDID 1.3 `1280×800` & 16bpp offload), VirtualBox `VMSVGA` + SVGA3D support, Standard VGA live resize, ROM download/USB workflow, and Pi DSI/DPI presets |
 | 7 | [Networking, AirPort & Modern Web Helper](07-networking-airport-and-web-helper.md) | Wi-Fi, NAT Ethernet, native Apple AirPort emulation, HTTPS translation, search redirects, and whitelist passthrough |
 | 8 | [File Sharing, USB Drives & Printing](08-files-usb-and-printing.md) | `RetroBoot Share`, Web Files (`PICT`/PDF/ZIP/Move), USB thumb drives, Print-to-PDF, and CUPS LaserWriter printing |
-| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` CPU Speed Limit & G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, and live Screen KVM |
+| 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` CPU Speed Limit & G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, `#/diagnostics` host GPU/VRAM/3D status, hidden `#/developer` Tools, and live Screen KVM |
 | 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin metadata |
-| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, 68k `640×480` / low-RAM VM fixes, `5.2.1` fixes (Jaguar pointer, numbered-button pads, 68k catalog repair), and the `5.2.2` Jaguar Shut Down fix |
-| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`67/67` keys) with types, defaults, apply policies, and capability gates |
+| 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, Diagnostics GPU reporting, VirtualBox `VMSVGA`/SVGA3D FAQ, 68k `640×480` / low-RAM VM fixes, `5.2.1` fixes, and `5.2.2` Jaguar Shut Down fix |
+| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`71/71` keys: `67` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
 
-## What's New in RetroBoot 6.0.1
+## What's New in RetroBoot 6.0.2
 
-RetroBoot 6.0.1 introduces authentic Apple Platinum theming, streamlined OOBE, expanded Systems 1–9 catalog coverage (`24` Macs), guided ROM downloads, and updated QEMU runtimes (`linux-ppc-r26`, `linux-m68k-r11`; `67`-key settings schema unchanged):
+RetroBoot 6.0.2 introduces authentic Apple Platinum theming, streamlined OOBE, expanded Systems 1–9 catalog coverage (`24` Macs), guided ROM downloads, and updated QEMU runtimes (`linux-ppc-r26`, `linux-m68k-r11`; `71`-key settings schema including `4` hidden Developer Tools keys):
 
 - **Apple Platinum UI & OOBE Polish:** Embeds the Apple Platinum bundle across preboot splash artwork, local `Ctrl+Alt+Delete` panels, and Web Management, alongside cleaner OOBE defaults (one-click New Blank Disk and family-safe RAM defaults).
 - **Compact 68k System 1.1 (`mac512k`/`mac128k` via `linux-m68k-r11`):** Implements 64K ROM PWM motor-speed modulation of `SONY_TACHO`, resolving Sad Mac `0F0004` (`0x401ec0`) so System 1.1–7.1 boot cleanly across Compact 68k targets alongside guided copyright ROM downloads ([Chapter 4](04-first-start-and-mac-library.md)).
 - **Old World PowerPC Mac OS 8.6 (`pmac7500` via `linux-ppc-r26`):** Adds GrandCentral SWIM3 probe stubbing (`swim3-stub`), resolving Mac OS 8.6 `error type 41` (`dsFinderErr`) and rounding out the **24-Mac Library** across System 7.5.5, 7.6.1, 8.1, and 8.6 on Power Mac 7500.
+- **Diagnostics GPU Hardware & VRAM Status ([#19](https://github.com/amcchord/RetroBoot/issues/19)):** Local **Diagnostics** and Web **`#/diagnostics`** now enumerate single and multi-GPU host graphics cards (via `pci.ids` and DRM sysfs), graphics RAM (VRAM), and hardware 3D acceleration readiness (`OpenGL 3.3 Core` / `OpenGL ES 3.0`) in plain, jargon-free Platinum language ([Chapter 9](09-web-management-and-remote-screen.md#92-complete-13-page-tour), [Chapter 11](11-updates-recovery-and-troubleshooting.md#recovery--diagnostics)).
+- **VirtualBox `VMSVGA` + SVGA3D Graphics Support ([#20](https://github.com/amcchord/RetroBoot/issues/20)):** Enables `vmwgfx` / `vboxvideo` kernel modules, render-node udev permissions (`73-retroboot-drm.rules`), `pci.ids`, and Mesa **SVGA3D** acceleration on VirtualBox `7.0+` (`VMSVGA` + 3D Acceleration + `128 MB` VRAM), while rejecting software rasterizers (`llvmpipe`/`softpipe`) and explaining `VBoxVGA` vs `VMSVGA` clearly ([Chapter 3](03-installation.md#virtualbox-vm-setup-60--71), [Chapter 6](06-display-and-3d-graphics.md#host-gpu-requirement-egl--gles-3-virtualbox-vmsvga--svga3d--diagnostics)).
+- **Hidden Developer Tools (`#/developer`) ([#22](https://github.com/amcchord/RetroBoot/issues/22)):** Keeps Product builds clean and Linux-free by default (`ssh.service` masked), while allowing developers and power users to unlock **Developer Tools** via a 5-tap on the version badge in **`#/recovery`** for key-only OpenSSH (`retroboot-dev-ssh.service`) and custom QEMU arguments—with one-click reset ([Chapter 9](09-web-management-and-remote-screen.md#92-complete-13-page-tour), [Chapter 12](12-settings-reference.md#developer-tools-developer--hidden-settings)).
+- **Mac OS X 10.2 Jaguar Finder Windows ([#17](https://github.com/amcchord/RetroBoot/issues/17)):** Automatically prepares Jaguar HFS+ volumes in place (`rbguestprep osx apply`) to turn off stalled `ZoomRects` / `AnimateWindowZoom` Finder zoom animations and repair tiny/off-screen `com.apple.finder.plist` and `.DS_Store` window bounds (`615×405`), ensuring both existing and newly imported `10.2` installs open full-size Aqua Finder windows ([Chapter 4](04-first-start-and-mac-library.md#what-guestprep-sets-up-automatically-on-classic-mac-disks), [Chapter 11](11-updates-recovery-and-troubleshooting.md#frequently-asked-questions)).
 
 ---
 
@@ -119,9 +123,9 @@ Manual instructions use PC key labels unless noted otherwise:
 
 ### Screenshot Provenance & Privacy Rules
 
-RetroBoot separates built-in MIT-licensed UI chrome from live guest captures (decisions D012, D079, D082):
+RetroBoot separates local Platinum UI renders from live guest captures (decision D079):
 
-- **Built-in MIT Platinum UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's built-in MIT-licensed Platinum theme, fonts, and original icons—never proprietary Apple assets (`RBUI_ASSETS` / `--platinum`).
+- **Platinum UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's Apple Platinum + Iconfactory Copland theme (`docs/manual/scripts/capture_manual_shots.py`).
 - **Live Proxmox captures:** `../images/retroboot-proxmox-boot.gif` (captured on Proxmox in 3.0.0) and live Mac OS / local panel shots (`panel-main-341.png`, `panel-printers-341.png`, `macos9-print-dialog.png`, `macos9-volume-osd.png`, `finder-mega-deluxe-v7.png`, `zero2w-system755.png`) are captured from running RetroBoot systems (`3.5.1` for main panel, `3.4.2` for Printers/Volume OSD, `mega-deluxe-v7` for Finder) and clearly labeled as virtual-machine or board captures.
-- **Redacted & synthetic examples:** Live pairing codes, session cookies, and home Wi-Fi credentials are never published; pairing screens show temporary/synthetic example values.
+- **Redacted & synthetic examples:** Live pairing codes, session cookies, SSH keys, and home Wi-Fi credentials are never published; pairing screens show temporary/synthetic example values.
 - **Public guides:** Topic-focused quick guides remain available for [Installing](../guide/installing.md), [Families & Kids](../guide/families-and-kids.md), [Mac Disk Library](../guide/disk-library.md), [Web Management](../guide/web-management.md), [Image Servers](../guide/image-servers.md), and [Upgrading](../guide/upgrading.md).
