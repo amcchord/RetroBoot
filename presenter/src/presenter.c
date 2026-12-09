@@ -229,7 +229,12 @@ struct presenter {
     bool relative_pointer; /* negotiated by QEMU; old backends retain absolute input */
     bool relative_supported;
     bool classic_guest, legacy_mouse;
-    bool relative_only; /* hostd: the guest has no absolute pointer (Mac OS X 10.2) */
+    bool relative_only; /* hostd: the guest has no absolute pointer (Mac OS X 10.2 / Classic relative Macs) */
+    bool scroll_supported;
+    bool ctrl_right_click;
+    bool ctrl_right_active;
+    bool ctrl_right_key_held;
+    bool tap_to_click;
     bool native_cursor; /* guest owns its position until the next absolute report */
     int mouse_dpi;
     struct rb_pointer_delta relative_remainder;
@@ -1612,11 +1617,17 @@ static void rel_reset(struct presenter *p)
         rb_timer_arm(p->rel_timer, 0);
 }
 
+static void guest_key(struct presenter *p, int q, bool down);
+
 static void rel_flush_buttons(struct presenter *p)
 {
     for (int i = 0; i < p->rel_nbuttons; i++)
         rb_guest_send_button(&p->guest, p->rel_buttons[i] >> 1, p->rel_buttons[i] & 1);
     p->rel_nbuttons = 0;
+    if (!p->ctrl_right_active && p->ctrl_right_key_held) {
+        p->ctrl_right_key_held = false;
+        guest_key(p, RB_Q_CTRL, false);
+    }
 }
 
 static void rel_report(struct presenter *p)
@@ -1626,12 +1637,17 @@ static void rel_report(struct presenter *p)
         rel_reset(p);
         return;
     }
-    bool sent = rb_osx_next_report(&p->rel_pending, &p->rel_frac, &x, &y);
+    bool sent = p->classic_guest
+        ? rb_pointer_rel_step(&p->rel_pending, &p->rel_frac, RB_OSX_REPORT_MAX, &x, &y)
+        : rb_osx_next_report(&p->rel_pending, &p->rel_frac, &x, &y);
     if (sent)
         rb_guest_send_relative(&p->guest, x, y);
     struct rb_pointer_delta left = p->rel_pending, frac = p->rel_frac;
     int32_t nx, ny;
-    if (!rb_osx_next_report(&left, &frac, &nx, &ny))
+    bool more = p->classic_guest
+        ? rb_pointer_rel_step(&left, &frac, RB_OSX_REPORT_MAX, &nx, &ny)
+        : rb_osx_next_report(&left, &frac, &nx, &ny);
+    if (!more)
         rel_flush_buttons(p); /* QEMU keeps the order: the move, then the clicks */
     if (sent)
         rb_timer_arm(p->rel_timer, REL_REPORT_MS); /* also spaces out the next move */
@@ -1642,8 +1658,7 @@ static void rel_timer_fn(void *data)
     rel_report(data);
 }
 
-/* Buttons for the guest: after a pending relative-only move (see above). */
-static void guest_button(struct presenter *p, uint32_t b, bool down)
+static void guest_button_send(struct presenter *p, uint32_t b, bool down)
 {
     if (abs_as_relative(p) && rb_timer_armed(p->rel_timer) && b < 128) {
         if (p->rel_nbuttons == (int)sizeof p->rel_buttons)
@@ -1652,6 +1667,30 @@ static void guest_button(struct presenter *p, uint32_t b, bool down)
         return;
     }
     rb_guest_send_button(&p->guest, b, down);
+}
+
+/* Buttons for the guest: after a pending relative-only move (see above). */
+static void guest_button(struct presenter *p, uint32_t b, bool down)
+{
+    if (b == 2 && down && p->ctrl_right_click && !p->ctrl_right_active) {
+        p->ctrl_right_active = true;
+        if (!(bit_get(p->fwd, KEY_LEFTCTRL) || bit_get(p->fwd, KEY_RIGHTCTRL)) && !p->ctrl_right_key_held) {
+            p->ctrl_right_key_held = true;
+            guest_key(p, RB_Q_CTRL, true);
+        }
+        guest_button_send(p, 0, true);
+        return;
+    }
+    if (b == 2 && !down && p->ctrl_right_active) {
+        p->ctrl_right_active = false;
+        guest_button_send(p, 0, false);
+        if (p->ctrl_right_key_held && (!abs_as_relative(p) || !rb_timer_armed(p->rel_timer) || p->rel_nbuttons == 0)) {
+            p->ctrl_right_key_held = false;
+            guest_key(p, RB_Q_CTRL, false);
+        }
+        return;
+    }
+    guest_button_send(p, b, down);
 }
 
 static void send_pointer(struct presenter *p)
@@ -2544,6 +2583,8 @@ static void clear_forwarded(struct presenter *p)
     memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
     p->pippin_kbd_mask = 0;
     p->pippin_pad_mask = 0;
+    p->ctrl_right_active = false;
+    p->ctrl_right_key_held = false;
 }
 
 /* One press for the guest while any source (local keyboard, remote viewer)
@@ -3173,6 +3214,10 @@ static void guest_surface(void *data)
         p->gx = p->guest.width - 1;
     if (p->gy >= p->guest.height)
         p->gy = p->guest.height - 1;
+    if (isfinite(p->rel_at.x) && p->rel_at.x >= p->guest.width)
+        p->rel_at.x = p->guest.width - 1;
+    if (isfinite(p->rel_at.y) && p->rel_at.y >= p->guest.height)
+        p->rel_at.y = p->guest.height - 1;
     if (p->layout_ok && p->layout.dst.w > 0 && p->layout.dst.h > 0 && p->scene != RB_SCENE_PANEL) {
         rb_rect d = p->layout.dst;
         if (p->px < d.x)
@@ -3979,14 +4024,15 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
                 p->gy += dy * p->speed / ratio;
                 clamp_guest_pointer(p);
             }
-            if (guest && (p->relative_pointer || p->native_cursor)) {
+            if (guest && (abs_as_relative(p) || p->native_cursor)) {
                 send_pointer(p);
                 int32_t x, y;
                 if (rb_pointer_relative(&p->relative_remainder, dx, dy, p->speed, ratio, &x, &y)) {
                     rb_guest_send_relative(&p->guest, x, y);
-                    if (abs_as_relative(p)) { /* where Mac OS X's acceleration puts it */
-                        double mx, my;
-                        rb_osx_report_move(x, y, &mx, &my);
+                    if (abs_as_relative(p)) {
+                        double mx = x, my = y;
+                        if (!p->classic_guest) /* where Mac OS X 10.2's acceleration puts it */
+                            rb_osx_report_move(x, y, &mx, &my);
                         rb_pointer_rel_track(&p->rel_at, mx, my, p->guest.width, p->guest.height);
                     }
                 }
@@ -4084,6 +4130,10 @@ static void on_button(void *data, uint32_t code, bool down)
 static void on_scroll(void *data, double v120)
 {
     struct presenter *p = data;
+    if (v120 == 0.0) {
+        p->wheel_acc = 0;
+        return;
+    }
     touch_input(p);
     if (p->diag.visible)
         return;
@@ -4097,8 +4147,10 @@ static void on_scroll(void *data, double v120)
         }
         return;
     }
-    if (!guest_routing(p) || !p->guest.px)
+    if (!guest_routing(p) || !p->guest.px || !p->scroll_supported) {
+        p->wheel_acc = 0;
         return;
+    }
     p->wheel_acc += v120;
     send_pointer(p);
     while (p->wheel_acc >= 120.0 || p->wheel_acc <= -120.0) {
@@ -4112,8 +4164,12 @@ static void on_scroll(void *data, double v120)
 static void on_scroll_h(void *data, double h120)
 {
     struct presenter *p = data;
+    if (h120 == 0.0) {
+        p->wheel_h_acc = 0;
+        return;
+    }
     touch_input(p);
-    if (p->diag.visible || p->scene == RB_SCENE_PANEL || !guest_routing(p) || !p->guest.px) {
+    if (p->diag.visible || p->scene == RB_SCENE_PANEL || !guest_routing(p) || !p->guest.px || !p->scroll_supported) {
         p->wheel_h_acc = 0;
         return;
     }
@@ -4121,10 +4177,13 @@ static void on_scroll_h(void *data, double h120)
     send_pointer(p);
     while (p->wheel_h_acc >= 120.0 || p->wheel_h_acc <= -120.0) {
         uint32_t b = p->wheel_h_acc > 0 ? 4 : 3; /* Shift + wheel translates to horizontal scroll in Classic/OS X */
-        guest_key(p, RB_Q_SHIFT, true); /* not queued behind a move: Shift goes at once */
+        bool shift_held = bit_get(p->fwd, KEY_LEFTSHIFT) || bit_get(p->fwd, KEY_RIGHTSHIFT);
+        if (!shift_held)
+            guest_key(p, RB_Q_SHIFT, true); /* not queued behind a move: Shift goes at once */
         rb_guest_send_button(&p->guest, b, true);
         rb_guest_send_button(&p->guest, b, false);
-        guest_key(p, RB_Q_SHIFT, false);
+        if (!shift_held)
+            guest_key(p, RB_Q_SHIFT, false);
         p->wheel_h_acc += p->wheel_h_acc > 0 ? -120.0 : 120.0;
     }
 }
@@ -4435,6 +4494,7 @@ static cJSON *input_json(struct presenter *p)
     cJSON_AddBoolToObject(in, "pippin_keyboard_mode", p->pippin_keyboard_mode);
     cJSON_AddStringToObject(in, "guest_family", rb_guest_family_name((enum rb_guest_family)p->guest_family));
     cJSON_AddBoolToObject(in, "natural_scroll", p->natural_scroll);
+    cJSON_AddBoolToObject(in, "tap_to_click", p->tap_to_click);
     struct rb_gamepad_dev_info gp_devs[RB_GP_MAX_DEVS];
     int ngp = rb_input_gamepads(p->input, gp_devs, RB_GP_MAX_DEVS);
     cJSON *gpa = cJSON_AddArrayToObject(in, "gamepads");
@@ -4668,7 +4728,8 @@ static void remote_button(void *data, enum rb_remote_kind kind, uint32_t b, bool
         return;
     send_pointer(p);
     if (b >= 3) { /* wheel notches: press and release as sent */
-        guest_button(p, b, down);
+        if (p->scroll_supported)
+            guest_button(p, b, down);
         return;
     }
     unsigned bit = 1u << b;
@@ -5104,6 +5165,7 @@ static cJSON *status_json(struct presenter *p, const cJSON *id)
     cJSON_AddNumberToObject(cfg, "pointer_speed", p->speed);
     cJSON_AddBoolToObject(cfg, "legacy_mouse", p->legacy_mouse);
     cJSON_AddNumberToObject(cfg, "mouse_dpi", p->mouse_dpi);
+    cJSON_AddBoolToObject(cfg, "tap_to_click", p->tap_to_click);
     cJSON_AddBoolToObject(cfg, "guest_input", p->guest_input);
     cJSON_AddItemToObject(r, "remote", remote_json(p));
     cJSON *in = input_json(p);
@@ -5328,8 +5390,15 @@ static void on_request(void *data, const cJSON *req)
         }
         p->fallback = false;
         p->classic_guest = s.classic_guest;
-        if (s.scene == RB_SCENE_GUEST) /* kept while the panel is over that guest */
+        if (s.scene == RB_SCENE_GUEST) { /* kept while the panel is over that guest */
             p->relative_only = s.relative_only;
+            p->scroll_supported = s.scroll_supported;
+            p->ctrl_right_click = s.ctrl_right_click;
+            if (!p->scroll_supported) {
+                p->wheel_acc = 0;
+                p->wheel_h_acc = 0;
+            }
+        }
         set_scene(p, s.scene, s.reveal, s.background);
         cJSON *r = reply_new(id, true);
         cJSON_AddStringToObject(r, "scene", rb_scene_name(p->scene));
@@ -5427,6 +5496,10 @@ static void on_request(void *data, const cJSON *req)
         if (in.has_touch_gestures && in.touch_gestures != p->touch_gestures) {
             p->touch_gestures = in.touch_gestures;
             rb_gesture_cancel(&p->gesture);
+        }
+        if (in.has_tap_to_click) {
+            p->tap_to_click = in.tap_to_click;
+            rb_input_set_tap_to_click(p->input, p->tap_to_click);
         }
         apply_common_config(p, in.has_gamepad_mode, in.gamepad_mode, in.has_natural_scroll, in.natural_scroll, false,
                             false);
@@ -5807,6 +5880,8 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->pippin_stick_mode = RB_PIPPIN_STICK_BOTH_TRACKBALL;
     rb_pippin_default_map(p->pippin_gamepad_map);
     p->touch_gestures = true;
+    p->tap_to_click = true;
+    p->scroll_supported = true;
     {
         int tt = rb_touch_transform_parse(getenv("RB_TOUCH_TRANSFORM"));
         p->touch_transform = tt > 0 ? tt : 0;
@@ -5941,6 +6016,7 @@ int rb_presenter_main(const struct rb_opts *opts)
                                   .gamepads_changed = on_devices_changed};
         p->input = rb_input_new(p->loop, &icb, p);
         rb_input_set_screen(p->input, p->W, p->H);
+        rb_input_set_tap_to_click(p->input, p->tap_to_click);
         rb_input_set_gamepad_mode(p->input, p->gamepad_mode);
         rb_input_set_pippin_stick_mode(p->input, p->pippin_stick_mode);
         rb_input_set_pippin_gamepad_map(p->input, p->pippin_gamepad_map);

@@ -13,27 +13,32 @@ const PALETTE = {
   y: 'yellow',
   r: 'red',
   G: 'green',
+  q: '#6699ff',
+  p: '#2266ee',
+  m: '#0044bb',
+  v: '#002277',
+  x: 'rgba(0,0,0,0.25)',
 };
 
 const PIXELS = {
   ...BUILTIN_ICONS,
   bluetooth: [
-    '......####......',
-    '....##bbbb##....',
-    '...#bbbwbbbd#...',
-    '...#bbbwwbbd#...',
-    '..#bbbbwbwbbd#..',
-    '..#bbwbwbbwbd#..',
-    '..#bbbwwbwbbd#..',
-    '..#bbbbwwbbbd#..',
-    '..#bbbbwwbbbd#..',
-    '..#bbbwwbwbbd#..',
-    '..#bbwbwbbwbd#..',
-    '..#bbbbwbwbbd#..',
-    '...#bbbwwbbd#...',
-    '...#bbbwbbbd#...',
-    '....##dddd##....',
-    '......####......',
+    '....#######.....',
+    '...#qqqqqqp#....',
+    '..#qpppwpppm#...',
+    '.#qppppwwpmmv#..',
+    '.#qppppwpwmmv#x.',
+    '.#qppwpwmmwmv#x.',
+    '.#qpppwwmwmmv#x.',
+    '.#qpppmwwmmmv#x.',
+    '.#qppmwwmwmmv#x.',
+    '.#qpmwmwmmwmv#x.',
+    '.#qmmmmwmwmmv#x.',
+    '.#pmmmmwwmmmv#x.',
+    '..#mmmmwmmvv#xx.',
+    '...#mvvvvvv#xx..',
+    '....#######xx...',
+    '.....xxxxxxx....',
   ],
   mac: [
     '..############..',
@@ -338,7 +343,10 @@ function pixelSvg(rows, size, label) {
   const hgt = rows.length;
   const a11y = label ? `role="img" aria-label="${label}"` : 'aria-hidden="true" focusable="false"';
   let out = `<svg class="px" viewBox="0 0 ${w} ${hgt}" width="${size}" height="${Math.round((size * hgt) / w)}" shape-rendering="crispEdges" ${a11y}>`;
-  for (const [key, d] of groups) out += `<path class="px-${key}" d="${d.join('')}"/>`;
+  for (const [key, d] of groups) {
+    const attr = key.startsWith('#') || key.startsWith('rgba(') ? `fill="${key}"` : `class="px-${key}"`;
+    out += `<path ${attr} d="${d.join('')}"/>`;
+  }
   return out + '</svg>';
 }
 

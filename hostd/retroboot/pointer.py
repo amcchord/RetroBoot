@@ -104,3 +104,51 @@ def pointer_capabilities(machine=None, overdrive_present: bool | None = None, *,
         "right_click_mode": "usb-overdrive" if use_mouse else "control-click",
         "notice": notice,
     }
+
+
+def scene_input_flags(machine, *, usb_mouse: bool | None = None) -> dict[str, bool]:
+    """Return presenter ``set_scene`` pointer flags for ``machine``.
+
+    - ``absolute_pointer``: False for relative-only guests (OS X 10.2, Old World
+      PPC, Compact 68k, Pippin).
+    - ``scroll_supported``: True for OS X and for New World PowerMac with USB
+      Overdrive (``usb_mouse`` not False); False on System 1-8.1 / 68k / Old World
+      / Pippin so trackpad scroll never injects phantom Shift keypresses.
+    - ``ctrl_right_click``: True on ADB-only Mac OS 8.0-8.6/9.x (Old World /
+      Quadra) so right-click synthesizes Control + Left-click; False on System 1-7
+      and New World / OS X guests.
+    """
+    if machine is None:
+        return {}
+    from .osx import relative_mouse_only as osx_relative_mouse_only
+
+    family = getattr(machine, "family", None)
+    is_osx = bool(getattr(machine, "osx", False))
+    is_oldworld = bool(getattr(machine, "oldworld", False)) or family == "oldworld"
+    is_compact = bool(getattr(machine, "compact68k", False)) or family == "compact68k"
+    is_pippin = bool(getattr(machine, "pippin", False)) or family == "pippin"
+    is_quadra = bool(getattr(machine, "quadra", False)) or family == "quadra800"
+
+    osx_rel = is_osx and osx_relative_mouse_only(machine)
+    abs_ptr = not (osx_rel or is_oldworld or is_compact or is_pippin)
+
+    if is_osx:
+        scroll_ok = True
+    elif is_oldworld or is_compact or is_pippin or is_quadra:
+        scroll_ok = False
+    else:
+        scroll_ok = supports_usb_overdrive(machine) and (usb_mouse is not False)
+
+    ctrl_rc = False
+    if not is_osx and (is_oldworld or is_quadra):
+        meta = getattr(machine, "meta", None) or {}
+        ver = str(meta.get("os_version") or "").strip().lower()
+        gos = str(getattr(machine, "guest_os", None) or meta.get("guest_os") or "").strip().lower()
+        if ver.startswith(("8.", "9.")) or gos.startswith(("macos-8", "mac-os-8")):
+            ctrl_rc = True
+
+    return {
+        "absolute_pointer": abs_ptr,
+        "scroll_supported": scroll_ok,
+        "ctrl_right_click": ctrl_rc,
+    }

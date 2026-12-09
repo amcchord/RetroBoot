@@ -42,9 +42,8 @@ from .lifecycle import LifecycleLog
 from .machines import (COMPACT_68K, FAMILIES, FAMILY_CHOICES, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800,
                        QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache,
                        blank_sizes_gb, default_machine_settings, validate_machine_settings)
-from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, quadra, roms
+from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms
 from .display import M68K_FAMILIES
-from .osx import relative_mouse_only as osx_relative_mouse_only
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
 from .optical import OpticalDrives
@@ -372,8 +371,15 @@ class Hostd:
         if scene == "guest":
             machine = self.supervisor.machine
             kw["classic_guest"] = machine is not None and not machine.osx
-            if machine is not None and machine.osx and osx_relative_mouse_only(machine):
-                kw["absolute_pointer"] = False      # Jaguar's relative mouse (osx.py)
+            flags = pointer.scene_input_flags(
+                machine, usb_mouse=getattr(self.supervisor, "usb_mouse", None)
+            )
+            if flags.get("absolute_pointer") is False:
+                kw["absolute_pointer"] = False      # relative-only mouse (OS X 10.2, oldworld, compact68k, pippin)
+            if flags.get("scroll_supported") is False:
+                kw["scroll_supported"] = False
+            if flags.get("ctrl_right_click"):
+                kw["ctrl_right_click"] = True
         elif scene == "panel":
             # A stopped Mac may leave a different next-start Mac selected. Refresh
             # its neutral backdrop before displaying recovery or missing media.

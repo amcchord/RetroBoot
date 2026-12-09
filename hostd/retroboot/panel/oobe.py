@@ -44,7 +44,7 @@ def g5_supported(app) -> tuple[bool, str | None]:
     if (plat is not None and (getattr(plat, "is_raspberry_pi", False) or getattr(plat, "is_gemini", False))) or (
         machine not in ("x86_64", "amd64", "")
     ):
-        return False, "Power Mac G5 (Mac OS X 10.4 Tiger with Radeon 9800 3D) requires an x86_64 PC."
+        return False, "Power Mac G5 (Mac OS X 10.4 Tiger with 3D graphics) requires an x86_64 PC."
     return True, None
 
 
@@ -86,7 +86,7 @@ class OobeWelcome(Screen):
 
     def doc(self) -> dict:
         plat = self.app.platform
-        subtitle = plat.model or "Set up network, time zone, and choose Classic Mac or Apple / Bandai Pippin."
+        subtitle = plat.model or "Set up your network, time zone, and pick Classic Mac or Apple / Bandai Pippin."
         if self.addresses is None:
             net_line = "Network: Checking…"
         elif self.addresses:
@@ -111,7 +111,7 @@ class OobeWelcome(Screen):
             ui.text(net_line),
             ui.text(
                 "Connect to Wi-Fi or Ethernet to set your time zone automatically, download Macs or Pippin games, "
-                "or use Web Management.",
+                "or open Web Management.",
                 "small",
             ),
             ui.popup(
@@ -203,7 +203,7 @@ class ChooseSystemScreen(Screen):
         mac_detail = (
             "System 1–9 & Mac OS X 10.2–10.4"
             if g5_ok
-            else "68k Quadra 800 (System 7.5.5–8.1)"
+            else "Color 68k Mac (System 7.5.5–8.1)"
             if getattr(getattr(self.app, "platform", None), "is_zero2w", False)
             else "System 1–9 & Mac OS X 10.2–10.4 (No G5)"
         )
@@ -240,7 +240,7 @@ class ChooseSystemScreen(Screen):
         if self.selected == "pippin" and pip_ok:
             items.append(
                 ui.text(
-                    "Guided setup downloads the 4 MB Kinka 1.3 boot ROM, pairs Bluetooth/USB controllers, "
+                    "Guided setup downloads the Pippin startup ROM, helps pair Bluetooth or USB game controllers, "
                     "and fetches Pippin CD games from Archive.org or a USB disk.",
                     "small",
                 )
@@ -248,7 +248,7 @@ class ChooseSystemScreen(Screen):
         elif g5_ok:
             items.append(
                 ui.text(
-                    "Includes Compact 68k (System 1–7.5), Quadra 800, Power Mac 7500/G4, and Power Mac G5 (ATI Radeon 9800 3D for 10.4 Tiger).",
+                    "Includes Early Macs (System 1–7.5), Color 68k Macs, Power Macs, and Power Mac G5 (with 3D graphics for Mac OS X 10.4 Tiger).",
                     "small",
                 )
             )

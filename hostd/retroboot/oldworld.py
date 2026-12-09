@@ -29,6 +29,13 @@ NVRAM_BYTES = 8_192
 PRAM_BYTES = 256
 NVRAM_FILE = "nvram.img"
 PRAM_FILE = "pram.img"
+# Mac OS 8.6 writes warm-resume / diagnostic state ('RobG' at 0x117c, counters,
+# vectors) into 0x1044..0x12ff without clearing it on shutdown, causing Open
+# Firmware on cold -M pmac7500 boots to halt at '>'.  Apple XPRAM (0x1300..0x13ff),
+# Name Registry properties like 'gprf' display mode (0x1400..0x17ff), and Open
+# Firmware (0x1800..0x1fff) live above 0x1300 and must be preserved.
+NVRAM_WARM_START = 0x1044
+NVRAM_WARM_END = 0x1300
 
 MIN_RAM_MB = 64
 MAX_RAM_MB = 512
@@ -117,9 +124,20 @@ def supply_rom(machine, paths) -> Path | None:
     return dest
 
 
+def sanitize_nvram(data: bytes) -> bytes:
+    """Clear volatile warm-resume state (``0x1044..0x12ff``) while keeping PRAM/OF."""
+    if len(data) != NVRAM_BYTES:
+        return data
+    if not any(data[NVRAM_WARM_START:NVRAM_WARM_END]):
+        return data
+    buf = bytearray(data)
+    buf[NVRAM_WARM_START:NVRAM_WARM_END] = b"\x00" * (NVRAM_WARM_END - NVRAM_WARM_START)
+    return bytes(buf)
+
+
 def prepare(machine, package: Path | None = None, paths=None) -> dict[str, bool]:
     """Ensure ``nvram.img`` (8 KiB) and ``pram.img`` (256 B) exist and stage the 7500 ROM."""
-    created: dict[str, bool] = {}
+    created: dict[str, bool] = {"nvram_sanitized": False}
     for filename, path, size in (
         (NVRAM_FILE, machine.nvram, NVRAM_BYTES),
         (PRAM_FILE, machine.pram, PRAM_BYTES),
@@ -129,6 +147,11 @@ def prepare(machine, package: Path | None = None, paths=None) -> dict[str, bool]
             if len(data) != size:
                 raise MachineError(f"Power Mac 7500 persistence file {filename} has an invalid size.")
             created[filename] = False
+            if filename == NVRAM_FILE:
+                sanitized = sanitize_nvram(data)
+                if sanitized != data:
+                    write_new(machine.dir, path, sanitized, 0o660)
+                    created["nvram_sanitized"] = True
         else:
             write_new(machine.dir, path, b"\x00" * size, 0o660)
             created[filename] = True

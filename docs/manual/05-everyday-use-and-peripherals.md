@@ -36,20 +36,22 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 ## Clean Shut Down, Restart, Power Button & Screensaver Wake
 
 - **Shut Down:** Choose **Special ▸ Shut Down** (Classic Mac OS) or **Apple ▸ Shut Down…** (Mac OS X). Once Mac OS finishes closing its volumes cleanly, RetroBoot powers off the computer automatically without flashing Linux text.
-- **Restart:** Choose **Special ▸ Restart** to reboot Mac OS cleanly back through the checkerboard. (On 68k Quadra 800 Macs, RetroBoot implements Restart cleanly as a full guest shutdown followed by a fresh emulator start.)
+- **Restart:** Choose **Special ▸ Restart** to reboot Mac OS cleanly back through the checkerboard.
+  - **Compact 68k Macs (`System 1.1`–`7.1`):** Compact Macs have no soft-power ADB Shut Down key, so RetroBoot drives Finder's **Special** menu cleanly over QMP (`power_compact.py`)—issuing **Special ▸ Restart** or **Special ▸ Shut Down** (and waiting for *"You may now switch off your Macintosh safely."* on System 5.0–7.1, `RESET` on System 3.2, or a clean quiesced exit on System 1.1).
+  - **68040 Quadra 800 & Old World Power Mac 7500:** RetroBoot performs **Restart** reliably as a clean guest **Shut Down** followed by a fresh emulator start (preserving NVRAM and avoiding warm-reset hangs).
 - **Mac OS X (RetroBoot's Shut Down, Restart and Restart to Update):** RetroBoot answers Mac OS X's own Shut Down question and presses Return only after it recognizes the measured English question on two screen frames; a Restart is a Shut Down followed by a fresh start. On **10.3 Panther** and **10.4 Tiger** it opens **Apple ▸ Shut Down…** from the keyboard. **10.2.8 Jaguar** ships with Full Keyboard Access off and has only a relative mouse, so RetroBoot (`5.2.2` and later) presses the keyboard's power key instead, which brings up Jaguar's **Restart / Sleep / Cancel / Shut Down** alert as on a real Mac; it first moves Jaguar's cursor to the left edge of the screen so the cursor can't cover the alert. Application save questions stay yours to answer. If RetroBoot can't recognize the question (another language or appearance, or a full-screen game hiding it), it presses nothing and reports *"Mac OS X's Shut Down controls could not be verified"*: choose Shut Down in Mac OS X yourself, or use **Force Shut Down**. RetroBoot `5.2.1` and earlier reported this for every Jaguar Shut Down, Restart and Restart to Update.
 - **Power Button:** Pressing the computer's physical power button matches a real Macintosh (`hostd/retroboot/supervisor.py`):
 
 | Current State | What Pressing the Power Button Does |
 | --- | --- |
-| **Mac OS is running** | Sends the Mac ADB power key so Mac OS asks whether to **Restart**, **Cancel**, or **Shut Down** (and offers **Sleep** on laptops). With Mac OS X, Mac OS X's own Shut Down question appears for you to answer; on 10.2.8 Jaguar it offers **Restart**, **Sleep**, **Cancel** and **Shut Down** (`5.2.1` and earlier showed nothing for Jaguar). |
+| **Mac OS is running** | On Quadra 800 and Power Mac guests, sends the Mac ADB power key so Mac OS asks whether to **Restart**, **Cancel**, or **Shut Down** (and offers **Sleep** on laptops). On **Compact 68k Macs** and **Apple Pippin** (which have no soft-power dialog), opens RetroBoot's own Platinum **Restart / Cancel / Shut Down** alert. With Mac OS X, Mac OS X's own Shut Down question appears for you to answer; on 10.2.8 Jaguar it offers **Restart**, **Sleep**, **Cancel** and **Shut Down**. |
 | **Mac OS is still starting** | RetroBoot holds the press until the Finder appears, then opens Mac OS's shutdown dialog automatically a few seconds later. |
 | **Mac OS is asleep (laptop)** | Wakes Mac OS immediately. |
 | **Mac OS is not running** | Shows RetroBoot's own Platinum alert with **Restart**, **Cancel**, and **Shut Down**. |
 
 ### Automatic After Dark Screensaver Wake Before Shut Down
 
-Curated editions such as **Deluxe v11**, **SuperDeluxe v8**, **7.5.5 Deluxe v3**, **8.1 Deluxe v3**, and **8.1 Mega Deluxe v1** include **After Dark** (*Flying Toasters*), which activates after 30 idle minutes. After Dark keeps the emulated Mac busy, draws over Mac OS's Shut Down dialog, and does not dismiss on an ADB power key alone.
+Curated editions such as **Deluxe v11**, **SuperDeluxe v8**, **7.5.5 Deluxe v4**, **8.1 Deluxe v3**, **8.1 Mega Deluxe v1**, **8.6 Deluxe v1**, **7.1 Deluxe**, and **6.0.8 Deluxe** include **After Dark** (*Flying Toasters*), which activates after 30 idle minutes. After Dark keeps the emulated Mac busy, draws over Mac OS's Shut Down dialog, and does not dismiss on an ADB power key alone.
 
 Before sending a clean Shut Down or Restart request (from the power button, **Ctrl+Alt+Delete → Shut Down…**, Web Overview, or Software Update), RetroBoot checks whether the Mac menu bar is obscured (`supervisor._wake_screen`). If a screensaver is active, RetroBoot automatically nudges the pointer 8 pixels for 0.5 seconds and back (`qmp.pointer_nudge()`), waits up to `4.0` seconds (`power_wake_settle_s`) for Mac OS to redraw the desktop, and then opens the Shut Down dialog cleanly.
 
@@ -77,21 +79,21 @@ Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **
 
 Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI relative mouse whose ballistics are handled inside Mac OS's own **Mouse** control panel. Starting in RetroBoot **3.2.0** (decision D088), **Legacy mouse tracking** (`input.legacy_mouse`) is **enabled by default** (`True`):
 
-- **How it works (`presenter/src/input.c`, `pointer.c`):** When Classic Mac OS is active and you move a local relative mouse, touchpad, or pointing stick, RetroBoot reads unaccelerated raw sensor counts (`libinput_event_pointer_get_dx_unaccelerated` / `dy_unaccelerated`), converts your mouse's physical travel to a nominal **200 DPI** virtual guest mouse (`dpi / 200`), and passes those relative deltas into Mac OS—leaving acceleration curves to Mac OS itself.
+- **How it works (`presenter/src/input.c`, `pointer.c`):** When Classic Mac OS is active and you move a local relative mouse or pointing stick, RetroBoot reads unaccelerated raw sensor counts (`libinput_event_pointer_get_dx_unaccelerated` / `dy_unaccelerated`), converts your mouse's physical travel to a nominal **200 DPI** virtual guest mouse (`dpi / 200`), and passes those relative deltas into Mac OS—leaving acceleration curves to Mac OS itself. Laptop trackpads stay on libinput's accelerated pointer path so finger flicks and fine targeting feel natural out of the box, with **Tap to click** (`input.tap_to_click`, enabled by default) and two-finger vertical/horizontal scrolling.
 - **Mouse DPI (`input.mouse_dpi`, applies live):** Leave at **`0` (automatic)** to let RetroBoot read your device's `udev` `MOUSE_DPI` property (falling back to `1000` DPI if unreported), or type an explicit DPI between **`100` and `100,000`** to fine-tune sensitivity for high-DPI gaming mice.
 - **Pointer speed (`input.pointer_speed`, applies live):** Multiplies pointer travel (`0.5×` to `3.0×` in the local panel; `0.25×` to `4.0×` via Web/API).
-- **When Legacy tracking stays inactive:** Absolute input sources (touchscreens, stylus pens, KVM tablets, and the Web **Screen** page) and **Mac OS X** guests continue using direct absolute/relative coordinates automatically (`usb-tablet,axis-inset=75` on G5 Tiger). Unchecking **Legacy mouse tracking** takes effect when Mac OS restarts.
-- **Mac OS X 10.2 Jaguar with an absolute pointer:** Jaguar has only a relative USB mouse (`usb-mouse`), which ignores absolute positions. Starting with **5.2.1**, RetroBoot turns absolute pointers (VirtualBox **Mouse Integration**, Proxmox/QEMU USB tablets, KVM consoles, touchscreens, pens, and the web **Screen** page) into relative moves from where the cursor was left. It sends one mouse report per 16 ms, sized for Jaguar's own acceleration at its standard **Tracking Speed**, so the Mac's cursor follows the pointer to within a few pixels; clicks wait for the move to finish, so taps and drags land where you point. If you change Jaguar's **Tracking Speed** (System Preferences → Mouse), the cursor drifts from the pointer; touching any screen edge (for example the menu bar) lines them up again, and **Pointer speed** scales these moves if you want to compensate.
-- **Raspberry Pi Zero 2 W mouse, Finder idle & QFB responsiveness (`4.0.0` / PR #2):** Caps high-speed USB interrupt endpoints at 250 Hz while letting full-speed USB and Bluetooth mice use native intervals, wakes active display refresh immediately on relative pointer motion, narrows cursor damage and incremental local panel repaints, advances the first ADB poll in a burst, fixes the Quadra framebuffer (`QFB`) dirty-page race, and ships **RetroBoot Idle 1.1** (`rbidle-2`) to enter interrupt wait earlier when Mac OS 8.1 **Launcher** is idle in the foreground.
+- **Relative pointer compatibility across Classic Macs & Mac OS X:** Compact 68k Macs (`128K`–`SE` quadrature & ADB mice, plus System 6 Mouse Control Panel stability in `linux-m68k-r12`), Power Mac 7500 (`pmac7500` with RaDACal visible hardware cursor in `linux-ppc-r27`), Apple Pippin, and **Mac OS X 10.2 Jaguar** use relative mouse input (`absolute_pointer=false` in `pointer.scene_input_flags()`). RetroBoot automatically converts absolute tablet/touchscreen/browser coordinates into smooth relative steps (`rb_pointer_rel_step`) so pointers and trackpads work everywhere. (Touchscreens, stylus pens, and Web **Screen** use direct absolute coordinates on Quadra 800, Power Mac G4 OS 9, and Mac OS X 10.3/10.4.)
+- **Raspberry Pi Zero 2 W mouse, Finder idle & QFB responsiveness (`4.0.0`):** Caps high-speed USB interrupt endpoints at 250 Hz while letting full-speed USB and Bluetooth mice use native intervals, wakes active display refresh immediately on relative pointer motion, narrows cursor damage and incremental local panel repaints, advances the first ADB poll in a burst, fixes the Quadra framebuffer (`QFB`) dirty-page race, and ships **RetroBoot Idle 1.1** (`rbidle-2`) to enter interrupt wait earlier when Mac OS 8.1 **Launcher** is idle in the foreground.
 
-### USB Overdrive 1.4 & Natural Scrolling
+### USB Overdrive 1.4, Right-Click & Natural Scrolling
 
-- **Right-click, middle-click & scroll wheel (`pointer.py`, `usboverdrive.py`):** Prepared Mac OS 8.5–9.2.2 disks include registered **USB Overdrive 1.4**, and RetroBoot attaches a virtual `usb-mouse` (with `wheel-per-report=1`) alongside the virtio tablet:
+- **Right-click, middle-click & scroll wheel (`pointer.py`, `usboverdrive.py`):** Prepared Mac OS 8.5–9.2.2 disks on Power Mac G4 include registered **USB Overdrive 1.4**, and RetroBoot attaches a virtual `usb-mouse` (with `wheel-per-report=1`) alongside the virtio tablet:
   - **Right mouse button:** Sends **Control-click** to open Mac OS contextual menus.
   - **Scroll wheel:** Scrolls **3 lines per notch** (avoiding USB Overdrive's runaway acceleration mode).
   - **Middle mouse button:** Sends **⌘ Command-click** (open links in new browser windows or toggle Finder selections).
-  - **68k Macs (`7.5.5` / `8.1`):** USB Overdrive requires Mac OS 8.5–9.2.2; on 68k Macs, hold **Control** while clicking for contextual menus.
+  - **ADB-only Mac OS 8.0–8.6 & 68k Macs (`1.1`–`8.1`):** On ADB-only Power Mac 7500 (`8.0`–`8.6`) and Quadra 800 (`8.0`–`8.1`), RetroBoot automatically turns a right-click or two-finger click/tap into **Control + click** (`ctrl_right_click`), and safely suppresses trackpad scroll wheel events on System 1–8.1 / 68k / Old World / Pippin (`scroll_supported=false`) so two-finger scrolling never sends stray Shift keypresses. On System 1–7.5.5, hold **Control** while clicking if an app supports contextual menus.
 - **Natural scrolling (`input.natural_scroll`, applies live):** Reverses vertical and horizontal scroll direction so window contents move in the same direction as your fingers or wheel.
+- **Tap to click (`input.tap_to_click`, applies live):** Enabled by default (`true`); tap lightly with one, two, or three fingers on a laptop trackpad to left-click, right-click, or middle-click instead of physically pressing the clickpad down (also supports tap-and-drag). Uncheck **Tap to click** in **Keyboard & Mouse** or Web **Display & Input** if you prefer physical clicks only.
 
 ---
 
@@ -132,15 +134,6 @@ The button you use to leave a RetroBoot menu (for example **A** on **Return to M
 - **It isn't listed as connected:** RetroBoot isn't reading it. Unplug it and plug it in again, try another USB port or cable, or pair it again under **Bluetooth**. A pad with a mode switch (Logitech **D** / **X**, 8BitDo start-button combinations) works in either mode.
 - **It is listed but a game ignores it:** check **Game controller** isn't **Off**, and that the game uses the keys the mode sends (**Arrow keys** or **WASD**); many Mac games let you choose their keys.
 - **Buttons are in unexpected places:** numbered-button pads follow the Dual Action layout above. On the Pippin you can move any button under **Display & Input → Configure Button Mapping…** in a paired browser.
-
---- | --- | --- |
-| **D-Pad / Hat / Left Stick** | Arrow keys (or `W` / `A` / `S` / `D`) | Move focus / scroll lists |
-| **South button** (A / Cross) | **Space** | **Return** (Activate / Play / Continue) |
-| **East button** (B / Circle) | **Option (`⌥`)** | **Escape** (Back / Cancel) |
-| **LB / L1** & **RB / R1** | **Control** (`L1`) / **Option (`⌥`)** (`R1`) | **Shift+Tab** (`LB`) / **Tab** (`RB`) |
-| **North button** (Y / Triangle) or **Start** | **Return** | **Return** (`Start`, when not in chord) |
-| **Select** (Back / View) | **Escape** | — |
-| **Home / Guide** or **Select + Start** | Opens **RetroBoot** overlay (`panel_chord`) | Opens / returns to **RetroBoot** overlay |
 
 ---
 
@@ -190,7 +183,7 @@ Many HDMI/DisplayPort codecs (such as AMD HD Audio HDMI outputs exposing only `I
 
 ## Bluetooth (`Bluetooth`)
 
-On computers equipped with a Bluetooth adapter, **Ctrl+Alt+Delete → Bluetooth** (and **Devices & Controllers** / **Network → Bluetooth** in the Web UI) manages wireless keyboards, mice, trackpads, and game controllers (`hostd/retroboot/bluetooth.py`, configured with `UserspaceHID=true` and `ClassicBondedOnly=false` for DualShock, DualSense, Switch, Xbox, and 8BitDo controllers). Pairings are stored under `/var/lib/retroboot/bluetooth` on `RBDATA`, so they survive Software Updates and A/B rollbacks.
+On computers equipped with a Bluetooth adapter, **Ctrl+Alt+Delete → Bluetooth** (featuring RetroBoot's new royal-blue Platinum **Bluetooth** icon, `rbplatinum 9`) and **Devices & Controllers** / **Network → Bluetooth** in the Web UI manage wireless keyboards, mice, trackpads, and game controllers (`hostd/retroboot/bluetooth.py`, configured with `UserspaceHID=true` and `ClassicBondedOnly=false` for DualShock, DualSense, Switch, Xbox, and 8BitDo controllers). Pairings are stored under `/var/lib/retroboot/bluetooth` on `RBDATA`, so they survive Software Updates and A/B rollbacks.
 
 <img src="../images/manual/panel-bluetooth.png" width="540" alt="Bluetooth window showing connected Magic Trackpad with battery level and nearby devices in pairing mode">
 
@@ -271,7 +264,13 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
 
 ### Touchpad, Touchscreens & Stylus Pens
 
-- **Touchpad:** Tap to click, right-hand area or two-finger click for right-click (Control-click via USB Overdrive), and two-finger drag to scroll 3 lines per step.
+- **Laptop Trackpad (`presenter/src/input.c`):** Built-in laptop trackpads work smoothly right out of the box with:
+  - **Smooth accelerated cursor tracking:** Trackpads use libinput's accelerated pointer curve rather than raw unaccelerated sensor counts, so small precision edits and fast across-screen swipes both feel natural.
+  - **Tap to click (`input.tap_to_click`, default `true`):** Lightly tap with 1 finger to left-click, 2 fingers to right-click, or 3 fingers to middle-click (plus tap-and-drag). Turn **Tap to click** off in **Keyboard & Mouse** or Web **Display & Input** if you prefer pressing the pad down physically.
+  - **Two-finger scrolling:** Drag two fingers up, down, left, or right to scroll windows smoothly on Mac OS 8.5–9.2.2 (with USB Overdrive) and Mac OS X (flip direction anytime with **Natural scrolling**). On System 1–8.1, 68k, Old World PowerPC, and Pippin guests, scroll wheel events are safely suppressed so two-finger gestures never trigger unwanted Shift keypresses.
+  - **Two-finger right-click:** Click or tap with two fingers (`clickfinger` + `LRM` tap mapping) for **Control-click** contextual menus on Mac OS 8.0–9.2.2 and right-click on Mac OS X.
+  - **Disable-while-typing (palm rejection):** Automatically ignores accidental palm brushes on the trackpad while you type on the laptop keyboard.
+  - **Relative pointer compatibility:** Works seamlessly across both absolute-tablet guests (Mac OS 9, Quadra 800, OS X 10.3/10.4) and relative-pointer classic guests (Compact 68k 128K–SE, Power Mac 7500, Pippin, and OS X 10.2 Jaguar).
 - **Touchscreen (`input.touch_gestures`, shown when a touch screen is attached):** Built-in touchscreens map automatically to the internal panel; USB touch monitors pair with external displays by name (`RETROBOOT_OUTPUT` udev override available if needed):
 
 | Touch Gesture | Action in Mac OS / RetroBoot |

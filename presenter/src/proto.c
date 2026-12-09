@@ -127,6 +127,14 @@ int rb_parse_set_scene(const cJSON *req, struct rb_scene_req *out, char *err, si
         return -1;
     }
     out->relative_only = out->scene == RB_SCENE_GUEST && cJSON_IsFalse(absolute);
+    bool has_scroll = false, scroll = true;
+    if (parse_opt_bool(req, "scroll_supported", &has_scroll, &scroll, err, errlen) < 0)
+        return -1;
+    out->scroll_supported = out->scene == RB_SCENE_GUEST && scroll;
+    bool has_ctrl_rc = false, ctrl_rc = false;
+    if (parse_opt_bool(req, "ctrl_right_click", &has_ctrl_rc, &ctrl_rc, err, errlen) < 0)
+        return -1;
+    out->ctrl_right_click = out->scene == RB_SCENE_GUEST && ctrl_rc;
     const cJSON *reveal = cJSON_GetObjectItemCaseSensitive(req, "reveal");
     out->reveal = RB_REVEAL_FIRST_CONTENT;
     if (reveal && !cJSON_IsNull(reveal)) {
@@ -404,6 +412,8 @@ int rb_parse_input_config(const cJSON *req, struct rb_input_req *out, char *err,
     if (parse_opt_gamepad_mode(req, &out->has_gamepad_mode, &out->gamepad_mode, err, errlen) < 0)
         return -1;
     if (parse_opt_bool(req, "natural_scroll", &out->has_natural_scroll, &out->natural_scroll, err, errlen) < 0)
+        return -1;
+    if (parse_opt_bool(req, "tap_to_click", &out->has_tap_to_click, &out->tap_to_click, err, errlen) < 0)
         return -1;
     return 0;
 }

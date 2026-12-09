@@ -360,3 +360,79 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             result = await Supervisor._osx_wait_power_state(self.sup, "native-test", {"shutdown-selected"})
         self.assertEqual(result, "shutdown-selected")
         self.assertEqual(self.sup._osx_power_state.await_count, 4)
+
+    async def test_tiger_8s165_tablet_fallback_when_ctrl_f2_fails(self):
+        w, h = 800, 600
+        base = bytearray([210] * (w * h * 3))
+
+        def paint(buf, x0, y0, x1, y1, r, g, b):
+            out = bytearray(buf)
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    off = (y * w + x) * 3
+                    out[off:off + 3] = bytes((r, g, b))
+            return bytes(out)
+
+        menu_open = paint(base, 12, 22, 180, 290, 245, 245, 245)
+        menu_sel = paint(menu_open, 14, 244, 176, 266, 60, 120, 210)
+        modal = paint(base, 200, 180, 600, 320, 240, 240, 240)
+
+        self.sup.machine = SimpleNamespace(
+            guest_os="macosx-10.4", meta={"os_version": "10.4.11", "os_build": "8S165"}, g5=False
+        )
+        self.sup.qmp = SimpleNamespace(
+            send_key=AsyncMock(),
+            key_event=AsyncMock(),
+            execute=AsyncMock(side_effect=[[{"current": True, "absolute": True}], {}, {}, {}, {}]),
+        )
+        # Real _osx_power_state / _osx_wait_power_state against mocked power_osx.state and dump_frame:
+        self.sup._osx_power_state = Supervisor._osx_power_state.__get__(self.sup, Supervisor)
+        self.sup._osx_wait_power_state = Supervisor._osx_wait_power_state.__get__(self.sup, Supervisor)
+        # Initial check -> None, Ctrl+F2 wait frames -> None, click poll -> menu_open,
+        # End+Up -> menu_sel, Ret -> modal
+        self.sup.dump_frame = AsyncMock(side_effect=[
+            (w, h, bytes(base)),   # initial _osx_power_state
+            (w, h, bytes(base)),   # Ctrl+F2 poll 1
+            (w, h, bytes(base)),   # Ctrl+F2 poll 2
+            (w, h, menu_open),     # click poll
+            (w, h, menu_sel),      # End+Up poll
+            (w, h, modal),         # Ret confirmation poll
+        ])
+        clock2 = iter([0.0, 0.0, 9.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0])
+        with patch("retroboot.supervisor.mono", side_effect=lambda: next(clock2)), \
+                patch("retroboot.power_osx.state", return_value=None):
+            ok = await self.run_ui()
+        self.assertTrue(ok)
+        self.assertIsNone(self.sup.power_failure)
+        self.assertEqual(self.keys(), [("down",), ("esc",), ("end",), ("up",), ("ret",), ("ret",)])
+        # Verify click (22, 10) + pointer reset back to (24575, 24575)
+        exec_calls = self.sup.qmp.execute.await_args_list
+        self.assertEqual(len(exec_calls), 5)
+        self.assertEqual(exec_calls[2].args[1]["events"][2], {"type": "btn", "data": {"down": True, "button": "left"}})
+        self.assertEqual(exec_calls[4].args, ("input-send-event", {"events": [
+            {"type": "abs", "data": {"axis": "x", "value": 24575}},
+            {"type": "abs", "data": {"axis": "y", "value": 24575}},
+        ]}))
+
+    async def test_tiger_8s165_tablet_fallback_fails_closed_when_click_fails(self):
+        w, h = 800, 600
+        base = bytes([210] * (w * h * 3))
+        self.sup.machine = SimpleNamespace(
+            guest_os="macosx-10.4", meta={"os_version": "10.4.11", "os_build": "8S165"}, g5=False
+        )
+        self.sup.qmp = SimpleNamespace(
+            send_key=AsyncMock(),
+            key_event=AsyncMock(),
+            execute=AsyncMock(side_effect=[[{"current": True, "absolute": True}], {}, {}, {}, {}]),
+        )
+        self.sup._osx_power_state = Supervisor._osx_power_state.__get__(self.sup, Supervisor)
+        self.sup._osx_wait_power_state = Supervisor._osx_wait_power_state.__get__(self.sup, Supervisor)
+        self.sup.dump_frame = AsyncMock(return_value=(w, h, base))
+        clock = iter([0.0, 0.0, 9.0, 9.0, 12.0])
+        with patch("retroboot.supervisor.mono", side_effect=lambda: next(clock)), \
+                patch("retroboot.power_osx.state", return_value=None):
+            ok = await self.run_ui()
+        self.assertFalse(ok)
+        self.assertEqual(self.sup.power_failure, "osx-ui")
+        self.assertEqual(self.keys(), [("down",), ("esc",)])
+        self.assertNotIn(("ret",), self.keys())

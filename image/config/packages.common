@@ -93,7 +93,7 @@ python3-cairosvg
 nftables
 # Platinum asset bundle: TrueType rasterization of the guest's Charcoal (rbplatinum, ctypes)
 libfreetype6
-# rb-presenter runtime
+# rb-presenter runtime (libinput10 pulls in libinput-bin and /usr/share/libinput/*.quirks)
 libdrm2
 libinput10
 libudev1

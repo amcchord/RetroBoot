@@ -1,16 +1,16 @@
 [← Previous](03-installation.md) · [Table of Contents](README.md) · [Next →](05-everyday-use-and-peripherals.md)
 
-# Chapter 4: First Start & The 24-Mac Library
+# Chapter 4: First Start & The 29-Mac Library
 
 On most installs, turning on the computer plays your startup chime, shows the checkerboard with the Happy Mac progress bar, and hands seamlessly over to your chosen Mac OS desktop. When you install RetroBoot without a pre-staged Mac—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot opens **RetroBoot Setup** instead.
 
-This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete** Platinum control panel, what RetroBoot prepares automatically on Classic Mac disks, the complete **24-Mac Disk Library** specification, spotlights on **Mac OS 9.2.2 Mega Deluxe v7** and **Mac OS 8.1 Mega Deluxe v1 (68k)**, and managing multiple Macs with **Startup Disk** and **Fresh Install** checkpoints.
+This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete** Platinum control panel (including the new royal-blue Platinum **Bluetooth** icon), what RetroBoot prepares automatically on Classic Mac disks, the complete **OS-grouped 29-Mac Disk Library** specification, spotlights on **Mac OS 9.2.2 Mega Deluxe v7**, **Mac OS 8.1 Mega Deluxe v1 (68k)**, and **Mac OS 8.6 Deluxe**, and managing multiple Macs with **Startup Disk** and **Fresh Install** checkpoints.
 
 ---
 
-## Unified 4.0 First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`)
+## Unified First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`)
 
-If no Mac or Pippin console is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **6.0.2**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
+If no Mac or Pippin console is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **6.1.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -30,14 +30,14 @@ If no Mac or Pippin console is installed yet—such as choosing **Install RetroB
 2. **Time Zone Detection (`TimeZone`):**
    - If your time zone is still `UTC` and a network connection is up, RetroBoot automatically queries HTTPS geolocation (`ipinfo.io`, `ipwho.is`, `ipapi.co`) to suggest your local IANA time zone. Click **Detect**, search by city, filter by region, and verify the live local clock preview before clicking **Continue**.
 3. **Choose Mac or Apple Pippin (`oobe-choose-system`):**
-   - **Classic Mac & Mac OS X:** Opens **RetroBoot Setup** (`SetupWelcome`) to install from **The Internet** (RetroBoot's built-in **24-Mac catalog** over HTTPS with SHA-256 verification) or **A USB disk** (`.tar.gz` archive + optional `.sha256`). *(On Raspberry Pi Zero 2 W, onboarding routes straight to the preloaded **System 7.5.5 (v2)** / **Mac OS 8.1 (v3)** picker or 68k catalog, explaining why G5 and Pippin require x86-64 / Pi 4–5.)*
+   - **Classic Mac & Mac OS X:** Opens **RetroBoot Setup** (`SetupWelcome`) to install from **The Internet** (RetroBoot's built-in **29-Mac catalog** over HTTPS with SHA-256 verification) or **A USB disk** (`.tar.gz` archive + optional `.sha256`). *(On Raspberry Pi Zero 2 W, onboarding routes straight to the preloaded **System 7.5.5 (v2)** / **Mac OS 8.1 (v3)** picker or 68k catalog, explaining why G5 and Pippin require x86-64 / Pi 4–5.)*
    - **Apple / Bandai Pippin:** Launches the 6-step Pippin Console Wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump library, Chooser/Direct Boot). See [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md).
 4. **Pick Your Mac in `Download a Mac` & Power Mac G5 Recommendation for Tiger:**
    - When **Mac OS 9.2.2 Mega Deluxe** and **Mac OS 9.2.2** are both available and not yet installed, **Download a Mac** highlights them as **Recommended Picks** right at the top:
      - **Mac OS 9.2.2 Mega Deluxe — Recommended:** RetroBoot's flagship family edition with 126 curated titles across 8 Launcher tabs, Kid Pix Studio Deluxe, Zoombinis, Oregon Trail, SimCity, and ClarisWorks 5.
      - **Mac OS 9.2.2 — Classic Clean desktop:** A fast, clean Mac OS 9.2.2 desktop ready for your own software.
    - On 68k-only boards such as **Raspberry Pi Zero 2 W**, RetroBoot highlights **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher) alongside clean **Mac OS 8.1 (v3)**.
-   - Check **Browse all 24 Library Macs** to view every 68k, PowerPC Classic, and Mac OS X edition supported on your hardware.
+   - Check **Browse all 29 Library Macs** (or choose any OS folder) to explore every Mac organized cleanly by operating system era: **Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, and **Mac OS X** (plus **Apple / Bandai Pippin**).
    - **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800 for 10.4 Tiger:** Selecting **Mac OS X 10.4.11 Tiger** on an `x86_64` PC opens **Power Mac Hardware & Graphics** (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, PowerPC 970FX, 2 CPUs, 2048 MB RAM)** with **ATI Radeon 9800** 3D acceleration, followed by a guided **Copyright & Software License Notice** walkthrough to download the verified 128 KB Mac FCode ROM over HTTPS (`mcchord.net`) or copy it from a USB disk (with **Standard VGA** available anytime). *(10.3.9 Panther · Period Edition runs on Power Mac G4.)*
    - Downloads show live sliding-window transfer speed and ETA, verify SHA-256 checksums, prepare the disk offline, create an automatic **Fresh Install** checkpoint, and prompt you to click **Start Mac OS**.
 
@@ -60,12 +60,12 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 | --- | --- | --- |
 | **Startup Disk** | Always | Choose which Mac or Pippin console starts next, open per-machine **Options…** (RAM, G4/G5 switch, G5 CPUs & Radeon 9800/7000/VGA, or Pippin video/RAM/boot mode), manage **Checkpoints…** (including **Fresh Install**), run **Set Up Mac or Pippin…**, create **New Blank Disk…** (2–64 GB), **Start Up from CD…**, eject mounted USB Share drives, and toggle **Start Mac OS automatically** / **Show progress while Mac OS starts**. |
 | **Display & Sound** | Always | Four-tab control panel (`Monitor`, `Sound`, `Keyboard`, plus `Pi Display` on Raspberry Pi) with a live **Main Volume** slider and **Mute** toggle pinned at the bottom. **Apply** keeps the window open; **Close** (or **Cancel** while changes are unsaved) leaves it. |
-| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, and **Touch gestures**. |
+| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, **Tap to click** (`input.tap_to_click`), and **Touch gestures**. |
 | **Network & Web Access** | Always | Connect to Wi-Fi (**Wi-Fi…**), view the Web UI address, **QR code**, 6-digit pairing code (with **New Code** regeneration), and TLS certificate SHA-256 fingerprint, toggle **Allow web management**, or jump to **Web Helper…**. |
 | **Printers…** | Always (`3.3.0+`) | Configure Mac OS 9's virtual **Color LaserWriter 12/600 PS** (`Save as PDF` in `RetroBoot Share/Printed PDFs` or Linux CUPS printer queues), toggle **Also save PDF copy**, run **Test Page**, **Find Printers…** (mDNS/IPP/USB discovery), or **Add by IP…**. |
 | **Modern Web Helper** | When available (`3.2.0+`) | Live status and translated page count, enable/disable toggle, **Page view** (`Automatic` / `Simplified pages` / `Full pages`), old home pages → System 7 Today, search engine choice, LAN access toggle, and local **Whitelist…** management. |
-| **Bluetooth** | When BT adapter exists | Turn the Bluetooth radio on/off (**Use Bluetooth**), scan and pair keyboards, mice, trackpads, and game controllers, view battery levels, **Forget…** pairings, and toggle **Offer to pair a keyboard when none is connected**. |
-| **Download a Mac** | Always | Browse and download from the 24-Mac library, manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
+| **Bluetooth** | When BT adapter exists | Features RetroBoot's new royal-blue Apple Platinum **Bluetooth** icon (`rbplatinum 9`). Turn the Bluetooth radio on/off (**Use Bluetooth**), scan and pair keyboards, mice, trackpads, and game controllers, view battery levels, **Forget…** pairings, and toggle **Offer to pair a keyboard when none is connected**. |
+| **Download a Mac** | Always | Browse and download from the **OS-grouped 29-Mac library** (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus **Apple / Bandai Pippin**), manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
 | **Software Update** | Always | Check for signed over-the-air `.rbu` updates from RetroBoot's public feed or a custom server (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W), install `.rbu` bundles from USB, run **Clean Update** (resetting disks/settings while keeping saved Wi-Fi networks), or roll back on A/B systems. |
 | **Date & Time** | Always | Set the Mac OS time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
 | **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, Mac OS state & startup timeline, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
@@ -105,69 +105,91 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 | **`rbidle` (`RetroBoot Idle`)** | 68k (7.5.5–8.1) | Installs `RetroBoot Idle` (`INIT`/`RBid`) in `Extensions` to let the guest CPU sleep between interrupts. If preparation previously ran without the extension bundle, RetroBoot retries the next time the Mac starts with the bundle available. It respects disabled extensions and requires Virtual Memory to be off. |
 | **Clean Boot, Awake & DHCP** | Mac OS 7.5.5–9.2.2 | Disables General Controls' improper-shutdown dialog (`'Smrt'` bit `0x40` + removes `Shutdown Check` on 68k), sets Energy Saver desktop (`-300`) and portable (`-360`) sleep timers to **Never**, turns off Software Update's weekly auto-check (`'scpp'` bit `0x8000` so dead Apple servers don't hang Shut Down), and configures TCP/IP for DHCP on `Ethernet` or `AirPort` (preserving custom user configs). |
 | **Control Strip Place** | Mac OS 8.1 (Control Strip 1.4.1) & Mac OS 9 | Before each start, moves the Control Strip's saved place to fit the Mac screen Mac OS will start with (`controlstrip.py`), so a strip on the bottom edge stays on the bottom edge after the screen size changed while Mac OS was shut down. Mac OS 8.1 is covered from `5.2.1`, including `512 × 384` screens; System 7.5's Control Strip and Macs without saved Control Strip Preferences are left alone. |
-| **HFS Catalog Repair** | 68k (7.5.5–8.1) | Clears catalog flags Mac OS never uses from files RetroBoot writes to the HFS disk (`prep68k.py`), so Disk First Aid reports no catalog errors and Apple's installers don't warn about the startup disk. 68k Macs prepared before `5.2.1` are repaired once at their next start ([#9](https://github.com/amcchord/RetroBoot/issues/9)). |
+| **HFS Catalog Repair** | 68k (7.5.5–8.1) | Clears catalog flags Mac OS never uses from files RetroBoot writes to the HFS disk (`prep68k.py`), so Disk First Aid reports no catalog errors and Apple's installers don't warn about the startup disk. 68k Macs prepared earlier are repaired once at their next start. |
 
 ---
 
-## Complete 24-Mac Disk Library Reference
+## Complete 29-Mac Disk Library Reference
 
-All **24 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalogs/retroboot-public.json`) are free to download straight from **Download a Mac** or the RetroBoot installer—no account, password, or manual server configuration required.
+All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalogs/retroboot-public.json`) are free to download straight from First-Time Setup, **Download a Mac**, or Web **`#/storage` → Import from Catalog**—no account, password, or manual server configuration required. Every interface organizes the library by operating system group (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus `Apple / Bandai Pippin`) using plain-English hardware labels (`Compact Mac`, `Color 68k`, `Power Mac`, `Power Mac G5`).
 
-- **Compact 68k (`compact68k` — `mac128k`, `mac512k`, `macplus`, `macse`, `macclassic`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.
-- **68k (`quadra800`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.
-- **Old World PowerPC (`oldworldPpc` — Power Mac 7500):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
+- **Compact Mac (`compact68k` — `mac128k`, `mac512k`, `macplus`, `macse`, `macclassic`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
+- **Color 68k (`quadra800`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.
+- **Power Mac (`oldworldPpc` — Power Mac 7500):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
 - **PowerPC Classic (`powerMacG4`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
-- **PowerPC Mac OS X (`powerMacG5` / `powerMacOSX`):** Runs on **x86-64 PCs** only (**Power Mac G5 `PowerMac7,3`** recommended for **10.4 Tiger**; **Power Mac G4** used for **10.2 Jaguar**, **10.3.9 Panther Period Edition**, and G4-mode 10.4).
+- **Mac OS X (`powerMacG5` / `powerMacOSX`):** Runs on **x86-64 PCs** only (**Power Mac G5 `PowerMac7,3`** recommended for **10.4 Tiger**; **Power Mac G4** used for **10.2 Jaguar**, **10.3.9 Panther Period Edition**, and G4-mode 10.4).
 - **Apple / Bandai Pippin (`pippin`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA** (see [Chapter 13](13-apple-bandai-pippin.md)).
 
-### 1. Compact 68k Macs (`compact68k` — `mac512k`, `macplus`, `macse`, `macclassic`, System 1.1–7.1)
+### 1. Mac OS 9 (5 Editions — `powerMacG4`, 32 GiB HFS+ Disk)
+
+*Recommended · Best all-around Classic Mac experience.*
 
 | Catalog ID | Name & OS | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
 | --- | --- | --- | --- | --- | --- |
-| `system-1-1-v1` | **System 1.1 (Macintosh 512K)** (`1.1`) | `163,216` bytes (`159.4 KiB`) | `410,062` bytes (400K floppy) | `3,145,728` bytes (`3.0 MiB`) | 1984 System 1.1 / Finder 1.1g startup floppy with MacPaint & MacWrite on Macintosh 512K (68000, 512 KB; `mac128k` also supported) |
-| `system-3-2-v1` | **System 3.2 (Macintosh Plus)** (`3.2`) | `226,570` bytes (`221.3 KiB`) | `416,426` bytes (400K floppy) | `4,194,304` bytes (`4.0 MiB`) | 1986 System 3.2 / Finder 5.3 with HFS support and Control Panel desk accessories on Macintosh Plus |
-| `system-5-0-v1` | **System 5.0 (Macintosh SE)** (`5.0`) | `708,667` bytes (`692.1 KiB`) | `5,172,624` bytes (`5 MB` SCSI HD) | `6,291,456` bytes (`6.0 MiB`) | 1987 System 4.2 / Finder 6.0 with MultiFinder on Macintosh SE FDHD (`Apple_Driver43` 5 MB SCSI HD) |
-| `system-6-0-3-classic-v1` | **System 6.0.3 (Classic ROM Disk)** (`6.0.3`) | `2,234` bytes (`2.2 KiB`) | `3,683` bytes (ROM disk) | `3,145,728` bytes (`3.0 MiB`) | Instant-boot System 6.0.3 directly from the Macintosh Classic ROM disk with zero disk image overhead |
-| `system-6-0-8-v1` | **System 6.0.8 (Macintosh Classic)** (`6.0.8`) | `10,217,653` bytes (`9.7 MiB`) | `41,995,664` bytes (`40 MB` SCSI HD) | `25,165,824` bytes (`24.0 MiB`) | Final System 6 release (6.0.8) on 40 MB SCSI HD with MultiFinder and classic desk accessories |
-| `system-7-1-v1` | **System 7.1 (Macintosh Classic)** (`7.1`) | `971,020` bytes (`948.3 KiB`) | `1,480,599` bytes (1.44 MB floppy) | `5,242,880` bytes (`5.0 MiB`) | System 7.1 Disk Tools 1.44 MB FDHD startup environment with Disk First Aid & Apple HD SC Setup |
-
-### 2. 68k Classic Macs (`quadra800` — 68040, 2 GiB HFS Disk)
-
-| Catalog ID | Name & OS | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
-| --- | --- | --- | --- | --- | --- |
-| `mac-os-7.5.5-v2` | **Mac OS 7.5.5 (v2)** (`7.5.5`) | `11,025,260` bytes (`10.5 MiB`) | `2,148,532,739` bytes (`2 GiB` cap) | `41,943,040` bytes (`40.0 MiB`) | Streamlined System 7.5.5 on emulated Quadra 800 (68040), cleaned extensions/PRAM, fast boot with Ethernet & DHCP |
-| `mac-os-7-5-5-deluxe-v3` | **Mac OS 7.5.5 Deluxe v3** (`7.5.5`) | `163,091,611` bytes (`155.5 MiB`) | `2,148,532,749` bytes (`2 GiB` cap) | `365,953,024` bytes (`349.0 MiB`) | 23 classic 1990s games, ClarisWorks 5, After Dark, Speedometer 4.02, cleaned extensions/PRAM; smooth on Pi Zero 2 W |
-| `mac-os-8.1-v3` | **Mac OS 8.1 (v3)** (`8.1`) | `45,661,621` bytes (`43.5 MiB`) | `2,148,532,737` bytes (`2 GiB` cap) | `182,452,224` bytes (`174.0 MiB`) | Streamlined Mac OS 8.1 Platinum desktop with Apple's **Control Strip** (sound volume, color depth, resolution, AppleTalk, CD), cleaned extensions (zero red-X alerts), Ethernet & DHCP |
-| `mac-os-8-1-mega-deluxe-v1` | **Mac OS 8.1 Mega Deluxe** (`8.1`) | `607,195,578` bytes (`579.1 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `1,413,480,448` bytes (`1.32 GiB`) | 68k flagship: **99 curated apps, games & educational titles** across 8-tab Launcher (`640×480` & `800×600`), Oregon Trail v1.2, auto 1/4/8-bit color, tuned for **64 MB RAM / Pi Zero 2 W** |
-| `mac-os-8-1-deluxe-v3` | **Mac OS 8.1 Deluxe v3** (`8.1`) | `219,298,341` bytes (`209.1 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `687,865,856` bytes (`656.0 MiB`) | 23 classic games with automatic color mode switching, Thousands of colors, ClarisWorks 5, After Dark, cleaned extensions (zero red-X icons) |
-
-### 3. Old World PowerPC Macs (`oldworldPpc` — Power Mac 7500, 604e, 2 GiB HFS Disk)
-
-| Catalog ID | Name & OS | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
-| --- | --- | --- | --- | --- | --- |
-| `mac-os-7-5-5-ppc-v1` | **System 7.5.5 (Power Mac 7500)** (`7.5.5`) | `20,439,313` bytes (`19.5 MiB`) | `2,147,498,319` bytes (`2 GiB` cap) | `69,206,016` bytes (`66.0 MiB`) | Native PowerPC System 7.5.5 on Power Mac 7500 (`604e`, `128 MB`) over MESH SCSI ([#4](https://github.com/amcchord/RetroBoot/issues/4)) |
-| `mac-os-7-6-1-ppc-v1` | **Mac OS 7.6.1 (Power Mac 7500)** (`7.6.1`) | `6,147,404` bytes (`5.9 MiB`) | `2,147,524,342` bytes (`2 GiB` cap) | `23,068,672` bytes (`22.0 MiB`) | Native PowerPC Mac OS 7.6.1 on Power Mac 7500 (`604e`, `128 MB`) with fast MESH SCSI boot |
-| `mac-os-8-1-ppc-v1` | **Mac OS 8.1 (Power Mac 7500)** (`8.1`) | `37,485,509` bytes (`35.7 MiB`) | `2,147,576,464` bytes (`2 GiB` cap) | `113,246,208` bytes (`108.0 MiB`) | Native PowerPC Mac OS 8.1 Platinum desktop on Power Mac 7500 (`604e`, `128 MB`, [#5](https://github.com/amcchord/RetroBoot/issues/5)) |
-| `mac-os-8-6-ppc-v1` | **Mac OS 8.6 (Power Mac 7500)** (`8.6`) | `63,572,284` bytes (`60.6 MiB`) | `2,147,492,221` bytes (`2 GiB` cap) | `209,715,200` bytes (`200.0 MiB`) | Native PowerPC Mac OS 8.6 Platinum desktop on Power Mac 7500 (`604e`, `128 MB`, MESH SCSI) |
-
-### 4. PowerPC Classic Macs (`powerMacG4` — 32 GiB HFS+ Disk)
-
-| Catalog ID | Name & OS | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
-| --- | --- | --- | --- | --- | --- |
-| `os921-full-v5` | **Mac OS 9.2.1 (v5)** (`9.2.1`) | `206,952,753` bytes (`197.4 MiB`) | `34,359,738,656` bytes (`32 GiB` cap) | `523,239,424` bytes (`499.0 MiB`) | Clean Mac OS 9.2.1 with RetroBoot Display, ATI Radeon 3D, Time Synchronizer, QuickTime 5, AirPort 2.0.4, StuffIt, USB Overdrive |
-| `os922-full-v6` | **Mac OS 9.2.2** (`9.2.2`) | `207,112,803` bytes (`197.5 MiB`) | `34,359,738,656` bytes (`32 GiB` cap) | `533,725,184` bytes (`509.0 MiB`) | Clean Mac OS 9.2.2, QuickTime 6, AirPort, Classilla & iCab, Acrobat 5, ATI 3D software, crisp RetroBoot Display |
-| `os922-deluxe-v11` | **Mac OS 9.2.2 Deluxe v11** (`9.2.2`) | `1,014,404,499` bytes (`967.4 MiB`) | `34,359,738,739` bytes (`32 GiB` cap) | `1,655,701,504` bytes (`1.54 GiB`) | 16 classic games, Audion MP3 player & Groove Salad preset, 3 QuickTime movies, After Dark, clean ACTION Menus™, Battery Monitor & 2 s GoMac delay, on-demand Myst CD |
-| `os922-superdeluxe-v8` | **Mac OS 9.2.2 SuperDeluxe v8** (`9.2.2`) | `1,383,420,401` bytes (`1.29 GiB`) | `34,359,738,743` bytes (`32 GiB` cap) | `2,251,292,672` bytes (`2.10 GiB`) | 59 classic games (*Harry*, *Mighty Mike*, *Wolfenstein 3D*, *Cro-Mag Rally*), Color *The Oregon Trail* v1.2, ClarisWorks 5, Home Page 3, SoundEdit 16, Audion, full After Dark, clean ACTION Menus™, Battery Monitor & 2 s GoMac delay |
 | `os922-mega-deluxe-v7` | **Mac OS 9.2.2 Mega Deluxe v7** (`9.2.2`) | Thin: `4,254,239,361` bytes (`3.96 GiB`) · Classic: `4,288,866,001` bytes (`3.99 GiB`) | `34,359,738,771` bytes (`32 GiB` cap) | `6,848,249,856` bytes (`6.38 GiB`) | Flagship Kids & Family edition: 126 curated apps across 8 tabs (focused 13-app `Applications` tab), Color *The Oregon Trail* v1.2, clean ACTION Menus™, GoMac Battery Monitor (2 s delay), 7 on-demand Virtual CDs (0 mounted at boot), host resolution |
+| `os922-superdeluxe-v8` | **Mac OS 9.2.2 SuperDeluxe v8** (`9.2.2`) | `1,383,420,401` bytes (`1.29 GiB`) | `34,359,738,743` bytes (`32 GiB` cap) | `2,251,292,672` bytes (`2.10 GiB`) | 59 classic games (*Harry*, *Mighty Mike*, *Wolfenstein 3D*, *Cro-Mag Rally*), Color *The Oregon Trail* v1.2, ClarisWorks 5, Home Page 3, SoundEdit 16, Audion, full After Dark, clean ACTION Menus™, Battery Monitor & 2 s GoMac delay |
+| `os922-deluxe-v11` | **Mac OS 9.2.2 Deluxe v11** (`9.2.2`) | `1,014,404,499` bytes (`967.4 MiB`) | `34,359,738,739` bytes (`32 GiB` cap) | `1,655,701,504` bytes (`1.54 GiB`) | 16 classic games, Audion MP3 player & Groove Salad preset, 3 QuickTime movies, After Dark, clean ACTION Menus™, Battery Monitor & 2 s GoMac delay, on-demand Myst CD |
+| `os922-full-v6` | **Mac OS 9.2.2** (`9.2.2`) | `207,112,803` bytes (`197.5 MiB`) | `34,359,738,656` bytes (`32 GiB` cap) | `533,725,184` bytes (`509.0 MiB`) | Clean Mac OS 9.2.2, QuickTime 6, AirPort, Classilla & iCab, Acrobat 5, ATI 3D software, crisp RetroBoot Display |
+| `os921-full-v5` | **Mac OS 9.2.1 (v5)** (`9.2.1`) | `206,952,753` bytes (`197.4 MiB`) | `34,359,738,656` bytes (`32 GiB` cap) | `523,239,424` bytes (`499.0 MiB`) | Clean Mac OS 9.2.1 with RetroBoot Display, ATI Radeon 3D, Time Synchronizer, QuickTime 5, AirPort 2.0.4, StuffIt, USB Overdrive |
 
-### 5. PowerPC Mac OS X Editions (`powerMacOSX` — x86-64 PCs Only)
+### 2. Mac OS 8 (6 Editions — Color 68k Quadra 800 & Power Mac 7500)
+
+*Platinum desktop · Fast on all hardware including Raspberry Pi Zero 2 W (`quadra800` editions).*
+
+| Catalog ID | Name & OS (Hardware) | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
+| --- | --- | --- | --- | --- | --- |
+| `mac-os-8-6-deluxe-v1` | **Mac OS 8.6 Deluxe (Power Mac 7500)** (`8.6`, Power Mac) | `685,946,595` bytes (`654.2 MiB`) | `2,147,492,271` bytes (`2 GiB` cap) | `1,665,138,688` bytes (`1.55 GiB`) | **New in 6.1.0:** 121 verified PowerPC & 68k titles (87 games + 34 apps/utilities) in a 5-tab Apple Launcher, ClarisWorks, SoundEdit 16, Audion, After Dark 4.94, Classilla & iCab, multisync resolutions (`640×480`–`1280×1024`) |
+| `mac-os-8-6-ppc-v1` | **Mac OS 8.6 (Power Mac 7500)** (`8.6`, Power Mac) | `63,572,284` bytes (`60.6 MiB`) | `2,147,492,221` bytes (`2 GiB` cap) | `209,715,200` bytes (`200.0 MiB`) | Clean PowerPC Mac OS 8.6 Platinum desktop on Power Mac 7500 (`604e`, `128 MB`) with visible hardware cursor & multisync display |
+| `mac-os-8-1-ppc-v1` | **Mac OS 8.1 (Power Mac 7500)** (`8.1`, Power Mac) | `37,485,509` bytes (`35.7 MiB`) | `2,147,576,464` bytes (`2 GiB` cap) | `113,246,208` bytes (`108.0 MiB`) | Clean PowerPC Mac OS 8.1 Platinum desktop on Power Mac 7500 (`604e`, `128 MB`) |
+| `mac-os-8-1-mega-deluxe-v1` | **Mac OS 8.1 Mega Deluxe** (`8.1`, Color 68k) | `607,195,578` bytes (`579.1 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `1,413,480,448` bytes (`1.32 GiB`) | 68k flagship: **99 curated apps, games & educational titles** across 8-tab Launcher (`640×480` & `800×600`), Oregon Trail v1.2, auto 1/4/8-bit color, tuned for **64 MB RAM / Pi Zero 2 W** |
+| `mac-os-8-1-deluxe-v3` | **Mac OS 8.1 Deluxe v3** (`8.1`, Color 68k) | `219,298,341` bytes (`209.1 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `687,865,856` bytes (`656.0 MiB`) | 23 classic games with automatic color mode switching, Thousands of colors, ClarisWorks 5, After Dark, cleaned extensions |
+| `mac-os-8.1-v3` | **Mac OS 8.1 (v3)** (`8.1`, Color 68k) | `45,661,621` bytes (`43.5 MiB`) | `2,148,532,737` bytes (`2 GiB` cap) | `182,452,224` bytes (`174.0 MiB`) | Streamlined Mac OS 8.1 Platinum desktop with Apple's **Control Strip** (sound volume, color depth, resolution, AppleTalk, CD), cleaned extensions, Ethernet & DHCP |
+
+### 3. System 7 (6 Editions — Color 68k Quadra 800, Power Mac 7500 & Compact Mac)
+
+*Classic 1990s Macs · Color 68k, Power Mac & Compact.*
+
+| Catalog ID | Name & OS (Hardware) | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
+| --- | --- | --- | --- | --- | --- |
+| `mac-os-7-6-1-ppc-v1` | **Mac OS 7.6.1 (Power Mac 7500)** (`7.6.1`, Power Mac) | `6,147,404` bytes (`5.9 MiB`) | `2,147,524,342` bytes (`2 GiB` cap) | `23,068,672` bytes (`22.0 MiB`) | Clean PowerPC Mac OS 7.6.1 on Power Mac 7500 (`604e`, `128 MB`) with fast MESH SCSI boot |
+| `mac-os-7-5-5-deluxe-v4` | **Mac OS 7.5.5 Deluxe v4** (`7.5.5`, Color 68k) | `331,983,299` bytes (`316.6 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `714,080,256` bytes (`681.0 MiB`) | **Updated in 6.1.0:** 5-tab Apple Launcher with **93 verified titles** (72 games + 21 apps/utilities, incl. Color *The Oregon Trail*, *SimCity 2000*, *Prince of Persia*, ClarisWorks 5, Kid Pix 2.5, After Dark), tuned for **64 MB RAM / Pi Zero 2 W** |
+| `mac-os-7.5.5-v2` | **Mac OS 7.5.5 (v2)** (`7.5.5`, Color 68k) | `11,025,260` bytes (`10.5 MiB`) | `2,148,532,739` bytes (`2 GiB` cap) | `41,943,040` bytes (`40.0 MiB`) | Streamlined System 7.5.5 on Color 68k Quadra 800, cleaned extensions/PRAM, fast boot with Ethernet & DHCP |
+| `mac-os-7-5-5-ppc-v1` | **System 7.5.5 (Power Mac 7500)** (`7.5.5`, Power Mac) | `20,439,313` bytes (`19.5 MiB`) | `2,147,498,319` bytes (`2 GiB` cap) | `69,206,016` bytes (`66.0 MiB`) | Native PowerPC System 7.5.5 on Power Mac 7500 (`604e`, `128 MB`) with Apple Control Strip |
+| `system-7-1-deluxe-v1` | **System 7.1 Deluxe (Quadra 800)** (`7.1`, Color 68k) | `227,190,378` bytes (`216.7 MiB`) | `2,148,532,721` bytes (`2 GiB` cap) | `478,150,656` bytes (`456.0 MiB`) | **New in 6.1.0:** 1992–1994 Color 68k desktop with **40+ verified color games** (*SimCity 2000*, *Prince of Persia*, *Lemmings*, *Civilization*), Kid Pix 2.5, ClarisWorks 5, SoundEdit 16, HyperCard, and After Dark Flying Toasters |
+| `system-7-1-v2` | **System 7.1 (Macintosh Classic)** (`7.1`, Compact Mac) | `2,790,738` bytes (`2.7 MiB`) | `41,992,675` bytes (`40 MB` SCSI HD) | `9,437,184` bytes (`9.0 MiB`) | **Updated in 6.1.0:** Full 40 MB hard-drive System 7.1 installation on Macintosh Classic (`4 MB` RAM) with TeachText, Disk First Aid, and Apple Desk Accessories |
+
+### 4. System 6 (3 Editions — Compact Mac `macclassic`)
+
+*Fast classic black-and-white Macintosh.*
+
+| Catalog ID | Name & OS (Hardware) | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
+| --- | --- | --- | --- | --- | --- |
+| `system-6-0-8-deluxe-v1` | **System 6.0.8 Deluxe (Macintosh Classic)** (`6.0.8`, Compact Mac) | `26,840,709` bytes (`25.6 MiB`) | `104,907,235` bytes (`100 MB` SCSI HD) | `55,574,528` bytes (`53.0 MiB`) | **New in 6.1.0:** 100 MB Macintosh Classic hard drive packed with **35+ verified monochrome games** (*Oregon Trail*, *SimCity*, *Tetris*, *Dark Castle*), MacWrite, MacPaint, MacDraw II, Microsoft Word, HyperCard stacks, and After Dark Flying Toasters |
+| `system-6-0-8-v1` | **System 6.0.8 (Macintosh Classic)** (`6.0.8`, Compact Mac) | `10,217,653` bytes (`9.7 MiB`) | `41,995,664` bytes (`40 MB` SCSI HD) | `25,165,824` bytes (`24.0 MiB`) | Final System 6 release (6.0.8) on 40 MB SCSI HD with MultiFinder and classic Desk Accessories |
+| `system-6-0-3-classic-v1` | **System 6.0.3 (Classic Built-In)** (`6.0.3`, Compact Mac) | `2,234` bytes (`2.2 KiB`) | `3,683` bytes (ROM disk) | `—` *(ROM disk, ~`3 MiB` metadata)* | Instant-boot System 6.0.3 directly from the Macintosh Classic built-in ROM disk with zero hard-drive setup |
+
+### 5. Early Macs (System 1–5) (5 Editions — Compact Mac `mac512k`, `macplus`, `macse`)
+
+*Original 1984–1987 black-and-white Macs.*
+
+| Catalog ID | Name & OS (Hardware) | Download Size | Installed / Disk Capacity | Required Free Space | Highlights |
+| --- | --- | --- | --- | --- | --- |
+| `system-5-0-deluxe-v1` | **System 5.0 Deluxe (Macintosh SE)** (`5.0`, Compact Mac) | `6,773,157` bytes (`6.5 MiB`) | `41,992,665` bytes (`40 MB` SCSI HD) | `18,874,368` bytes (`18.0 MiB`) | **New in 6.1.0:** 1987 Macintosh SE desktop with MultiFinder, **verified 1980s games** (*Shufflepuck Cafe*, *Crystal Quest*, *StuntCopter*), HyperCard with stacks, PowerPoint, MacWrite, MacPaint, and classic utilities |
+| `system-5-0-v1` | **System 5.0 (Macintosh SE)** (`5.0`, Compact Mac) | `708,667` bytes (`692.1 KiB`) | `5,172,624` bytes (`5 MB` SCSI HD) | `6,291,456` bytes (`6.0 MiB`) | Clean 1987 Macintosh SE desktop with early MultiFinder multitasking |
+| `system-3-2-deluxe-v1` | **System 3.2 Deluxe (Macintosh Plus)** (`3.2`, Compact Mac) | `1,311,785` bytes (`1.25 MiB`) | `41,992,669` bytes (`40 MB` SCSI HD) | `6,291,456` bytes (`6.0 MiB`) | **New in 6.1.0:** Ready-to-play 1986 Macintosh Plus 40 MB drive with MacWrite 4.5, MacPaint 1.5, MacDraw, Microsoft Word 1.0, MacProject, and verified early monochrome games (*Dark Castle*, *Lode Runner*) |
+| `system-3-2-v1` | **System 3.2 (Macintosh Plus)** (`3.2`, Compact Mac) | `226,570` bytes (`221.3 KiB`) | `416,426` bytes (400K floppy) | `—` *(400K floppy)* | Authentic 1986 Macintosh Plus startup disk with classic Desk Accessories & Control Panel |
+| `system-1-1-v2` | **System 1.1 (Macintosh 512K)** (`1.1`, Compact Mac) | `278,296` bytes (`271.8 KiB`) | `819,662` bytes (2 × 400K floppies) | `—` *(2 × 400K floppies)* | **Updated in 6.1.0:** 1984 Macintosh 512K startup floppy with English **MacWrite 4.5** & **MacPaint 1.5**, Desk Accessories, plus a bonus second 400K **Mac Classics** games disk (*Lode Runner*, *Daleks*, *Klondike 4.0*) |
+
+### 6. Mac OS X (4 Editions — `powerMacOSX`, x86-64 PCs Only)
+
+*Aqua desktop & Power Mac G5 3D (PC only).*
 
 | Catalog ID | Name & OS (Build) | Download Size | Installed / Disk Capacity | Required Free Space | Auto-Applied Recommended Settings | Highlights |
 | --- | --- | --- | --- | --- | --- | --- |
-| `mac-os-x-10-2-8-jaguar-period-v1` | **Mac OS X 10.2.8 Jaguar · Period Edition** (`10.2.8`, `6R73`) | `561,636,513` bytes (`535.6 MiB`) | `17,179,885,838` bytes (`16 GiB` cap) | `1,513,095,168` bytes (`1.41 GiB`) | Default | Classic 2002 Aqua Mac OS X 10.2.8, Camino 0.7, VLC 0.6.2, BBEdit Lite 6.1.2, GLtron 0.70, OnyX 1.3.1 |
-| `mac-os-x-10-3-9-panther-period-v1` | **Mac OS X 10.3.9 Panther · Period Edition** (`10.3.9`, `7W98`) | `1,275,715,952` bytes (`1.19 GiB`) | `17,179,885,838` bytes (`16 GiB` cap) | `3,510,632,448` bytes (`3.27 GiB`) | `1024 MB` RAM, `ati-radeon` | Brushed-metal Panther with Exposé, Camino 0.8.4, Smultron 1.1, VLC 0.7.2, Fugu 1.1.3, Maelstrom 3.0.6, GLtron 0.70 |
-| `mac-os-x-10-4-11-tiger-period-v1` | **Mac OS X 10.4.11 Tiger · Period Edition** (`10.4.11`, `8S165`) | `1,155,121,688` bytes (`1.08 GiB`) | `34,359,755,020` bytes (`32 GiB` cap) | `3,078,619,136` bytes (`2.87 GiB`) | `1024 MB` RAM, `ati-radeon` | Mac OS X 10.4.11 Tiger with Spotlight & Dashboard, Camino 1.0, Audacity 1.2.6a, Smultron 1.2.5, VLC 0.8.4a, GLtron 0.70 |
 | `mac-os-x-10-4-11-tiger-deluxe-v1` | **Mac OS X 10.4.11 Tiger Deluxe** (`10.4.11`, `8S165`) | `8,419,440,145` bytes (`7.84 GiB`) | `34,359,755,072` bytes (`32 GiB` cap) | `12,509,511,680` bytes (`11.65 GiB`) | `2048 MB` RAM, `ati-radeon` | Loaded Tiger edition with **iLife ’06**, **Quake III Arena**, period PowerPC games, creative tools & screensavers |
+| `mac-os-x-10-4-11-tiger-period-v1` | **Mac OS X 10.4.11 Tiger · Period Edition** (`10.4.11`, `8S165`) | `1,155,121,688` bytes (`1.08 GiB`) | `34,359,755,020` bytes (`32 GiB` cap) | `3,078,619,136` bytes (`2.87 GiB`) | `1024 MB` RAM, `ati-radeon` | Mac OS X 10.4.11 Tiger with Spotlight & Dashboard, Camino 1.0, Audacity 1.2.6a, Smultron 1.2.5, VLC 0.8.4a, GLtron 0.70 |
+| `mac-os-x-10-3-9-panther-period-v1` | **Mac OS X 10.3.9 Panther · Period Edition** (`10.3.9`, `7W98`) | `1,275,715,952` bytes (`1.19 GiB`) | `17,179,885,838` bytes (`16 GiB` cap) | `3,510,632,448` bytes (`3.27 GiB`) | `1024 MB` RAM, `ati-radeon` | Brushed-metal Panther with Exposé, Camino 0.8.4, Smultron 1.1, VLC 0.7.2, Fugu 1.1.3, Maelstrom 3.0.6, GLtron 0.70 |
+| `mac-os-x-10-2-8-jaguar-period-v1` | **Mac OS X 10.2.8 Jaguar · Period Edition** (`10.2.8`, `6R73`) | `561,636,513` bytes (`535.6 MiB`) | `17,179,885,838` bytes (`16 GiB` cap) | `1,513,095,168` bytes (`1.41 GiB`) | Default | Classic 2002 Aqua Mac OS X 10.2.8, Camino 0.7, VLC 0.6.2, BBEdit Lite 6.1.2, GLtron 0.70, OnyX 1.3.1 |
 
 > [!NOTE]
 > `installedBytes` and `diskCapacityBytes` reflect the **logical sparse disk capacity** (2 GiB, 16 GiB, or 32 GiB). Actual disk space consumed on RetroBoot's `RBDATA` XFS partition matches `requiredStorageBytes` and grows only as you save new files inside Mac OS.
@@ -198,12 +220,13 @@ All **24 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalo
 - **Clean Mac OS 9.2.2 (v6) & Mac OS 9.2.1 (v5):** Fast, minimal bases with QuickTime 6 (`9.2.2 v6`) or QuickTime 5 (`9.2.1 v5`), AirPort 2.0.4, Classilla, iCab, Internet Explorer, Netscape, Acrobat Reader 5, ATI 3D software, Time Synchronizer, and crisp RetroBoot Display.
 - **Mac OS 9.2.2 Deluxe v11:** Includes **16 classic games** (including *Shanghai II*, *Snood*, *Glider PRO*, *Crystal Quest*, *SimCity Classic/2000*, *Bolo*, *Escape Velocity*, *Myst*, *Marathon 2*, *Quake*, *Quake III Arena Demo*), **Audion 3** with 6 extra faces, 6 visualizers, and a ready SomaFM **Groove Salad** playlist, 3 original Apple QuickTime sample movies, **After Dark 4.94** (*2.0 Flying Toasters*), clean ACTION Menus™, ACTION GoMac Battery Monitor & 2-second bar delay, and a clean Desktop.
 - **Mac OS 9.2.2 SuperDeluxe v8:** Expands the game library to **59 classic games** across Arcade, Puzzle & Cards, Strategy & Simulation, Adventure, and Action & 3D (including *Harry the Handsome Executive*, *Mighty Mike*, *Bub & Bob*, *Wolfenstein 3D*, *Angband*, *King's Quest VI*, *Nanosaur*, and *Cro-Mag Rally*), upgrades *The Oregon Trail* to **Color v1.2 + Oregon Color v1.1**, adds **ClarisWorks 5**, **Claris Home Page 3**, **SoundEdit 16**, and the **complete After Dark collection**, with clean ACTION Menus™, ACTION GoMac Battery Monitor & 2-second bar delay, clean SimpleText printing (`TeachText 1.2` removed), and a clean Desktop.
+- **Mac OS 8.6 Deluxe (Power Mac 7500, `mac-os-8-6-deluxe-v1`):** **121 verified PowerPC & 68k titles** (`87` classic games across *Action & Arcade*, *Strategy & Sim*, and *Puzzles & Learn* plus `34` productivity, creative, internet, and utility apps including ClarisWorks, SoundEdit 16, Audion, After Dark 4.94, Classilla, and iCab) in a single-row 5-tab Apple Launcher, with a visible RaDACal hardware cursor and crisp multisync resolutions (`640×480` through `1280×1024`) in **Monitors & Sound**.
 - **Mac OS 8.1 Mega Deluxe v1 (68k Kids & Family):** Flagship 68k family edition packing **99 curated apps, games, and educational titles across an 8-tab Apple Launcher** (`Action & 3D`, `Applications`, `Arcade`, `Build`, `Create`, `Explore`, `Learn`, `Puzzles`), pre-sized to fit cleanly inside both `640×480` and `800×600`, pre-personalized *The Oregon Trail* v1.2, automatic 1-bit/16-color/256-color switching, and streamlined extensions tuned to run smoothly even in **64 MB RAM** on a **Raspberry Pi Zero 2 W**.
-- **System 7.5.5 (v2) & Deluxe v3 / Mac OS 8.1 (v3) & Deluxe v3 (68k Quadra 800):** Streamlined 68040 editions on 2 GiB HFS disks with cleaned extensions (zero red-X boot alerts), emptied Trash, and fixed PRAM that boot rapidly and run smoothly even on a **Raspberry Pi Zero 2 W** (preloaded with clean `7.5.5 v2` and `8.1 v3`; capped at 128 MB guest RAM on Zero 2 W). **Mac OS 8.1 (v3)** adds Apple's **Control Strip** in the bottom-left corner of the screen: click its modules to change the sound volume, color depth (Black & White to Millions of Colors) or screen resolution, turn AppleTalk on or off, or control an audio CD. Click the tab at its right end to collapse or expand it, or hold **Option** and drag that tab to move the strip; Mac OS remembers the place, and when you change the screen size between starts RetroBoot keeps a strip on the bottom edge there (a strip elsewhere keeps its side and its share of the height). To hide it, open **Control Panels → Control Strip** and choose **Hide Control Strip** (or set a show/hide hot key there). On 68k Macs, `rbplatinum v8` extracts authentic Mac icons directly from your Mac OS 8.1 or 7.5.5 disk for the local **Ctrl+Alt+Delete** panel and Web UI. The **Deluxe v3** editions pack **23 classic 1990s games**, **ClarisWorks 5**, **After Dark**, **Speedometer 4.02**, retro browsers, and automatic color-depth switching on Mac OS 8.1 Deluxe v3.
+- **Classic & Deluxe System 1.1–7.5.5 Editions:** New and updated ready-to-play editions for **System 1.1 (`v2`)**, **System 3.2 Deluxe**, **System 5.0 Deluxe**, **System 6.0.8 Deluxe**, **System 7.1 (`v2`)**, **System 7.1 Deluxe (Quadra 800)**, and **Mac OS 7.5.5 Deluxe v4** (`93` verified games & apps, tuned for `64 MB` RAM / Pi Zero 2 W)—alongside clean **System 7.5.5 (v2)** and **Mac OS 8.1 (v3)** with Apple's **Control Strip** (sound volume, color depth, resolution, AppleTalk, and CD). On 68k Macs, `rbplatinum` extracts authentic Mac icons directly from your Mac OS 8.1 or 7.5.5 disk for the local **Ctrl+Alt+Delete** panel and Web UI.
 
 <img src="../images/manual/zero2w-system755.png" width="640" alt="System 7.5.5 running on Raspberry Pi Zero 2 W">
 
-- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games. On `x86_64` PCs, **RetroBoot 6.0.2 recommends running Mac OS X 10.4 Tiger as a Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) with ATI Radeon 9800 3D acceleration** (**Full GL**, `gl=on`), and provides a guided ROM download/USB setup if the 128 KB Mac FCode ROM is not installed yet (**10.3.9 Panther · Period Edition** and **10.2.8 Jaguar** run on **Power Mac G4**, and you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web `#/machine`).
+- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games. On `x86_64` PCs, **RetroBoot 6.1.0 recommends running Mac OS X 10.4 Tiger as a Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) with ATI Radeon 9800 3D acceleration** (**Full GL**, `gl=on`), and provides a guided ROM download/USB setup if the 128 KB Mac FCode ROM is not installed yet (**10.3.9 Panther · Period Edition** and **10.2.8 Jaguar** run on **Power Mac G4**, and you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web `#/machine`).
 
 ---
 
@@ -238,7 +261,7 @@ You can keep multiple Macs installed side by side—for example, Mega Deluxe v7 
 
 ### Downloading Additional Macs or Adding Apple Pippin
 
-Open **Ctrl+Alt+Delete → Download a Mac** (or click **Download a Mac…** inside **Startup Disk**) to filter the catalog by **Era** (*All*, *System 1–6*, *System 7–8.1*, *Mac OS 8.6–9.2.2*, *Mac OS X*), download ready-to-run editions (with automatic copyright-confirmed ROM setup if a selected Mac needs one), add **Apple / Bandai Pippin** alongside your existing Mac OS installations, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**.
+Open **Ctrl+Alt+Delete → Download a Mac** (or click **Download a Mac…** inside **Startup Disk**) to browse the catalog grouped by OS folder (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, plus *Apple / Bandai Pippin*), download ready-to-run editions (with automatic copyright-confirmed ROM setup if a selected Mac needs one), add **Apple / Bandai Pippin** alongside your existing Mac OS installations, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. (In the Web UI, **`#/storage` → Import from Catalog** uses the exact same OS-grouped folder layout with quick-filter pills and plain-English hardware badges.)
 
 - **Switching to Apple Pippin after installing Mac OS:** On PCs, Raspberry Pi 4/5, and Gemini PDA builds with the Pippin runtime, **Download a Mac** lists **Apple / Bandai Pippin** at the bottom of the catalog (click **Browse all … Library Macs** if the featured hero picks are shown). Selecting it and clicking **Set Up…** launches the guided 6-step Pippin console wizard without removing your existing Macs; you can switch freely between Mac OS (for example **Mac OS 9.2.2**) and **Apple Pippin** anytime in **Startup Disk** or Web **`#/storage`** / **`#/machine`**.
 - When a Mac download completes while another Mac is running, RetroBoot asks whether to restart into your new Mac right away or keep it ready in **Startup Disk**:

@@ -394,6 +394,29 @@ class ArrangeTests(unittest.TestCase):
         self.assertEqual(catalogs.runnable_families(paths),
                          {"powermac", "quadra800", "compact68k", "oldworld-ppc"})
 
+    def test_os_group_taxonomy_and_friendly_labels(self):
+        cases = (
+            ({"id": "os922-mega-deluxe-v7", "name": "Mac OS 9.2.2 Mega Deluxe", "osVersion": "9.2.2"}, "os9"),
+            ({"id": "mac-os-8-1-deluxe-v3", "name": "Mac OS 8.1 Deluxe", "osVersion": "8.1", "machineFamily": "quadra800"}, "os8"),
+            ({"id": "mac-os-8-6-ppc-v1", "name": "Mac OS 8.6", "osVersion": "8.6", "machineFamily": "oldworldPpc"}, "os8"),
+            ({"id": "mac-os-7-5-5-deluxe-v3", "name": "Mac OS 7.5.5 Deluxe", "osVersion": "7.5.5", "machineFamily": "quadra800"}, "sys7"),
+            ({"id": "system-7-1-v1", "name": "System 7.1", "osVersion": "7.1", "machineFamily": "compact68k"}, "sys7"),
+            ({"id": "system-6-0-8-v1", "name": "System 6.0.8", "osVersion": "6.0.8", "machineFamily": "compact68k"}, "sys6"),
+            ({"id": "system-5-0-v1", "name": "System 5.0", "osVersion": "5.0", "machineFamily": "compact68k"}, "early"),
+            ({"id": "system-3-2-v1", "name": "System 3.2", "osVersion": "3.2", "machineFamily": "compact68k"}, "early"),
+            ({"id": "system-1-1-v1", "name": "System 1.1", "osVersion": "1.1", "machineFamily": "compact68k"}, "early"),
+            ({"id": "mac-os-x-10-4-11-tiger-deluxe-v1", "name": "Mac OS X 10.4.11 Tiger", "osVersion": "10.4.11", "machineFamily": "powerMacOSX"}, "osx"),
+            ({"id": "tiger-g5", "name": "Tiger G5", "machineFamily": "powerMacG5"}, "osx"),
+            ({"id": "pippin", "name": "Apple / Bandai Pippin", "machineFamily": "pippin"}, "pippin"),
+        )
+        for item, expected in cases:
+            self.assertEqual(catalogs.os_group(item), expected, item)
+        self.assertEqual([g[0] for g in catalogs.OS_GROUPS], ["os9", "os8", "sys7", "sys6", "early", "osx", "pippin"])
+        self.assertEqual(catalogs.friendly_family_label("quadra800"), "Color 68k")
+        self.assertEqual(catalogs.friendly_family_label("compact68k"), "Compact Mac")
+        self.assertEqual(catalogs.friendly_family_label("oldworld-ppc"), "Power Mac")
+        self.assertEqual(catalogs.friendly_family_label("powermac-g5"), "Power Mac G5")
+
 
 if __name__ == "__main__":
     unittest.main()

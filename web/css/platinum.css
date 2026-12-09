@@ -2503,6 +2503,73 @@ button.net-row:disabled {
   font-weight: bold;
 }
 
+.catalog-os-groups {
+  display: grid;
+  gap: 8px;
+}
+
+.catalog-os-group {
+  border: 1px solid #999;
+  box-shadow: inset 1px 1px 0 #fff;
+  background: #f4f4f4;
+}
+
+.catalog-os-group:focus {
+  outline: 2px solid #3366cc;
+  outline-offset: 1px;
+}
+
+details.disclosure.catalog-os-group > summary.catalog-os-summary {
+  align-items: center;
+  padding: 7px 10px;
+  background: #e4e4e4;
+  border-bottom: 1px solid transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+details.disclosure.catalog-os-group[open] > summary.catalog-os-summary {
+  border-bottom-color: #bbb;
+}
+
+.catalog-os-head {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  margin-left: 4px;
+}
+
+.catalog-os-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  font: 12px/15px var(--app);
+  color: var(--ink);
+}
+
+.catalog-os-sub {
+  display: block;
+  font: 10px/13px var(--small);
+  color: var(--ink-2);
+}
+
+.catalog-os-body {
+  padding: 6px 10px 8px;
+  background: var(--face);
+}
+
+.catalog-os-body > .catalog-list {
+  margin: 0;
+}
+
+.badge-ready {
+  background: #dff3df;
+  border-color: #2f6f2f;
+}
+
 .rom-group {
   margin-top: 8px;
   padding-top: 6px;

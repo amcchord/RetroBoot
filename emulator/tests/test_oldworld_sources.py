@@ -75,9 +75,13 @@ class OldWorldSources(unittest.TestCase):
         vp = (ROOT / 'emulator/scripts/verify_package.py').read_text()
         self.assertIn('pmac7500', vp)
         self.assertIn('mac-control', vp)
+        self.assertIn('monitor-sense', vp)
         self.assertIn('bandit-pcihost', vp)
         self.assertIn('hammerhead', vp)
         self.assertIn('oldworld-pmac7500-1', vp)
+        mc = (ROOT / 'emulator/oldworld/hw_display_mac_control.c').read_text()
+        self.assertIn('DEFINE_PROP_UINT16("monitor-sense", MacControlState, default_sense, 0x717U)', mc)
+        self.assertIn('crsr_pal32', mc)
 
 
 if __name__ == '__main__':

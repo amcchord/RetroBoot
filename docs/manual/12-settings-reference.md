@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 71 Keys)
+## Settings Schema Reference (All 72 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 71 settings keys (`67` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum panel and the Web UI read and validate the exact same 72 settings keys (`68` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -71,6 +71,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 71
 | `input.pippin_keyboard_mode` | Pippin keyboard controller mapping | `true` | `true`, `false` | Live | Maps keyboard keys (Arrows, `Z/X/C/V`, `Q/E`, `1/2/3`) to AppleJack buttons alongside physical gamepads. |
 | `input.pippin_gamepad_map` | Pippin controller button map | `{}` | JSON object mapping `PIPPIN_EVDEV_BUTTONS` (`17` keys) to `PIPPIN_APPLEJACK_BUTTONS` (`14` targets) | Live | Custom button bindings for Pippin AppleJack (`{}` uses the built-in default mapping). |
 | `input.natural_scroll` | Natural scrolling | `false` | `true`, `false` | Live | Reverses scroll wheel / trackpad scroll direction. |
+| `input.tap_to_click` | Tap to click | `true` | `true`, `false` | Live | Tap a laptop trackpad lightly (`1`/`2`/`3` fingers for left/right/middle click) instead of pressing the pad down. |
 | `input.mac_os_keys` | Volume and brightness keys in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `mac_os_keys` capability; PowerPC Classic (`powermac`, `classic`) only (triggers native PowerBook OSD windows). |
 | `bluetooth.enabled` | Bluetooth | `true` | `true`, `false` | Live | Requires `bluetooth` capability; powers the Bluetooth radio on or off while keeping pairings. |
 | `bluetooth.offer_keyboard_setup` | Offer to pair a keyboard when none is connected | `true` | `true`, `false` | Live | Requires `bluetooth` capability; runs pairing assistant after Finder if no keyboard is attached. |
@@ -113,7 +114,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 71
 | `management.web` | Web management | `"on"` | `"on"`, `"off"` | Live | Enables/disables the HTTPS web portal on LAN interfaces (loopback HTTP stays active). |
 | `management.hostname` | Computer name | `"retroboot"` | 1–63 lowercase alphanumeric/hyphen chars (`^(?!-)[a-z0-9-]{1,63}(?<!-)$`) | Live | Sets system hostname and `<hostname>.local` mDNS name. |
 | `remote.screen` | Remote screen | `"control"` | `"off"`, `"view"` (View only), `"control"` (View and control) | Live | Controls browser access to `/api/v1/screen/stream` WebSocket. |
-| `catalog.urls` | Image server URLs | `[]` | List of up to `8` full `https://` catalog URLs (no credentials, `?`, or `#`) | Live | Custom HTTPS catalogs shown alongside the built-in 13-Mac library. |
+| `catalog.urls` | Image server URLs | `[]` | List of up to `8` full `https://` catalog URLs (no credentials, `?`, or `#`) | Live | Custom HTTPS catalogs shown alongside the built-in 29-Mac library. |
 | `update.url` | Update server | `""` | Empty string `""` or `https://` URL (max 2,048 chars) | Live | Custom update feed URL (`retroboot-feed/1`); empty uses RetroBoot downloads feed when signed in. |
 
 ### Developer Tools (`developer` — Hidden Settings)

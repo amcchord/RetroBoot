@@ -76,15 +76,15 @@
     {
       "path": "emulator/compact68k/hw_m68k_mac_compact.c",
       "destination": "hw/m68k/mac_compact.c",
-      "sha256": "87a990f60723c57adc87a137f4e61d48c087e8aa9ca82803ca0661f26d229561",
-      "bytes": 70882,
+      "sha256": "3eff52cc5388f461851bc5e704234ddb4b125f277808ffdae3aa1f3e158f98e0",
+      "bytes": 72154,
       "binary_private_input": false
     },
     {
       "path": "emulator/compact68k/include_hw_m68k_mac_compact.h",
       "destination": "include/hw/m68k/mac_compact.h",
-      "sha256": "009a9ef099f43292da5f5a563ee212e55bd5c6f6f077f2280550303887a92d0a",
-      "bytes": 4824,
+      "sha256": "18f8b6226296a221b56491b255942906ea0dab2e6a4b3a707e69d27c35303315",
+      "bytes": 4849,
       "binary_private_input": false
     },
     {

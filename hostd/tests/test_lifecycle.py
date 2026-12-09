@@ -98,7 +98,8 @@ class AutostartLifecycle(Base):
         sup = self.app.supervisor
         scenes = self.fp.requests_of("set_scene")
         self.assertEqual(scenes[0]["scene"], "splash")
-        self.assertIn({"cmd": "set_scene", "scene": "guest", "reveal": "first-content", "classic_guest": True},
+        self.assertIn({"cmd": "set_scene", "scene": "guest", "reveal": "first-content",
+                       "classic_guest": True, "scroll_supported": False},
                       [{k: v for k, v in r.items() if k != "id"} for r in scenes])
         content = self.ev("guest_content")[0]
         self.assertEqual(content["via"], "presenter")
@@ -406,7 +407,8 @@ class RecoveryAndPower(Base):
         self.fp.click("cancel")
         await self.until_doc("recovery-main")
         self.fp.click("cancel")
-        await helpers.wait_for(lambda: self.fp.scene == {"scene": "guest", "reveal": "now", "classic_guest": True},
+        await helpers.wait_for(lambda: self.fp.scene == {"scene": "guest", "reveal": "now",
+                                                          "classic_guest": True, "scroll_supported": False},
                                5, what="guest scene")
         self.fp.emit({"event": "power_button"})
         await self.until_event("power_button")

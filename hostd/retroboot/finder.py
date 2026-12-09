@@ -107,12 +107,86 @@ def _uniform_row(width: int, rgb: bytes, y: int) -> bool:
     return near >= EDGE_UNIFORM * len(px)
 
 
+def _compact_layout(width: int, height: int, rgb: bytes) -> dict | None:
+    """Detect the 512x342 monochrome Compact Mac Finder menu bar (Systems 1.1-7.1).
+
+    System 1.1-6.0.8 have only Apple | File | Edit | View | Special on the left
+    half of the 512x342 bar (no right-edge application menu).  Require a solid
+    white top bar row (y=1), a solid black bar bottom edge (y=19), >=5 discrete
+    left-side menu title spans, and a wide empty white stretch to their right.
+    """
+    if width != 512 or height != 342 or len(rgb) < width * height * 3:
+        return None
+    inner_x0, inner_x1 = CORNER, width - CORNER
+    span = inner_x1 - inner_x0
+    row1 = width * 3
+    row19 = 19 * width * 3
+    row1_white = sum(
+        1 for x in range(inner_x0, inner_x1)
+        if min(rgb[row1 + x * 3:row1 + x * 3 + 3]) >= 240
+    )
+    if row1_white < int(span * 0.92):
+        return None
+    row19_black = sum(
+        1 for x in range(inner_x0, inner_x1)
+        if max(rgb[row19 + x * 3:row19 + x * 3 + 3]) <= 16
+    )
+    if row19_black < int(span * 0.94):
+        return None
+
+    cols = ink_columns(width, rgb, 0, width)
+    all_items = items(cols, ITEM_GAP)
+    left: list[tuple[int, int]] = []
+    for it in all_items:
+        if it[1] > 300 or not (8 <= (it[1] - it[0] + 1) <= 60):
+            break
+        # Standard Finder menu titles sit 12-16 px apart; menu-bar DAs (e.g. Eyeballs) sit >= 20 px right.
+        if left and it[0] - left[-1][1] > 17:
+            break
+        left.append(it)
+    if len(left) < 5 or left[0][0] >= APPLE_X:
+        return None
+    right = [it for it in all_items if it[0] > 300]
+    gap = (right[0][0] if right else width) - left[-1][1]
+    if gap < 120:
+        return None
+    covered = sum(1 for x in range(APPLE_X, TITLES_END) if cols[x]) / (TITLES_END - APPLE_X)
+    if left[-1][1] < TITLES_END or covered < TITLES_INK:
+        return None
+    # Verify the empty stretch to the right of the left titles (and any menu-bar DA) is clean white.
+    mid_after = [it for it in all_items if left[-1][1] < it[0] <= 300]
+    empty_x0 = (mid_after[-1][1] if mid_after else left[-1][1]) + 8
+    empty_x1 = (right[0][0] - 8) if right else (width - CORNER)
+    if empty_x1 <= empty_x0 + 80:
+        return None
+    empty_tot = (empty_x1 - empty_x0) * (INK_ROWS[1] - INK_ROWS[0])
+    empty_white = sum(
+        1
+        for y in range(*INK_ROWS)
+        for x in range(empty_x0, empty_x1)
+        if min(rgb[(y * width + x) * 3:(y * width + x) * 3 + 3]) >= 240
+    )
+    if empty_white < int(empty_tot * 0.95):
+        return None
+    return {
+        "finder": True,
+        "menus": (left[0][0], left[-1][1]),
+        "items": left,
+        "titles_ink": round(covered, 2),
+        "gap": gap,
+        "why": "compact-mono",
+    }
+
+
 def layout(width: int, height: int, rgb: bytes) -> dict:
     """The menu-bar layout rule, with the measurements (for the lab and the tests)."""
     out: dict = {"finder": False}
     if width < 320 or height < 200 or len(rgb) < width * height * 3:
         out["why"] = "frame"
         return out
+    compact = _compact_layout(width, height, rgb)
+    if compact is not None:
+        return compact
     split = width - 3 * APP_EDGE          # the right edge first: empty until the Finder's menus
     right = ink_columns(width, rgb, split, width)
     right_items = items(right)
@@ -145,13 +219,13 @@ def layout(width: int, height: int, rgb: bytes) -> dict:
 
 def finder_on_screen(width: int, height: int, rgb: bytes) -> str | None:
     """"platinum" or "layout" when this frame shows the Finder's menu bar, else None."""
-    if finder_menu_bar(width, rgb):
+    if not (width == 512 and height == 342) and finder_menu_bar(width, rgb):
         return "platinum"
     return "layout" if layout(width, height, rgb)["finder"] else None
 
 
 def finder_state(width: int, height: int, rgb: bytes) -> dict:
     """finder_on_screen with the layout measurements (lab tools)."""
-    if finder_menu_bar(width, rgb):
+    if not (width == 512 and height == 342) and finder_menu_bar(width, rgb):
         return {"finder": True, "why": "platinum"}
     return layout(width, height, rgb)

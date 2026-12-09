@@ -260,13 +260,19 @@ static void test_requests(void)
     CHECK(s.classic_guest);
     CHECK(!s.relative_only); /* a tablet unless hostd says otherwise */
     cJSON_Delete(j);
-    j = J("{\"scene\":\"guest\",\"absolute_pointer\":false}"); /* Mac OS X 10.2 */
+    j = J("{\"scene\":\"guest\",\"absolute_pointer\":false,\"scroll_supported\":false,\"ctrl_right_click\":true}");
     CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
-    CHECK(s.relative_only && !s.classic_guest);
+    CHECK(s.relative_only && !s.classic_guest && !s.scroll_supported && s.ctrl_right_click);
     cJSON_Delete(j);
     j = J("{\"scene\":\"guest\",\"absolute_pointer\":true}");
     CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
-    CHECK(!s.relative_only);
+    CHECK(!s.relative_only && s.scroll_supported && !s.ctrl_right_click);
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"guest\",\"scroll_supported\":0}");
+    CHECK(rb_parse_set_scene(j, &s, err, sizeof err) < 0);
+    cJSON_Delete(j);
+    j = J("{\"scene\":\"guest\",\"ctrl_right_click\":\"yes\"}");
+    CHECK(rb_parse_set_scene(j, &s, err, sizeof err) < 0);
     cJSON_Delete(j);
     j = J("{\"scene\":\"panel\",\"absolute_pointer\":false}"); /* only for the guest scene */
     CHECK_EQ(rb_parse_set_scene(j, &s, err, sizeof err), 0);
@@ -385,19 +391,20 @@ static void test_requests(void)
         CHECK(in.has_chord && !strcmp(rb_chord_name(in.chord), chords[i]));
         cJSON_Delete(j);
     }
-    j = J("{\"touch_gestures\":false,\"legacy_mouse\":true,\"mouse_dpi\":64000,\"gamepad_mode\":\"wasd\",\"natural_scroll\":true}");
+    j = J("{\"touch_gestures\":false,\"legacy_mouse\":true,\"mouse_dpi\":64000,\"gamepad_mode\":\"wasd\",\"natural_scroll\":true,\"tap_to_click\":false}");
     CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
     CHECK(in.has_touch_gestures && !in.touch_gestures);
     CHECK(in.has_legacy_mouse && in.legacy_mouse);
     CHECK(in.has_mouse_dpi && in.mouse_dpi == 64000);
     CHECK(in.has_gamepad_mode && in.gamepad_mode == 1);
     CHECK(in.has_natural_scroll && in.natural_scroll);
+    CHECK(in.has_tap_to_click && !in.tap_to_click);
     cJSON_Delete(j);
     const char *bad_input[] = {"{\"swap_command_option\":1}", "{\"recovery_chord\":\"ctrl+c\"}",
                                "{\"recovery_chord\":\"F12\"}", "{\"recovery_chord\":\"ctrl+alt+f12\"}",
                                "{\"recovery_chord\":12}",
                                "{\"pointer_speed\":0.1}", "{\"pointer_speed\":\"fast\"}",
-                               "{\"pointer_speed\":5}", "{\"touch_gestures\":1}",
+                               "{\"pointer_speed\":5}", "{\"touch_gestures\":1}", "{\"tap_to_click\":0}",
                                "{\"legacy_mouse\":\"true\"}", "{\"mouse_dpi\":99}", "{\"mouse_dpi\":100001}",
                                "{\"mouse_dpi\":1200.5}", "{\"mouse_dpi\":\"64000\"}",
                                "{\"gamepad_mode\":\"analog\"}", "{\"natural_scroll\":1}"};

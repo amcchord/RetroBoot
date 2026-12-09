@@ -93,11 +93,27 @@ class Choice:
         osl = os_label(self.os_version)
         if osl and osl.lower() not in self.name.lower():
             parts.append(osl)
-        if self.entry is not None and entry_family(self.entry) == QUADRA800:
-            parts.append("68k")
+        if self.entry is not None:
+            hw_label = _catalogs.friendly_family_label(entry_family(self.entry))
+            if hw_label:
+                parts.append(hw_label)
         if self.size:
             parts.append(("about " if self.estimate else "") + ui.human_bytes(self.size))
         return " · ".join(parts)
+
+
+def choice_os_group(c: Choice) -> str | None:
+    """Return the shared OS group id for a picker Choice, or None for unversioned USB archives."""
+    if c.entry is not None:
+        return _catalogs.os_group(c.entry)
+    if c.os_version:
+        return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": c.os_version})
+    text = f"{c.machine_id or ''} {c.name}".lower()
+    if any(k in text for k in ("mac os", "os9", "os8", "system ", "sys1", "sys3", "sys5", "sys6", "sys7", "tiger", "panther", "jaguar")):
+        return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": ""})
+    if c.source == "disc":
+        return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": ""})
+    return None
 
 
 # --- discovering the Macs ----------------------------------------------------------------
@@ -507,6 +523,8 @@ class ChooseMacs(Screen):
         self.ps: Picker = st.picker
         self.selected: str | None = None
         self.show_library: bool | None = None
+        self.os_filter: str | None = None
+        self.os_filter_touched: bool = False
         self._online_check = False
         if self.ps.loading is None or self.ps.loading.done():
             self.ps.loading = self.app.loop.create_task(self.ps.load())
@@ -514,6 +532,19 @@ class ChooseMacs(Screen):
     @property
     def st(self):
         return self.panel.st
+
+    def _os_groups(self, choices: list[Choice]) -> list[tuple[str, str, int, int]]:
+        chosen = self.ps.chosen()
+        out = []
+        for gid, title, _sub in _catalogs.OS_GROUPS:
+            if gid == "pippin":
+                continue
+            total = sum(1 for c in choices if choice_os_group(c) == gid)
+            if total:
+                sel_n = sum(1 for c in chosen if choice_os_group(c) == gid)
+                short_title = _catalogs.OS_GROUP_SHORT_LABELS.get(gid, title)
+                out.append((gid, short_title, total, sel_n))
+        return out
 
     def status_rows(self) -> list[dict]:
         rows = []
@@ -551,7 +582,7 @@ class ChooseMacs(Screen):
     def doc(self):
         ps, d = self.ps, self.st.target
         chosen = ps.chosen()
-        vis = ps.visible()
+        all_vis = ps.visible()
         deluxe, base = hero_picks(ps.all())
         d_id = ((deluxe.entry or {}).get("id") or deluxe.machine_id or "").lower() if deluxe else ""
         has_922 = any(str(c.os_version or "").startswith("9.2.2") for c in ps.all())
@@ -563,6 +594,18 @@ class ChooseMacs(Screen):
         non_hero_checked = any(c.key not in {deluxe.key, base.key} for c in chosen) if hero_shown else False
         show_lib = (not hero_shown) or bool(self.show_library) or non_hero_checked or bool(ps.found["disc"] or ps.found["usb"])
 
+        groups = self._os_groups(all_vis)
+        has_os_filter = show_lib and len(groups) > 1
+        if has_os_filter:
+            valid_gids = {g[0] for g in groups} | {"all"}
+            if not self.os_filter_touched or self.os_filter not in valid_gids:
+                self.os_filter = "os9" if any(g[0] == "os9" for g in groups) else groups[0][0]
+            vis = all_vis if self.os_filter == "all" else [
+                c for c in all_vis if choice_os_group(c) in (self.os_filter, None)
+            ]
+        else:
+            vis = all_vis
+
         rows = [ui.row(c.key, c.name, recommended_detail(c.detail()) if c.key == ps.recommended else c.detail(),
                        SOURCE_ICON.get(c.source, "web"), checked=c.key in ps.checked)
                 for c in vis]
@@ -571,7 +614,8 @@ class ChooseMacs(Screen):
             rows = [ui.row("status:none", "Looking for Macs…" if ps.status["disc"]["state"] == "loading"
                            else "No Macs found", None, "mac", checked=False, disabled=True)]
         if not ps.get(self.selected) or not any(c.key == self.selected for c in vis):
-            self.selected = (ps.recommended if ps.get(ps.recommended) else (vis[0].key if vis else None))
+            self.selected = (ps.recommended if (ps.get(ps.recommended) and any(c.key == ps.recommended for c in vis))
+                             else (vis[0].key if vis else None))
         sel = self.selected if ps.get(self.selected) else None
 
         items = []
@@ -596,11 +640,21 @@ class ChooseMacs(Screen):
             items.append(ui.checkbox("library", f"Browse all {lib_n} Library Macs", show_lib))
 
         if show_lib:
-            items += [ui.text("Choose the Macs to install. Click a Mac or press Space to check or uncheck it."),
-                      ui.lst("macs", rows, sel, rows=5 if hero_shown else 6, activate="click")]
+            if has_os_filter:
+                os_options = [
+                    (gid, f"{short_title} ({sel_n} selected)" if sel_n else short_title)
+                    for gid, short_title, _total, sel_n in groups
+                ]
+                total_sel = len(chosen)
+                os_options.append(("all", f"All Versions ({total_sel} selected)" if total_sel else "All Versions"))
+                items.append(ui.text("Choose the Macs to install. Switch OS versions below, then click any Mac to check or uncheck it."))
+                items.append(ui.popup("os_group", "OS Version:", os_options, self.os_filter))
+            else:
+                items.append(ui.text("Choose the Macs to install. Click a Mac or press Space to check or uncheck it."))
+            items.append(ui.lst("macs", rows, sel, rows=5 if hero_shown else 6, activate="click"))
             if ps.has_older():
                 items.append(ui.checkbox("older", "Show older versions", ps.show_older))
-        elif not vis:
+        elif not all_vis:
             items += [ui.lst("macs", rows, None, rows=3)]
 
         first = ps.startup_choice()
@@ -666,6 +720,10 @@ class ChooseMacs(Screen):
                 await self.panel.refresh()
         elif id == "library":
             self.show_library = bool(value)
+            await self.panel.refresh()
+        elif id == "os_group" and isinstance(value, str):
+            self.os_filter = value
+            self.os_filter_touched = True
             await self.panel.refresh()
         elif id == "macs":
             before = ps.get(self.selected)

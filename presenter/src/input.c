@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libinput.h>
+#include <math.h>
 #include <stdarg.h>
 #include <libudev.h>
 #include <linux/input.h>
@@ -30,6 +31,10 @@ struct rb_input {
     int screen_w, screen_h;
     int devices;
     bool legacy_mouse_enabled;
+    bool tap_to_click;
+    struct libinput_device *devs[64];
+    int ndevs;
+    struct rb_scroll_filter scroll_filter;
     struct libinput_device *motion_device;
     double mouse_dpi; /* zero for non-relative-pointer devices */
     /* touchscreens and tablets (touch.h): what the presenter binds to outputs */
@@ -243,14 +248,47 @@ static const struct rb_input_dev *touch_info(struct rb_input *in, struct libinpu
     return &none;
 }
 
+static void apply_tap_config(struct libinput_device *dev, bool tap_enabled)
+{
+    if (libinput_device_config_tap_get_finger_count(dev) <= 0)
+        return;
+    libinput_device_config_tap_set_enabled(dev, tap_enabled ? LIBINPUT_CONFIG_TAP_ENABLED : LIBINPUT_CONFIG_TAP_DISABLED);
+    libinput_device_config_tap_set_button_map(dev, LIBINPUT_CONFIG_TAP_MAP_LRM);
+    libinput_device_config_tap_set_drag_enabled(dev, LIBINPUT_CONFIG_DRAG_ENABLED);
+}
+
+static void track_device_add(struct rb_input *in, struct libinput_device *dev)
+{
+    for (int i = 0; i < in->ndevs; i++)
+        if (in->devs[i] == dev)
+            return;
+    if (in->ndevs < (int)(sizeof in->devs / sizeof in->devs[0]))
+        in->devs[in->ndevs++] = libinput_device_ref(dev);
+}
+
+static void track_device_remove(struct rb_input *in, struct libinput_device *dev)
+{
+    for (int i = 0; i < in->ndevs; i++)
+        if (in->devs[i] == dev) {
+            libinput_device_unref(in->devs[i]);
+            in->devs[i] = in->devs[--in->ndevs];
+            return;
+        }
+}
+
 static void configure_device(struct rb_input *in, struct libinput_device *dev)
 {
-    if (libinput_device_config_tap_get_finger_count(dev) > 0) {
-        libinput_device_config_tap_set_enabled(dev, LIBINPUT_CONFIG_TAP_ENABLED);
-        libinput_device_config_tap_set_drag_enabled(dev, LIBINPUT_CONFIG_DRAG_ENABLED);
-    }
+    track_device_add(in, dev);
+    apply_tap_config(dev, in->tap_to_click);
     if (libinput_device_config_click_get_methods(dev) & LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER)
         libinput_device_config_click_set_method(dev, LIBINPUT_CONFIG_CLICK_METHOD_CLICKFINGER);
+    uint32_t scroll_methods = libinput_device_config_scroll_get_methods(dev);
+    if (scroll_methods & LIBINPUT_CONFIG_SCROLL_2FG)
+        libinput_device_config_scroll_set_method(dev, LIBINPUT_CONFIG_SCROLL_2FG);
+    else if (scroll_methods & LIBINPUT_CONFIG_SCROLL_EDGE)
+        libinput_device_config_scroll_set_method(dev, LIBINPUT_CONFIG_SCROLL_EDGE);
+    if (libinput_device_config_scroll_has_natural_scroll(dev))
+        libinput_device_config_scroll_set_natural_scroll_enabled(dev, 0);
     if (libinput_device_config_dwt_is_available(dev))
         libinput_device_config_dwt_set_enabled(dev, LIBINPUT_CONFIG_DWT_ENABLED);
     char caps[64] = "";
@@ -316,6 +354,18 @@ static void handle_key(struct rb_input *in, struct libinput_event_keyboard *k, s
     deliver_key(in, code, down);
 }
 
+static bool prop_truthy(const char *v)
+{
+    return v && *v && strcmp(v, "0") != 0;
+}
+
+bool rb_input_legacy_mouse_props(const char *id_mouse, const char *id_touchpad, const char *id_pointingstick)
+{
+    if (prop_truthy(id_touchpad))
+        return false;
+    return prop_truthy(id_mouse) || prop_truthy(id_pointingstick);
+}
+
 static bool legacy_mouse_sample(struct rb_input *in, struct libinput_event *ev,
                                 struct libinput_event_pointer *p, struct rb_mouse_motion *motion)
 {
@@ -327,9 +377,9 @@ static bool legacy_mouse_sample(struct rb_input *in, struct libinput_event *ev,
         in->mouse_dpi = 0;
         struct udev_device *ud = libinput_device_get_udev_device(device);
         if (ud) {
-            if (udev_device_get_property_value(ud, "ID_INPUT_MOUSE") ||
-                udev_device_get_property_value(ud, "ID_INPUT_TOUCHPAD") ||
-                udev_device_get_property_value(ud, "ID_INPUT_POINTINGSTICK"))
+            if (rb_input_legacy_mouse_props(udev_device_get_property_value(ud, "ID_INPUT_MOUSE"),
+                                            udev_device_get_property_value(ud, "ID_INPUT_TOUCHPAD"),
+                                            udev_device_get_property_value(ud, "ID_INPUT_POINTINGSTICK")))
                 in->mouse_dpi = rb_mouse_dpi(udev_device_get_property_value(ud, "MOUSE_DPI"));
             udev_device_unref(ud);
         }
@@ -349,6 +399,84 @@ void rb_input_set_legacy_mouse(struct rb_input *in, bool enabled)
     }
 }
 
+void rb_input_set_tap_to_click(struct rb_input *in, bool enabled)
+{
+    if (!in || enabled == in->tap_to_click)
+        return;
+    in->tap_to_click = enabled;
+    for (int i = 0; i < in->ndevs; i++)
+        apply_tap_config(in->devs[i], enabled);
+}
+
+void rb_scroll_filter_reset(struct rb_scroll_filter *f)
+{
+    if (f)
+        memset(f, 0, sizeof *f);
+}
+
+void rb_scroll_filter_finger(struct rb_scroll_filter *f, bool has_v, double v, bool has_h, double h,
+                             bool *emit_v, double *v120, bool *emit_h, double *h120)
+{
+    *emit_v = false;
+    *emit_h = false;
+    *v120 = 0.0;
+    *h120 = 0.0;
+    if (!f || (!has_v && !has_h))
+        return;
+
+    /* Finger lift / gesture stop: forward 0.0 so presenter resets accumulators
+     * and clear axis lock so the next scroll gesture starts fresh. */
+    bool v_stop = has_v && v == 0.0;
+    bool h_stop = has_h && h == 0.0;
+    if (v_stop)
+        *emit_v = true;
+    if (h_stop)
+        *emit_h = true;
+    if ((v_stop && (f->axis == RB_SCROLL_AXIS_V || f->axis == RB_SCROLL_AXIS_NONE || !has_h || h_stop)) ||
+        (h_stop && (f->axis == RB_SCROLL_AXIS_H || f->axis == RB_SCROLL_AXIS_NONE || !has_v || v_stop)))
+        rb_scroll_filter_reset(f);
+
+    double dv = (has_v && v != 0.0) ? v : 0.0;
+    double dh = (has_h && h != 0.0) ? h : 0.0;
+    if (dv == 0.0 && dh == 0.0)
+        return;
+
+    /* ~15 units of finger travel per wheel notch (v120 = units * 8). */
+    const double deadzone = 2.5;
+    const double ratio = 1.25;
+    if (f->axis == RB_SCROLL_AXIS_NONE) {
+        f->sum_v += dv;
+        f->sum_h += dh;
+        f->abs_v += fabs(dv);
+        f->abs_h += fabs(dh);
+        if (f->abs_v < deadzone && f->abs_h < deadzone)
+            return;
+        if (f->abs_v >= f->abs_h * ratio || (f->abs_v >= deadzone && f->abs_v >= f->abs_h)) {
+            f->axis = RB_SCROLL_AXIS_V;
+            if (f->sum_v != 0.0) {
+                *emit_v = true;
+                *v120 = f->sum_v * 8.0;
+            }
+        } else {
+            f->axis = RB_SCROLL_AXIS_H;
+            if (f->sum_h != 0.0) {
+                *emit_h = true;
+                *h120 = f->sum_h * 8.0;
+            }
+        }
+        f->sum_v = f->sum_h = 0.0;
+        return;
+    }
+
+    if (f->axis == RB_SCROLL_AXIS_V && dv != 0.0) {
+        *emit_v = true;
+        *v120 = dv * 8.0;
+    } else if (f->axis == RB_SCROLL_AXIS_H && dh != 0.0) {
+        *emit_h = true;
+        *h120 = dh * 8.0;
+    }
+}
+
 static void handle_event(struct rb_input *in, struct libinput_event *ev)
 {
     enum libinput_event_type type = libinput_event_get_type(ev);
@@ -360,6 +488,15 @@ static void handle_event(struct rb_input *in, struct libinput_event *ev)
         in->devices--;
         if (in->motion_device == libinput_event_get_device(ev))
             in->motion_device = NULL;
+        track_device_remove(in, libinput_event_get_device(ev));
+        if (in->scroll_filter.axis != RB_SCROLL_AXIS_NONE || in->scroll_filter.abs_v > 0 ||
+            in->scroll_filter.abs_h > 0) {
+            rb_scroll_filter_reset(&in->scroll_filter);
+            if (in->cb.scroll)
+                in->cb.scroll(in->data, 0.0);
+            if (in->cb.scroll_h)
+                in->cb.scroll_h(in->data, 0.0);
+        }
         rb_log("input: device removed '%s'", libinput_device_get_name(libinput_event_get_device(ev)));
         remove_touch_device(in, libinput_event_get_device(ev));
         break;
@@ -406,7 +543,21 @@ static void handle_event(struct rb_input *in, struct libinput_event *ev)
                             libinput_event_pointer_get_scroll_value_v120(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL));
         break;
     }
-    case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
+    case LIBINPUT_EVENT_POINTER_SCROLL_FINGER: {
+        struct libinput_event_pointer *p = libinput_event_get_pointer_event(ev);
+        bool has_v = libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+        bool has_h = libinput_event_pointer_has_axis(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+        double v = has_v ? libinput_event_pointer_get_scroll_value(p, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) : 0.0;
+        double h = has_h ? libinput_event_pointer_get_scroll_value(p, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL) : 0.0;
+        bool emit_v = false, emit_h = false;
+        double v120 = 0.0, h120 = 0.0;
+        rb_scroll_filter_finger(&in->scroll_filter, has_v, v, has_h, h, &emit_v, &v120, &emit_h, &h120);
+        if (emit_v && in->cb.scroll)
+            in->cb.scroll(in->data, v120);
+        if (emit_h && in->cb.scroll_h)
+            in->cb.scroll_h(in->data, h120);
+        break;
+    }
     case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS: {
         struct libinput_event_pointer *p = libinput_event_get_pointer_event(ev);
         /* ~15 units of finger travel per wheel notch */
@@ -497,6 +648,7 @@ struct rb_input *rb_input_new(struct rb_loop *loop, const struct rb_input_cb *cb
         return NULL;
     in->cb = *cb;
     in->data = data;
+    in->tap_to_click = true;
     const char *gk = getenv("RB_GEMINI_KEYBOARD"); /* us | uk | off (lab) */
     in->gemini = rb_gemini_board(getenv("RB_DEVICE_TREE_COMPATIBLE")) && !(gk && !strcmp(gk, "off"));
     rb_gemkbd_init(&in->gemkbd, rb_gemkbd_layout_parse(gk) == RB_GEMKBD_UK ? RB_GEMKBD_UK : RB_GEMKBD_US, false);
@@ -545,6 +697,9 @@ void rb_input_free(struct rb_input *in)
     rb_gamepad_free(in->gamepad);
     if (in->watch)
         rb_watch_remove(in->watch);
+    for (int i = 0; i < in->ndevs; i++)
+        libinput_device_unref(in->devs[i]);
+    in->ndevs = 0;
     if (in->li)
         libinput_unref(in->li);
     if (in->udev)

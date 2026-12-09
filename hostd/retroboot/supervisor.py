@@ -46,7 +46,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import audio as hostaudio, finder, pointer, powerdlg, power_osx
+from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
 from .jobs import Job, JobFailed
@@ -151,6 +151,34 @@ def changed_fraction(a: tuple, b: tuple, box: tuple[float, float, float, float] 
     return changed / total if total else 0.0
 
 
+def _quadra_uses_special_menu(machine) -> bool:
+    """True when a Quadra 800 guest uses Finder's Special menu instead of ADB soft power."""
+    if machine is None or getattr(machine, "family", None) != QUADRA800:
+        return False
+    meta = getattr(machine, "meta", None) or {}
+    os_ver = str(meta.get("os_version") or "").strip()
+    if os_ver.startswith(("7.0", "7.1")):
+        return True
+    tpl = meta.get("template")
+    tpl_text = (
+        " ".join(str(v) for v in tpl.values() if isinstance(v, str))
+        if isinstance(tpl, dict)
+        else str(tpl or "")
+    )
+    hay = " ".join(
+        str(x)
+        for x in (
+            getattr(machine, "id", None),
+            getattr(machine, "name", None),
+            meta.get("id"),
+            meta.get("name"),
+            tpl_text,
+        )
+        if x
+    ).lower()
+    return "system-7-1" in hay or "system 7.1" in hay
+
+
 class Supervisor:
     def __init__(self, app: "Hostd"):
         self.app = app
@@ -188,6 +216,7 @@ class Supervisor:
         self._kg_timer: asyncio.TimerHandle | None = None
         self.content_deadline: float = self.cfg.guest_content_timeout
         self.launch_disk: tuple[int, int] | None = None   # disk_stamp() just before QEMU starts
+        self.usb_mouse: bool | None = None
         self.launch_clean: tuple[bool, str | None] = (True, None)   # clean, dirty_since before it
         self.paused_before_content = False                 # boot options: not a usable content time
         self.exit_event = asyncio.Event()
@@ -234,6 +263,7 @@ class Supervisor:
         # the request's intent, so a Shut Down Mac OS finishes after the request gave up (an
         # application asked to save) still restarts.
         self.restart_by_shutdown: dict | None = None
+        self.compact_clean_quit: str | None = None
         # A clean request that gave up while Mac OS was still shutting down (an application
         # asked to save; job_clean "not-finished"): {session, mono, purpose, then, resume}.  A
         # Shut Down Mac OS finishes later, within late_stop_ttl_s, completes that request
@@ -1161,11 +1191,13 @@ class Supervisor:
             if quadra or compact_m or oldworld_m or machine.osx or pippin_m:   # OS X / Pippin / Compact / Old World: no OS9 device hooks
                 power_socket = buttons = cities = None
                 usb_mouse, wheel = False, None
+                self.usb_mouse = False
             else:
                 power_socket = self.app.battery.launch_socket(settings, boot_cd=bool(boot))   # battery passthrough
                 buttons = self.app.keys.launch_buttons(settings, pmu=power_socket is not None,
                                                        boot_cd=bool(boot))   # keys.py hook
                 usb_mouse, wheel = (False, None) if boot else await self.usb_pointer(machine)   # right button, wheel
+                self.usb_mouse = usb_mouse
                 cities = await self.mac_cities(machine, settings)        # Mac OS's location (macclock)
             osx_48k = (getattr(machine, "guest_os", None) == "macosx-10.4"
                        and (hostaudio.supports_48khz(audio_out) or machine.id == self.cfg.osx_48k_machine))
@@ -1295,6 +1327,8 @@ class Supervisor:
         if pippin_m:
             from . import pippin as pippin_mod
             g = pippin_mod.display_geometry(machine, settings)
+        elif machine.family == COMPACT_68K:
+            g = power_compact.SCREEN_SIZE
         elif "-g" in argv:      # the boot framebuffer actually used (ATI's startup mode with the card)
             g = tuple(int(v) for v in argv[argv.index("-g") + 1].split("x")[:2])
         self.log.event("guest_start", session=session, machine=machine.id, reason=reason, attempt=self.attempts,
@@ -1688,11 +1722,22 @@ class Supervisor:
             and reason == "host-qmp-quit"
             and self.intent in ("restart", "shutdown-hold", "shutdown-poweroff", "shutdown-host")
         )
-        clean = reason in ("guest-shutdown", "guest-reset") or pippin_clean
+        compact_clean = bool(
+            self.family == COMPACT_68K
+            and self.compact_clean_quit == session
+            and (
+                (reason == "host-qmp-quit" and self.intent in ("restart", "shutdown-hold", "shutdown-poweroff", "shutdown-host"))
+                or (reason == "guest-reset" and self.intent in ("shutdown-hold", "shutdown-poweroff", "shutdown-host"))
+            )
+        )
+        self.compact_clean_quit = None
+        clean = reason in ("guest-shutdown", "guest-reset") or pippin_clean or compact_clean
         runtime = round(mono() - self.t_start, 3) if self.t_start else None
         now_wall = wall()
         self.last_exit = {"reason": reason, "code": code, "wall": now_wall, "at": now_wall, "session": session,
                           "runtime_s": runtime, "forced": bool(self.intent and self.intent.startswith("force"))}
+        if compact_clean:
+            self.last_exit["compact_clean"] = True
         if self.machine:
             fields = {"last_exit": self.last_exit, "running_session": None}
             if clean:
@@ -1708,7 +1753,7 @@ class Supervisor:
         intent = self.intent
         self.intent = None
         restart = (reason == "guest-shutdown" and self._restart_by_shutdown(session)) or (
-            pippin_clean and intent == "restart"
+            (pippin_clean or compact_clean) and intent == "restart"
         )
         self.restart_by_shutdown = None
         if restart:
@@ -1740,7 +1785,7 @@ class Supervisor:
         # exit ends in the host powering off or restarting, where Mac OS's own Shut Down had
         # darkened the panel and lighting it for a black frame was a visible flash (hostboot2).
         host_off = (intent in ("force-stop-poweroff", "shutdown-host") or
-                    (pippin_clean and intent in ("shutdown-poweroff", "shutdown-host")) or
+                    ((pippin_clean or compact_clean) and intent in ("shutdown-poweroff", "shutdown-host")) or
                     (reason == "guest-shutdown" and intent not in ("shutdown-hold", "force-stop-hold")
                      and not restart and not self.app.stopping and (late or {}).get("then") != "hold"))
         await self.app.keys.guest_stopped(host_power_off=host_off)
@@ -1758,9 +1803,9 @@ class Supervisor:
             await self.poweroff("force-stop")
         elif intent == "force-stop-hold":
             await self.app.panel.show_stopped("Mac OS was stopped.")
-        elif reason == "guest-reset" or restart:
+        elif (reason == "guest-reset" and not compact_clean) or restart:
             await self.start_guest("guest-reset")
-        elif reason == "guest-shutdown" or pippin_clean:
+        elif reason == "guest-shutdown" or pippin_clean or compact_clean:
             if intent == "shutdown-hold":
                 await self.app.panel.show_stopped("Mac OS is shut down.")
             elif intent == "shutdown-host":
@@ -2050,7 +2095,7 @@ class Supervisor:
         if peak is None:
             return None
         idle = peak < self.cfg.power_idle_busy
-        if not idle and self.family == QUADRA800:
+        if not idle and self.family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC):
             return None
         return idle
 
@@ -2329,6 +2374,11 @@ class Supervisor:
                 return
             self.restart_by_shutdown = None       # the user answers this dialog: their choice counts
             self.late_stop = None
+            if (self.family == COMPACT_68K
+                    or _quadra_uses_special_menu(self.machine)
+                    or (self.machine is not None and getattr(self.machine, "pippin", False))):
+                await self.app.panel.show_power_alert()
+                return
             if self.machine is not None and self.machine.osx:
                 if not await self._osx_shutdown_ui("button", confirm=False):
                     self.log.event("power_button_no_dialog", session=session, why="unrecognized OS X UI")
@@ -2371,7 +2421,8 @@ class Supervisor:
         return False
 
     async def _handle_relayout_timeout(self) -> None:
-        if not self.active or self.machine is None or getattr(self.machine, "osx", False):
+        if (not self.active or self.machine is None or getattr(self.machine, "osx", False)
+                or self.family == COMPACT_68K or getattr(self.machine, "pippin", False)):
             return
         if self.app.graphics.running == "ati-radeon":
             return
@@ -2417,6 +2468,46 @@ class Supervisor:
             previous = current
             await asyncio.sleep(0.2)
         return None
+
+    async def _compact_shutdown_ui(self, kind: str, job: Job | None, session: str) -> bool:
+        """Drive Compact 68k Finder's Special menu (or System 1.1 quiesced quit)."""
+        self.power_failure = None
+        if self.qmp is None or not self._session_alive(session):
+            self.power_failure = "no-response"
+            return False
+
+        def _arm_clean_quit() -> None:
+            if self.session == session:
+                self.compact_clean_quit = session
+
+        ok, failure = await power_compact.execute_power_action(
+            self.qmp,
+            kind,
+            self.dump_frame,
+            lambda: self._session_alive(session),
+            _arm_clean_quit,
+            timeout_s=min(float(self.cfg.clean_stop_timeout), 25.0),
+        )
+        if not ok:
+            self.power_failure = failure or "no-response"
+        return ok
+
+    async def _quadra_special_ui(self, kind: str, job: Job | None, session: str) -> bool:
+        """Drive Quadra Finder's Special menu (e.g. System 7.1 with no ADB soft-power dialog)."""
+        self.power_failure = None
+        if self.qmp is None or not self._session_alive(session):
+            self.power_failure = "no-response"
+            return False
+        ok, failure = await power_compact.execute_desktop_power_action(
+            self.qmp,
+            kind,
+            self.dump_frame,
+            lambda: self._session_alive(session),
+            timeout_s=min(float(self.cfg.clean_stop_timeout), 25.0),
+        )
+        if not ok:
+            self.power_failure = failure or "no-response"
+        return ok
 
     async def _osx_shutdown_ui(self, origin: str, job: Job | None = None, *, confirm: bool = True,
                                restart_by_shutdown: bool = False) -> bool:
@@ -2523,7 +2614,7 @@ class Supervisor:
                 if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
                     current = "apple-menu"
                     via_fallback = True
-                elif (not aqua_known or g5_tablet) and abs_mice == 1:
+                elif abs_mice == 1:
                     # Fallback for 10.4/10.5 tablet guests: Esc then click the Apple menu icon.
                     await self.qmp.send_key("esc", hold_ms=80)
                     await asyncio.sleep(0.1)
@@ -2536,13 +2627,25 @@ class Supervisor:
                     await asyncio.sleep(0.05)
                     await self.qmp.execute("input-send-event", {"events": [
                         {"type": "btn", "data": {"down": False, "button": "left"}}]})
-                    await asyncio.sleep(0.25)
-                    menu_frame = await self.dump_frame()
-                    if menu_frame is not None:
-                        mw, mh, mrgb = menu_frame
-                        if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
-                            current = "apple-menu"
-                            via_fallback = True
+                    await self.qmp.execute("input-send-event", {"events": [
+                        {"type": "abs", "data": {"axis": "x", "value": 24575}},
+                        {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
+                    click_deadline = mono() + 1.5
+                    while self._session_alive(session):
+                        await asyncio.sleep(0.25)
+                        menu_frame = await self.dump_frame()
+                        if menu_frame is not None:
+                            mw, mh, mrgb = menu_frame
+                            if (aqua_known
+                                    and power_osx.state(profile, version, mw, mh, mrgb, build=build) == "apple-menu"):
+                                current = "apple-menu"
+                                break
+                            if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
+                                current = "apple-menu"
+                                via_fallback = True
+                                break
+                        if mono() >= click_deadline:
+                            break
         if current == "apple-menu":
             if (not aqua_known or g5_tablet) and abs_mice == 1:
                 for key in power_osx.type_ahead_keys("restart" if restart_by_shutdown else "shutdown"):
@@ -2571,18 +2674,24 @@ class Supervisor:
                     current = await self._osx_wait_power_state(session, {"shutdown-selected"})
                     sel_frame = self._last_osx_frame
                 else:
-                    sel_deadline = mono() + (1.5 if g5_tablet else 0.0)
+                    sel_deadline = mono() + 1.5
                     current = None
                     while self._session_alive(session):
                         await asyncio.sleep(0.25)
                         sel_frame = await self.dump_frame()
-                        if fallback_ok and menu_frame is not None and sel_frame is not None:
-                            mw, mh, mrgb = menu_frame
+                        if sel_frame is not None:
                             sw, sh, srgb = sel_frame
-                            if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
+                            if (aqua_known
+                                    and power_osx.state(profile, version, sw, sh, srgb, build=build)
+                                    == "shutdown-selected"):
                                 current = "shutdown-selected"
-                                via_fallback = True
                                 break
+                            if fallback_ok and menu_frame is not None:
+                                mw, mh, mrgb = menu_frame
+                                if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
+                                    current = "shutdown-selected"
+                                    via_fallback = True
+                                    break
                         if mono() >= sel_deadline:
                             break
         if current == "shutdown-selected":
@@ -2739,7 +2848,10 @@ class Supervisor:
         await self.app.show_scene("guest", reveal="now")
         osx = bool(self.machine and self.machine.osx)
         pippin_m = self.family == PIPPIN or bool(self.machine and getattr(self.machine, "pippin", False))
-        by_shutdown = kind == "restart" and (self.family == QUADRA800 or osx)
+        quadra_special = _quadra_uses_special_menu(self.machine)
+        by_shutdown = kind == "restart" and (
+            (self.family == QUADRA800 and not quadra_special) or self.family == OLDWORLD_PPC or osx
+        )
         if by_shutdown:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id,
                            how="shut down, then start")
@@ -2753,6 +2865,7 @@ class Supervisor:
         # A new request decides what Mac OS's next Shut Down means (an earlier 68k restart that
         # Mac OS never finished no longer counts), and so does one that gave up on Mac OS.
         self.restart_by_shutdown = None
+        self.compact_clean_quit = None
         self.late_stop = None
         prev_state = self.state
         self.state = STOPPING
@@ -2762,11 +2875,20 @@ class Supervisor:
                     if pippin_m:
                         await self.qmp.execute("quit")
                         dialog = True
+                    elif self.family == COMPACT_68K:
+                        dialog = await self._compact_shutdown_ui(kind, job, session)
                     elif osx:
                         dialog = await self._osx_shutdown_ui(kind, job, restart_by_shutdown=by_shutdown)
+                    elif quadra_special:
+                        dialog = await self._quadra_special_ui(kind, job, session)
                     else:
                         dialog = await self._power_dialog("r" if kind == "restart" and not by_shutdown else "ret",
                                                           kind, job, restart_by_shutdown=by_shutdown)
+                        if (not dialog and self.family == QUADRA800
+                                and self.power_failure == "no-dialog" and self._session_alive(session)):
+                            by_shutdown = False
+                            self.restart_by_shutdown = None
+                            dialog = await self._quadra_special_ui(kind, job, session)
             except QMPError as exc:
                 # QMP stopped answering (a frozen emulator): never an internal error.
                 self.log.event("clean_request_failed", session=self.session, why="qmp", error=str(exc))
@@ -2802,6 +2924,14 @@ class Supervisor:
         if pippin_m:
             ok = reason in ("guest-shutdown", "guest-reset", "host-qmp-quit")
             expected = reason if ok else ("guest-reset" if kind == "restart" else "guest-shutdown")
+        elif self.family == COMPACT_68K:
+            compact_ok = bool((self.last_exit or {}).get("compact_clean"))
+            if kind == "restart":
+                ok = reason == "guest-reset" or (compact_ok and reason == "host-qmp-quit")
+                expected = reason if ok else "guest-reset"
+            else:
+                ok = reason == "guest-shutdown" or (compact_ok and reason in ("host-qmp-quit", "guest-reset"))
+                expected = reason if ok else "guest-shutdown"
         elif by_shutdown:
             # A 68k restart: hostd's Return (then a new start), or the user's own Restart in the
             # dialog hostd opened.  The user's own Shut Down is a shut down, as on a Power Mac.

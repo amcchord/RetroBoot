@@ -299,6 +299,35 @@ class OldWorldPpcTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate_machine_settings(m, {"cpu": "g3"})
 
+    def test_sanitize_nvram_clears_warm_resume_and_preserves_pram_and_gprf(self):
+        _enable_ppc_oldworld(self.root)
+        self.store.add_bytes(b"pmac7500test" + bytes(oldworld.ROM_BYTES - 12), kind=roms.PMAC_7500_KIND)
+        m = self._make_machine()
+        raw = bytearray(oldworld.NVRAM_BYTES)
+        raw[0x1040:0x1044] = b"\x00\x00\x00\x09"
+        raw[0x117C:0x1180] = b"RobG"
+        raw[0x1180:0x1184] = b"\x00\x00\x00\x02"
+        raw[0x1250:0x1260] = b"\xff\xf0\x4c\x4c\xff\xf2\x01\xf8\x00\x00\x00\x00\xff\xf2\x02\x1c"
+        raw[0x1300:0x1310] = b"\x00\x00OH\x00\x00\x00\x00\x1b\x88\x80\xccNuMc"
+        raw[0x1400:0x1410] = b"\x14\x16\x11\x40\x00\x00\x10\x0b\x04gprf\x08\x00\x10"
+        raw[0x1800:0x1808] = b"\x12\x75\x05\x08\x30\x6d\x18\x5c"
+        m.nvram.write_bytes(bytes(raw))
+        m.pram.write_bytes(bytes(oldworld.PRAM_BYTES))
+
+        prep = oldworld.prepare(m, self.paths.qemu_package, self.paths)
+        self.assertFalse(prep["nvram.img"])
+        self.assertTrue(prep["nvram_sanitized"])
+        cleaned = m.nvram.read_bytes()
+        self.assertEqual(cleaned[0x1040:0x1044], b"\x00\x00\x00\x09")
+        self.assertFalse(any(cleaned[oldworld.NVRAM_WARM_START:oldworld.NVRAM_WARM_END]))
+        self.assertEqual(cleaned[0x1300:0x1310], raw[0x1300:0x1310])
+        self.assertEqual(cleaned[0x1400:0x1410], raw[0x1400:0x1410])
+        self.assertEqual(cleaned[0x1800:0x1808], raw[0x1800:0x1808])
+
+        # Second prepare() on already-clean NVRAM leaves file untouched and reports False.
+        prep2 = oldworld.prepare(m, self.paths.qemu_package, self.paths)
+        self.assertFalse(prep2["nvram_sanitized"])
+
 
 class FirstMacImportAndCheckpointTests(unittest.IsolatedAsyncioTestCase):
     async def test_oldworld_first_import_and_diskless_compact_checkpoint(self):
@@ -366,6 +395,59 @@ class FirstMacImportAndCheckpointTests(unittest.IsolatedAsyncioTestCase):
         res = await app.checkpoints.restore(cm, cps[0]["id"])
         self.assertEqual(res["checkpoint"], cps[0]["id"])
         self.assertEqual((cm.dir / "floppy.img").read_bytes(), orig_floppy)
+
+    async def test_oldworld_checkpoint_persists_and_restores_nvram_and_pram(self):
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        _enable_ppc_oldworld(root)
+        app = Hostd(helpers.make_config(root))
+        app.loop = asyncio.get_running_loop()
+        app.settings.store.load()
+        helpers.install_fake_prep(app)
+        app.roms.add_bytes(b"\xCC" * roms.PMAC_7500_ROM_BYTES, kind=roms.PMAC_7500_KIND)
+
+        ow_src = root / "ow_cp_src"
+        ow_src.mkdir()
+        (ow_src / "config.json").write_text(json.dumps({
+            "name": "Mac OS 8.6 (7500)", "machineFamily": "oldworldPpc", "ramMB": 128,
+        }))
+        (ow_src / "disk.img").write_bytes(b"DISK_ORIG" + bytes(4087))
+        orig_nvram = bytearray(oldworld.NVRAM_BYTES)
+        orig_nvram[0x1300:0x1310] = b"\x00\x00OH\x00\x00\x00\x00\x1b\x88\x80\xccNuMc"
+        orig_nvram[0x1400:0x1410] = b"\x14\x16\x11\x40\x00\x00\x10\x0b\x04gprf\x08\x00\x10"
+        orig_pram = b"PRAM_OW" + bytes(oldworld.PRAM_BYTES - 7)
+        (ow_src / "nvram.img").write_bytes(bytes(orig_nvram))
+        (ow_src / "pram.img").write_bytes(orig_pram)
+        ow_arc = root / "ow_cp.tar.gz"
+        with open(ow_arc, "wb") as f:
+            sparsetar.write_thin(f, [
+                ("config.json", ow_src / "config.json"),
+                ("disk.img", ow_src / "disk.img"),
+                ("nvram.img", ow_src / "nvram.img"),
+                ("pram.img", ow_src / "pram.img"),
+            ])
+
+        job = app.import_job({"source": "upload", "path": str(ow_arc), "name": "Mac OS 8.6 (7500)"})
+        await job.done.wait()
+        self.assertEqual(job.state, "succeeded", job.error)
+        mid = job.result["machine"]
+        m = app.machines.get(mid)
+
+        cp_meta = await app.checkpoints.create(m, "1024x768", {}, 1, None, kind="manual")
+        cp_dir = app.checkpoints.get(mid, cp_meta["id"])
+        self.assertIsNotNone(cp_dir)
+        self.assertEqual((cp_dir / "nvram.img").read_bytes(), bytes(orig_nvram))
+        self.assertEqual((cp_dir / "pram.img").read_bytes(), orig_pram)
+
+        m.nvram.write_bytes(b"\xff" * oldworld.NVRAM_BYTES)
+        m.pram.write_bytes(b"\xff" * oldworld.PRAM_BYTES)
+        m.disk.write_bytes(b"DIRTY_DISK" + bytes(4086))
+
+        res = await app.checkpoints.restore(m, cp_meta["id"])
+        self.assertEqual(res["checkpoint"], cp_meta["id"])
+        self.assertEqual(m.nvram.read_bytes(), bytes(orig_nvram))
+        self.assertEqual(m.pram.read_bytes(), orig_pram)
+        self.assertEqual(m.disk.read_bytes(), b"DISK_ORIG" + bytes(4087))
 
 
 if __name__ == "__main__":

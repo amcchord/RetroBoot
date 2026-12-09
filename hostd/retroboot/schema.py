@@ -919,6 +919,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="input.natural_scroll", type="bool", default=False, apply=LIVE, group="input",
        label="Natural scrolling",
        help="Move content in the same direction your fingers drag on a trackpad or scroll wheel."),
+    _s(key="input.tap_to_click", type="bool", default=True, apply=LIVE, group="input",
+       label="Tap to click",
+       help="Tap a laptop trackpad lightly to click instead of pressing the pad down."),
     _s(key="input.mac_os_keys", type="bool", default=True, apply=GUEST_RESTART, capability="mac_os_keys",
        group="input", label="Volume and brightness keys in Mac OS", families=POWERMAC_ONLY,
        help="On a laptop the volume, mute and brightness keys work as on a PowerBook: Mac OS changes its own "

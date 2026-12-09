@@ -200,6 +200,7 @@ class BundleTests(unittest.TestCase):
                     self.assertEqual(raw[8:], bytes(channel for pixel in img.px for channel in pixel))
 
     def test_build_without_apple_data(self):
+        import rbplatinum
         from rbplatinum import bundle
         with tempfile.TemporaryDirectory() as td:
             src = Path(td) / "disk"
@@ -207,9 +208,14 @@ class BundleTests(unittest.TestCase):
             out = Path(td) / "assets" / "platinum"
             m = bundle.build(str(src), out)
             self.assertTrue((out / "manifest.json").is_file())
+            self.assertEqual(m["generator"], f"rbplatinum {rbplatinum.__version__}")
             self.assertIn("button-default", m["chrome"])
             self.assertTrue((out / "chrome" / "window.png").is_file())
             self.assertIn("icon caution", m["missing"])
+            self.assertEqual(m["icons"]["bluetooth"]["source"], "retroboot-platinum")
+            for sz in (32, 16):
+                self.assertTrue((out / "icons" / f"bluetooth-{sz}.png").is_file())
+                self.assertTrue((out / "icons" / f"bluetooth-{sz}.rbi").is_file())
             self.assertEqual(json.loads((out / "manifest.json").read_text())["format"], 1)
             again = bundle.build(str(src), out)          # existing bundle: kept
             self.assertEqual(again["created"], m["created"])
@@ -557,15 +563,18 @@ class IconPackTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             m = json.loads((out / "manifest.json").read_text())
             self.assertEqual(m["icons"]["caution"]["source"], "mac-os-9")
+            self.assertEqual(m["icons"]["bluetooth"]["source"], "retroboot-platinum")
             self.assertEqual(m["icons"]["pippin"]["source"], "iconfactory-copland:woc5")
             self.assertEqual(m["icons"]["powermac_g5"]["source"], "iconfactory-copland:g4cd")
             self.assertEqual(m["icons"]["power"]["source"], "iconfactory-copland:webe")
             self.assertEqual(m["icons"]["stop"]["source"], "mac-os-9 + iconfactory-copland:webe")
-            for name in ("pippin", "powermac_g5", "power"):
+            for name in ("bluetooth", "pippin", "powermac_g5", "power"):
                 self.assertTrue((out / "icons" / f"{name}-32.png").is_file())
                 self.assertTrue((out / "icons" / f"{name}-16.png").is_file())
                 self.assertTrue((out / "icons" / f"{name}-32.rbi").is_file())
                 self.assertTrue((out / "icons" / f"{name}-16.rbi").is_file())
+            self.assertEqual(decode_png((out / "icons" / "bluetooth-32.png").read_bytes()).get(15, 10), (255, 255, 255, 255))
+            self.assertEqual(decode_png((out / "icons" / "bluetooth-16.png").read_bytes()).get(7, 7), (255, 255, 255, 255))
             self.assertIn("woc5", m["icon_pack"]["sets"])
             self.assertIn("g4cd", m["icon_pack"]["sets"])
             self.assertIn("woc5/License.txt", m["icon_pack"]["notices"])

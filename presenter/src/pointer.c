@@ -121,14 +121,14 @@ void rb_osx_report_move(int32_t cx, int32_t cy, double *px, double *py)
     *py = cy * k;
 }
 
-static int32_t report_axis(double *frac, double v)
+static int32_t report_axis(double *frac, double v, int32_t max_step)
 {
     v += *frac;
     int32_t c = (int32_t)v; /* toward zero: the remainder keeps its sign */
-    if (c > RB_OSX_REPORT_MAX)
-        c = RB_OSX_REPORT_MAX;
-    else if (c < -RB_OSX_REPORT_MAX)
-        c = -RB_OSX_REPORT_MAX;
+    if (c > max_step)
+        c = max_step;
+    else if (c < -max_step)
+        c = -max_step;
     *frac = fabs(v - c) < 1 ? v - c : 0;
     return c;
 }
@@ -144,14 +144,44 @@ bool rb_osx_next_report(struct rb_pointer_delta *pending, struct rb_pointer_delt
     if (size < 0.5)
         return false;
     double k = rb_osx_report_counts(size) / size;
-    *cx = report_axis(&frac->x, pending->x * k);
-    *cy = report_axis(&frac->y, pending->y * k);
+    *cx = report_axis(&frac->x, pending->x * k, RB_OSX_REPORT_MAX);
+    *cy = report_axis(&frac->y, pending->y * k, RB_OSX_REPORT_MAX);
     if (!*cx && !*cy)
         return false;
     double mx, my;
     rb_osx_report_move(*cx, *cy, &mx, &my);
     pending->x -= mx;
     pending->y -= my;
+    return true;
+}
+
+bool rb_pointer_rel_step(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t max_step,
+                         int32_t *cx, int32_t *cy)
+{
+    *cx = *cy = 0;
+    if (!isfinite(pending->x) || !isfinite(pending->y) || !isfinite(frac->x) || !isfinite(frac->y) || max_step <= 0) {
+        *pending = *frac = (struct rb_pointer_delta){0};
+        return false;
+    }
+    *frac = (struct rb_pointer_delta){0};
+    if (fabs(pending->x) < 0.5 && fabs(pending->y) < 0.5)
+        return false;
+    long long sx = fabs(pending->x) >= 0.5 ? llround(pending->x) : 0;
+    long long sy = fabs(pending->y) >= 0.5 ? llround(pending->y) : 0;
+    if (sx > max_step)
+        sx = max_step;
+    else if (sx < -max_step)
+        sx = -max_step;
+    if (sy > max_step)
+        sy = max_step;
+    else if (sy < -max_step)
+        sy = -max_step;
+    *cx = (int32_t)sx;
+    *cy = (int32_t)sy;
+    if (!*cx && !*cy)
+        return false;
+    pending->x -= *cx;
+    pending->y -= *cy;
     return true;
 }
 

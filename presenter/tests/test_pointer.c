@@ -163,6 +163,21 @@ static void test_osx_reports(void)
     pend = (struct rb_pointer_delta){NAN, 4};
     CHECK(!rb_osx_next_report(&pend, &frac, &cx, &cy));
     CHECK(pend.x == 0 && pend.y == 0);
+    /* Direct uncurved relative stepping for Classic ADB / Old World / Compact 68k */
+    struct rb_pointer_delta cpend = {200, -50}, cfrac = {0};
+    int32_t ccx, ccy;
+    CHECK(rb_pointer_rel_step(&cpend, &cfrac, 127, &ccx, &ccy));
+    CHECK_EQ(ccx, 127); CHECK_EQ(ccy, -50);
+    CHECK(near(cpend.x, 73, 1e-9) && near(cpend.y, 0, 1e-9));
+    CHECK(rb_pointer_rel_step(&cpend, &cfrac, 127, &ccx, &ccy));
+    CHECK_EQ(ccx, 73); CHECK_EQ(ccy, 0);
+    CHECK(!rb_pointer_rel_step(&cpend, &cfrac, 127, &ccx, &ccy));
+    cpend = (struct rb_pointer_delta){0.4, 0.4};
+    cfrac = (struct rb_pointer_delta){0};
+    CHECK(!rb_pointer_rel_step(&cpend, &cfrac, 127, &ccx, &ccy));
+    cpend.x += 0.4;
+    CHECK(rb_pointer_rel_step(&cpend, &cfrac, 127, &ccx, &ccy));
+    CHECK_EQ(ccx, 1); CHECK_EQ(ccy, 0);
 }
 
 int main(void)

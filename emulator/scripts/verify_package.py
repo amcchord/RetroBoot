@@ -448,7 +448,9 @@ def pmac7500_contract():
     devices, and oldworld-pmac7500-1 package feature."""
     assert 'pmac7500' in output('-machine', 'help')
     for dev in ('bandit-pcihost', 'hammerhead', 'mac-control'):
-        output('-device', f'{dev},help')
+        dev_help = output('-device', f'{dev},help')
+        if dev == 'mac-control':
+            assert 'monitor-sense=' in dev_help, dev_help
     if (p/'manifest.json').exists():
         feats = set(json.loads((p/'manifest.json').read_text()).get('features', []))
         assert 'oldworld-pmac7500-1' in feats, feats
@@ -474,6 +476,11 @@ def pmac7500_contract():
                 assert 'return' in st and st['return'].get('status') in ('prelaunch', 'paused') and st['return'].get('running') is False, st
                 qdevs = qmp('query-pci')
                 assert 'return' in qdevs and len(qdevs['return']) >= 1, qdevs
+                unatt = qmp('qom-list', {'path': '/machine/unattached'}).get('return', [])
+                mc_paths = [f"/machine/unattached/{e['name']}" for e in unatt if 'mac-control' in e.get('type', '')]
+                assert mc_paths, unatt
+                ms = qmp('qom-get', {'path': mc_paths[0], 'property': 'monitor-sense'})
+                assert ms.get('return') == 0x717, ms
         finally:
             proc.terminate();proc.wait(timeout=10)
     return 'pass'

@@ -153,7 +153,7 @@ class Checkpoints:
                 alloc_bytes = stat.st_blocks * 512
                 diskless = False
             if machine.compact68k:
-                for extra in ("floppy.img", "floppy2.img", "pram.img"):
+                for extra in ("floppy.img", "floppy2.img", "pram.img", "nvram.img"):
                     src_extra = machine.dir / extra
                     if src_extra.is_file():
                         shutil.copy2(src_extra, staging / extra)
@@ -161,6 +161,11 @@ class Checkpoints:
                         if diskless:
                             disk_bytes += est.st_size
                             alloc_bytes += est.st_blocks * 512
+            elif machine.oldworld:
+                for extra in ("nvram.img", "pram.img"):
+                    src_extra = machine.dir / extra
+                    if src_extra.is_file():
+                        shutil.copy2(src_extra, staging / extra)
             shutil.copy2(machine.dir / "machine.json", staging / "machine.json")
             meta = {"schema": 1, "id": cp_id, "label": (label or "Checkpoint")[:80], "created": wall(),
                     "machine": machine.id, "disk_bytes": disk_bytes, "allocated_bytes": alloc_bytes,
@@ -209,7 +214,7 @@ class Checkpoints:
             method = await copy_disk(cp / "disk.img", tmp)
             os.chmod(tmp, 0o660)
             os.replace(tmp, machine.disk)
-        for extra in ("floppy.img", "floppy2.img", "pram.img"):
+        for extra in ("floppy.img", "floppy2.img", "pram.img", "nvram.img"):
             src_extra = cp / extra
             if src_extra.is_file():
                 tmp_extra = machine.dir / f".{extra}.restore"

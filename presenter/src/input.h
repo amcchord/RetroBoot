@@ -61,10 +61,24 @@ struct rb_input_cb {
 
 struct rb_input;
 
+enum rb_scroll_axis { RB_SCROLL_AXIS_NONE = 0, RB_SCROLL_AXIS_V, RB_SCROLL_AXIS_H };
+
+struct rb_scroll_filter {
+    enum rb_scroll_axis axis;
+    double sum_v, sum_h;
+    double abs_v, abs_h;
+};
+
 struct rb_input *rb_input_new(struct rb_loop *loop, const struct rb_input_cb *cb, void *data);
 void rb_input_free(struct rb_input *in);
 void rb_input_set_screen(struct rb_input *in, int w, int h);
 void rb_input_set_legacy_mouse(struct rb_input *in, bool enabled);
+void rb_input_set_tap_to_click(struct rb_input *in, bool enabled);
+/* Pure helpers (unit tested): legacy mouse udev match & two-finger scroll axis lock. */
+bool rb_input_legacy_mouse_props(const char *id_mouse, const char *id_touchpad, const char *id_pointingstick);
+void rb_scroll_filter_reset(struct rb_scroll_filter *f);
+void rb_scroll_filter_finger(struct rb_scroll_filter *f, bool has_v, double v, bool has_h, double h,
+                             bool *emit_v, double *v120, bool *emit_h, double *h120);
 void rb_input_set_gamepad_mode(struct rb_input *in, int mode);
 void rb_input_set_gamepad_active(struct rb_input *in, bool active);
 void rb_input_set_gamepad_panel_active(struct rb_input *in, bool active);

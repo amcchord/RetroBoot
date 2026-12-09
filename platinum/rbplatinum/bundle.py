@@ -30,7 +30,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import __version__, bitfont, chrome, icons, metal, pict, rbfont, startup, ttfwriter
+from . import __version__, bitfont, chrome, custom_icons, icons, metal, pict, rbfont, startup, ttfwriter
 from .canvas import Palette, LAVENDER, PURPLE
 from .image import Image, rbi
 from .macdisk import open_disk
@@ -192,7 +192,7 @@ ICON_PACK_SETS = {
 }
 
 # Copland icon-pack specs.
-#   primary: overrides/fills slots without a distinct Mac OS 9 icon (e.g. pippin, bluetooth, actions)
+#   primary: overrides/fills slots without a distinct Mac OS 9 icon (e.g. pippin, actions)
 #   fill_sizes: fills missing 16px or 32px companion sizes on Mac OS 9 icons (e.g. stop-16, lock-32)
 #   fallback: used only when Mac OS 9 did not yield that icon (e.g. synthetic/older disks)
 ICON_PACK_PRIMARY = {
@@ -200,7 +200,6 @@ ICON_PACK_PRIMARY = {
     "powermac_g5": ("g4cd", "G4 Copland List View"),
     "gamepad": ("toyf", "control play"),
     "developer": ("200t", "Developer Folder"),
-    "bluetooth": ("webe", "intellilink"),
     "power": ("webe", "plugged in"),
     "restart": ("webe", "rd arrows"),
     "refresh": ("200t", "network"),
@@ -597,6 +596,9 @@ class Bundle:
                 self.manifest["missing"].append(f"icon {name}-{picked_size}")
                 continue
             self._write_icon_size(name, picked_size, img, "mac-os-9")
+        bt32, bt16 = custom_icons.bluetooth_icons()
+        self._write_icon_size("bluetooth", 32, bt32, "retroboot-platinum")
+        self._write_icon_size("bluetooth", 16, bt16, "retroboot-platinum")
         if self.icon_pack is not None:
             for name, spec in ICON_PACK_PRIMARY.items():
                 if not self._apply_pack_icon(name, spec):

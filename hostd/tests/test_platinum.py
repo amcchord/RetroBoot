@@ -121,6 +121,26 @@ class PlatinumBuildTests(unittest.IsolatedAsyncioTestCase):
         (out / "manifest.json").write_text('{"generator": "rbplatinum 2"}')
         self.assertEqual((await PlatinumAssets(out, root / "lib").ensure(root / "disk.img"))["result"], "skipped")
 
+    async def test_rebuilds_602_v8_bundle_with_real_rbplatinum_v9(self):
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        out = root / "assets"
+        out.mkdir()
+        (out / "manifest.json").write_text('{"generator": "rbplatinum 8"}')
+        disk = root / "disk"
+        disk.mkdir()
+        platinum_lib = Path(__file__).resolve().parents[2] / "platinum"
+        assets = PlatinumAssets(out, platinum_lib)
+        self.assertFalse(assets.current())
+        res = await assets.ensure(disk)
+        self.assertEqual(res["result"], "built")
+        manifest = json.loads((out / "manifest.json").read_text())
+        self.assertEqual(manifest["generator"], "rbplatinum 9")
+        self.assertEqual(manifest["icons"]["bluetooth"]["source"], "retroboot-platinum")
+        self.assertTrue((out / "icons" / "bluetooth-32.png").is_file())
+        self.assertTrue((out / "icons" / "bluetooth-16.png").is_file())
+        self.assertTrue(PlatinumAssets(out, platinum_lib).current())
+
     async def test_quadra_launch_ensures_platinum_and_prefers_81_over_755(self):
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)

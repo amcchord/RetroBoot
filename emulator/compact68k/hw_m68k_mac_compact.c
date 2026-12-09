@@ -630,7 +630,7 @@ static void adb_via_send(MacCompactVIAState *v1s, int state, uint8_t data)
             v1s->adb_data_in_size = 2;
         }
 
-        if ((v1s->adb_data_out[0] & 0xc) == 0xc) {
+        if ((v1s->adb_data_out[0] & 0xf) == 0xc) {
             v1s->adb_autopoll_cmd = v1s->adb_data_out[0];
             autopoll_mask = 1 << (v1s->adb_autopoll_cmd >> 4);
             adb_set_autopoll_enabled(adb_bus, true);
@@ -706,8 +706,10 @@ static void via1_adb_update(MacCompactVIAState *v1s)
 
     if (state != oldstate) {
         if (s->acr & VIA1ACR_vShiftOut) {
+            v1s->adb_waiting_sr = false;
             adb_via_send(v1s, state, s->sr);
         } else {
+            v1s->adb_waiting_sr = (state == ADB_STATE_NEW);
             adb_via_receive(v1s, state, &s->sr);
         }
     }
@@ -925,7 +927,9 @@ static void mac_compact_via_write(void *opaque, hwaddr addr, uint64_t val,
                        VIA1B_vADB_StateShift;
             state = (ms->b & VIA1B_vADB_StateMask) >> VIA1B_vADB_StateShift;
             if (oldstate == ADB_STATE_NEW && state == ADB_STATE_NEW &&
-                (ms->acr & VIA1ACR_vShiftOut) && oldsr == 0) {
+                (ms->acr & VIA1ACR_vShiftOut) &&
+                (oldsr == 0 || v1s->adb_waiting_sr)) {
+                v1s->adb_waiting_sr = false;
                 adb_via_send(v1s, state, ms->sr);
             }
         } else if (ms->acr & VIA1ACR_vShiftOut) {
@@ -1014,6 +1018,7 @@ static void mac_compact_via_reset_hold(Object *obj, ResetType type)
     v1s->kbd_pb_val = VIA1B_vSW;
 
     if (v1s->has_adb) {
+        v1s->adb_waiting_sr = false;
         adb_set_autopoll_mask(&v1s->adb_bus, 0);
         adb_set_autopoll_enabled(&v1s->adb_bus, false);
     }
@@ -1270,6 +1275,12 @@ static uint64_t mac_compact_scc_read(void *opaque, hwaddr addr, unsigned size)
             } else {
                 val &= ~0x08;
             }
+        } else if (reg == 2 && ch == 0) {
+            if (m->scc_extint[1]) {
+                val = (val & ~0x0e) | 0x0a; /* Ch A Ext/Status */
+            } else if (m->scc_extint[0]) {
+                val = (val & ~0x0e) | 0x02; /* Ch B Ext/Status */
+            }
         } else if (reg == 3 && ch == 1) {
             if (m->scc_extint[1]) {
                 val |= 0x08; /* INTR_EXTINTA */
@@ -1277,6 +1288,8 @@ static uint64_t mac_compact_scc_read(void *opaque, hwaddr addr, unsigned size)
             if (m->scc_extint[0]) {
                 val |= 0x01; /* INTR_EXTINTB */
             }
+        } else if (reg == 15) {
+            val = m->scc_wr15[ch];
         }
     }
 
@@ -1444,7 +1457,7 @@ static void mac_compact_mouse_step(void *opaque)
     bool x_changed = false;
     bool y_changed = false;
 
-    if (m->mouse_dx != 0) {
+    if (m->mouse_dx != 0 && !m->scc_extint[1]) {
         int dir = (m->mouse_dx > 0) ? 1 : -1;
         uint8_t prev_x1 = m->scc_dcd[1] ? 1 : 0;
         uint8_t x1, x2;
@@ -1453,7 +1466,7 @@ static void mac_compact_mouse_step(void *opaque)
         m->mouse_dx -= dir;
 
         x1 = ((m->mouse_phase_x >> 1) ^ (m->mouse_phase_x & 1)) & 1;
-        x2 = m->mouse_phase_x & 1;
+        x2 = (m->mouse_phase_x >> 1) & 1;
 
         if (x2) {
             m->via1.kbd_pb_val |= VIA1B_vX2;
@@ -1468,16 +1481,17 @@ static void mac_compact_mouse_step(void *opaque)
         }
     }
 
-    if (m->mouse_dy != 0) {
+    if (m->mouse_dy != 0 && !m->scc_extint[0]) {
         int dir = (m->mouse_dy > 0) ? 1 : -1;
         uint8_t prev_y1 = m->scc_dcd[0] ? 1 : 0;
         uint8_t y1, y2;
 
-        m->mouse_phase_y = (m->mouse_phase_y + dir) & 3;
+        /* Y increases downwards, opposite sense to X in the VIA/SCC quadrature pair */
+        m->mouse_phase_y = (m->mouse_phase_y - dir) & 3;
         m->mouse_dy -= dir;
 
         y1 = ((m->mouse_phase_y >> 1) ^ (m->mouse_phase_y & 1)) & 1;
-        y2 = m->mouse_phase_y & 1;
+        y2 = (m->mouse_phase_y >> 1) & 1;
 
         if (y2) {
             m->via1.kbd_pb_val |= VIA1B_vY2;
@@ -1510,9 +1524,9 @@ static void mac_compact_mouse_event(DeviceState *dev, QemuConsole *src,
     switch (evt->type) {
     case INPUT_EVENT_KIND_REL:
         if (evt->u.rel.data->axis == INPUT_AXIS_X) {
-            m->mouse_dx += evt->u.rel.data->value;
+            m->mouse_dx += evt->u.rel.data->value * 2;
         } else if (evt->u.rel.data->axis == INPUT_AXIS_Y) {
-            m->mouse_dy += evt->u.rel.data->value;
+            m->mouse_dy += evt->u.rel.data->value * 2;
         }
         break;
     case INPUT_EVENT_KIND_BTN:
@@ -1708,6 +1722,8 @@ static void mac_compact_cpu_reset(void *opaque)
     mac_compact_set_overlay(m, mcc->rom_overlay_via);
 
     cpu_reset(cs);
+    /* Compact Mac ROMs execute 0 RESET opcodes on cold boot; arm restart-resets immediately */
+    cpu->reset_insns = 1;
     if (m->rom_vectors_valid) {
         cpu->env.aregs[7] = m->rom_reset_sp;
         cpu->env.pc = m->rom_reset_pc;
@@ -2005,7 +2021,12 @@ static void mac_compact_set_rom_disk(Object *obj, bool value, Error **errp)
     m->rom_disk = value;
 }
 
+static GlobalProperty hw_compat_mac_compact_cpu[] = {
+    { M68K_CPU_TYPE_NAME("m68000"), "restart-resets", "on" },
+};
+
 static GlobalProperty hw_compat_mac_compact[] = {
+    { M68K_CPU_TYPE_NAME("m68000"), "restart-resets", "on" },
     { "scsi-hd", "quirk_mode_page_vendor_specific_apple", "on" },
     { "scsi-hd", "quirk_mode_page_apple_vendor", "on" },
     { "scsi-hd", "vendor", " SEAGATE" },
@@ -2055,6 +2076,8 @@ static void mac128k_class_init(ObjectClass *oc, const void *data)
     mcc->is_swim = false;
     mcc->double_sided_drive = false;
     mcc->rom_overlay_via = true;
+    compat_props_add(mc->compat_props, hw_compat_mac_compact_cpu,
+                     G_N_ELEMENTS(hw_compat_mac_compact_cpu));
 }
 
 static void mac512k_class_init(ObjectClass *oc, const void *data)
@@ -2074,6 +2097,8 @@ static void mac512k_class_init(ObjectClass *oc, const void *data)
     mcc->is_swim = false;
     mcc->double_sided_drive = false;
     mcc->rom_overlay_via = true;
+    compat_props_add(mc->compat_props, hw_compat_mac_compact_cpu,
+                     G_N_ELEMENTS(hw_compat_mac_compact_cpu));
 }
 
 static void macplus_class_init(ObjectClass *oc, const void *data)

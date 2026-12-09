@@ -59,6 +59,8 @@ struct MacControlState {
     uint8_t clut_rgb[256][3];
     uint32_t pal32[256];
     uint8_t radacal_regs[64];
+    uint8_t crsr_rgb[8][3];
+    uint32_t crsr_pal32[8];
 
     /* Active display geometry */
     uint32_t width;

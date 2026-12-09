@@ -35,6 +35,10 @@ void rb_osx_report_move(int32_t cx, int32_t cy, double *px, double *py);
  * moves for them taken off `pending`; `frac` keeps the fractional counts.
  * False (nothing to send) while less than half a pixel is pending. */
 bool rb_osx_next_report(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t *cx, int32_t *cy);
+/* Direct (1:1 pixel, uncurved) relative step toward `pending` for Classic relative
+ * guests (ADB / quadrature / Pippin), bounded to [-max_step, max_step] per report. */
+bool rb_pointer_rel_step(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t max_step,
+                         int32_t *cx, int32_t *cy);
 
 struct rb_mouse_motion {
     double dx, dy; /* raw sensor counts */

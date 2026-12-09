@@ -883,7 +883,7 @@ def _call_job(fn, *args, **kwargs):
 
 
 class CorruptDiskRecovery(Screen):
-    """Alert shown when disk fsck/repair fails before launch (#48)."""
+    """Alert shown when disk repair fails before launch."""
     doc_id = "corrupt-disk-recovery"
     guest_background_ok = False
 
@@ -2553,8 +2553,8 @@ class DisplaySound(Screen):
     display picture and bevel buttons across the top (Monitor, Sound, Keyboard pages), and
     Sound's Main Volume along the bottom.  The volume and Mute apply at once, as in Mac OS;
     everything else waits for Apply (and the 15-second question for a new display mode).
-    Apply keeps the window open so settings can be tried one after another (GitHub issue
-    #11); Close leaves it, and reads Cancel while there are changes Apply hasn't saved."""
+    Apply keeps the window open so settings can be tried one after another;
+    Close leaves it, and reads Cancel while there are changes Apply hasn't saved."""
     doc_id = "display-sound"
     PAGES = ("monitor", "sound", "keyboard", "pi-display")
     HEIGHT = 415   # the Monitor page on a desktop (laptops and tilt sensors add rows and grow it)
@@ -2659,7 +2659,7 @@ class DisplaySound(Screen):
 
     def _display_family(self) -> str | None:
         """The family of the Mac whose screen these settings shape (the applied startup
-        Mac): a 68k Mac's can be 512 x 384 (display.py, GitHub issue #10)."""
+        Mac): a 68k Mac's can be 512 x 384 (display.py)."""
         try:
             m = self.app.supervisor.active_machine()
         except Exception:  # noqa: BLE001 - no machine yet
@@ -2672,7 +2672,7 @@ class DisplaySound(Screen):
         family = self._display_family()
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
         # screen it gives on this display; sizes the display can't use are dimmed, and the
-        # note under them says why -- GitHub issue #10).
+        # note under them says why).
         choices = schema.pixel_scale_choices(schema.ValidationContext(display_mode=mode, display_family=family))
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
                         (f"  {c['size'][0]} × {c['size'][1]}" if c.get("size") and not c.get("disabled") else ""),
@@ -2837,6 +2837,7 @@ class DisplaySound(Screen):
             ui.columns(
                 ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]),
                 ui.checkbox("input.natural_scroll", "Natural scrolling", bool(v.get("input.natural_scroll", False))),
+                ui.checkbox("input.tap_to_click", "Tap to click", bool(v.get("input.tap_to_click", True))),
             ),
             ui.columns(
                 dict(ui.text("Mouse DPI:"), width=100),
@@ -2879,7 +2880,7 @@ class DisplaySound(Screen):
                             ("speaker_low", "speaker_high"), disabled=not caps.get("audio")), 13, 10),
             ui.at(ui.checkbox("audio.mute", "Mute", bool(laptop.muted)), 318, 9)
             if laptop is not None and laptop.can_mute else None], 33, rule="top", pin=True))
-        # Apply keeps the window open (#11).  Close leaves it; while this window holds changes
+        # Apply keeps the window open.  Close leaves it; while this window holds changes
         # Apply hasn't saved it reads Cancel (they are dropped) and Apply is the default button.
         unapplied = self._unapplied()
         close = ui.btn("cancel", "Cancel" if unapplied else "Close", default=not unapplied)
@@ -3040,7 +3041,7 @@ class DisplaySound(Screen):
             if changes:
                 self.app.settings.patch(self.app.settings.revision, changes, self.app.validation_context())
         except schema.ValidationError as exc:
-            # Keep Display & Sound open on validation errors rather than hiding it behind an alert (#27).
+            # Keep Display & Sound open on validation errors rather than hiding it behind an alert.
             self.error = "; ".join(exc.fields.values())
             await self.panel.refresh()
             return
@@ -3056,7 +3057,7 @@ class DisplaySound(Screen):
             await self.panel.close()
 
     async def _after(self, job):
-        """Apply stays in Display & Sound (#11): back to this window with what is now saved,
+        """Apply stays in Display & Sound: back to this window with what is now saved,
         after the 15-second Keep question for a new display mode.  Apply and Restart closes
         the panel while Mac OS restarts."""
         self._reload()
@@ -3320,7 +3321,7 @@ class StartupDisk(Screen):
 
 
 class MacOptions(Screen):
-    """Per-Mac Memory & Graphics overrides sharing machine.json['settings'] authority (#44)."""
+    """Per-Mac Memory & Graphics overrides sharing machine.json['settings'] authority."""
     doc_id = "mac-options"
 
     def __init__(self, panel: "Panel", machine_id: str, disk: StartupDisk):
@@ -4288,8 +4289,9 @@ class CatalogList(Screen):
         self.sources: list[str] = []
         self.error: str | None = None           # every catalog failed
         self.selected: str | None = None
+        self.folder_selected: str | None = None
         self.show_older = False
-        self.era = "all"
+        self.group: str | None = None
         self.show_library: bool | None = None
         self.on_installed = on_installed
         self.then = then
@@ -4306,7 +4308,7 @@ class CatalogList(Screen):
             from ..catalogs import recommended
             items = self.items or []
             rec = recommended(items)
-            # Never recommend downgrading to 9.2.1 when any 9.2.2 Mac is already installed (#32).
+            # Never recommend downgrading to 9.2.1 when any 9.2.2 Mac is already installed.
             has_922 = any(
                 str((getattr(m, "meta", None) or {}).get("os_version") or "").startswith("9.2.2")
                 for m in self.app.machines.list()
@@ -4326,35 +4328,41 @@ class CatalogList(Screen):
                 or next(iter(self.visible()), None)
             )
             self.selected = first.key if first else None
+            groups = self._available_groups()
+            self.folder_selected = f"group:{groups[0][0]}" if groups else None
         except Exception:  # noqa: BLE001 -- shown as a catalog error, never a stuck progress bar
             log.exception("catalog listing failed")
             self.items, self.errors, self.error = [], {}, "The catalog could not be loaded."
             self.recommended = None
             self.selected = None
+            self.folder_selected = None
         finally:
             if self.items is None:
                 self.items = []
             if self.panel.screen is self:
                 await self.panel.refresh()
 
-    @staticmethod
-    def _entry_era(entry: dict) -> str:
-        from ..catalogs import _os_version_key, entry_family
-        from ..machines import OSX_CATALOG_FAMILY, POWERMAC_G5
-        fam = entry_family(entry)
-        ver = _os_version_key(entry.get("osVersion"))
-        if fam in (OSX_CATALOG_FAMILY, POWERMAC_G5) or (ver and ver[0] >= 10):
-            return "osx"
-        if ver and ver < (7, 0):
-            return "system1-6"
-        if ver and ver <= (8, 4):
-            return "system7-8"
-        return "macos8-9"
+    def _available_groups(self) -> list[tuple[str, str, str, list]]:
+        items = self.items or []
+        out = []
+        for gid, title, subtitle in _catalogs.OS_GROUPS:
+            if gid == "pippin":
+                continue
+            gitems = [
+                it for it in items
+                if _catalogs.os_group(it.entry) == gid and (self.show_older or not it.older or it.key == self.selected)
+            ]
+            if gitems:
+                out.append((gid, title, subtitle, gitems))
+        return out
+
+    def _folder_mode(self) -> bool:
+        return len(self._available_groups()) > 1
 
     def visible(self) -> list:
         out = [it for it in self.items or [] if self.show_older or not it.older or it.key == self.selected]
-        if self.era != "all":
-            out = [it for it in out if self._entry_era(it.entry) == self.era]
+        if self._folder_mode() and self.group is not None:
+            out = [it for it in out if _catalogs.os_group(it.entry) == self.group]
         return out
 
     def find(self, key: str | None):
@@ -4379,10 +4387,37 @@ class CatalogList(Screen):
             return False
 
     def _pippin_row(self) -> dict:
-        detail = "Console - Archive.org ROM & games"
+        detail = "Classic game console · Archive.org & USB games"
         if self._pippin_installed():
             detail += " · Installed"
         return ui.row(PIPPIN_CATALOG_KEY, "Apple / Bandai Pippin", detail, "pippin")
+
+    def _folder_rows(self, groups: list[tuple[str, str, str, list]], pippin_ok: bool) -> list[dict]:
+        rows = []
+        for gid, title, subtitle, gitems in groups:
+            count = len(gitems)
+            installed_n = sum(1 for it in gitems if it.known)
+            count_text = f"{count} edition{'s' if count != 1 else ''}"
+            if installed_n:
+                count_text += f" ({installed_n} installed)"
+            rows.append(ui.row(f"group:{gid}", title, f"{count_text} · {subtitle}", "folder"))
+        if pippin_ok:
+            rows.append(self._pippin_row())
+        return rows
+
+    def _pick_default_in_group(self, gid: str) -> str | None:
+        items = [
+            it for it in (self.items or [])
+            if _catalogs.os_group(it.entry) == gid and (self.show_older or not it.older)
+        ]
+        if not items:
+            items = [it for it in (self.items or []) if _catalogs.os_group(it.entry) == gid]
+        pick = (
+            next((it for it in items if it is self.recommended and not it.known), None)
+            or next((it for it in items if not it.known), None)
+            or (items[0] if items else None)
+        )
+        return pick.key if pick else None
 
     def _partial_info(self, it) -> tuple[int, int]:
         if it is None:
@@ -4412,22 +4447,18 @@ class CatalogList(Screen):
         return f"Paused · {ui.human_bytes(have)} of {ui.human_bytes(total)}"
 
     def detail(self, it) -> str:
-        """"Mac OS 8.1 · 68k · 58 MB" (the OS when the name doesn't say it), "Internet" for a
+        """"Mac OS 8.1 · Color 68k · 58 MB" (the OS when the name doesn't say it), "Internet" for a
         Mac from the Internet catalog beside RetroBoot downloads, "Installed" when it's here."""
-        from ..catalogs import CUSTOM_PREFIX, entry_family, os_label
+        from ..catalogs import CUSTOM_PREFIX, entry_family, friendly_family_label, os_label
         e = it.entry
         labelled = it.source.startswith(CUSTOM_PREFIX) or (it.source == "internet" and "lab" in self.sources)
         parts = [self.app.catalogs.label(it.source)] if labelled else []
         osl = os_label(e["osVersion"])
         if osl and osl.lower() not in e["name"].lower():
             parts.append(osl)
-        efam = entry_family(e)
-        if efam == QUADRA800:
-            parts.append(FAMILY_LABELS[QUADRA800])
-        elif efam == COMPACT_68K:
-            parts.append("Compact")
-        elif efam == OLDWORLD_PPC:
-            parts.append("7500")
+        hw_label = friendly_family_label(entry_family(e))
+        if hw_label:
+            parts.append(hw_label)
         if _missing_rom_kind(self.app, _rom_kind_for_entry(e)):
             parts.append("Needs ROM")
         if it is self.recommended:
@@ -4445,18 +4476,26 @@ class CatalogList(Screen):
         items = [ui.text("Choose a Mac to download. It appears in Startup Disk." if self.app.machines.list() else
                          "Choose a Mac to download and install.")]
         pippin_ok = self._pippin_available()
+        groups = self._available_groups() if self.items is not None else []
+        folder_mode = self._folder_mode()
+        if folder_mode and self.group is not None and not any(g[0] == self.group for g in groups):
+            self.group = None
+        in_folder_view = folder_mode and self.group is None
+        in_group_view = folder_mode and self.group is not None
+        folder_rows: list[dict] = []
+
         if self.items is None:
-            items += [ui.text("Loading the catalog…"), ui.progress(None)]
+            items += [ui.text("Loading the Mac library…"), ui.progress(None)]
         elif self.error:
             items.append(ui.text(self.error, "emphasis"))
             if "network" not in self.error.lower():
-                items.append(ui.text("Check the network connection, then try again."))
+                items.append(ui.text("Check your network connection, then try again."))
             if pippin_ok:
                 items.append(ui.lst("entry", [self._pippin_row()], self.selected, rows=2))
                 if self.selected == PIPPIN_CATALOG_KEY:
                     items.append(ui.text(
-                        "Turn RetroBoot into an Apple / Bandai Pippin console with the 4 MB Kinka 1.3 ROM "
-                        "and Archive.org or USB games. Switch between Mac OS and Pippin anytime in Startup Disk.",
+                        "Turn RetroBoot into an Apple / Bandai Pippin console with Archive.org or USB games. "
+                        "Switch between Mac OS and Pippin anytime in Startup Disk.",
                         "small",
                     ))
         else:
@@ -4467,7 +4506,7 @@ class CatalogList(Screen):
                 deluxe is not None and base is not None and not getattr(deluxe, "known", False)
                 and ("mega-deluxe" in d_id or not has_922)
             )
-            show_lib = (not hero_shown) or bool(self.show_library) or (
+            show_lib = (not hero_shown) or bool(self.show_library) or in_group_view or (
                 self.selected not in {None, deluxe.key if deluxe else None, base.key if base else None}
             )
             if hero_shown:
@@ -4489,46 +4528,82 @@ class CatalogList(Screen):
                 ]))
                 items.append(ui.checkbox("library", f"Browse all {len(self.items)} Library Macs", show_lib))
             if show_lib:
-                eras_present = {self._entry_era(it.entry) for it in self.items}
-                if len(eras_present) > 1 and len(self.items) > 4:
-                    era_choices = [("all", "All Eras")]
-                    for eid, elabel in (
-                        ("system1-6", "System 1–6 (Compact)"),
-                        ("system7-8", "System 7–8.1"),
-                        ("macos8-9", "Mac OS 8.6–9.2.2"),
-                        ("osx", "Mac OS X 10.2–10.4"),
-                    ):
-                        if eid in eras_present:
-                            era_choices.append((eid, elabel))
-                    items.append(ui.popup("era", "Era:", era_choices, self.era))
-                rows = [ui.row(it.key, it.entry["name"], self.detail(it), "mac")
-                        for it in self.visible()]
-                if pippin_ok and self.era == "all":
-                    rows.append(self._pippin_row())
-                items.append(ui.lst("entry", rows, self.selected, rows=5 if hero_shown else 7))
-                if any(it.older for it in self.items):
-                    items.append(ui.checkbox("older", "Show older versions", self.show_older))
+                if in_folder_view:
+                    folder_rows = self._folder_rows(groups, pippin_ok)
+                    valid_fids = {r["id"] for r in folder_rows}
+                    if self.folder_selected not in valid_fids:
+                        self.folder_selected = folder_rows[0]["id"] if folder_rows else None
+                    items.append(ui.text("Choose a Mac operating system folder to browse available editions:", "small"))
+                    items.append(ui.lst(
+                        "entry",
+                        folder_rows,
+                        self.folder_selected,
+                        rows=min(7, max(4, len(folder_rows))),
+                        activate="click",
+                    ))
+                    if any(it.older for it in self.items):
+                        items.append(ui.checkbox("older", "Show older versions", self.show_older))
+                else:
+                    if in_group_view:
+                        group_choices = [(gid, f"{title} ({len(gitems)})") for gid, title, _sub, gitems in groups]
+                        items.append(ui.columns(
+                            ui.popup("os_group", "OS Version:", group_choices, self.group),
+                            ui.buttons(ui.btn("folders", "Back")),
+                        ))
+                    vis = self.visible()
+                    if not self.find(self.selected) and not (not folder_mode and pippin_ok and self.selected == PIPPIN_CATALOG_KEY):
+                        self.selected = vis[0].key if vis else None
+                    elif in_group_view and self.find(self.selected) and _catalogs.os_group(self.find(self.selected).entry) != self.group:
+                        self.selected = vis[0].key if vis else None
+                    rows = [ui.row(it.key, it.entry["name"], self.detail(it), "mac") for it in vis]
+                    if pippin_ok and not folder_mode:
+                        rows.append(self._pippin_row())
+                    items.append(ui.lst("entry", rows, self.selected, rows=5 if hero_shown else 7))
+                    if any(it.older for it in self.items):
+                        items.append(ui.checkbox("older", "Show older versions", self.show_older))
             sel = self.find(self.selected)
-            if sel and show_lib:
-                items.append(ui.text(ui.clip_words(sel.entry["summary"], 300), "small"))
-            elif self.selected == PIPPIN_CATALOG_KEY and show_lib and pippin_ok:
+            if sel and (not show_lib or not in_folder_view):
+                if show_lib:
+                    items.append(ui.text(ui.clip_words(sel.entry["summary"], 300), "small"))
+            elif (
+                pippin_ok
+                and show_lib
+                and (
+                    (in_folder_view and self.folder_selected == PIPPIN_CATALOG_KEY)
+                    or (not folder_mode and self.selected == PIPPIN_CATALOG_KEY)
+                )
+            ):
                 items.append(ui.text(
-                    "Set up Apple / Bandai Pippin (4 MB Kinka 1.3 ROM, Bluetooth/USB controllers, "
-                    "and Archive.org or USB games). Switch back and forth with Mac OS anytime in Startup Disk.",
+                    "Set up Apple / Bandai Pippin with Bluetooth or USB controllers and Archive.org or USB games. "
+                    "Switch back and forth with Mac OS anytime in Startup Disk.",
                     "small",
                 ))
             for sid, why in self.errors.items():
                 items.append(ui.text(f"{self.app.catalogs.label(sid)}: {why}", "small"))
+
         sel = self.find(self.selected)
-        pippin_sel = self.selected == PIPPIN_CATALOG_KEY and pippin_ok
+        pippin_sel = pippin_ok and (
+            self.selected == PIPPIN_CATALOG_KEY
+            or (in_folder_view and self.folder_selected == PIPPIN_CATALOG_KEY and sel is None)
+        )
+        folder_open_ready = in_folder_view and not (sel is not None) and bool(self.folder_selected) and not pippin_sel
         have, _ = self._partial_info(sel)
-        install_label = "Set Up…" if pippin_sel else ("Resume" if have > 0 else "Download")
+        if pippin_sel:
+            install_label = "Set Up…"
+        elif folder_open_ready:
+            install_label = "Open"
+        elif have > 0:
+            install_label = "Resume"
+        else:
+            install_label = "Download"
+        cancel_label = "Cancel" if self.then else ("Close" if in_group_view else "Back")
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
                                 ui.btn("network", "Network…") if self.error or self.errors else None))
         items.append(ui.buttons(ui.btn("usb", "From a USB Disk…", align="left"),
                                 ui.btn("retry", "Try Again") if self.error or self.errors else None,
-                                ui.btn("cancel", "Cancel" if self.then else "Back"),
-                                ui.btn("install", install_label, default=True, disabled=not (sel or pippin_sel))))
+                                ui.btn("cancel", cancel_label),
+                                ui.btn("install", install_label, default=True,
+                                       disabled=not (sel or pippin_sel or folder_open_ready))))
         return ui.window(self.doc_id, "Download a Mac", items, width=580)
 
     async def change(self, id, value):
@@ -4537,44 +4612,72 @@ class CatalogList(Screen):
             await self.panel.refresh()
         elif id == "library":
             self.show_library = bool(value)
+            if not self.show_library:
+                self.group = None
             await self.panel.refresh()
-        elif id == "entry":
-            self.selected = value
+        elif id == "entry" and isinstance(value, str):
+            if value.startswith("group:"):
+                self.folder_selected = value
+                self.selected = None
+            elif value == PIPPIN_CATALOG_KEY:
+                self.folder_selected = value
+                self.selected = value
+            else:
+                self.selected = value
             await self.panel.refresh()
         elif id == "older":
             self.show_older = bool(value)
             await self.panel.refresh()
-        elif id == "era" and value in ("all", "system1-6", "system7-8", "macos8-9", "osx"):
-            self.era = str(value)
-            vis = self.visible()
-            if self.selected not in [it.key for it in vis] and not (self.era == "all" and self.selected == PIPPIN_CATALOG_KEY):
-                self.selected = vis[0].key if vis else None
-            await self.panel.refresh()
+        elif id == "os_group" and isinstance(value, str):
+            if any(g[0] == value for g in self._available_groups()):
+                self.group = value
+                self.selected = self._pick_default_in_group(value)
+                await self.panel.refresh()
 
     async def action(self, id, values):
         p = self.panel
         if id == "cancel":
             await self.back()
+        elif id == "folders":
+            self.group = None
+            await p.refresh()
         elif id == "usb":
             await p.show(UsbList(p, back=lambda: p.show(self), on_installed=self.on_installed, then=self.then))
         elif id == "servers":
             async def back():
                 self.items, self.error, self.errors = None, None, {}
+                self.group = None
                 await p.show(self)
                 await self._load()
             await p.show(ImageServers(p, back))
         elif id == "retry":
             self.items, self.error, self.errors = None, None, {}
+            self.group = None
             await p.refresh()
             await self._load()
         elif id == "network":
             async def back():
                 self.items, self.error, self.errors = None, None, {}
+                self.group = None
                 await p.show(self)
                 await self._load()
             await p.show(NetworkWeb(p, back=back))
-        elif id == "install":
-            chosen = values.get("entry") or self.selected
+        elif id in ("install", "entry"):
+            val_entry = values.get("entry")
+            if id == "entry":
+                chosen = val_entry or self.folder_selected or self.selected
+            else:
+                chosen = val_entry if (isinstance(val_entry, str) and self.find(val_entry)) else (
+                    self.selected or val_entry or (self.folder_selected if self._folder_mode() and self.group is None else None)
+                )
+            if isinstance(chosen, str) and chosen.startswith("group:"):
+                gid = chosen.split(":", 1)[1]
+                if any(g[0] == gid for g in self._available_groups()):
+                    self.folder_selected = chosen
+                    self.group = gid
+                    self.selected = self._pick_default_in_group(gid)
+                    await p.refresh()
+                return
             if chosen == PIPPIN_CATALOG_KEY and self._pippin_available():
                 from .pippin_oobe import PippinWelcomeScreen
                 await p.show(PippinWelcomeScreen(p, back=lambda: p.show(self)))

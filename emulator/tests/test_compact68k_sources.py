@@ -63,6 +63,12 @@ class Compact68kSources(unittest.TestCase):
         self.assertIn('object_property_set_bool(OBJECT(&m->cpu), "addr-24bit", true', src)
         self.assertIn('"drive-sel"', src)
         self.assertIn('unmapped_rom', src)
+        self.assertIn('"restart-resets"', src)
+        self.assertIn('cpu->reset_insns = 1;', src)
+        self.assertIn('(v1s->adb_data_out[0] & 0xf) == 0xc', src)
+        self.assertIn('v1s->adb_waiting_sr', src)
+        self.assertIn('reg == 2 && ch == 0', src)
+        self.assertIn('reg == 15', src)
 
         iwm = (ROOT / 'emulator/compact68k/hw_block_mac_iwm.c').read_text()
         self.assertIn('"mac-iwm"', (ROOT / 'emulator/compact68k/include_hw_block_mac_iwm.h').read_text())

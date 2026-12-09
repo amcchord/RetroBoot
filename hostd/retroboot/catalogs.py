@@ -130,12 +130,94 @@ def entry_family(entry: dict) -> str:
     never downloads a Mac that would receive classic disk preparation."""
     from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY,
                            PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES)
-    fam = entry.get("machineFamily") or entry.get("family")
+    fam = entry.get("machineFamily") or entry.get("machine_family") or entry.get("family")
     if fam in (OSX_TEMPLATE_FAMILY, OSX_CATALOG_FAMILY):
         return OSX_CATALOG_FAMILY
     if fam in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN):
         return fam
     return TEMPLATE_FAMILIES.get(fam, POWERMAC)
+
+
+OS_GROUPS = (
+    ("os9", "Mac OS 9", "Recommended · Best all-around Classic Mac experience"),
+    ("os8", "Mac OS 8", "Platinum desktop · Fast on all hardware incl. Pi Zero 2 W"),
+    ("sys7", "System 7", "Classic 1990s Macs · Color 68k, Power Mac & Compact"),
+    ("sys6", "System 6", "Fast classic black-and-white Macintosh"),
+    ("early", "Early Macs (System 1–5)", "Original 1984–1987 black-and-white Macs"),
+    ("osx", "Mac OS X", "Aqua desktop & Power Mac G5 3D (PC only)"),
+    ("pippin", "Apple / Bandai Pippin", "Classic game console · Archive.org & USB games"),
+)
+OS_GROUP_BY_ID = {gid: (title, subtitle) for gid, title, subtitle in OS_GROUPS}
+OS_GROUP_SHORT_LABELS = {
+    "os9": "Mac OS 9",
+    "os8": "Mac OS 8",
+    "sys7": "System 7",
+    "sys6": "System 6",
+    "early": "Early Macs (1–5)",
+    "osx": "Mac OS X",
+    "pippin": "Pippin",
+}
+
+
+def friendly_family_label(family: str | None) -> str | None:
+    """Plain-English hardware label for non-expert UI cards and lists."""
+    from .machines import COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC_G5, QUADRA800
+    return {
+        QUADRA800: "Color 68k",
+        COMPACT_68K: "Compact Mac",
+        OLDWORLD_PPC: "Power Mac",
+        POWERMAC_G5: "Power Mac G5",
+        PIPPIN: "Apple Pippin",
+    }.get(family)
+
+
+def os_group(entry) -> str:
+    """Classify a catalog entry, Listed item, or Choice into its shared OS group id."""
+    from .machines import COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, PIPPIN, POWERMAC_G5, QUADRA800
+    e = _item_entry(entry)
+    if not isinstance(e, dict):
+        e = entry if isinstance(entry, dict) else {}
+    fam = entry_family(e)
+    guest_os = str(e.get("guest_os") or e.get("guestOS") or "").lower()
+    if fam == PIPPIN or guest_os == "pippin":
+        return "pippin"
+    if fam in (OSX_CATALOG_FAMILY, POWERMAC_G5) or guest_os.startswith("macosx-"):
+        return "osx"
+    ver = _os_version_key(e.get("osVersion") or e.get("system") or e.get("os_version") or guest_os)
+    if ver:
+        maj = ver[0]
+        if maj >= 10:
+            return "osx"
+        if maj == 9:
+            return "os9"
+        if maj == 8:
+            return "os8"
+        if maj == 7:
+            return "sys7"
+        if maj == 6:
+            return "sys6"
+        if 1 <= maj <= 5:
+            return "early"
+    text = f"{e.get('name') or ''} {e.get('id') or ''}".lower()
+    if "mac os x" in text or "os x" in text:
+        return "osx"
+    if "pippin" in text:
+        return "pippin"
+    if "mac os 9" in text or "os9" in text:
+        return "os9"
+    if "mac os 8" in text or "os8" in text:
+        return "os8"
+    if "system 7" in text or "sys7" in text:
+        return "sys7"
+    if "system 6" in text or "sys6" in text:
+        return "sys6"
+    if any(f"system {n}" in text or f"sys{n}" in text for n in range(1, 6)):
+        return "early"
+    if fam == COMPACT_68K:
+        return "early"
+    if fam in (QUADRA800, OLDWORLD_PPC):
+        return "sys7"
+    return "os9"
 
 
 EDITION_RE = re.compile(r"deluxe|edition|activities|period", re.I)

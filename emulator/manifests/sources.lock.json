@@ -715,15 +715,15 @@
     {
       "path": "emulator/oldworld/hw_display_mac_control.c",
       "destination": "hw/display/mac_control.c",
-      "sha256": "e089d6037ef4de8f93f5f1d558bc1b5558ef906361d779f5ab6e94d71f1e861c",
-      "bytes": 22893,
+      "sha256": "779aa352abe5943438e0d3407b4412e04e7a4484ee29b9ff30d299ff7b72b771",
+      "bytes": 25197,
       "binary_private_input": false
     },
     {
       "path": "emulator/oldworld/include_hw_display_mac_control.h",
       "destination": "include/hw/display/mac_control.h",
-      "sha256": "a714172ceb1987beabea2648d67ac36d9497098335e318ebff6fba60d318cadb",
-      "bytes": 1945,
+      "sha256": "344b28ca72710bab7c104ac8957f782243ab2817a311f7e1705b9a882dba65d0",
+      "bytes": 2001,
       "binary_private_input": false
     },
     {

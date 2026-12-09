@@ -33,6 +33,12 @@ struct rb_scene_req {
     /* "absolute_pointer": false: the guest's only pointer is a relative mouse
      * (Mac OS X 10.2), so absolute input becomes relative moves (pointer.h) */
     bool relative_only;
+    /* "scroll_supported": false disables guest wheel/Shift+wheel scroll on
+     * System 1-8.1 / no-scroll disks; defaults true when omitted. */
+    bool scroll_supported;
+    /* "ctrl_right_click": true turns BTN_RIGHT into Control + Left-click on
+     * Mac OS 8.0-8.6 guests without USB Overdrive. */
+    bool ctrl_right_click;
 };
 
 struct rb_display_req {
@@ -88,6 +94,8 @@ struct rb_input_req {
     int gamepad_mode; /* gamepad.h enum rb_gamepad_mode */
     bool has_natural_scroll;
     bool natural_scroll;
+    bool has_tap_to_click;
+    bool tap_to_click;
 };
 
 struct rb_set_config_req {

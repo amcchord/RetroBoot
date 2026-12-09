@@ -604,6 +604,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIn("0 = automatic", _all_text(doc))
         self.assertIsNotNone(_find_id(doc, "input.gamepad_mode"))
         self.assertIsNotNone(_find_id(doc, "input.natural_scroll"))
+        self.assertIsNotNone(_find_id(doc, "input.tap_to_click"))
 
         # Recovery keys (#12): every choice, and a note when a single key leaves Mac OS.
         chord = _find_id(doc, "input.recovery_chord")
@@ -646,7 +647,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
 
     async def test_first_boot_hero_13_mac_library_and_paused_resume(self):
         entries = validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))
-        self.assertEqual(len(entries), 24)
+        self.assertEqual(len(entries), 29)
 
         # Installer ChooseMacs hero + full 13-Mac library + active Add/Remove (#9, #47).
         app = _FakeApp(self.root)
@@ -672,17 +673,23 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Mega Deluxe", _all_text(doc))
         self.assertIn("Kid Pix Studio Deluxe", _all_text(doc))
         self.assertIn("Classic Clean", _all_text(doc))
-        self.assertIn("Browse all 14 Library Macs", _all_text(doc))
+        self.assertIn("Browse all 15 Library Macs", _all_text(doc))
         self.assertIn("host-only", _all_buttons(doc))
         # No mysteriously greyed-out Add button on hero screen.
         self.assertNotIn("toggle", _all_buttons(doc))
-        # Expand 14-Mac library -> focused row has enabled Remove/Add button.
+        # Expand 14-Mac library -> defaults to OS 9 group with selected count, All Versions shows all 14.
         await cm.change("library", True)
         ldoc = cm.doc()
-        self.assertEqual(len(_find_id(ldoc, "macs")["items"]), 14)
+        os_pop = _find_id(ldoc, "os_group")
+        self.assertIsNotNone(os_pop)
+        self.assertEqual(os_pop["value"], "os9")
+        os9_opt = next(o for o in os_pop["options"] if o["id"] == "os9")
+        self.assertEqual(os9_opt["label"], "Mac OS 9 (1 selected)")
         self.assertFalse(_all_buttons(ldoc)["toggle"].get("disabled", False))
+        await cm.change("os_group", "all")
+        self.assertEqual(len(_find_id(cm.doc(), "macs")["items"]), 15)
 
-        # Control Panel Download a Mac: hero + Paused / Resume + no 9.2.1 downgrade (#32, #47).
+        # Control Panel Download a Mac: hero + OS-group folders + Paused / Resume + no 9.2.1 downgrade.
         installed_922 = _FakeMachine("m-922", "Mac OS 9.2.2", os_version="9.2.2")
         app2 = _FakeApp(self.root, machines=[installed_922])
         app2.paths.qemu_m68k_package = app.paths.qemu_m68k_package
@@ -699,8 +706,21 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(_find_id(cdoc, "hero_pick"))
         self.assertEqual(_all_buttons(cdoc)["install"]["label"], "Resume")
         await cl.change("library", True)
-        mega_row = next(r for r in _find_id(cl.doc(), "entry")["items"] if r["id"].endswith(":" + mega["id"]))
+        folder_rows = _find_id(cl.doc(), "entry")["items"]
+        self.assertTrue(any(r["id"] == "group:os9" for r in folder_rows))
+        self.assertTrue(any(r["id"] == "group:os8" for r in folder_rows))
+        self.assertTrue(any(r["id"] == "group:osx" for r in folder_rows))
+        self.assertFalse(any(r["id"] == "group:sys6" for r in folder_rows))
+        await cl.action("entry", {"entry": "group:os9"})
+        gdoc = cl.doc()
+        self.assertEqual(_find_id(gdoc, "os_group")["value"], "os9")
+        self.assertIn("folders", _all_buttons(gdoc))
+        mega_row = next(r for r in _find_id(gdoc, "entry")["items"] if r["id"].endswith(":" + mega["id"]))
         self.assertIn("Paused · 87 of ", mega_row["detail"])
+        await cl.change("os_group", "osx")
+        self.assertEqual(_find_id(cl.doc(), "os_group")["value"], "osx")
+        await cl.action("folders", {})
+        self.assertTrue(any(r["id"] == "group:os9" for r in _find_id(cl.doc(), "entry")["items"]))
         # Never recommend 9.2.1 downgrade when 9.2.2 is installed.
         self.assertFalse(cl.recommended and str(cl.recommended.entry.get("osVersion", "")).startswith("9.2.1"))
 
@@ -720,6 +740,53 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Mac OS 8.1 Mega Deluxe — Recommended", txt)
         self.assertIn("Mac OS 8.1 (v3) — Classic Clean desktop", txt)
         self.assertNotIn("Mac OS 9.2.2", txt)
+
+    async def test_zero2w_catalog_and_picker_only_show_runnable_os_groups_and_selected_counts(self):
+        entries = [
+            e for e in validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))
+            if e.get("machineFamily") == "quadra800"
+        ]
+        app = _FakeApp(self.root)
+        app.platform = SimpleNamespace(
+            family="rpi", is_zero2w=True, is_raspberry_pi=True, is_gemini=False,
+            model="Raspberry Pi Zero 2 W", ram_mb=512, machine="aarch64",
+            machine_families={"quadra800"},
+        )
+        (app.paths.qemu_m68k_package / "bin").mkdir(parents=True, exist_ok=True)
+        (app.paths.qemu_m68k_package / "bin" / "qemu-system-m68k").write_text("")
+        app.catalogs = _FakeCatalogs(entries, app)
+
+        panel = Panel(app)
+        cl = CatalogList(panel, back=panel.show_recovery)
+        await cl._load()
+        await cl.change("library", True)
+        fids = [r["id"] for r in _find_id(cl.doc(), "entry")["items"]]
+        self.assertEqual(fids, ["group:os8", "group:sys7"])
+
+        ip = InstallerPanel(app)
+        ip.st.target = {"path": "/dev/mmcblk0", "model": "SD Card", "size_bytes": 32 * 1024**3}
+        cm = ChooseMacs(ip)
+        await cm.ps.loading
+        cm.ps.raw["catalog"] = (entries, "https://example.com/catalog.json", None)
+        cm.ps.status["catalog"] = {"state": "ready"}
+        cm.ps._rebuild_hosted()
+        cm.ps._recommend()
+        await cm.change("library", True)
+        doc1 = cm.doc()
+        pop1 = _find_id(doc1, "os_group")
+        self.assertEqual(pop1["value"], "os8")
+        self.assertEqual([o["id"] for o in pop1["options"]], ["os8", "sys7", "all"])
+        self.assertEqual(pop1["options"][0]["label"], "Mac OS 8 (1 selected)")
+        self.assertEqual(pop1["options"][1]["label"], "System 7")
+
+        # Also check a System 7 item and verify popup badges track both groups.
+        await cm.change("os_group", "sys7")
+        sys7_first = _find_id(cm.doc(), "macs")["items"][0]["id"]
+        await cm.action("macs", {"macs": sys7_first})
+        pop2 = _find_id(cm.doc(), "os_group")
+        self.assertEqual(pop2["options"][0]["label"], "Mac OS 8 (1 selected)")
+        self.assertEqual(pop2["options"][1]["label"], "System 7 (1 selected)")
+        self.assertEqual(pop2["options"][2]["label"], "All Versions (2 selected)")
 
     async def test_update_copy_no_stale_installer_signin(self):
         app = _FakeApp(self.root)

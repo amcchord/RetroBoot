@@ -77,40 +77,50 @@ static void control_update_vram_map(MacControlState *s)
 static uint32_t control_compute_sense_pins(MacControlState *s, uint32_t val)
 {
     /*
-     * Apple 3-pin monitor sense emulation:
-     * Bits [5:3] are active-low output enables for pins (A=bit2, B=bit1, C=bit0).
-     * Bits [2:0] are driven values.
+     * Apple 3-pin + extended monitor sense emulation (12-bit code):
+     *   [11:8] = static pin state when oe_n == 7 (A=bit2, B=bit1, C=bit0)
+     *   [5:4]  = [B, C] when pin A (bit 2) is driven low (oe_n == 3)
+     *   [3:2]  = [A, C] when pin B (bit 1) is driven low (oe_n == 5)
+     *   [1:0]  = [A, B] when pin C (bit 0) is driven low (oe_n == 6)
      * Readback returns pin state in bits [8:6] (A=0x100, B=0x080, C=0x040).
      */
     uint32_t oe_n = (val >> 3) & 7U;
     uint32_t out = val & 7U;
-    uint32_t static_pins = (s->default_sense >> 8) & 7U;
-    uint32_t pins = static_pins;
+    uint32_t pins = (s->default_sense >> 8) & 7U;
 
-    /* For any driven-low pin (oe_n bit == 0 and out bit == 0), pull pin low */
-    for (int i = 0; i < 3; i++) {
-        if (!(oe_n & (1U << i)) && !(out & (1U << i))) {
-            pins &= ~(1U << i);
-        }
-    }
-
-    /* Extended sense ties: if VGA (0x717), pins A (bit 2) and B (bit 1) are tied */
-    if (s->default_sense == 0x717U) {
-        if (!(pins & 0x6U) && ((pins & 0x6U) != 0x6U)) {
-            pins &= ~0x6U;
+    if (oe_n == 3U && !(out & 4U)) {
+        pins &= (s->default_sense >> 4) & 3U;
+    } else if (oe_n == 5U && !(out & 2U)) {
+        uint32_t ac = (s->default_sense >> 2) & 3U;
+        pins &= ((ac & 2U) << 1) | (ac & 1U);
+    } else if (oe_n == 6U && !(out & 1U)) {
+        pins &= (s->default_sense & 3U) << 1;
+    } else {
+        for (int i = 0; i < 3; i++) {
+            if (!(oe_n & (1U << i)) && !(out & (1U << i))) {
+                pins &= ~(1U << i);
+            }
         }
     }
 
     return (pins & 7U) << 6;
 }
 
+static inline uint32_t control_pack_rgb(const uint8_t rgb[3])
+{
+    return 0xFF000000U |
+           ((uint32_t)rgb[0] << 16) |
+           ((uint32_t)rgb[1] << 8) |
+           (uint32_t)rgb[2];
+}
+
 static void control_rebuild_palette(MacControlState *s)
 {
     for (int i = 0; i < 256; i++) {
-        s->pal32[i] = 0xFF000000U |
-                      ((uint32_t)s->clut_rgb[i][0] << 16) |
-                      ((uint32_t)s->clut_rgb[i][1] << 8) |
-                      (uint32_t)s->clut_rgb[i][2];
+        s->pal32[i] = control_pack_rgb(s->clut_rgb[i]);
+    }
+    for (int i = 0; i < 8; i++) {
+        s->crsr_pal32[i] = control_pack_rgb(s->crsr_rgb[i]);
     }
 }
 
@@ -152,7 +162,9 @@ static void control_recompute_mode(MacControlState *s)
     uint32_t new_w = 0, new_h = 0;
 
     if (hsblank > heblank) {
-        new_w = (hsblank - heblank) * 2U;
+        /* RaDACal bit 6 (0x40) doubles pixels per Control CRTC count (>=1280px). */
+        uint32_t mult = (s->radacal_regs[0x20] & 0x40U) ? 4U : 2U;
+        new_w = (hsblank - heblank) * mult;
     }
     if (vsblank > veblank) {
         new_h = (vsblank - veblank) / 2U;
@@ -218,22 +230,31 @@ static void control_draw_display(void *opaque)
     }
 
     row_bytes = s->width * (s->depth / 8);
+    /* Control pads each row by 0x20: 16-byte RaDACal cursor prefix + 16-byte tail. */
     uint32_t h_off = (s->pitch > row_bytes && (s->pitch - row_bytes) <= 0x40)
-                     ? (s->pitch - row_bytes) : 0;
+                     ? ((s->pitch - row_bytes) / 2) : 0;
     fb_off = (s->regs[CTRL_REG_START] + h_off) & (CONTROL_VRAM_SIZE - 1);
     snap = memory_region_snapshot_and_clear_dirty(&s->vram_mr, 0,
                                                   CONTROL_VRAM_SIZE,
                                                   DIRTY_MEMORY_VGA);
 
+    bool hw_crsr = (s->radacal_regs[0x20] & 0x02U) && (h_off >= 16);
+    uint32_t crsr_x = ((uint32_t)s->radacal_regs[0x10] << 8) | s->radacal_regs[0x11];
+
     for (uint32_t y = 0; y < s->height; y++) {
         uint32_t row_off = (fb_off + y * s->pitch) & (CONTROL_VRAM_SIZE - 1);
+        uint32_t crsr_off = (s->regs[CTRL_REG_START] + y * s->pitch) &
+                            (CONTROL_VRAM_SIZE - 1);
         uint32_t first = MIN(row_bytes, CONTROL_VRAM_SIZE - row_off);
         bool dirty = s->full_update ||
                      memory_region_snapshot_get_dirty(&s->vram_mr, snap,
                                                       row_off, first) ||
                      (first < row_bytes &&
                       memory_region_snapshot_get_dirty(&s->vram_mr, snap,
-                                                       0, row_bytes - first));
+                                                       0, row_bytes - first)) ||
+                     (hw_crsr && crsr_off + 16 <= CONTROL_VRAM_SIZE &&
+                      memory_region_snapshot_get_dirty(&s->vram_mr, snap,
+                                                       crsr_off, 16));
 
         if (!dirty) {
             if (y_start >= 0) {
@@ -291,6 +312,22 @@ static void control_draw_display(void *opaque)
                 } else {
                     uint32_t off = (row_off + x) & (CONTROL_VRAM_SIZE - 1);
                     dst[x] = s->pal32[s->vram[off]];
+                }
+            }
+        }
+        if (hw_crsr && crsr_off + 16 <= CONTROL_VRAM_SIZE) {
+            const uint8_t *csrc = s->vram + crsr_off;
+            for (uint32_t cx = 0; cx < 32; cx++) {
+                uint32_t sx = crsr_x + cx;
+                if (sx >= s->width) {
+                    break;
+                }
+                uint8_t b = csrc[cx >> 1];
+                uint8_t nib = (cx & 1) ? (b & 0x0FU) : (b >> 4);
+                if (nib & 0x08U) {
+                    dst[sx] = s->crsr_pal32[(nib & 0x07U) ^ 1U];
+                } else if (nib & 0x01U) {
+                    dst[sx] ^= 0x00FFFFFFU;
                 }
             }
         }
@@ -494,13 +531,31 @@ static void control_cmap_write(void *opaque, hwaddr addr,
         s->clut_sub = 0;
         break;
     case 1: /* crsr */
+        if (s->clut_addr < 8) {
+            uint8_t idx = s->clut_addr;
+            s->crsr_rgb[idx][s->clut_sub] = val;
+            s->clut_sub++;
+            if (s->clut_sub >= 3) {
+                s->crsr_pal32[idx] = control_pack_rgb(s->crsr_rgb[idx]);
+                s->clut_sub = 0;
+                s->clut_addr = (s->clut_addr + 1) & 0xFFU;
+                s->full_update = true;
+            }
+        }
         break;
     case 2: /* dat (RaDACal misc) */
         if (s->clut_addr < ARRAY_SIZE(s->radacal_regs)) {
             uint8_t prev = s->radacal_regs[s->clut_addr];
             s->radacal_regs[s->clut_addr] = val;
             if (s->clut_addr == 0x20 && prev != val && s->crtc_on) {
-                control_recompute_mode(s);
+                if ((prev & 0x4CU) != (val & 0x4CU)) {
+                    control_recompute_mode(s);
+                } else {
+                    s->full_update = true;
+                }
+            } else if ((s->clut_addr == 0x10 || s->clut_addr == 0x11) &&
+                       prev != val) {
+                s->full_update = true;
             }
         }
         break;
@@ -509,10 +564,7 @@ static void control_cmap_write(void *opaque, hwaddr addr,
         s->clut_sub++;
         if (s->clut_sub >= 3) {
             uint8_t idx = s->clut_addr;
-            s->pal32[idx] = 0xFF000000U |
-                            ((uint32_t)s->clut_rgb[idx][0] << 16) |
-                            ((uint32_t)s->clut_rgb[idx][1] << 8) |
-                            (uint32_t)s->clut_rgb[idx][2];
+            s->pal32[idx] = control_pack_rgb(s->clut_rgb[idx]);
             s->clut_sub = 0;
             s->clut_addr = (s->clut_addr + 1) & 0xFFU;
             s->full_update = true;
@@ -551,6 +603,7 @@ static void control_reset(DeviceState *dev)
     s->clut_addr = 0;
     s->clut_sub = 0;
     memset(s->clut_rgb, 0, sizeof(s->clut_rgb));
+    memset(s->crsr_rgb, 0, sizeof(s->crsr_rgb));
     control_rebuild_palette(s);
     memset(s->radacal_regs, 0, sizeof(s->radacal_regs));
     s->width = 640;
@@ -648,7 +701,7 @@ static void control_realize(PCIDevice *d, Error **errp)
 }
 
 static const Property control_properties[] = {
-    DEFINE_PROP_UINT16("monitor-sense", MacControlState, default_sense, 0x62BU),
+    DEFINE_PROP_UINT16("monitor-sense", MacControlState, default_sense, 0x717U),
 };
 
 static int control_post_load(void *opaque, int version_id)

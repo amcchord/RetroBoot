@@ -91,6 +91,7 @@ struct MacCompactVIAState {
     uint8_t adb_data_in[128];
     uint8_t adb_data_out[16];
     uint8_t adb_autopoll_cmd;
+    bool adb_waiting_sr;
 
     /* M0110/M0110A keyboard (128K / 512K / Plus) */
     uint8_t kbd_queue[64];

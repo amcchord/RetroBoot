@@ -26,8 +26,8 @@ installer-signin.json@960x540 efd65d3acbfbc196
 installer-signin.json@640x480 fd4cabc2f3bcec16
 installer-welcome.json@960x540 05f848eb0d5b989f
 installer-welcome.json@640x480 b64465df13e8921f
-recovery-main.json@960x540 9acf7c1462547325
-recovery-main.json@640x480 511aa7a8242d3825
+recovery-main.json@960x540 9303721c9784615d
+recovery-main.json@640x480 60120781f1d4a9dd
 remove-media.json@960x540 74512855390cd95c
 remove-media.json@640x480 9e1eef3ae765ff5c
 web-pairing.json@960x540 9eab358468f3869f

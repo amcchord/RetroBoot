@@ -28,9 +28,9 @@ const systemName = (s) => {
 };
 /** A machine family suffix where distinct from a classic Power Mac. */
 const withFamily = (text, family) => {
-  if (family === 'quadra800') return [text, '68k'].filter(Boolean).join(' · ');
-  if (family === 'compact68k') return [text, 'Compact 68k'].filter(Boolean).join(' · ');
-  if (family === 'oldworld-ppc') return [text, 'Power Mac 7500'].filter(Boolean).join(' · ');
+  if (family === 'quadra800') return [text, 'Color 68k'].filter(Boolean).join(' · ');
+  if (family === 'compact68k') return [text, 'Compact Mac'].filter(Boolean).join(' · ');
+  if (family === 'oldworld-ppc') return [text, 'Power Mac'].filter(Boolean).join(' · ');
   if (family === 'powermac-g5') return [text, 'Power Mac G5'].filter(Boolean).join(' · ');
   if (family === 'pippin') return [text, 'Apple Pippin'].filter(Boolean).join(' · ');
   return text;
@@ -73,26 +73,43 @@ function romKindForMachine(m) {
   return null;
 }
 
-const ERAS = [
-  ['all', 'All'],
-  ['system1-6', 'System 1–6'],
-  ['system7-8', 'System 7–8.1'],
-  ['macos8-9', 'Mac OS 8.6–9.2.2'],
-  ['osx', 'Mac OS X'],
+const OS_GROUPS = [
+  { id: 'os9', label: 'Mac OS 9', pill: 'Mac OS 9', subtitle: 'Recommended · Best all-around Classic Mac experience' },
+  { id: 'os8', label: 'Mac OS 8', pill: 'Mac OS 8', subtitle: 'Platinum desktop · Fast on all hardware incl. Pi Zero 2 W' },
+  { id: 'sys7', label: 'System 7', pill: 'System 7', subtitle: 'Classic 1990s Macs · Color 68k, Power Mac & Compact' },
+  { id: 'sys6', label: 'System 6', pill: 'System 6', subtitle: 'Fast classic black-and-white Macintosh' },
+  { id: 'early', label: 'Early Macs (System 1–5)', pill: 'System 1–5', subtitle: 'Original 1984–1987 black-and-white Macs' },
+  { id: 'osx', label: 'Mac OS X', pill: 'Mac OS X', subtitle: 'Aqua desktop & Power Mac G5 3D (PC only)' },
+  { id: 'pippin', label: 'Apple / Bandai Pippin', pill: 'Pippin', subtitle: 'Classic game console · Archive.org & USB games' },
 ];
 
-function catalogEra(c) {
-  const mf = c.machine_family;
-  const v = String(c.system || c.osVersion || '').trim();
-  if (mf === 'powermac-osx' || mf === 'powermac-g5' || /^10\./.test(v)) return 'osx';
+function osGroup(c) {
+  const mf = c.machine_family || c.machineFamily || c.family;
+  const gos = String(c.guest_os || c.guestOS || '').toLowerCase();
+  if (mf === 'pippin' || gos === 'pippin') return 'pippin';
+  if (mf === 'powermac-osx' || mf === 'powermac-g5' || gos.startsWith('macosx-')) return 'osx';
+  const v = String(c.system || c.osVersion || gos || '').trim();
   const nums = (v.match(/\d+/g) || []).map(Number);
   if (nums.length) {
     const maj = nums[0];
-    const min = nums[1] || 0;
-    if (maj < 7) return 'system1-6';
-    if (maj === 7 || (maj === 8 && min <= 4)) return 'system7-8';
+    if (maj >= 10) return 'osx';
+    if (maj === 9) return 'os9';
+    if (maj === 8) return 'os8';
+    if (maj === 7) return 'sys7';
+    if (maj === 6) return 'sys6';
+    if (maj >= 1 && maj <= 5) return 'early';
   }
-  return 'macos8-9';
+  const text = `${c.name || ''} ${c.id || ''}`.toLowerCase();
+  if (text.includes('mac os x') || text.includes('os x')) return 'osx';
+  if (text.includes('pippin')) return 'pippin';
+  if (text.includes('mac os 9') || text.includes('os9')) return 'os9';
+  if (text.includes('mac os 8') || text.includes('os8')) return 'os8';
+  if (text.includes('system 7') || text.includes('sys7')) return 'sys7';
+  if (text.includes('system 6') || text.includes('sys6')) return 'sys6';
+  if (/\bsystem\s*[1-5]\b|\bsys[1-5]\b/.test(text)) return 'early';
+  if (mf === 'compact68k') return 'early';
+  if (mf === 'quadra800' || mf === 'oldworld-ppc') return 'sys7';
+  return 'os9';
 }
 
 export function render() {
@@ -107,7 +124,9 @@ export function render() {
   let catalogError = null;
   let appliedImageServers = JSON.stringify(store.settings?.applied?.['catalog.urls'] || []);
   let showOlder = false; // older versions of a family (Deluxe v1–v3 beside v4) stay hidden until asked
-  let catalogEraFilter = 'all';
+  let catalogGroupFilter = 'all';
+  const openGroups = new Set(['os9']);
+  let defaultGroupInitialized = false;
 
   const machinesEl = h('div', null, loading());
   const catalogEl = h('div', null, loading());
@@ -648,7 +667,7 @@ export function render() {
           ? h('p', { class: 'muted' }, withFamily(osxMachine(m) ? 'No Mac OS X yet: start it up from an install disc.' : 'No Mac OS yet: start it up from a Mac OS CD to install Mac OS.', m.family))
           : systemName(m.system) && systemName(m.system) !== m.name
             ? h('p', { class: 'muted' }, withFamily(systemName(m.system), m.family))
-            : m.family === 'quadra800' ? h('p', { class: 'muted' }, '68k Mac (Quadra 800)') : null,
+            : m.family === 'quadra800' ? h('p', { class: 'muted' }, 'Color 68k Mac (Quadra 800)') : null,
         cap,
         h('p', { class: 'muted small' }, used != null ? `${formatBytes(used)} used of ${formatBytes(total)}` : `${formatBytes(total)} disk`, m.checkpoints != null ? ` · ${m.checkpoints} checkpoint${m.checkpoints === 1 ? '' : 's'}` : ''),
         h(
@@ -702,31 +721,69 @@ export function render() {
   function tagBadge(label) {
     const b = badge(label, 'quiet');
     if (/kids/i.test(label)) b.classList.add('badge-kids');
-    else if (/68k|classic|os\s*x|ppc|power\s*mac/i.test(label)) b.classList.add('badge-arch');
+    else if (/ready to play/i.test(label)) b.classList.add('badge-ready');
+    else if (/color 68k|compact mac|power mac|mac os x|pippin|classic/i.test(label)) b.classList.add('badge-arch');
     return b;
+  }
+
+  function friendlyTagsForCatalog(c) {
+    const rawTags = Array.isArray(c.tags) ? c.tags : [];
+    const out = [];
+    const seen = new Set();
+    const push = (label) => {
+      if (!label) return;
+      const key = label.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(label);
+    };
+    for (const raw of rawTags) {
+      const t = String(raw || '').trim();
+      const low = t.toLowerCase();
+      if (!t || low === 'recommended' || low === 'os9' || low === 'retro') continue;
+      if (low === '68k') push(c.machine_family === 'compact68k' ? 'Compact Mac' : 'Color 68k');
+      else if (low === 'compact' || low === 'compact68k' || low === 'compact 68k') push('Compact Mac');
+      else if (low === 'oldworld' || low === 'oldworld-ppc' || low === 'ppc' || low === 'power mac 7500') push('Power Mac');
+      else if (low === 'powermac-g5' || low === 'powermacg5') push('Power Mac G5');
+      else if (low === 'clean') push('Clean Install');
+      else if (low === 'deluxe' || low === 'superdeluxe' || low === 'mega-deluxe' || low === 'period') push('Ready to Play');
+      else if (low === 'kids' || low === 'family' || low === 'kids & family') push('Kids & Family');
+      else if (low === 'games') push('Games');
+      else if (low === 'creative') push('Creative');
+      else if (low === 'audio') push('Music & Audio');
+      else if (low === 'educational') push('Educational');
+      else if (low === 'classic') push('Classic');
+      else if (low === 'osx' || low === 'mac os x') push('Mac OS X');
+      else if (low === 'jaguar') push('Jaguar');
+      else if (low === 'panther') push('Panther');
+      else if (low === 'tiger') push('Tiger');
+      else push(t);
+    }
+    if (c.machine_family === 'quadra800') push('Color 68k');
+    else if (c.machine_family === 'compact68k') push('Compact Mac');
+    else if (c.machine_family === 'oldworld-ppc') push('Power Mac');
+    else if (c.machine_family === 'powermac-g5') push('Power Mac G5');
+    return out;
   }
 
   function catalogItem(c, several) {
     const myJobId = importJobs.get(entryKey(c)) || c.job;
     const job = activeJobs('machines.import').find((j) => j.id === myJobId);
-    const rawTags = Array.isArray(c.tags) ? c.tags : [];
-    const seenTags = new Set(rawTags.map((t) => String(t).toLowerCase()));
-    const extraTags = [];
-    if (c.machine_family === 'quadra800' && !seenTags.has('68k')) extraTags.push('68k');
-    if (c.machine_family === 'compact68k' && !seenTags.has('compact 68k')) extraTags.push('Compact 68k');
-    if (c.machine_family === 'oldworld-ppc' && !seenTags.has('power mac 7500')) extraTags.push('Power Mac 7500');
+    const displayTags = friendlyTagsForCatalog(c);
     const romKind = romKindForCatalog(c);
     const romMissing = romKind && roms ? !hasRomKind(romKind) : false;
     const paused = !job && !c.imported && c.partial_bytes > 0 && !c.partial_complete;
     const pctPartial = paused && c.download_bytes ? Math.min(1, c.partial_bytes / c.download_bytes) : null;
     const highlights = Array.isArray(c.highlights) ? c.highlights : [];
     const familySuffix = c.machine_family === 'quadra800'
-      ? ' · 68k Mac'
+      ? ' · Color 68k'
       : c.machine_family === 'compact68k'
-        ? ' · Compact 68k'
+        ? ' · Compact Mac'
         : c.machine_family === 'oldworld-ppc'
-          ? ' · Power Mac 7500'
-          : '';
+          ? ' · Power Mac'
+          : c.machine_family === 'powermac-g5'
+            ? ' · Power Mac G5'
+            : '';
     return h(
       'li',
       { class: 'catalog-item' },
@@ -739,11 +796,10 @@ export function render() {
           { class: 'tag-row' },
           several && c.catalog_label ? badge(c.catalog_label, 'quiet') : null,
           c.recommended ? badge('Recommended', 'ok') : null,
-          ...rawTags.map((t) => tagBadge(t)),
-          ...extraTags.map((t) => tagBadge(t)),
+          ...displayTags.map((t) => tagBadge(t)),
           romMissing ? badge('Needs ROM', 'pending') : null,
           c.older ? badge('Older version', 'quiet') : null,
-          c.imported ? badge('Imported', 'ok') : null,
+          c.imported ? badge('Installed', 'ok') : null,
         ),
       ),
       c.description || c.summary ? h('p', null, c.description || c.summary) : null,
@@ -800,8 +856,8 @@ export function render() {
           existing ? badge(isActive ? 'Active' : 'Installed', 'ok') : null,
         ),
       ),
-      h('p', null, 'Turn RetroBoot into an Apple / Bandai Pippin console with the 4 MB Kinka 1.3 boot ROM and Archive.org or USB games. Switch between Mac OS and Pippin anytime.'),
-      h('p', { class: 'muted small' }, '4 MB Kinka 1.3 ROM + Archive.org / USB games · Taos 640×480'),
+      h('p', null, 'Turn RetroBoot into an Apple / Bandai Pippin game console with Archive.org or USB games. Switch between Mac OS and Pippin anytime.'),
+      h('p', { class: 'muted small' }, '4 MB Kinka 1.3 ROM + Archive.org / USB games · 640×480'),
       h('div', { class: 'row-actions' }, ...actions),
     );
   }
@@ -814,27 +870,80 @@ export function render() {
     const several = catalogs.length > 1;
     const olderCount = all.filter((c) => c.older).length;
     const baseItems = all.filter((c) => showOlder || !c.older || importJobs.has(entryKey(c)));
-    const erasPresent = new Set(baseItems.map(catalogEra));
-    if (catalogEraFilter !== 'all' && !erasPresent.has(catalogEraFilter)) catalogEraFilter = 'all';
-    const items = catalogEraFilter === 'all' ? baseItems : baseItems.filter((c) => catalogEra(c) === catalogEraFilter);
-    const eraBar = erasPresent.size > 1
-      ? h(
-          'div',
-          { class: 'catalog-eras', role: 'group', 'aria-label': 'Filter Macs by era' },
-          ...ERAS.filter(([id]) => id === 'all' || erasPresent.has(id)).map(([id, label]) =>
-            button(label, {
-              className: `btn-small era-pill${catalogEraFilter === id ? ' is-selected' : ''}`,
-              attrs: { 'aria-pressed': String(catalogEraFilter === id) },
-              onClick: () => {
-                catalogEraFilter = id;
-                renderCatalog();
-              },
-            }),
-          ),
-        )
-      : null;
     const fetching = data.catalog_state === 'loading' && !all.length;
     const pippinOk = pippinSupported();
+    const existingPippin = ((data && data.machines) || []).find((m) => m.family === 'pippin');
+
+    const grouped = new Map();
+    for (const c of baseItems) {
+      const gid = osGroup(c);
+      if (!grouped.has(gid)) grouped.set(gid, []);
+      grouped.get(gid).push(c);
+    }
+
+    const groups = [];
+    for (const g of OS_GROUPS) {
+      if (g.id === 'pippin') {
+        if (pippinOk) {
+          groups.push({
+            ...g,
+            count: 1,
+            installedCount: existingPippin ? 1 : 0,
+            renderList: () => h('ul', { class: 'catalog-list' }, pippinCatalogItem()),
+          });
+        }
+        continue;
+      }
+      const list = grouped.get(g.id) || [];
+      if (!list.length) continue;
+      groups.push({
+        ...g,
+        count: list.length,
+        installedCount: list.filter((c) => c.imported).length,
+        renderList: () => h('ul', { class: 'catalog-list' }, ...list.map((c) => catalogItem(c, several))),
+      });
+    }
+
+    if (!defaultGroupInitialized && groups.length) {
+      if (!groups.some((g) => g.id === 'os9')) {
+        openGroups.clear();
+        openGroups.add(groups[0].id);
+      }
+      defaultGroupInitialized = true;
+    }
+
+    if (catalogGroupFilter !== 'all' && !groups.some((g) => g.id === catalogGroupFilter)) {
+      catalogGroupFilter = 'all';
+    }
+
+    const totalCount = groups.reduce((acc, g) => acc + g.count, 0);
+    const makeOsPill = (id, label) => {
+      const b = button(label, {
+        className: `btn-small era-pill${catalogGroupFilter === id ? ' is-selected' : ''}`,
+        focusKey: `os-pill-${id}`,
+        onClick: () => {
+          catalogGroupFilter = id;
+          if (id !== 'all') openGroups.add(id);
+          renderCatalog();
+          if (id !== 'all') {
+            const sec = catalogEl.querySelector(`.catalog-os-group[data-os-group="${id}"]`);
+            if (sec) sec.focus();
+          }
+        },
+      });
+      b.setAttribute('aria-pressed', String(catalogGroupFilter === id));
+      b.dataset.osPill = id;
+      return b;
+    };
+    const pillBar = groups.length > 1
+      ? h(
+          'div',
+          { class: 'catalog-eras', role: 'group', 'aria-label': 'Filter Macs by OS version' },
+          makeOsPill('all', `All (${totalCount})`),
+          ...groups.map((g) => makeOsPill(g.id, `${g.pill} (${g.count})`)),
+        )
+      : null;
+
     const olderId = 'catalog-older';
     const olderToggle = olderCount
       ? h(
@@ -848,27 +957,74 @@ export function render() {
     // A catalog that failed while another loaded: say which one (RetroBoot downloads, Internet).
     const failed = all.length ? catalogs.filter((k) => k.state === 'error') : [];
     const err = catalogError || (data.catalog_state === 'error' ? { message: data.catalog_error || 'The catalog could not be loaded.' } : null);
+
+    const visibleGroups = catalogGroupFilter === 'all' ? groups : groups.filter((g) => g.id === catalogGroupFilter);
+    const renderGroupSection = (g) => {
+      const isOpen = catalogGroupFilter !== 'all' || openGroups.has(g.id);
+      const countLabel = g.id === 'pippin' ? 'Console' : `${g.count} edition${g.count === 1 ? '' : 's'}`;
+      const det = h(
+        'details',
+        {
+          class: 'disclosure catalog-os-group',
+          open: isOpen,
+          tabindex: '-1',
+          'data-os-group': g.id,
+          ontoggle: () => {
+            if (catalogGroupFilter === 'all') {
+              if (det.open) openGroups.add(g.id);
+              else openGroups.delete(g.id);
+            }
+          },
+        },
+        h(
+          'summary',
+          { class: 'catalog-os-summary' },
+          h(
+            'div',
+            { class: 'catalog-os-head' },
+            h(
+              'div',
+              { class: 'catalog-os-title-row' },
+              h('strong', null, g.label),
+              h(
+                'span',
+                { class: 'tag-row' },
+                badge(countLabel, 'quiet'),
+                g.installedCount ? badge(`${g.installedCount} installed`, 'ok') : null,
+              ),
+            ),
+            h('span', { class: 'catalog-os-sub muted small' }, g.subtitle),
+          ),
+        ),
+        h('div', { class: 'catalog-os-body' }, g.renderList()),
+      );
+      return det;
+    };
+
     let body;
-    if (items.length) {
-      const listChildren = items.map((c) => catalogItem(c, several));
-      if (pippinOk && catalogEraFilter === 'all') listChildren.push(pippinCatalogItem());
-      body = h('ul', { class: 'catalog-list' }, ...listChildren);
+    if (baseItems.length && visibleGroups.length) {
+      body = h('div', { class: 'catalog-os-groups' }, ...visibleGroups.map(renderGroupSection));
     } else if (err) {
       const errBlock = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
-      body = pippinOk ? h('div', null, errBlock, h('ul', { class: 'catalog-list' }, pippinCatalogItem())) : errBlock;
-    } else if (fetching) body = loading('Loading the catalog…');
-    else if (pippinOk && catalogEraFilter === 'all') body = h('ul', { class: 'catalog-list' }, pippinCatalogItem());
-    else body = emptyState('The catalog has no machines right now.', 'network');
+      body = pippinOk ? h('div', null, errBlock, ...visibleGroups.map(renderGroupSection)) : errBlock;
+    } else if (fetching) {
+      body = loading('Loading the Mac library…');
+    } else if (visibleGroups.length) {
+      body = h('div', { class: 'catalog-os-groups' }, ...visibleGroups.map(renderGroupSection));
+    } else {
+      body = emptyState('The catalog has no machines right now.', 'network');
+    }
+
     swap(
       catalogEl,
       h(
         'p',
         { class: 'win-intro' },
         catalogs.some((k) => k.id === 'lab')
-          ? 'Download a ready-made Mac OS machine from RetroBoot downloads or the internet catalog. RetroBoot checks the file’s SHA-256 checksum before using it. Mac OS keeps running meanwhile.'
-          : 'Download a ready-made Mac OS machine. RetroBoot checks the file’s SHA-256 checksum before using it. Imports need an internet connection; Mac OS keeps running meanwhile.',
+          ? 'Download a ready-made Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current Mac keeps running while it downloads.'
+          : 'Download a ready-made Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current Mac keeps running meanwhile.',
       ),
-      eraBar,
+      pillBar,
       body,
       olderToggle,
       ...failed.map((k) => notice({ level: 'warning', title: `${k.label} couldn’t be loaded`, message: k.error || '' })),
@@ -968,7 +1124,7 @@ export function render() {
         icon: 'note',
         message: [
           resuming
-            ? `RetroBoot continues the paused download (${formatBytes(rem)} remaining), checks the SHA-256 checksum, and adds ${c.name}. Your current machine isn't changed.`
+            ? `RetroBoot continues the paused download (${formatBytes(rem)} remaining), verifies the download, and adds ${c.name}. Your current machine isn't changed.`
             : `RetroBoot downloads ${formatBytes(c.download_bytes)}, verifies it, and adds it as a new machine. Your current machine isn't changed.`,
         ],
         confirmLabel: resuming ? 'Resume' : 'Import',
