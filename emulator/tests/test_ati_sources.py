@@ -17,6 +17,7 @@ READBACK_PATCHES = (
     'emulator/patches/retroboot-ati-2d-sync-range.patch',
     'emulator/patches/retroboot-ati-track-retire.patch',
     'emulator/patches/retroboot-ati-gl-present.patch',
+    'emulator/patches/retroboot-ati-lazy-readback.patch',
 )
 
 
@@ -76,6 +77,11 @@ class ATISources(unittest.TestCase):
         self.assertIn('DEFINE_PROP_BOOL("x-gl-present", ATIVGAState, gl_present, true)', code)
         self.assertIn('!s->gl_present', code)
         self.assertIn('ati_glr_target_read_async(t->r, &f->img, f->snap)', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-lazy-readback.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-lazy-readback", ATIVGAState, lazy_readback, true)', code)
+        self.assertIn('if (why == ATI_SYNC_STATUS && s->lazy_readback) {', code)
+        self.assertIn('memory_region_add_subregion_overlap(&s->vga.vram, 0, &t->trap_mr[i], 1);', code)
+        self.assertIn('track_readback(s, &t->track[i]);     /* may drop the BQL */', code)
 
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']

@@ -594,6 +594,16 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-lazy-readback.patch",
+      "sha256": "cd8ccd92b6eecdd645c6539846db328626e2475f29da2682bba3d8db80b9ca2b",
+      "purpose": "graphics (ati-vga R100): an idle status read (RBBM_STATUS, GUI_STAT, WAIT_UNTIL) arms an MMIO trap over the VRAM of each GL-owned render target instead of reading them all back; the CPU's first access there reads back the targets it meets, removes the trap and completes in VRAM, so the CPU still sees the engine's output (ati-vga.x-lazy-readback, default on; off = synchronous readback at every status read)",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
