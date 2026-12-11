@@ -16,6 +16,7 @@ READBACK_PATCHES = (
     'emulator/patches/retroboot-ati-wait-until-idle.patch',
     'emulator/patches/retroboot-ati-2d-sync-range.patch',
     'emulator/patches/retroboot-ati-track-retire.patch',
+    'emulator/patches/retroboot-ati-gl-present.patch',
 )
 
 
@@ -71,6 +72,10 @@ class ATISources(unittest.TestCase):
         code = '\n'.join(added('emulator/patches/retroboot-ati-track-retire.patch'))
         self.assertIn('DEFINE_PROP_BOOL("x-track-retire", ATIVGAState, track_retire, true)', code)
         self.assertIn('if (!s->track_retire) {', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-gl-present.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-gl-present", ATIVGAState, gl_present, true)', code)
+        self.assertIn('!s->gl_present', code)
+        self.assertIn('ati_glr_target_read_async(t->r, &f->img, f->snap)', code)
 
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']

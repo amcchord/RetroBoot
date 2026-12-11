@@ -581,6 +581,19 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-gl-present.patch",
+      "sha256": "8fb2574be5d3844a46c8db3f32159b62a9d0b2bcdce2b35847b489c5ba6dd134",
+      "purpose": "graphics (ati-vga R100): a plain 2D copy onto scanout rows (from their first pixel) from a GL-owned render target is a GL blit, read back asynchronously like a flipped frame, at most one in flight, bytes the CPU writes into those rows meanwhile kept (ati-vga.x-gl-present, default on; off = a synchronous readback for the 2D engine, as before). For games that present by a blit: Cro-Mag Rally, Bugdom",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
