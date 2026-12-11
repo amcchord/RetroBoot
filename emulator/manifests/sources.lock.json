@@ -542,6 +542,18 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-tex-alpha.patch",
+      "sha256": "65874d4304fa08bd727a40f86462508bb721c10f406f466c67496fc6e132e059",
+      "purpose": "graphics (ati-vga R100): texture alpha as the chip uses it: PP_TXFORMAT ALPHA_IN_MAP clear makes the texel's alpha read 1 (X.org's R100 table sends x1r5g5b5 and x8r8g8b8 that way), and ALPHA_MASK_ENABLE keeps texels whose alpha is 0 from being drawn (ATI's RAVE driver sets it for cut-out textures drawn opaque, e.g. Bugdom's clover) (ati-vga.x-tex-alpha, default on; off = texel alpha always used, no mask)",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/patches/classicmac-texture-swap.patch",
       "sha256": "e93f00cc1fcc720e1cd54fba2ceb3b8182ae51b73d811871408e6d045feb2b11",
       "purpose": "ClassicMac 4.8.1 ati/classicmac-texture-swap.patch: swap 16/32-bit ATI 3D textures by texel element size regardless of desktop depth",
