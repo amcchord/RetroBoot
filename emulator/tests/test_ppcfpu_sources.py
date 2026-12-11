@@ -43,6 +43,23 @@ class PPCFPUSources(unittest.TestCase):
             self.assertEqual(e['sha256'], sha(ROOT / e['path']))
             self.assertEqual(sorted(e['files']), sorted(touched(e['path'])))
 
+    def test_ff_fma_hot(self):
+        """The fmadd family's zero-product and exact-product cases inlined
+        into the helpers, the rest out of line, with the same decisions
+        (emulator/tests/ppcfpu conf: hashes equal)."""
+        name = 'emulator/patches/retroboot-ppc-ff-fma-hot.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(touched(name), ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(e['files'], ['target/ppc/fpu_fast.c.inc'])
+        self.assertGreater(paths.index(name), paths.index(R17))
+        body = '\n'.join(added(name))
+        self.assertIn('static inline QEMU_ALWAYS_INLINE int ff_fma_hot(', body)
+        self.assertIn('enum { FF_FMA_DONE, FF_FMA_FAIL, FF_FMA_MORE };', body)
+        self.assertIn('ff_##NAME##_cold(CPUPPCState *env', body)
+        self.assertIn('if (FF_FMA_REST(a, c, b, FLAGS, SINGLE, &r, &inexact)) {', body)
+
     def test_only_target_ppc(self):
         for name in (FAST, VMX, R17):
             for f in touched(name):

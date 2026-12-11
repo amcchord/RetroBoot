@@ -422,6 +422,14 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ppc-ff-fma-hot.patch",
+      "sha256": "0bfbabb624512fa6c728e719716fbfbd7dbf9966a0877f4ee22fd42bc8e147d8",
+      "purpose": "cpu (ppc fast-fpu): the fmadd family's zero-product and exact-product cases inlined into the helpers (no call, stack frame, canary or out-parameters in memory); the single-precision bound and the 128-bit path run out of line. Same decisions and results for every input (emulator/tests/ppcfpu conf)",
+      "files": [
+        "target/ppc/fpu_fast.c.inc"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-via-t2-hold.patch",
       "sha256": "8f44ec141d787fb82608cba14c22b6992b21cfdbc031db38aac0da8c679685c5",
       "purpose": "pre-gray hang type B on slower hosts (emulator/reports/viacal-20261013.md): mos6522-cuda/mos6522-pmu t2-hold (default on, with coherent-timers): while timer 2's interrupt is enabled, an interrupt that falls due while the vCPU is translating code waits until the vCPU has not translated for x-t2-hold-quiet-us (100), at most x-t2-hold-max-us (4000); the counter and the timebase keep host time. The Mac OS ROM times four loops against timer 2 at startup (1 ms, at most 65536 iterations); a loop that runs out first is stored as 0xFFFF, but an interrupt in the dozen instructions between the table pointer's advance and the next timer-2 load makes the handler repeat the store (vector 0x1C overwritten, jump to 0xFFC01244, nanokernel debugger). Under TCG those instructions run for the first time and are translated on the spot (0.15 ms on the lab builder, ~3x on an N5105, instead of ~1 us), and r17's faster branches put the end of the first loop just before the deadline on slower hosts. New bookkeeping of when the vCPU translates: cpu_translation_watch/begin/end/quiet_ns in system/cpu-timers.c around tb_gen_code (one vCPU, TCG without icount). t2-hold=off restores r17's behaviour",
