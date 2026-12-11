@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
 QEMU_PATCH = 'emulator/patches/retroboot-ati-r100.patch'
 OPENBIOS = 'emulator/openbios/retroboot-ati-radeon.patch'
+# fewer synchronous readbacks of 3D output, each with an x- switch (default on)
+READBACK_PATCHES = (
+    'emulator/patches/retroboot-ati-wait-until-idle.patch',
+)
 
 
 def sha(path):
@@ -40,6 +44,25 @@ class ATISources(unittest.TestCase):
         self.assertIn('devfn == s->agp_devfn', code)
         self.assertIn('entry.perm = IOMMU_NONE', code)
 
+    def test_readback_patches_pinned_switchable_and_card_only(self):
+        """In order after the card's patches, only the card's files, each
+        behind a default-on switch whose off position is the old behaviour."""
+        series = [e['path'] for e in LOCK['retroboot_patches']]
+        for a, b in zip(READBACK_PATCHES, READBACK_PATCHES[1:]):
+            self.assertEqual(series.index(a) + 1, series.index(b))
+        self.assertGreater(series.index(READBACK_PATCHES[0]),
+                           series.index('emulator/patches/classicmac-texture-swap.patch'))
+        for name in READBACK_PATCHES:
+            entry = next(e for e in LOCK['retroboot_patches'] if e['path'] == name)
+            self.assertEqual(entry['sha256'], sha(ROOT / name))
+            self.assertEqual(sorted(entry['files']), sorted(touched(name)))
+            for f in entry['files']:
+                self.assertTrue(f.startswith('hw/display/ati'), f)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-wait-until-idle.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-wait-until-idle", ATIVGAState, wait_until_idle, true)', code)
+        self.assertIn('case WAIT_UNTIL:', code)
+        self.assertIn('if (ati_is_radeon(s)) {', code)
+
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']
         i = [e['path'] for e in series].index(QEMU_PATCH)
@@ -49,6 +72,7 @@ class ATISources(unittest.TestCase):
                           if ati_files & set(e['files']) and
                           e['path'] not in ('emulator/patches/retroboot-macosx-agp.patch',
                                             'emulator/patches/classicmac-texture-swap.patch',
+                                            *READBACK_PATCHES,
                                             'emulator/pippin/qemu-pippin-build.patch',
                                         'emulator/oldworld/qemu-oldworld-build.patch')])
         self.assertEqual(series[i]['sha256'], sha(ROOT / QEMU_PATCH))

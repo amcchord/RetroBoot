@@ -550,6 +550,16 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-wait-until-idle.patch",
+      "sha256": "d8862e500e513ad7aa68410271737356e7f19a3a8e5f579129f6382a7d80c292",
+      "purpose": "graphics (ati-vga R100): WAIT_UNTIL reads back the 2D and 3D idle-clean bits once the engine is idle (ati-vga.x-wait-until-idle, default on; off = the stored value only). Mac OS 9's ATI driver (ARMQSSynchronize) polls it up to 100 times 1 ms apart and stops early only on those bits, which RAVE never writes, so every sync waited 100 ms",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_int.h",
+        "hw/display/ati_regs.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
