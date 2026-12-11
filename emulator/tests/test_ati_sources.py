@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
+TEX_ALPHA = 'emulator/patches/retroboot-ati-tex-alpha.patch'
 QEMU_PATCH = 'emulator/patches/retroboot-ati-r100.patch'
 OPENBIOS = 'emulator/openbios/retroboot-ati-radeon.patch'
 
@@ -47,7 +48,7 @@ class ATISources(unittest.TestCase):
         ati_files = set(series[i]['files'])
         self.assertFalse([e['path'] for e in series[i + 1:]
                           if ati_files & set(e['files']) and
-                          e['path'] not in ('emulator/patches/retroboot-macosx-agp.patch',
+                          e['path'] not in (TEX_ALPHA, 'emulator/patches/retroboot-macosx-agp.patch',
                                             'emulator/patches/classicmac-texture-swap.patch',
                                             'emulator/pippin/qemu-pippin-build.patch',
                                         'emulator/oldworld/qemu-oldworld-build.patch')])
@@ -56,6 +57,22 @@ class ATISources(unittest.TestCase):
         ob = LOCK['firmware_build']['openbios']['retroboot']['patches']
         self.assertEqual(ob[-1]['path'], OPENBIOS)
         self.assertEqual(ob[-1]['sha256'], sha(ROOT / OPENBIOS))
+
+    def test_texture_alpha(self):
+        """ALPHA_IN_MAP and ALPHA_MASK_ENABLE as the chip uses them, in the
+        card's files only, behind a switch whose off position is the old
+        sampling."""
+        entry = next(e for e in LOCK['retroboot_patches'] if e['path'] == TEX_ALPHA)
+        self.assertEqual(entry['sha256'], sha(ROOT / TEX_ALPHA))
+        self.assertEqual(sorted(entry['files']), sorted(touched(TEX_ALPHA)))
+        for f in entry['files']:
+            self.assertTrue(f.startswith('hw/display/ati'), f)
+        code = '\n'.join(added(TEX_ALPHA))
+        self.assertIn('DEFINE_PROP_BOOL("x-tex-alpha", ATIVGAState, tex_alpha, true)', code)
+        self.assertIn('if (s->tex_alpha) {', code)                     # the off position
+        self.assertIn('tu->opaque = !(fmt & (1u << 6));', code)        # ALPHA_IN_MAP
+        self.assertIn('tu->alpha_mask = fmt & (1u << 28);', code)      # ALPHA_MASK_ENABLE
+        self.assertIn('T[u].a < amask[u]) discard;', code)
 
     def test_only_the_ati_device(self):
         for f in touched(QEMU_PATCH):
