@@ -60,6 +60,21 @@ class PPCFPUSources(unittest.TestCase):
         self.assertIn('ff_##NAME##_cold(CPUPPCState *env', body)
         self.assertIn('if (FF_FMA_REST(a, c, b, FLAGS, SINGLE, &r, &inexact)) {', body)
 
+    def test_vmx_fma3(self):
+        """vmaddfp and vnmsubfp with the host's FMA3 when detected, falling
+        back to the SSE2 lanes for any other vector."""
+        name = 'emulator/patches/retroboot-ppc-vmx-fma3.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(sorted(e['files']), sorted(touched(name)))
+        self.assertEqual(sorted(touched(name)), ['target/ppc/int_helper.c',
+                                                 'target/ppc/vmx_fast.c.inc'])
+        body = '\n'.join(added(name))
+        self.assertIn('have = __builtin_cpu_supports("fma");', body)
+        self.assertIn('return fv4_madd(r, a, c, b, nmsub);', body)
+        self.assertIn('(fv_have_fma() ? fv4_madd_fma(r, a, c, b, nmsub)', body)
+
     def test_only_target_ppc(self):
         for name in (FAST, VMX, R17):
             for f in touched(name):
