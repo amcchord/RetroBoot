@@ -43,6 +43,55 @@ class PPCFPUSources(unittest.TestCase):
             self.assertEqual(e['sha256'], sha(ROOT / e['path']))
             self.assertEqual(sorted(e['files']), sorted(touched(e['path'])))
 
+    def test_ff_fma_hot(self):
+        """The fmadd family's zero-product and exact-product cases inlined
+        into the helpers, the rest out of line, with the same decisions
+        (emulator/tests/ppcfpu conf: hashes equal)."""
+        name = 'emulator/patches/retroboot-ppc-ff-fma-hot.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(touched(name), ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(e['files'], ['target/ppc/fpu_fast.c.inc'])
+        self.assertGreater(paths.index(name), paths.index(R17))
+        body = '\n'.join(added(name))
+        self.assertIn('static inline QEMU_ALWAYS_INLINE int ff_fma_hot(', body)
+        self.assertIn('enum { FF_FMA_DONE, FF_FMA_FAIL, FF_FMA_MORE };', body)
+        self.assertIn('ff_##NAME##_cold(CPUPPCState *env', body)
+        self.assertIn('if (FF_FMA_REST(a, c, b, FLAGS, SINGLE, &r, &inexact)) {', body)
+
+    def test_vmx_fma3(self):
+        """vmaddfp and vnmsubfp with the host's FMA3 when detected, falling
+        back to the SSE2 lanes for any other vector."""
+        name = 'emulator/patches/retroboot-ppc-vmx-fma3.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(sorted(e['files']), sorted(touched(name)))
+        self.assertEqual(sorted(touched(name)), ['target/ppc/int_helper.c',
+                                                 'target/ppc/vmx_fast.c.inc'])
+        body = '\n'.join(added(name))
+        self.assertIn('have = __builtin_cpu_supports("fma");', body)
+        self.assertIn('return fv4_madd(r, a, c, b, nmsub);', body)
+        self.assertIn('(fv_have_fma() ? fv4_madd_fma(r, a, c, b, nmsub)', body)
+
+    def test_ff_lazy_exact(self):
+        """Single-precision results test exactness only when rounding to
+        single needs it (emulator/tests/ppcfpu conf: hashes equal)."""
+        name = 'emulator/patches/retroboot-ppc-ff-lazy-exact.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(touched(name), ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(e['files'], ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(paths.index(name),
+                         paths.index('emulator/patches/retroboot-ppc-vmx-fma3.patch') + 1)
+        body = '\n'.join(added(name))
+        self.assertIn('#define FF_TO_SINGLE_LAZY(s, EXACT, res, inexact)', body)
+        self.assertIn('(lo_ == 0 || lo_ == FF_S_HALF) ? (EXACT) : false', body)
+        self.assertIn('FF_TO_SINGLE_LAZY(s, ff_sum_exact(da, db, s), res, inexact)', body)
+        self.assertIn('FF_TO_SINGLE_LAZY(t, ff_sum_exact(p, db, t), res, inexact)', body)
+
     def test_only_target_ppc(self):
         for name in (FAST, VMX, R17):
             for f in touched(name):
