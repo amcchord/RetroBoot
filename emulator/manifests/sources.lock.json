@@ -560,6 +560,17 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-2d-sync-range.patch",
+      "sha256": "c2302559828f7d5b7f0620fc819e0c93eccc82642a703827c090284565a7314e",
+      "purpose": "graphics (ati-vga R100): a 2D blit reads back only the 3D render targets it reads or writes, and those of a host-data blit still open (ati-vga.x-2d-sync-range, default on; off = every target, as before). Mac OS's ATI drivers upload textures with 2D host-data blits, and each one read back every target",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",

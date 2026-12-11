@@ -14,6 +14,7 @@ OPENBIOS = 'emulator/openbios/retroboot-ati-radeon.patch'
 # fewer synchronous readbacks of 3D output, each with an x- switch (default on)
 READBACK_PATCHES = (
     'emulator/patches/retroboot-ati-wait-until-idle.patch',
+    'emulator/patches/retroboot-ati-2d-sync-range.patch',
 )
 
 
@@ -62,6 +63,10 @@ class ATISources(unittest.TestCase):
         self.assertIn('DEFINE_PROP_BOOL("x-wait-until-idle", ATIVGAState, wait_until_idle, true)', code)
         self.assertIn('case WAIT_UNTIL:', code)
         self.assertIn('if (ati_is_radeon(s)) {', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-2d-sync-range.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-2d-sync-range", ATIVGAState, sync2d_range, true)', code)
+        self.assertIn('ati_3d_sync(s, ATI_SYNC_2D);', code)
+        self.assertIn('void ati_3d_sync_vram(ATIVGAState *s, const uint64_t (*r)[2], int n)', code)
 
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']
