@@ -571,6 +571,16 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-track-retire.patch",
+      "sha256": "5b806902ad8caa501ca3ec99c830f70c1c4e8a0805d1103829ddf4ffa23f96cd",
+      "purpose": "graphics (ati-vga R100): a render target defined over VRAM that other tracked targets cover retires them, after reading back what GL still owns there (ati-vga.x-track-retire, default on; off = they stay). Bugdom's level allocates its back buffer inside the one its menus used; the stale target kept each frame's 2D clear from being done as a GL clear",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
