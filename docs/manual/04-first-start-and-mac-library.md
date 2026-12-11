@@ -10,7 +10,7 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 ## Unified First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac or Pippin`)
 
-If no Mac or Pippin console is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **6.1.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
+If no Mac or Pippin console is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **6.2.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in Platinum interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -60,7 +60,7 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 | --- | --- | --- |
 | **Startup Disk** | Always | Choose which Mac or Pippin console starts next, open per-machine **Options…** (RAM, G4/G5 switch, G5 CPUs & Radeon 9800/7000/VGA, or Pippin video/RAM/boot mode), manage **Checkpoints…** (including **Fresh Install**), run **Set Up Mac or Pippin…**, create **New Blank Disk…** (2–64 GB), **Start Up from CD…**, eject mounted USB Share drives, and toggle **Start Mac OS automatically** / **Show progress while Mac OS starts**. |
 | **Display & Sound** | Always | Four-tab control panel (`Monitor`, `Sound`, `Keyboard`, plus `Pi Display` on Raspberry Pi) with a live **Main Volume** slider and **Mute** toggle pinned at the bottom. **Apply** keeps the window open; **Close** (or **Cancel** while changes are unsaved) leaves it. |
-| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, **Tap to click** (`input.tap_to_click`), and **Touch gestures**. |
+| **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, **Tap to click** (`input.tap_to_click`), **Touch gestures**, and **Touchscreen orientation** (`input.touch_transform` when a touchscreen is connected). |
 | **Network & Web Access** | Always | Connect to Wi-Fi (**Wi-Fi…**), view the Web UI address, **QR code**, 6-digit pairing code (with **New Code** regeneration), and TLS certificate SHA-256 fingerprint, toggle **Allow web management**, or jump to **Web Helper…**. |
 | **Printers…** | Always (`3.3.0+`) | Configure Mac OS 9's virtual **Color LaserWriter 12/600 PS** (`Save as PDF` in `RetroBoot Share/Printed PDFs` or Linux CUPS printer queues), toggle **Also save PDF copy**, run **Test Page**, **Find Printers…** (mDNS/IPP/USB discovery), or **Add by IP…**. |
 | **Modern Web Helper** | When available (`3.2.0+`) | Live status and translated page count, enable/disable toggle, **Page view** (`Automatic` / `Simplified pages` / `Full pages`), old home pages → System 7 Today, search engine choice, LAN access toggle, and local **Whitelist…** management. |
@@ -226,7 +226,9 @@ All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalo
 
 <img src="../images/manual/zero2w-system755.png" width="640" alt="System 7.5.5 running on Raspberry Pi Zero 2 W">
 
-- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games. On `x86_64` PCs, **RetroBoot 6.1.0 recommends running Mac OS X 10.4 Tiger as a Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) with ATI Radeon 9800 3D acceleration** (**Full GL**, `gl=on`), and provides a guided ROM download/USB setup if the 128 KB Mac FCode ROM is not installed yet (**10.3.9 Panther · Period Edition** and **10.2.8 Jaguar** run on **Power Mac G4**, and you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web `#/machine`).
+- **Mac OS X 10.2.8 Jaguar, 10.3.9 Panther & 10.4.11 Tiger (Period & Tiger Deluxe):** For x86-64 PCs wanting PowerPC Aqua nostalgia. The Period editions bundle period-authentic apps (Camino, VLC, Smultron, Audacity, Fugu, Maelstrom, GLtron), while **Tiger Deluxe** adds **iLife ’06**, **Quake III Arena**, and period PowerPC games. On `x86_64` PCs, **RetroBoot 6.2.0 recommends running Mac OS X 10.4 Tiger as a Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) with ATI Radeon 9800 3D acceleration** (**Full GL**, `gl=on`), and provides a guided ROM download/USB setup if the 128 KB Mac FCode ROM is not installed yet (**10.3.9 Panther · Period Edition** and **10.2.8 Jaguar** run on **Power Mac G4**, and you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web `#/machine`).
+
+*(Also in **Startup Disk → Options…** and Web **`#/storage` / `#/machine`**, per-machine memory choices for **Old World PowerPC** [`64`, `128`, `256`, `512 MB`] and **Compact 68k** [`512 KB`–`4 MB`] stay isolated per machine without affecting New World PowerPC Mac OS 9 memory settings.)*
 
 ---
 

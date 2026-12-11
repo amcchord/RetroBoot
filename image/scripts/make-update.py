@@ -42,6 +42,7 @@ FIRMWARE_DIRS = ("usr/lib/retroboot/qemu/share/qemu",)
 # ClassicMac and RetroBoot, allowed by exact path; nothing else ROM-like in qemu-m68k.
 FIRMWARE_FILES = ("usr/lib/retroboot/qemu-m68k/share/qemu/mac_qfb.rom",
                   "usr/lib/retroboot/qemu-m68k/share/qemu/classicvirtio-68k.rom")
+GEMINI_BOOT_FILES = ("usr/lib/retroboot/gemini/boot/boot.img",)
 # Apple ROMs by SHA-256: refused anywhere, whatever their name (the Quadra 800 ROM travels
 # with each 68k Mac on RBDATA, never in an update).
 APPLE_ROMS = {"05ad753fb594e656cf078023ec189e09e2a7655a780de993b75b8c51ed6b09ca"}   # Quadra 610/650/800
@@ -95,6 +96,10 @@ def audit(root):
             p = os.path.join(dirpath, n)
             low = n.lower()
             relp = os.path.relpath(p, root)
+            if relp in GEMINI_BOOT_FILES:
+                if not os.path.islink(p) and os.path.getsize(p) > 512 * 1024 * 1024:
+                    problems.append(f"{relp} is larger than 512 MiB")
+                continue
             if n in FORBIDDEN_NAMES or (low.endswith(FORBIDDEN_SUFFIX) and not rel.startswith(FIRMWARE_DIRS)
                                         and relp not in FIRMWARE_FILES):
                 problems.append(relp)
@@ -118,7 +123,9 @@ def target_arch(arch, root, boot):
         return arch
     if boot.get("arch") in ("x86_64", "arm64"):
         return boot["arch"]
-    if boot.get("board") == "rpi" or os.path.isfile(os.path.join(root, "usr/lib/retroboot/rpi-profile.json")):
+    if (boot.get("board") in ("rpi", "gemini")
+            or os.path.isfile(os.path.join(root, "usr/lib/retroboot/rpi-profile.json"))
+            or os.path.isfile(os.path.join(root, "usr/lib/retroboot/gemini/boot/kernel.json"))):
         return "arm64"
     return "x86_64"
 
@@ -147,6 +154,23 @@ def build(a):
     audit(root)
     rel = json.load(open(os.path.join(root, "usr/lib/retroboot/release.json")))
     boot = json.load(open(a.boot_json))
+    board = boot.get("board", "pc")
+    gemini_bootimg_sha256 = None
+    if board == "gemini":
+        g_bootimg = os.path.join(root, "usr/lib/retroboot/gemini/boot/boot.img")
+        g_kjson = os.path.join(root, "usr/lib/retroboot/gemini/boot/kernel.json")
+        missing = [p for p in ("usr/lib/retroboot/gemini/boot/boot.img",
+                               "usr/lib/retroboot/gemini/boot/kernel.json")
+                   if not os.path.isfile(os.path.join(root, p))]
+        if missing:
+            sys.exit("make-update: Gemini root is missing staged boot files: " + ", ".join(missing))
+        try:
+            json.load(open(g_kjson))
+        except (OSError, ValueError) as exc:
+            sys.exit(f"make-update: invalid Gemini kernel.json: {exc}")
+        gemini_bootimg_sha256 = sha256(g_bootimg)
+        if boot.get("gemini_bootimg_sha256") and boot["gemini_bootimg_sha256"] != gemini_bootimg_sha256:
+            sys.exit("make-update: boot.json gemini_bootimg_sha256 does not match rootfs boot.img")
     tree = os.path.join(root, "usr/lib/retroboot/hostd/retroboot/update/tree.py")
     if not os.path.isfile(tree):
         sys.exit("make-update: the root has no Software Update support (hostd without retroboot/update)")
@@ -196,7 +220,6 @@ def build(a):
                       ["-Xcompression-level", "19"] if a.compression == "zstd" else []) + pseudo, check=True)
     print(f"root.sqfs: {os.path.getsize(os.path.join(out, 'root.sqfs'))} bytes ({time.time() - t0:.0f} s)",
           file=sys.stderr)
-    board = boot.get("board", "pc")
     model = target_model(getattr(a, "model", ""), root, boot) if board == "rpi" else ""
     if board == "rpi":
         if not model:
@@ -209,8 +232,19 @@ def build(a):
         if missing:
             sys.exit("make-update: Pi root is missing staged boot files under usr/lib/retroboot/boot/bootfs/: "
                      + ", ".join(missing))
-    kernels = sorted(os.listdir(os.path.join(root, "lib/modules")))
+    mod_dir = os.path.join(root, "lib/modules")
+    if not os.path.isdir(mod_dir):
+        mod_dir = os.path.join(root, "usr/lib/modules")
+    kernels = sorted(os.listdir(mod_dir)) if os.path.isdir(mod_dir) else []
     schema = int(rel.get("settings_schema") or 1)
+    kernel_cmdline = boot.get("kernel_cmdline") or ("gemini" if board == "gemini" else None)
+    if not kernel_cmdline:
+        sys.exit("make-update: boot.json is missing kernel_cmdline")
+    boot_section = {"files_sha256": boot.get("files_sha256"), "grub": boot.get("grub")}
+    if boot.get("bootfs_files_sha256"):
+        boot_section["bootfs_files_sha256"] = boot["bootfs_files_sha256"]
+    if gemini_bootimg_sha256:
+        boot_section["gemini_bootimg_sha256"] = gemini_bootimg_sha256
     manifest = {
         "format": "retroboot-update/1",
         "product": "RetroBoot",
@@ -225,9 +259,8 @@ def build(a):
         "min_version": a.min_version,
         "settings_schema": schema,
         "settings_schema_min": min(schema, a.settings_schema_min),
-        "kernel": {"version": kernels[-1] if kernels else None, "cmdline": boot["kernel_cmdline"]},
-        "boot": {"files_sha256": boot.get("files_sha256"), "grub": boot.get("grub"),
-                 **({"bootfs_files_sha256": boot["bootfs_files_sha256"]} if boot.get("bootfs_files_sha256") else {})},
+        "kernel": {"version": kernels[-1] if kernels else None, "cmdline": kernel_cmdline},
+        "boot": boot_section,
         "root": {"member": "root.sqfs", "format": "squashfs", "compression": a.compression,
                  "bytes": os.path.getsize(os.path.join(out, "root.sqfs")),
                  "sha256": sha256(os.path.join(out, "root.sqfs")),

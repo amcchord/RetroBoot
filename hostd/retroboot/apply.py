@@ -32,8 +32,8 @@ DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.scaling", 
 # What GRUB's background (rb-bootdisplay) depends on: the grid, the orientation and the startup indicator.
 BOOT_DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.rotation", "startup.progress_indicator")
 INPUT_KEYS = ("input.swap_command_option", "input.recovery_chord", "input.pointer_speed",
-              "input.mouse_dpi", "input.touch_gestures", "input.gamepad_mode", "input.natural_scroll",
-              "input.tap_to_click",
+              "input.mouse_dpi", "input.touch_gestures", "input.touch_transform", "input.gamepad_mode",
+              "input.natural_scroll", "input.tap_to_click",
               "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map")
 SET_CONFIG_KEYS = ("input.gamepad_mode", "input.natural_scroll",
                    "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map")
@@ -82,21 +82,20 @@ class ApplyEngine:
 
     def input_config(self) -> dict:
         a = self.settings.applied
+        cfg = self.app.cfg
+        tt = getattr(cfg, "touch_transform", "") or a.get("input.touch_transform", "none")
         out = {"swap_command_option": a["input.swap_command_option"],
                "recovery_chord": a["input.recovery_chord"],
                "pointer_speed": a["input.pointer_speed"],
                "legacy_mouse": a["input.legacy_mouse"],
                "mouse_dpi": a["input.mouse_dpi"],
                "touch_gestures": a.get("input.touch_gestures", True),
+               "touch_transform": tt,
                "tap_to_click": a.get("input.tap_to_click", True)}
         # Gemini PDA: its keyboard's keycaps (presenter gemkbd.c); lab: touchscreen axes.
-        # Sent only when they apply, so a PC's request is unchanged.
-        cfg = self.app.cfg
         plat = getattr(self.app, "platform", None)
         if plat is not None and plat.is_gemini:
             out["keyboard_layout"] = (getattr(cfg, "gemini_keyboard", "") or "us").lower()
-        if getattr(cfg, "touch_transform", ""):
-            out["touch_transform"] = cfg.touch_transform
         return out
 
     async def push_display(self) -> bool:

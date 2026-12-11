@@ -124,6 +124,7 @@ function normalizeHostGraphics(s) {
     return {
       cards: Array.isArray(hg.cards) ? hg.cards : [],
       accel_3d: hg.accel_3d && typeof hg.accel_3d === 'object' ? hg.accel_3d : {},
+      virtualbox_guest: hg.virtualbox_guest && typeof hg.virtualbox_guest === 'object' ? hg.virtualbox_guest : null,
     };
   }
   const g = (s && s.graphics) || {};
@@ -147,6 +148,7 @@ function normalizeHostGraphics(s) {
       renderer: renderer || null,
       reason: supported ? null : g5.reason || hgl.reason || null,
     },
+    virtualbox_guest: null,
   };
 }
 
@@ -184,6 +186,10 @@ function graphicsSummaryRows(s) {
   } else {
     rows.push(['3D acceleration', `Unavailable (${friendly3dReason(accel, cards)})`]);
   }
+  const vb = hg.virtualbox_guest;
+  if (vb && vb.note && !(s && s.versions && s.versions['VirtualBox integration'])) {
+    rows.push(['VirtualBox integration', sanitizeGpuText(vb.note)]);
+  }
   return rows;
 }
 
@@ -214,6 +220,12 @@ function graphicsHardwareBlock() {
   const statusBadge = badge(supported ? 'Supported' : checking ? 'Checking…' : 'Unavailable', supported ? 'ok' : checking ? 'pending' : 'warning');
   const statusSummary = supported ? accelDetailText(accel) : checking ? 'Probing graphics hardware…' : 'Software fallback active';
   rows.push(['3D acceleration', h('span', null, statusBadge, ' ', statusSummary)]);
+  if (hg.virtualbox_guest) {
+    const vb = hg.virtualbox_guest;
+    const vbBadge = badge(vb.vboxguest_loaded ? 'Built-in active' : 'Module not loaded', vb.vboxguest_loaded ? 'ok' : 'warning');
+    const vbText = sanitizeGpuText(vb.note || 'Built-in VirtualBox integration active; X11 Guest Additions ISO not needed. Use RetroBoot Share or Web Files for file transfer.');
+    rows.push(['VirtualBox integration', h('span', null, vbBadge, ' ', vbText)]);
+  }
 
   const out = [kv(rows)];
   if (!supported) {

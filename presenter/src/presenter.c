@@ -1621,10 +1621,24 @@ static void guest_key(struct presenter *p, int q, bool down);
 
 static void rel_flush_buttons(struct presenter *p)
 {
-    for (int i = 0; i < p->rel_nbuttons; i++)
-        rb_guest_send_button(&p->guest, p->rel_buttons[i] >> 1, p->rel_buttons[i] & 1);
-    p->rel_nbuttons = 0;
-    if (!p->ctrl_right_active && p->ctrl_right_key_held) {
+    uint32_t seen = 0;
+    int i = 0;
+    for (; i < p->rel_nbuttons; i++) {
+        uint8_t b = p->rel_buttons[i] >> 1;
+        bool down = p->rel_buttons[i] & 1;
+        uint32_t bit = b < 3 ? (1u << b) : 0;
+        if (bit && (seen & bit))
+            break; /* space up/down on the same button by one REL_REPORT_MS tick */
+        rb_guest_send_button(&p->guest, b, down);
+        seen |= bit;
+    }
+    if (i < p->rel_nbuttons) {
+        memmove(p->rel_buttons, p->rel_buttons + i, (size_t)(p->rel_nbuttons - i));
+        p->rel_nbuttons -= i;
+    } else {
+        p->rel_nbuttons = 0;
+    }
+    if (p->rel_nbuttons == 0 && !p->ctrl_right_active && p->ctrl_right_key_held) {
         p->ctrl_right_key_held = false;
         guest_key(p, RB_Q_CTRL, false);
     }
@@ -1649,8 +1663,8 @@ static void rel_report(struct presenter *p)
         : rb_osx_next_report(&left, &frac, &nx, &ny);
     if (!more)
         rel_flush_buttons(p); /* QEMU keeps the order: the move, then the clicks */
-    if (sent)
-        rb_timer_arm(p->rel_timer, REL_REPORT_MS); /* also spaces out the next move */
+    if (sent || p->rel_nbuttons > 0)
+        rb_timer_arm(p->rel_timer, REL_REPORT_MS); /* also spaces out the next move or button release */
 }
 
 static void rel_timer_fn(void *data)
@@ -1661,8 +1675,11 @@ static void rel_timer_fn(void *data)
 static void guest_button_send(struct presenter *p, uint32_t b, bool down)
 {
     if (abs_as_relative(p) && rb_timer_armed(p->rel_timer) && b < 128) {
-        if (p->rel_nbuttons == (int)sizeof p->rel_buttons)
-            rel_flush_buttons(p);
+        if (p->rel_nbuttons == (int)sizeof p->rel_buttons) {
+            rb_guest_send_button(&p->guest, p->rel_buttons[0] >> 1, p->rel_buttons[0] & 1);
+            memmove(p->rel_buttons, p->rel_buttons + 1, sizeof p->rel_buttons - 1);
+            p->rel_nbuttons--;
+        }
         p->rel_buttons[p->rel_nbuttons++] = (uint8_t)(b << 1 | down);
         return;
     }
@@ -2616,6 +2633,7 @@ static void release_guest_input(struct presenter *p, const char *why)
             rb_guest_send_gamepad(&p->guest, 0);
     }
     p->pippin_sent_mask = 0;
+    p->pen_buttons = 0;
     clear_forwarded(p);
     if (any)
         rb_log("input: released held guest keys/buttons (%s)", why);
@@ -3316,6 +3334,7 @@ static void guest_cursor(void *data) { update_hw_cursor_damage(data); }
 static void guest_mouse(void *data) { update_hw_cursor_damage(data); }
 
 static void panel_tick(struct presenter *p);
+static void touch_arm(struct presenter *p);
 
 /* ------------------------------------------------------------------ */
 /* scenes                                                              */
@@ -3326,6 +3345,18 @@ static void set_scene(struct presenter *p, enum rb_scene scene, enum rb_reveal r
     if (old != scene) {
         p->wheel_acc = 0;
         p->wheel_h_acc = 0;
+        if (p->gesture.ndown || p->gesture.release_at) {
+            rb_gesture_cancel(&p->gesture);
+            touch_arm(p);
+        }
+        p->pen_buttons = 0;
+        if (old == RB_SCENE_PANEL) {
+            p->panel_buttons = 0;
+            if (p->ui && p->s > 0)
+                rbui_pointer(p->ui, (int)(p->px / p->s), (int)(p->py / p->s), 0);
+        } else if (scene == RB_SCENE_PANEL) {
+            p->panel_buttons = 0;
+        }
     }
     if (old == RB_SCENE_GUEST && scene != RB_SCENE_GUEST)
         release_guest_input(p, "scene change");
@@ -3985,7 +4016,7 @@ static void clamp_guest_pointer(struct presenter *p)
 
 static void panel_pointer(struct presenter *p)
 {
-    if (p->scene == RB_SCENE_PANEL && p->ui) {
+    if (p->scene == RB_SCENE_PANEL && p->ui && p->s > 0) {
         panel_tick(p);
         rbui_pointer(p->ui, (int)(p->px / p->s), (int)(p->py / p->s), p->panel_buttons);
     }
@@ -4368,6 +4399,22 @@ static void g_pan(void *data, double dx, double dy)
         on_scroll_h(p, rb_touch_pan_v120(dx, k));
 }
 
+static void g_menu(void *data)
+{
+    struct presenter *p = data;
+    touch_input(p);
+    if (p->diag.visible)
+        return;
+    if (preboot_view(p)) {
+        touch_preboot(p, "touch");
+        return;
+    }
+    if (p->scene == RB_SCENE_GUEST) {
+        release_guest_input(p, "three-finger tap");
+        on_chord(p);
+    }
+}
+
 static void on_touch(void *data, const struct rb_input_dev *d, enum rb_touch_kind kind, int slot, double nx,
                      double ny)
 {
@@ -4433,13 +4480,20 @@ static void on_tablet(void *data, const struct rb_input_dev *d, bool prox, doubl
             pen_button(p, b, false);
         return;
     }
-    if (d->direct) {
-        double x, y;
-        rb_touch_transform_apply(p->touch_transform, &nx, &ny);
-        touch_frame_point(touch_output_for(p, d), nx, ny, &x, &y);
-        g_point(p, x, y);
-    } else {
-        on_abs_norm(p, nx, ny, false);
+    if (isfinite(nx) && isfinite(ny)) {
+        if (d->direct) {
+            double x, y;
+            rb_touch_transform_apply(p->touch_transform, &nx, &ny);
+            touch_frame_point(touch_output_for(p, d), nx, ny, &x, &y);
+            g_point(p, x, y);
+        } else {
+            double x, y;
+            bool guest_active = p->scene == RB_SCENE_GUEST && p->layout_ok && p->guest.px;
+            rb_tablet_map_indirect(nx, ny, guest_active, p->guest.width, p->guest.height,
+                                   p->layout.dst.x, p->layout.dst.y, p->layout.dst.w, p->layout.dst.h,
+                                   p->W, p->H, &x, &y);
+            g_point(p, x, y);
+        }
     }
     if (tip >= 0)
         pen_button(p, 0, tip == 1);
@@ -4513,8 +4567,10 @@ static cJSON *input_json(struct presenter *p)
 static void on_devices_changed(void *data)
 {
     struct presenter *p = data;
-    if (p->gesture.ndown)
+    if (p->gesture.ndown || p->gesture.release_at) {
         rb_gesture_cancel(&p->gesture);
+        touch_arm(p);
+    }
     cJSON *ev = new_event("input");
     cJSON *in = input_json(p);
     cJSON *c;
@@ -5496,6 +5552,7 @@ static void on_request(void *data, const cJSON *req)
         if (in.has_touch_gestures && in.touch_gestures != p->touch_gestures) {
             p->touch_gestures = in.touch_gestures;
             rb_gesture_cancel(&p->gesture);
+            touch_arm(p);
         }
         if (in.has_tap_to_click) {
             p->tap_to_click = in.tap_to_click;
@@ -5887,7 +5944,7 @@ int rb_presenter_main(const struct rb_opts *opts)
         p->touch_transform = tt > 0 ? tt : 0;
     }
     {
-        struct rb_gesture_cb gcb = {g_point, g_button, g_pan};
+        struct rb_gesture_cb gcb = {g_point, g_button, g_pan, g_menu};
         rb_gesture_init(&p->gesture, &gcb, p);
     }
     p->badge_gx = -1;

@@ -1,9 +1,14 @@
 """Gemini PDA image configuration (image/gemini/): static checks, no build."""
 import configparser
+import hashlib
+import importlib.util
+import json
+import os
 import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -116,6 +121,8 @@ class RootfsTest(unittest.TestCase):
             subprocess.run([shell, '-n', str(p)], check=True)
         for p in sorted((GEMINI / 'scripts').glob('*.sh')) + sorted((GEMINI / 'lab').glob('*.sh')) + [GEMINI / 'build.sh']:
             subprocess.run(['bash', '-n', str(p)], check=True)
+        subprocess.run(['sh', '-n', str(GEMINI / 'initrd/init')], check=True)
+        subprocess.run(['bash', '-n', str(GEMINI / 'initrd/tests/run-qemu-tests.sh')], check=True)
 
 
 class PartLibTest(unittest.TestCase):
@@ -209,6 +216,160 @@ class BootOkTest(unittest.TestCase):
             self.assertEqual(subprocess.run(['sh', '-c', sh]).returncode, 0)
             tcp.write_text('  sl  local_address rem_address   st\n   0: 00000000:0016 0100007F:1234 01 x\n')
             self.assertNotEqual(subprocess.run(['sh', '-c', sh]).returncode, 0)
+
+
+class GeminiABSlotInitAndUpdateTest(unittest.TestCase):
+    def test_initrd_slots_env_and_data_migration_helpers(self):
+        init_text = (GEMINI / 'initrd/init').read_text()
+        self.assertIn('RB_DATA_SUBDIR=retroboot-data', init_text)
+        self.assertIn('RB_SLOTS_ENV=.retroboot-slots.env', init_text)
+        self.assertIn('RB_SLOT=$RB_SLOT', init_text)
+        self.assertIn('RB_TRIAL=$RB_TRIAL', init_text)
+
+        fns = init_text[init_text.index('rb_slot_subdir()'):init_text.index('rb_resolve_in_root()')]
+        fns = fns[:fns.index('# ---- Failure paths')]
+        with tempfile.TemporaryDirectory() as d:
+            mnt = pathlib.Path(d) / 'linux'
+            tmp = pathlib.Path(d) / 'tmp'
+            mnt.mkdir()
+            tmp.mkdir()
+            (mnt / 'retroboot/var/lib/retroboot/config').mkdir(parents=True)
+            (mnt / 'retroboot/var/lib/retroboot/config/mark').write_text('ok\n')
+            (mnt / 'retroboot/usr/sbin').mkdir(parents=True)
+            (mnt / 'retroboot/sbin').symlink_to('usr/sbin')
+            (mnt / 'retroboot/usr/sbin/init').write_text('#!/bin/sh\n')
+            (mnt / 'retroboot/usr/sbin/init').chmod(0o755)
+            (mnt / 'retroboot-b/usr/sbin').mkdir(parents=True)
+            (mnt / 'retroboot-b/sbin').symlink_to('usr/sbin')
+            (mnt / 'retroboot-b/usr/sbin/init').write_text('#!/bin/sh\n')
+            (mnt / 'retroboot-b/usr/sbin/init').chmod(0o755)
+
+            sh = f'''
+set -eu
+LINUX_MNT={mnt}
+RB_SLOTS_ENV=.retroboot-slots.env
+RB_DATA_SUBDIR=retroboot-data
+RB_ROOT_SUBDIR=retroboot
+RB_LINUX_DEV=/dev/fake
+rb_log() {{ :; }}
+rb_fallback() {{ echo "FALLBACK:$*" >&2; exit 1; }}
+{fns.replace('/tmp/slots.env.new', str(tmp / 'slots.env.new'))}
+rb_write_slots_env a b 1 0
+rb_load_slots_env
+echo "loaded:$RB_ENV_ACTIVE:$RB_ENV_NEXT:$RB_ENV_TRIES:$RB_ENV_OTHER_OK:$RB_ENV_SRC"
+rb_prepare_data
+[ -f "$LINUX_MNT/retroboot-data/config/mark" ]
+[ -d "$LINUX_MNT/retroboot/var/lib/retroboot" ]
+'''
+            res = subprocess.run(['sh', '-c', sh], capture_output=True, text=True, check=True)
+            self.assertIn('loaded:a:b:1:0:primary', res.stdout)
+            env_bytes = (mnt / '.retroboot-slots.env').read_bytes()
+            self.assertEqual(len(env_bytes), 1024)
+            self.assertEqual(len((mnt / '.retroboot-slots.env.bak').read_bytes()), 1024)
+            self.assertTrue(env_bytes.startswith(b'# GRUB Environment Block\n'))
+
+            # Corrupt primary -> falls back to .bak
+            (mnt / '.retroboot-slots.env').write_bytes(b'garbage')
+            sh2 = f'''
+set -eu
+LINUX_MNT={mnt}
+RB_SLOTS_ENV=.retroboot-slots.env
+rb_log() {{ :; }}
+{fns.replace('/tmp/slots.env.new', str(tmp / 'slots.env.new'))}
+rb_load_slots_env
+echo "fallback_load:$RB_ENV_ACTIVE:$RB_ENV_NEXT:$RB_ENV_TRIES:$RB_ENV_SRC"
+'''
+            res2 = subprocess.run(['sh', '-c', sh2], capture_output=True, text=True, check=True)
+            self.assertIn('fallback_load:a:b:1:backup', res2.stdout)
+
+    def test_installer_slots_env_helpers_and_ab_paths(self):
+        text = (GEMINI / 'installer/gemini-install.sh.in').read_text()
+        for needle in ('SLOT_B_DIR=/retroboot-b', 'DATA_DIR=/retroboot-data',
+                       'SLOTS_ENV=/.retroboot-slots.env', 'write_slots_env a "" 0 0'):
+            self.assertIn(needle, text)
+        fns = text[text.index('slot_dir()'):text.index('para_state()')]
+        with tempfile.TemporaryDirectory() as d:
+            lfs = pathlib.Path(d) / 'lfs'
+            lfs.mkdir()
+            sh = f'''
+set -eu
+ROOT_DIR=/retroboot
+SLOT_B_DIR=/retroboot-b
+SLOTS_ENV=/.retroboot-slots.env
+LFS={lfs}
+die() {{ echo "$*" >&2; exit 1; }}
+{fns}
+write_slots_env b a 1 1
+read_slots_env
+echo "env:$ENV_ACTIVE:$ENV_NEXT:$ENV_TRIES:$ENV_OTHER_OK:$ENV_SRC:$(slot_dir a):$(slot_dir b)"
+'''
+            res = subprocess.run(['sh', '-c', sh], capture_output=True, text=True, check=True)
+            self.assertIn('env:b:a:1:1:primary:/retroboot:/retroboot-b', res.stdout)
+            self.assertEqual(len((lfs / '.retroboot-slots.env').read_bytes()), 1024)
+
+    def test_make_update_gemini_and_build_wiring(self):
+        spec = importlib.util.spec_from_file_location('make_update', IMAGE / 'scripts/make-update.py')
+        mu = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mu)
+
+        build_sh = (GEMINI / 'build.sh').read_text()
+        self.assertIn('make-update.py', build_sh)
+        self.assertIn('gemini_bootimg_sha256', build_sh)
+        self.assertIn('"$out/update"', build_sh)
+
+        with tempfile.TemporaryDirectory() as d:
+            td = pathlib.Path(d)
+            root = td / 'root'
+            out = td / 'out'
+            bin_dir = td / 'bin'
+            bin_dir.mkdir()
+            # Minimal fake mksquashfs that writes a deterministic file
+            mks = bin_dir / 'mksquashfs'
+            mks.write_text('#!/bin/sh\nprintf "sqfs-test" > "$2"\n')
+            mks.chmod(0o755)
+
+            (root / 'usr/lib/retroboot/gemini/boot').mkdir(parents=True)
+            (root / 'usr/lib/retroboot/boot').mkdir(parents=True)
+            (root / 'usr/lib/retroboot/hostd/retroboot/update').mkdir(parents=True)
+            (root / 'usr/lib/retroboot/update/keys').mkdir(parents=True)
+            (root / 'usr/lib/modules/6.6.157').mkdir(parents=True)
+            (root / 'lib').mkdir(parents=True)
+            (root / 'lib/modules').symlink_to('../usr/lib/modules')
+            shutil.copy2(pathlib.Path(__file__).resolve().parents[2] / 'hostd/retroboot/update/tree.py',
+                         root / 'usr/lib/retroboot/hostd/retroboot/update/tree.py')
+            (root / 'usr/lib/retroboot/update/keys/test.pub').write_text('dummy\n')
+            bootimg = root / 'usr/lib/retroboot/gemini/boot/boot.img'
+            bootimg.write_bytes(b'ANDROID!testbootimg')
+            boot_sha = hashlib.sha256(b'ANDROID!testbootimg').hexdigest()
+            (root / 'usr/lib/retroboot/gemini/boot/kernel.json').write_text(json.dumps({'build_id': 'k1'}))
+            (root / 'usr/lib/retroboot/release.json').write_text(json.dumps({
+                'product': 'RetroBoot', 'version': '6.2.0', 'flavor': 'debug',
+                'build_id': '6.2.0-gemini-20261211T000000Z-abcd1234', 'settings_schema': 1,
+                'arch': 'arm64', 'board': 'gemini',
+            }))
+            boot_json = root / 'usr/lib/retroboot/boot/boot.json'
+            boot_json.write_text(json.dumps({
+                'board': 'gemini', 'arch': 'arm64', 'kernel_cmdline': 'gemini',
+                'gemini_bootimg_sha256': boot_sha,
+            }))
+
+            self.assertEqual(mu.target_arch('auto', str(root), {'board': 'gemini'}), 'arm64')
+            mu.audit(str(root))  # permits usr/lib/retroboot/gemini/boot/boot.img
+
+            env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}'}
+            subprocess.run([
+                sys.executable, str(IMAGE / 'scripts/make-update.py'), 'build',
+                str(root), str(boot_json), str(out),
+                '--build-id', '6.2.0-gemini-20261211T000000Z-abcd1234',
+                '--flavor', 'debug', '--version', '6.2.0',
+            ], env=env, check=True)
+            manifest = json.loads((out / 'manifest.json').read_text())
+            self.assertEqual(manifest['board'], 'gemini')
+            self.assertEqual(manifest['arch'], 'arm64')
+            self.assertEqual(manifest['kernel']['cmdline'], 'gemini')
+            self.assertEqual(manifest['boot']['gemini_bootimg_sha256'], boot_sha)
+            self.assertTrue((out / 'root-files.json.gz').is_file())
+            self.assertTrue((out / 'root.sqfs').is_file())
 
 
 if __name__ == '__main__':

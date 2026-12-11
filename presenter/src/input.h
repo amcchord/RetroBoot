@@ -42,8 +42,9 @@ struct rb_input_cb {
      * (unused for UP and CANCEL). */
     void (*touch)(void *data, const struct rb_input_dev *dev, enum rb_touch_kind kind, int slot, double nx,
                   double ny);
-    /* Pens: in proximity at nx, ny (prox false: the pen left); tip 1 down, 0
-     * up, -1 unchanged; button (BTN_STYLUS, BTN_STYLUS2, ...) with
+    /* Pens: in proximity at nx, ny (prox false: the pen left; nx/ny may be
+     * NAN when position did not change, e.g. button-only events); tip 1 down,
+     * 0 up, -1 unchanged; button (BTN_STYLUS, BTN_STYLUS2, ...) with
      * button_down 1/0, or button 0. */
     void (*tablet)(void *data, const struct rb_input_dev *dev, bool prox, double nx, double ny, int tip,
                    uint32_t button, int button_down);

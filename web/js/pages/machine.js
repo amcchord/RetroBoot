@@ -1,5 +1,5 @@
-import { h, swap, Scope } from '../util.js';
-import { post, friendlyMessage } from '../api.js';
+import { h, swap, Scope, uid } from '../util.js';
+import { get, patch, post, friendlyMessage } from '../api.js';
 import { win, kv, button, pageHeader, loading, toast } from '../ui.js';
 import { pixelIcon } from '../icons.js';
 import { store, subscribe, refreshStatus, refreshSettings } from '../store.js';
@@ -9,7 +9,7 @@ import { isG5CompatibleOsx, openRomModal } from '../roms.js';
 
 export const meta = { title: 'Machine & Startup', icon: 'machine' };
 
-function summary() {
+function summary(machineSettingsCache) {
   const m = store.settings;
   const s = store.status;
   if (!m) return loading();
@@ -19,7 +19,9 @@ function summary() {
   };
   const g = (s && s.guest) || {};
   const fam = g.family || machineFamily(m.defs, m.applied['machine.active']);
-  const appliedMachine = m.defs.get('machine.active')?.choices?.find((c) => c.value === m.applied['machine.active']);
+  const appliedId = m.applied['machine.active'];
+  const appliedMachine = m.defs.get('machine.active')?.choices?.find((c) => c.value === appliedId);
+  const cachedSettings = (appliedId && machineSettingsCache.get(appliedId)) || appliedMachine?.settings || {};
   const osx = (appliedMachine?.guest_os || '').startsWith('macosx-');
   const osxRam = m.applied['machine.osx_ram_mb'];
   const ram = osx && osxRam != null && osxRam !== 'auto' ? osxRam : m.applied['machine.ram_mb'];
@@ -29,12 +31,12 @@ function summary() {
   if (fam === 'quadra800') {
     rows = [['Computer', FAMILY_TEXT.quadra800.machine], ['Processor', cpuLabel || FAMILY_TEXT.quadra800.cpu], row('machine.quadra_ram_mb')];
   } else if (fam === 'compact68k') {
-    const model = appliedMachine?.settings?.model || 'macclassic';
-    const ramKb = appliedMachine?.settings?.ram_kb;
+    const model = cachedSettings.model || 'macclassic';
+    const ramKb = cachedSettings.ram_kb;
     const ramStr = ramKb ? (ramKb < 1024 ? `${ramKb} KB` : `${ramKb / 1024} MB`) : null;
     rows = [['Computer', FAMILY_TEXT.compact68k.machine], ['Model', model], ['Processor', cpuLabel || FAMILY_TEXT.compact68k.cpu], ramStr ? ['Memory', ramStr] : null];
   } else if (fam === 'oldworld-ppc') {
-    const ramMb = appliedMachine?.settings?.ram_mb || 128;
+    const ramMb = cachedSettings.ram_mb || 128;
     rows = [['Computer', FAMILY_TEXT['oldworld-ppc'].machine], ['Processor', cpuLabel || FAMILY_TEXT['oldworld-ppc'].cpu], ['Memory', `${ramMb} MB`]];
   } else if (fam === 'powermac-g5') {
     rows = [
@@ -79,7 +81,37 @@ function summary() {
 export function render() {
   const scope = new Scope();
   const sumEl = h('div');
+  const machineSettingsCache = new Map();
+  const machineSettingsInflight = new Set();
   let switching = false;
+  let savingMachineOpt = false;
+
+  const ensureMachineSettings = (machineId, onLoaded) => {
+    if (!machineId || machineSettingsCache.has(machineId) || machineSettingsInflight.has(machineId)) return;
+    machineSettingsInflight.add(machineId);
+    get(`/api/v1/machines/${encodeURIComponent(machineId)}/settings`)
+      .then((res) => {
+        if (res && res.settings) machineSettingsCache.set(machineId, res.settings);
+        onLoaded();
+      })
+      .catch(() => {})
+      .finally(() => machineSettingsInflight.delete(machineId));
+  };
+
+  async function savePerMachineSetting(machineId, changes, label) {
+    if (savingMachineOpt || !machineId) return;
+    savingMachineOpt = true;
+    try {
+      const res = await patch(`/api/v1/machines/${encodeURIComponent(machineId)}/settings`, changes);
+      if (res && res.settings) machineSettingsCache.set(machineId, res.settings);
+      toast(`${label} saved. Changes take effect the next time this Mac starts.`, { level: 'ok', timeout: 7000 });
+      await Promise.all([refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    } finally {
+      savingMachineOpt = false;
+    }
+  }
 
   async function switchFamily(machineId, targetFamily) {
     if (switching || !machineId) return;
@@ -91,28 +123,107 @@ export function render() {
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
     } finally {
+      savingMachineOpt = false;
       switching = false;
     }
   }
+
+  let refreshSummary = () => {};
 
   const panels = scope.add(
     settingsPanels('machine', {
       extras: {
         Machine: () => {
           const el = h('div');
+          let lastOptSig = null;
           const update = () => {
             const m = store.settings;
             const fam = startupFamily();
             if (fam === 'quadra800') {
+              lastOptSig = null;
               swap(el, h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.quadra800.cpu} (a 68k Mac is a ${FAMILY_TEXT.quadra800.machine}).`));
               return;
             }
-            if (fam === 'compact68k' || fam === 'oldworld-ppc') {
-              const ft = FAMILY_TEXT[fam];
-              swap(el, h('p', { class: 'muted small' }, `Processor: ${ft.cpu} (${ft.machine}).`));
+            const activeId = currentValue('machine.active');
+            if (fam === 'oldworld-ppc') {
+              ensureMachineSettings(activeId, () => { update(); refreshSummary(); });
+              const cur = (activeId && machineSettingsCache.get(activeId)) || {};
+              const curRam = Number(cur.ram_mb || 128);
+              const sig = `ow:${activeId}:${curRam}`;
+              if (sig === lastOptSig) return;
+              lastOptSig = sig;
+              const selId = uid('ow-ram');
+              const sel = h(
+                'select',
+                { id: selId },
+                ...[64, 128, 256, 512].map((v) => h('option', { value: String(v), selected: v === curRam }, `${v} MB`)),
+              );
+              const saveBtn = button('Save Memory', {
+                className: 'btn-small',
+                focusKey: 'save-oldworld-ram',
+                disabled: savingMachineOpt,
+                onClick: async () => {
+                  await savePerMachineSetting(activeId, { ram_mb: Number(sel.value) }, 'Memory');
+                  lastOptSig = null;
+                  update();
+                  refreshSummary();
+                },
+              });
+              swap(
+                el,
+                h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT['oldworld-ppc'].cpu} (${FAMILY_TEXT['oldworld-ppc'].machine}).`),
+                h(
+                  'div',
+                  { class: 'setting' },
+                  h('div', { class: 'setting-head' }, h('label', { class: 'setting-label', for: selId }, 'Memory')),
+                  h('div', { class: 'row-actions' }, h('div', { class: 'select-wrap' }, sel), saveBtn),
+                  h('p', { class: 'setting-help' }, 'Memory available to Power Mac 7500 (64, 128, 256, or 512 MB). Takes effect when Mac OS restarts.'),
+                ),
+              );
               return;
             }
-            const activeId = currentValue('machine.active');
+            if (fam === 'compact68k') {
+              ensureMachineSettings(activeId, () => { update(); refreshSummary(); });
+              const cur = (activeId && machineSettingsCache.get(activeId)) || {};
+              const model = cur.model || 'macclassic';
+              const kbChoices = model === 'mac128k' ? [128] : model === 'mac512k' ? [512] : [1024, 2048, 4096];
+              const curKb = Number(cur.ram_kb || kbChoices[kbChoices.length - 1]);
+              const sig = `c68k:${activeId}:${model}:${curKb}`;
+              if (sig === lastOptSig) return;
+              lastOptSig = sig;
+              const selId = uid('c68k-ram');
+              const sel = h(
+                'select',
+                { id: selId, disabled: kbChoices.length <= 1 },
+                ...kbChoices.map((kb) => h('option', { value: String(kb), selected: kb === curKb }, kb < 1024 ? `${kb} KB` : `${kb / 1024} MB`)),
+              );
+              const saveBtn = kbChoices.length > 1
+                ? button('Save Memory', {
+                    className: 'btn-small',
+                    focusKey: 'save-compact-ram',
+                    disabled: savingMachineOpt,
+                    onClick: async () => {
+                      await savePerMachineSetting(activeId, { ram_kb: Number(sel.value) }, 'Memory');
+                      lastOptSig = null;
+                      update();
+                      refreshSummary();
+                    },
+                  })
+                : null;
+              swap(
+                el,
+                h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.compact68k.cpu} (${FAMILY_TEXT.compact68k.machine}).`),
+                h(
+                  'div',
+                  { class: 'setting' },
+                  h('div', { class: 'setting-head' }, h('label', { class: 'setting-label', for: selId }, 'Memory')),
+                  h('div', { class: 'row-actions' }, h('div', { class: 'select-wrap' }, sel), saveBtn),
+                  h('p', { class: 'setting-help' }, 'Memory available to this Compact Macintosh. Takes effect the next time it starts.'),
+                ),
+              );
+              return;
+            }
+            lastOptSig = null;
             const choice = m?.defs.get('machine.active')?.choices?.find((c) => c.value === activeId);
             const osxEligible = fam === 'powermac-g5' || (choice && isG5CompatibleOsx({ id: choice.value, name: choice.label, guest_os: choice.guest_os }));
             if (!osxEligible) {
@@ -178,9 +289,18 @@ export function render() {
     pageHeader('machine', 'Machine & Startup', 'The emulated Mac or Apple Pippin console that runs at startup, and what happens when RetroBoot powers on.'),
     h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: 'mac' }, sumEl))),
   );
-  const update = () => swap(sumEl, ...[].concat(summary()));
-  update();
-  scope.add(subscribe('settings', update));
-  scope.add(subscribe('status', update));
+  refreshSummary = () => {
+    const m = store.settings;
+    const s = store.status;
+    const appliedId = m?.applied?.['machine.active'];
+    const fam = s?.guest?.family || (m ? machineFamily(m.defs, appliedId) : null);
+    if (appliedId && (fam === 'oldworld-ppc' || fam === 'compact68k')) {
+      ensureMachineSettings(appliedId, () => refreshSummary());
+    }
+    swap(sumEl, ...[].concat(summary(machineSettingsCache)));
+  };
+  refreshSummary();
+  scope.add(subscribe('settings', refreshSummary));
+  scope.add(subscribe('status', refreshSummary));
   return { el, destroy: () => scope.destroy() };
 }

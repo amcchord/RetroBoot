@@ -69,6 +69,7 @@ libfreetype6
 # rb-presenter runtime
 libdrm2
 libinput10
+libwacom-common
 libudev1
 libxkbcommon0
 libpng16-16t64

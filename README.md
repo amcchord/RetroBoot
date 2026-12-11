@@ -2,7 +2,7 @@
 
 RetroBoot turns a spare PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Mac or **Apple / Bandai Pippin** console for kids, families, and retro enthusiasts—no collector hardware required. Power on, hear a genuine classic Mac startup chime, and the selected Mac or Pippin Game Chooser takes over the screen. Press **Ctrl+Alt+Delete** on a PC keyboard (or **Home** / **Select+Start** on a game controller) at any time to open the local **RetroBoot** panel, or manage everything from a phone or browser on your local network.
 
-[User Manual](docs/manual/README.md) · [Download RetroBoot 6.1.0](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 6.1.0](docs/guide/upgrading.md) · [Mac disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
+[User Manual](docs/manual/README.md) · [Download RetroBoot 6.2.0](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 6.2.0](docs/guide/upgrading.md) · [Mac disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
 
 ![A cold boot in Proxmox shows the RetroBoot checkerboard, Mac OS 9 startup and Finder](docs/images/retroboot-proxmox-boot.gif)
 
@@ -20,6 +20,15 @@ RetroBoot is a sister project to **[ClassicMac](https://github.com/amcchord/Clas
 1. **Download:** Pick the image for your PC, Intel Mac, or Raspberry Pi on the [downloads portal](https://mcchord.net/retroboot-downloads/#devices) (or add `https://mcchord.net/retroboot-downloads/rpi-imager.json` in **Raspberry Pi Imager**).
 2. **Flash to USB or SD:** Write it with **balenaEtcher**, **Raspberry Pi Imager**, **Fedora Media Writer**, or **Rufus** in **DD Image** mode.
 3. **Boot & pick a Mac:** Choose **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with a focused 13-app `Applications` tab, pre-personalized color *The Oregon Trail* v1.2, clean ACTION Menus™ with corner menus removed, ACTION GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot—featuring Kid Pix Studio Deluxe & Logical Journey of the Zoombinis) or **Mac OS 9.2.2 (Classic Clean desktop)**—or browse the **OS-grouped 29-Mac library** (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, plus *Apple / Bandai Pippin*).
+
+## What's in RetroBoot 6.2.0
+
+RetroBoot 6.2.0 adds full x86 touchscreen and graphics tablet polish, 32-bit EFI ISO and VirtualBox mainline driver diagnostics, Old World PowerPC memory isolation, Raspberry Pi Wi-Fi tuning, and Planet Gemini PDA A/B Software Updates (`73`-key settings schema):
+
+- **x86 Touchscreens & Graphics Tablets (`6.2.0`).** Reliable 50 ms tap click timing across Classic Mac OS and Mac OS X, **three-finger tap** to open the RetroBoot Control Panel on keyboardless tablets, full-screen indirect stylus mapping (Wacom, Huion, XP-Pen) across the active Mac display, live **Touchscreen orientation** (`input.touch_transform`), and bundled x86 touchscreen/tablet drivers (`libwacom-common`, Wacom, Goodix, Elan, Silead, Surface HID).
+- **2006–2007 32-bit EFI Intel Macs, VirtualBox Mainline Drivers & Old World RAM (`6.2.0`).** Updates the PC `.iso` installer to a spec-compliant 36 MB FAT32 EFI System Partition with `BOOTIA32.EFI` and `BOOTX64.EFI` (flash the PC `.iso` on 2006–2007 32-bit EFI Intel Macs; Universal `.img.xz` keeps MBR `0x0c` for Pi 4 compatibility), surfaces built-in mainline VirtualBox integration (`vboxguest`, `vmwgfx`/`vboxvideo`) in **Diagnostics** (no `VBoxLinuxAdditions.run` needed; use **RetroBoot Share** / **Web Files**), and keeps Old World PowerPC (`64`/`128`/`256`/`512 MB`) and Compact 68k RAM settings isolated per machine.
+- **Raspberry Pi Wi-Fi Tuning (`6.2.0`).** Disables Broadcom `brcmfmac` power saving (`iw`, NetworkManager `wifi.powersave=2`, `roamoff=1`), sets the Wi-Fi regulatory domain automatically from `WIFI_COUNTRY` or your system time zone (`zone1970.tab`), and enforces a 15-second scan cooldown on Pi Zero 2 W and Pi 4/5.
+- **Planet Gemini PDA A/B Software Updates (`6.2.0`).** Adds `/retroboot` + `/retroboot-b` system slots, shared `/retroboot-data`, `/.retroboot-slots.env` atomic trial fallback, and signed `arm64` `.rbu` OTA updates (`gemini-install.sh --keep-data --activate` upgrades existing installs).
 
 ## What's in RetroBoot 6.1.0
 
@@ -49,18 +58,18 @@ RetroBoot 6.1.0 reorganizes the Mac library around operating systems, expands to
 - **Simple first-boot choice & all 29 ready-to-run Macs built in.** Start straight into **Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher, Color *The Oregon Trail* v1.2, clean ACTION Menus™, GoMac Battery Monitor, 7 on-demand Virtual CDs) or **Mac OS 9.2.2 (Classic Clean desktop)**, browse all 29 OS-grouped Macs from System 1.1 (`v2`) through **Mac OS 8.1 Mega Deluxe v1**, **Mac OS 7.5.5 Deluxe v4**, and **Mac OS 8.6 Deluxe** up to Mac OS X Tiger, or add custom HTTPS image servers.
 - **Genuine classic Mac startup chimes, USB drives & Web Files previews.** Play model-matched chimes, plug FAT32/exFAT/HFS+ USB flash drives into `RetroBoot Share/USB Drives/`, preview `PICT`/PDF/images in browser, and download `.zip` folders.
 - **Safety checkpoints, BitLocker warnings & privacy masking.** Automatic **Fresh Install** XFS reflink checkpoints, pre-repair snapshots, `Windows (encrypted)` drive detection, and automatic `PAIRING CODE HIDDEN` masking on Remote Screen.
-- **A/B Software Updates & Raspberry Pi Imager JSON.** x86-64 PCs, Raspberry Pi 4/5, and Raspberry Pi Zero 2 W update live via signed A/B slots (`https://mcchord.net/retroboot-downloads/feed.json`) or offline `.rbu` bundles alongside [Release `v6.1.0`](https://github.com/amcchord/RetroBoot/releases/tag/v6.1.0).
+- **A/B Software Updates & Raspberry Pi Imager JSON.** x86-64 PCs, Raspberry Pi 4/5, Raspberry Pi Zero 2 W, and Planet Gemini PDA (6.2.0+ A/B layout) update live via signed A/B slots (`https://mcchord.net/retroboot-downloads/feed.json`) or offline `.rbu` bundles alongside [Release `v6.2.0`](https://github.com/amcchord/RetroBoot/releases/tag/v6.2.0).
 
 ## Choose your hardware
 
 | Hardware | Install media | Mac & Console runtimes |
 | --- | --- | --- |
-| **x86-64 PC or Intel Mac** | Hybrid USB/DVD ISO or **Universal Raw USB Image** (`.img.xz`). 64-bit & 32-bit UEFI + legacy BIOS. | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, **Power Mac G5 / G4 OS X**, & **Apple Pippin** |
+| **x86-64 PC or Intel Mac** | Hybrid USB/DVD ISO (`BOOTIA32.EFI` FAT32 ESP for 2006–2007 32-bit EFI Intel Macs) or **Universal Raw USB Image** (`.img.xz`, MBR for Pi 4 compatibility). 64-bit & 32-bit UEFI + legacy BIOS. | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, **Power Mac G5 / G4 OS X**, & **Apple Pippin** |
 | **Raspberry Pi 4, Pi 5 & Pi 400** | Ready-to-flash `.img.xz` via [Pi Imager JSON](https://mcchord.net/retroboot-downloads/rpi-imager.json) or direct download | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, & **Apple Pippin** |
 | **Raspberry Pi Zero 2 W** | Dedicated microSD image preloaded with System 7.5.5 & Mac OS 8.1 (USB OTG hub required) | 68040 Macs |
-| **Planet Computers Gemini PDA** | Installer bundle run from Gemian | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, & **Apple Pippin** |
+| **Planet Computers Gemini PDA** | Installer bundle run from Gemian (plus signed `.rbu` A/B OTA updates) | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, & **Apple Pippin** |
 
-Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v6.1.0) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
+Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v6.2.0) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
 
 ## Screenshots
 
@@ -68,7 +77,7 @@ Consult the [installation guide](docs/guide/installing.md) and [verify checksums
 | --- | --- | --- | --- | --- |
 | [<img src="docs/images/manual/oobe-choose-system.png" width="160" alt="RetroBoot Set Up Mac or Pippin OOBE screen">](docs/manual/04-first-start-and-mac-library.md) | [<img src="docs/images/manual/oobe-g5-tiger.png" width="160" alt="Power Mac G5 hardware and ATI Radeon 9800 selector for Mac OS X 10.4 Tiger">](docs/manual/06-display-and-3d-graphics.md) | [<img src="docs/images/manual/pippin-game-chooser.png" width="160" alt="Controller-navigable Apple Pippin Game Chooser">](docs/manual/13-apple-bandai-pippin.md) | [<img src="docs/images/manual/finder-mega-deluxe-v7.png" width="160" alt="Mac OS 9.2.2 Mega Deluxe v7 Finder with focused 4-row 8-tab Launcher and clean ACTION Menus">](docs/manual/04-first-start-and-mac-library.md) | [<img src="docs/images/manual/web-storage.png" width="160" alt="Web Storage and Media page with Machines, Checkpoints, and OS-grouped Catalog">](docs/manual/09-web-management-and-remote-screen.md) |
 
-*Boot GIF and Mega Deluxe v7 Finder captured live on Proxmox; Setup, Pippin Game Chooser, and Web UI screens rendered/captured in RetroBoot 6.1.0's Platinum theme.*
+*Boot GIF and Mega Deluxe v7 Finder captured live on Proxmox; Setup, Pippin Game Chooser, and Web UI screens rendered/captured in RetroBoot 6.2.0's Platinum theme.*
 
 ## Under the hood
 
@@ -78,11 +87,11 @@ The Debian 13 host handles your hardware quietly behind the scenes—Linux stays
 
 | Guide | Covers |
 | --- | --- |
-| [User Manual](docs/manual/README.md) | Complete 13-chapter RetroBoot 6.1.0 manual, 4-engine architecture, Power Mac G5, Apple Pippin, printing, Web UI, and full `72`-key settings reference |
+| [User Manual](docs/manual/README.md) | Complete 13-chapter RetroBoot 6.2.0 manual, 4-engine architecture, Power Mac G5, Apple Pippin, printing, Web UI, and full `73`-key settings reference |
 | [Apple / Bandai Pippin](docs/manual/13-apple-bandai-pippin.md) | 6-step Pippin wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump library, AppleJack + trackball mapping & Game Chooser |
 | [Install](docs/guide/installing.md) | PC, Raspberry Pi, Universal USB/SD, BitLocker & flashing safety |
 | [Families & kids](docs/guide/families-and-kids.md) | Mega Deluxe (Kid Pix, Zoombinis), Print-to-PDF, gamepads & Fresh Install checkpoints |
-| [Upgrade to 6.1.0](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5 & Zero 2 W) and Gemini upgrades |
+| [Upgrade to 6.2.0](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5, Zero 2 W & Gemini PDA) |
 | [Mac disk library](docs/guide/disk-library.md) | All 29 OS-grouped Mac systems and Power Mac G5 / Pippin options |
 | [Image servers](docs/guide/image-servers.md) | Custom HTTPS catalogs and packaging `retroboot-thin-1` disk archives |
 | [Web management](docs/guide/web-management.md) | Browser pairing, Overview, Files (PICT/ZIP/Move), Pippin library & remote Screen audio |

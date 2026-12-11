@@ -22,13 +22,15 @@ is not finished, because ``rb_next`` is armed only by "Restart to Update"):
 from __future__ import annotations
 
 import fnmatch
+import hashlib
 import json
+import mmap
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Callable
@@ -46,6 +48,11 @@ CARRY_GLOBS = ("etc/ssh/ssh_host_*",)
 CARRY_DIRS = ("var/lib/NetworkManager", "var/lib/systemd/backlight", "var/lib/systemd/rfkill", "root/.ssh")
 CLEAN_CARRY_FILES = ("etc/machine-id", "var/lib/systemd/random-seed", "var/lib/systemd/timesync/clock")
 CLEAN_CARRY_DIRS = ("var/lib/NetworkManager", "root/.ssh")
+GEMINI_CARRY_FILES = ("etc/machine-id", "etc/hostname", "etc/hosts", "etc/localtime", "etc/timezone", "etc/adjtime")
+GEMINI_CARRY_GLOBS = ("etc/ssh/ssh_host_*",)
+GEMINI_CARRY_DIRS = ("var/lib/bluetooth", "var/lib/gemini-gauge", "var/lib/NetworkManager", "root/.ssh")
+GEMINI_CLEAN_CARRY_FILES = ("etc/machine-id",)
+GEMINI_CLEAN_CARRY_DIRS = ("var/lib/NetworkManager", "root/.ssh")
 DEFAULT_HOSTNAME = "retroboot"
 DEFAULT_HOSTS = "127.0.0.1\tlocalhost\n127.0.1.1\tretroboot\n::1\t\tlocalhost ip6-localhost ip6-loopback\n"
 # Copied only when the target slot has none (an image that ships its own keeps it).  hostd moves
@@ -260,18 +267,25 @@ def _clear_dir_contents(path: Path) -> bool:
     return removed
 
 
-def carry_state(src_root: Path, dst_root: Path, data_dir: Path = Path(DATA_MOUNT), *, clean: bool = False) -> list[str]:
+def carry_state(src_root: Path, dst_root: Path, data_dir: Path = Path(DATA_MOUNT), *, clean: bool = False,
+                mode: str = "grub") -> list[str]:
     """Copy this computer's host state from src_root into dst_root.  Returns what was copied."""
     src_root, dst_root = Path(src_root), Path(dst_root)
     done = []
-    files = CLEAN_CARRY_FILES if clean else CARRY_FILES
-    dirs = CLEAN_CARRY_DIRS if clean else CARRY_DIRS
+    if mode == "gemini":
+        files = GEMINI_CLEAN_CARRY_FILES if clean else GEMINI_CARRY_FILES
+        dirs = GEMINI_CLEAN_CARRY_DIRS if clean else GEMINI_CARRY_DIRS
+        globs = GEMINI_CARRY_GLOBS
+    else:
+        files = CLEAN_CARRY_FILES if clean else CARRY_FILES
+        dirs = CLEAN_CARRY_DIRS if clean else CARRY_DIRS
+        globs = CARRY_GLOBS
     for rel in files:
         s = src_root / rel
         if s.is_symlink() or s.is_file():
             _copy_entry(s, dst_root / rel)
             done.append(rel)
-    for pattern in CARRY_GLOBS:
+    for pattern in globs:
         d = os.path.dirname(pattern)
         sdir = src_root / d
         if not sdir.is_dir():
@@ -299,13 +313,18 @@ def carry_state(src_root: Path, dst_root: Path, data_dir: Path = Path(DATA_MOUNT
     if clean:
         etc = dst_root / "etc"
         etc.mkdir(parents=True, exist_ok=True)
-        (etc / "hostname").write_text(DEFAULT_HOSTNAME + "\n")
-        (etc / "hosts").write_text(DEFAULT_HOSTS)
+        hostname = "retroboot-gemini" if mode == "gemini" else DEFAULT_HOSTNAME
+        hosts = (f"127.0.0.1\tlocalhost\n127.0.1.1\t{hostname}\n::1\t\tlocalhost ip6-localhost ip6-loopback\n"
+                 if mode == "gemini" else DEFAULT_HOSTS)
+        (etc / "hostname").write_text(hostname + "\n")
+        (etc / "hosts").write_text(hosts)
         _remove_entry(etc / "machine-info")
         (etc / "timezone").write_text("Etc/UTC\n")
         _remove_entry(etc / "localtime")
         os.symlink("/usr/share/zoneinfo/Etc/UTC", etc / "localtime")
-        for rel in ("var/lib/alsa/asound.state", "var/lib/systemd/backlight", "var/lib/systemd/rfkill"):
+        clear_rels = ("var/lib/bluetooth", "var/lib/gemini-gauge") if mode == "gemini" else (
+            "var/lib/alsa/asound.state", "var/lib/systemd/backlight", "var/lib/systemd/rfkill")
+        for rel in clear_rels:
             _remove_entry(dst_root / rel)
     return done
 
@@ -321,6 +340,8 @@ def clean_reset_data(data_dir: Path, esp: Path | None = None, *, boot_mode: str 
     for rel in CLEAN_CLEAR_DIRS:
         if _clear_dir_contents(data_dir / rel):
             cleared_dirs.append(rel)
+    if boot_mode == "gemini" and _clear_dir_contents(data_dir / "gemini"):
+        cleared_dirs.append("gemini")
     cfg_dir = data_dir / "config"
     if cfg_dir.is_dir() and not cfg_dir.is_symlink():
         for child in sorted(cfg_dir.iterdir()):
@@ -676,6 +697,135 @@ def activate_rpi_slot(esp: Path, slot: str) -> None:
     _restore_or_clear_tryboot(esp)
 
 
+# --- Gemini linux partition and boot.img ---------------------------------------------------
+
+def with_gemini_linux(ops, lay: dict, work: Path, fn, *, ro: bool = False):
+    """Run ``fn(linux_mnt)`` on a private mount of PARTNAME=linux (or test ``linux_mnt``)."""
+    direct = lay.get("linux_mnt")
+    if direct:
+        return fn(Path(direct))
+    dev = lay.get("linux_dev")
+    if not dev:
+        raise WriteError("Gemini Linux partition was not found.", "no-slot")
+    work = Path(work)
+    work.mkdir(parents=True, exist_ok=True)
+    mnt = str(work / ("linux-ro" if ro else "linux"))
+    ops.mount(dev, mnt, ro=ro)
+    try:
+        res = fn(Path(mnt))
+        if not ro:
+            ops.sync()
+        return res
+    finally:
+        try:
+            ops.umount(mnt)
+        except Exception as exc:  # noqa: BLE001 - best effort cleanup
+            _log(f"cleanup umount {mnt}: {exc}")
+
+
+def read_gemini_env(ops, lay: dict, work: Path) -> tuple[dict, str]:
+    return with_gemini_linux(ops, lay, work, lambda m: slotenv.read_env(m, env_name=slotenv.GEMINI_ENV_NAME), ro=True)
+
+
+def update_gemini_env(ops, lay: dict, work: Path, **changes) -> dict:
+    return with_gemini_linux(ops, lay, work,
+                             lambda m: slotenv.update_env(m, env_name=slotenv.GEMINI_ENV_NAME, **changes), ro=False)
+
+
+def reset_gemini_boot_attempts(ops, lay: dict, work: Path) -> None:
+    def _reset(m: Path) -> None:
+        slotenv.write_file_atomic(m / slotenv.GEMINI_COUNTER_NAME, b"0\n")
+    with_gemini_linux(ops, lay, work, _reset, ro=False)
+
+
+def _read_dev_head(boot_dev: str | Path, size: int) -> bytes:
+    """Read the first ``size`` bytes of ``boot_dev``, bypassing the page cache when possible."""
+    path = str(boot_dev)
+    if size <= 0:
+        return b""
+    if hasattr(os, "O_DIRECT"):
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+            try:
+                aligned = ((size + 4095) // 4096) * 4096
+                buf = mmap.mmap(-1, min(aligned, 1 << 20))
+                out = bytearray()
+                try:
+                    with memoryview(buf) as mv:
+                        while len(out) < size:
+                            need = size - len(out)
+                            want = ((min(need, len(buf)) + 4095) // 4096) * 4096
+                            with mv[:want] as view:
+                                n = os.readv(fd, [view])
+                                if n <= 0:
+                                    break
+                                with view[:min(n, need)] as chunk:
+                                    out.extend(chunk)
+                finally:
+                    buf.close()
+                return bytes(out)
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    try:
+        with open(path, "rb") as f:
+            if hasattr(os, "posix_fadvise") and hasattr(os, "POSIX_FADV_DONTNEED"):
+                try:
+                    os.posix_fadvise(f.fileno(), 0, size, os.POSIX_FADV_DONTNEED)
+                except OSError:
+                    pass
+            return f.read(size)
+    except OSError:
+        return b""
+
+
+def sync_gemini_bootimg(boot_dev: str | Path, slot_root: Path, expected_sha256: str | None = None) -> bool:
+    """Write ``slot_root``'s Gemini ``boot.img`` to ``boot_dev`` if it differs; verify direct readback."""
+    img = Path(slot_root) / "usr/lib/retroboot/gemini/boot/boot.img"
+    if not img.is_file():
+        raise WriteError("The Gemini boot image is missing from the system slot.", "boot-payload")
+    data = img.read_bytes()
+    size = len(data)
+    want = hashlib.sha256(data).hexdigest()
+    if expected_sha256 and want != expected_sha256:
+        raise WriteError("The Gemini boot image doesn't match its checksum.", "boot-payload")
+    boot_path = Path(boot_dev)
+    if boot_path.exists():
+        try:
+            fd = os.open(str(boot_path), os.O_RDONLY)
+            try:
+                dev_size = os.lseek(fd, 0, os.SEEK_END)
+            finally:
+                os.close(fd)
+        except OSError:
+            dev_size = 0
+        if dev_size > 0 and size > dev_size:
+            raise WriteError("The Gemini boot image is too large for the boot partition.", "too-large")
+        cur = _read_dev_head(boot_path, size)
+        if len(cur) == size and hashlib.sha256(cur).hexdigest() == want:
+            return False
+    mode = "r+b" if boot_path.exists() else "wb"
+    try:
+        with open(boot_path, mode) as f:
+            f.seek(0)
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError as exc:
+        raise WriteError(f"Writing the Gemini boot partition failed: {exc}", "boot-payload")
+    subprocess.run(["sync"], capture_output=True)
+    try:
+        if boot_path.exists() and stat.S_ISBLK(os.stat(boot_path).st_mode):
+            subprocess.run(["blockdev", "--flushbufs", str(boot_path)], capture_output=True)
+    except OSError:
+        pass
+    got = _read_dev_head(boot_path, size)
+    if len(got) != size or hashlib.sha256(got).hexdigest() != want:
+        raise WriteError("The Gemini boot partition readback doesn't match boot.img.", "boot-payload")
+    return True
+
+
 # --- the writer -------------------------------------------------------------------------------
 
 class SlotWriter:
@@ -687,7 +837,14 @@ class SlotWriter:
         self.ops = ops or RealOps()
         self.running_root = Path(running_root)
         self.data_dir = Path(data_dir)
-        self.mode = mode or ("rpi" if slotenv.is_rpi_esp(self.esp) else "grub")
+        if mode:
+            self.mode = mode
+        elif (lay or {}).get("mode") == "gemini":
+            self.mode = "gemini"
+        elif slotenv.is_rpi_esp(self.esp):
+            self.mode = "rpi"
+        else:
+            self.mode = "grub"
 
     def target(self) -> str:
         cur = self.lay.get("current")
@@ -706,7 +863,8 @@ class SlotWriter:
             self.ops.mount_squashfs(str(bundle.path), off, sz, path)
             return path
         return self._write(mount_source, True, bundle.file_list(), m["version"], m["build_id"], m["flavor"],
-                           m["kernel"]["cmdline"], m["root"]["installed_bytes"], progress, clean=clean)
+                           m["kernel"]["cmdline"], m["root"]["installed_bytes"], progress, clean=clean,
+                           boot_meta=m.get("boot") or {})
 
     def write_tree(self, src: Path, entries: list, release: dict, cmdline: str, installed_bytes: int,
                    progress: Progress, *, clean: bool = False) -> dict:
@@ -715,8 +873,110 @@ class SlotWriter:
                            release.get("build_id", ""), release.get("flavor", ""), cmdline, installed_bytes,
                            progress, clean=clean)
 
+    def _write_gemini(self, mount_source, unmount_source: bool, entries: list, version: str, build_id: str,
+                      flavor: str, installed_bytes: int, progress: Progress, *, clean: bool = False,
+                      boot_meta: dict | None = None) -> dict:
+        target = self.target()
+        slot_dir = slotenv.GEMINI_SLOT_DIR[target]
+        self.work.mkdir(parents=True, exist_ok=True)
+        list_file = self.work / "root-files.json.gz"
+        import gzip
+        list_file.write_bytes(gzip.compress(json.dumps({"format": "retroboot-root-files/1",
+                                                        "entries": entries}).encode(), 6))
+        payload = str(self.work / "payload")
+        direct_mnt = self.lay.get("linux_mnt")
+        linux_mnt = str(direct_mnt) if direct_mnt else str(self.work / "linux")
+        mounted: list[str] = []
+        new_dir: Path | None = None
+        try:
+            progress(0.02, "Preparing…")
+            if not direct_mnt:
+                dev = self.lay.get("linux_dev")
+                if not dev:
+                    raise WriteError("Gemini Linux partition was not found.", "no-slot")
+                self.ops.mount(dev, linux_mnt)
+                mounted.append(linux_mnt)
+            free_fn = getattr(self.ops, "free_bytes", None)
+            avail = free_fn(linux_mnt) if callable(free_fn) else shutil.disk_usage(linux_mnt).free
+            if avail is not None and installed_bytes > avail:
+                raise WriteError("The new system is too large for this computer's system storage.", "too-large")
+            # 1. Clear trial/rollback state before touching the target slot directory.
+            slotenv.update_env(Path(linux_mnt), env_name=slotenv.GEMINI_ENV_NAME,
+                               rb_next="", rb_tries="0", rb_other_ok="0")
+            new_dir = Path(linux_mnt) / f"{slot_dir}.new"
+            if new_dir.exists() or new_dir.is_symlink():
+                _remove_entry(new_dir)
+            new_dir.mkdir(parents=True, exist_ok=True)
+            source = mount_source(payload)
+            if unmount_source:
+                mounted.append(payload)
+            self.ops.copy_tree(source, str(new_dir),
+                               lambda f: progress(0.05 + 0.6 * f, f"Installing RetroBoot {version}…"))
+            if unmount_source:
+                self.ops.umount(payload)
+                mounted.remove(payload)
+            problems = self.ops.verify_tree(str(list_file), str(new_dir),
+                                            lambda f: progress(0.66 + 0.24 * f, "Verifying…"))
+            if problems:
+                _log("verification problems: " + "; ".join(problems[:10]))
+                raise WriteError("The new system didn't verify after it was written.", "verify-failed")
+            progress(0.92, "Finishing…")
+            img = new_dir / "usr/lib/retroboot/gemini/boot/boot.img"
+            if not img.is_file() or not (new_dir / "usr/lib/retroboot/release.json").is_file():
+                raise WriteError("The update is missing Gemini startup files.", "boot-payload")
+            expected_sha = (boot_meta or {}).get("gemini_bootimg_sha256")
+            if expected_sha and hashlib.sha256(img.read_bytes()).hexdigest() != expected_sha:
+                raise WriteError("The Gemini boot image doesn't match its checksum.", "boot-payload")
+            # Keep /var/lib/retroboot as a clean mountpoint for /retroboot-data.
+            _clear_dir_contents(new_dir / "var/lib/retroboot")
+            (new_dir / "var/lib/retroboot").mkdir(parents=True, exist_ok=True)
+            data_dir = Path(linux_mnt) / slotenv.GEMINI_DATA_DIR
+            data_dir.mkdir(parents=True, exist_ok=True)
+            carried = carry_state(self.running_root, new_dir, data_dir, clean=clean, mode="gemini")
+            self.ops.sync()
+            dst_dir = Path(linux_mnt) / slot_dir
+            old_dir = Path(linux_mnt) / f"{slot_dir}.old"
+            if old_dir.exists() or old_dir.is_symlink():
+                _remove_entry(old_dir)
+            if dst_dir.exists() or dst_dir.is_symlink():
+                os.rename(dst_dir, old_dir)
+            try:
+                os.rename(new_dir, dst_dir)
+                new_dir = None
+            except Exception:
+                if (old_dir.exists() or old_dir.is_symlink()) and not dst_dir.exists():
+                    os.rename(old_dir, dst_dir)
+                raise
+            slotenv.fsync_dir(Path(linux_mnt))
+            if old_dir.exists() or old_dir.is_symlink():
+                _remove_entry(old_dir)
+            self.ops.sync()
+            if linux_mnt in mounted:
+                self.ops.umount(linux_mnt)
+                mounted.remove(linux_mnt)
+        except Exception:
+            if new_dir is not None and (new_dir.exists() or new_dir.is_symlink()):
+                try:
+                    _remove_entry(new_dir)
+                except OSError:
+                    pass
+            raise
+        finally:
+            for p in reversed(mounted):
+                try:
+                    self.ops.umount(p)
+                except Exception as exc:  # noqa: BLE001 - best effort cleanup
+                    _log(f"cleanup umount {p}: {exc}")
+        progress(1.0, f"RetroBoot {version} is ready to install.")
+        return {"slot": target, "carried": carried, "converted_grub": False,
+                "version": version, "build_id": build_id, "flavor": flavor}
+
     def _write(self, mount_source, unmount_source: bool, entries: list, version: str, build_id: str, flavor: str,
-               cmdline: str, installed_bytes: int, progress: Progress, *, clean: bool = False) -> dict:
+               cmdline: str, installed_bytes: int, progress: Progress, *, clean: bool = False,
+               boot_meta: dict | None = None) -> dict:
+        if self.mode == "gemini":
+            return self._write_gemini(mount_source, unmount_source, entries, version, build_id, flavor,
+                                      installed_bytes, progress, clean=clean, boot_meta=boot_meta)
         target = self.target()
         dev = self.lay[target]
         size = self.ops.size_bytes(dev)
@@ -782,6 +1042,14 @@ class SlotWriter:
         """Copy host state into ``slot`` again (right before switching to it)."""
         if slot == self.lay.get("current"):
             return []
+        if self.mode == "gemini":
+            def _resync(mnt: Path) -> list[str]:
+                slot_path = mnt / slotenv.GEMINI_SLOT_DIR[slot]
+                if not slot_path.is_dir():
+                    raise WriteError("The target Gemini system slot is missing.", "no-slot")
+                return carry_state(self.running_root, slot_path, mnt / slotenv.GEMINI_DATA_DIR,
+                                   clean=clean, mode="gemini")
+            return with_gemini_linux(self.ops, self.lay, self.work, _resync, ro=False)
         mnt = str(self.work / "slot")
         self.ops.mount(self.lay[slot], mnt)
         try:
@@ -794,6 +1062,23 @@ class SlotWriter:
         """release.json of a slot (mounted read-only briefly); {} if unreadable."""
         if slot == self.lay.get("current"):
             return release_info(self.running_root)
+        if self.mode == "gemini":
+            def _peek(mnt: Path) -> dict:
+                slot_path = mnt / slotenv.GEMINI_SLOT_DIR[slot]
+                if not slot_path.is_dir():
+                    return {}
+                info = release_info(slot_path)
+                if not info:
+                    return {}
+                boot = boot_payload(slot_path)[1]
+                info["kernel_cmdline"] = boot.get("kernel_cmdline")
+                info["update_capable"] = (slot_path / "usr/lib/retroboot/hostd/retroboot/update").is_dir()
+                info["gemini_bootimg_sha256"] = boot.get("gemini_bootimg_sha256")
+                return info
+            try:
+                return with_gemini_linux(self.ops, self.lay, self.work, _peek, ro=True)
+            except WriteError:
+                return {}
         mnt = str(self.work / "peek")
         try:
             self.ops.mount(self.lay[slot], mnt, ro=True)
@@ -810,3 +1095,16 @@ class SlotWriter:
                 self.ops.umount(mnt)
             except WriteError:
                 pass
+
+    def sync_bootimg(self, slot: str, expected_sha256: str | None = None) -> bool:
+        """Ensure PARTNAME=boot holds ``slot``'s boot.img."""
+        boot_dev = self.lay.get("boot_dev")
+        if not boot_dev:
+            raise WriteError("The Gemini boot partition was not found.", "boot-payload")
+        if slot == self.lay.get("current"):
+            return sync_gemini_bootimg(boot_dev, self.running_root, expected_sha256)
+        return with_gemini_linux(
+            self.ops, self.lay, self.work,
+            lambda m: sync_gemini_bootimg(boot_dev, m / slotenv.GEMINI_SLOT_DIR[slot], expected_sha256),
+            ro=True,
+        )

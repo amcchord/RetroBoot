@@ -1237,6 +1237,13 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
         src = (IMAGE / 'scripts/make-iso.sh').read_text()
         self.assertIn('::/retroboot/network.conf.example', src)
         self.assertIn('::/SETUP.txt', src)
+        self.assertIn('truncate -s 36M "$tree/efi.img"', src)
+        self.assertIn('mkfs.vfat -F 32 -n RBINSTEFI "$tree/efi.img"', src)
+        self.assertIn('::/EFI/BOOT/BOOTIA32.EFI', src)
+        self.assertIn('::/EFI/BOOT/BOOTX64.EFI', src)
+        # universal.img stays MBR 0x0c for Raspberry Pi 4 compatibility.
+        uni = (IMAGE / 'scripts/make-universal.sh').read_text()
+        self.assertIn('0x0c', uni)
 
     def test_stage_startup_chimes_handles_unset_and_wav_dir(self):
         lib = IMAGE / 'scripts/lib.sh'
@@ -1303,7 +1310,7 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=6\.1\.0$')
+        self.assertRegex(image_conf, r'(?m)^version=6\.2\.0$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()

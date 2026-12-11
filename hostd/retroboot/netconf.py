@@ -14,6 +14,7 @@ The file is plain ``KEY=VALUE`` lines (``#`` comments, optional quotes)::
     WIFI_PASSWORD=correct horse battery staple
     # WIFI_SECURITY=wpa-psk     (default with a password; "sae" for WPA3-only, "open")
     # WIFI_HIDDEN=no
+    # WIFI_COUNTRY=US           (optional 2-letter ISO country code for Wi-Fi regdom)
 
 The installer imports it as a NetworkManager profile (a 0600 keyfile, through
 :meth:`NetworkAdapter.save_profile`), joins it when it is in range, and the
@@ -38,7 +39,7 @@ log = logging.getLogger("retroboot.netconf")
 REL_PATH = "retroboot/network.conf"
 ESP_LABEL = "RBINSTEFI"
 MAX_BYTES = 4096
-KEYS = {"WIFI_SSID", "WIFI_PASSWORD", "WIFI_SECURITY", "WIFI_HIDDEN"}
+KEYS = {"WIFI_SSID", "WIFI_PASSWORD", "WIFI_SECURITY", "WIFI_HIDDEN", "WIFI_COUNTRY"}
 SECURITY = {"wpa-psk": "wpa-psk", "wpa": "wpa-psk", "wpa2": "wpa-psk", "psk": "wpa-psk",
             "sae": "sae", "wpa3": "sae", "open": "open", "none": "open"}
 
@@ -54,10 +55,11 @@ class MediaNetwork:
     key_mgmt: str          # "wpa-psk", "sae" or "open"
     hidden: bool
     source: str            # "iso" or "fat" (where it was found)
+    country: str | None = None
 
     def __repr__(self) -> str:   # never show the password in logs or tracebacks
         return f"MediaNetwork(ssid={self.ssid!r}, key_mgmt={self.key_mgmt!r}, hidden={self.hidden}, " \
-               f"source={self.source!r})"
+               f"source={self.source!r}, country={self.country!r})"
 
 
 def _unquote(value: str) -> str:
@@ -100,7 +102,14 @@ def parse(text: str, source: str = "iso") -> MediaNetwork:
     elif not (8 <= len(password) <= 63 or (len(password) == 64 and re.fullmatch(r"[0-9a-fA-F]{64}", password))):
         raise NetConfError("WIFI_PASSWORD must be 8 to 63 characters")
     hidden = values.get("WIFI_HIDDEN", "no").strip().lower() in ("1", "yes", "true", "on")
-    return MediaNetwork(ssid, password, key_mgmt, hidden, source)
+    country_raw = values.get("WIFI_COUNTRY", "").strip().upper()
+    if country_raw:
+        if not re.fullmatch(r"[A-Z]{2}", country_raw):
+            raise NetConfError("WIFI_COUNTRY must be a 2-letter ISO country code")
+        country: str | None = country_raw
+    else:
+        country = None
+    return MediaNetwork(ssid, password, key_mgmt, hidden, source, country=country)
 
 
 def read_file(path: Path, source: str) -> MediaNetwork | None:
@@ -194,6 +203,8 @@ async def import_network(adapter, net: MediaNetwork, connect_timeout: float = 45
                         f.unlink()
                 except OSError:
                     pass
+    if net.country and hasattr(adapter, "set_regdom"):
+        await adapter.set_regdom(country=net.country)
     profile = await adapter.save_profile(net.ssid, psk, hidden=net.hidden, key_mgmt=key_mgmt)
     connected = False
     dev = await adapter.wifi_device()

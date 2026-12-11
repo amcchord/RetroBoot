@@ -1,6 +1,6 @@
-# RetroBoot 6.1.0 User Manual
+# RetroBoot 6.2.0 User Manual
 
-Welcome to the complete **RetroBoot 6.1.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
+Welcome to the complete **RetroBoot 6.2.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh or **Apple / Bandai Pippin** console—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime, and your chosen Mac OS desktop or Pippin Game Chooser takes over the screen.
 
 <table>
   <tr>
@@ -50,10 +50,21 @@ flowchart LR
 | 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | QR/6-digit pairing, `#/machine` CPU Speed Limit & G5 switch, `#/display` AppleJack mapper, `#/storage` Pippin Game Library, `#/devices` game controllers, `#/diagnostics` host GPU/VRAM/3D status, hidden `#/developer` Tools, and live Screen KVM |
 | 10 | [Creating & Serving Custom Mac Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin metadata |
 | 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` repair, Diagnostics GPU reporting, VirtualBox `VMSVGA`/SVGA3D FAQ, 68k `640×480` / low-RAM VM fixes, `5.2.1` fixes, and `5.2.2` Jaguar Shut Down fix |
-| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`72/72` keys: `68` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
+| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`73/73` keys: `69` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
+
+---
+
+## What's New in RetroBoot 6.2.0
+
+RetroBoot 6.2.0 brings first-class x86 touchscreen and graphics tablet support, 2006–2007 32-bit EFI Intel Mac & VirtualBox polish, Old World PowerPC memory isolation, Raspberry Pi Wi-Fi tuning, and full A/B Software Updates for the Planet Gemini PDA (`73`-key settings schema):
+
+- **x86 Touchscreens & Graphics Tablets (`input.touch_transform`, 3-Finger Menu):** Touch taps now hold for 50 ms (and relative mouse transitions space cleanly) so Classic Mac OS (`1.1`–`8.6`) and Mac OS X (`10.2`–`10.4`) register every tap reliably; **tapping with three fingers** opens the **RetroBoot** control panel on keyboardless tablets; indirect graphics tablets (Wacom, Huion, XP-Pen) map cleanly across the active Mac display without letterbox dead zones; **Touchscreen orientation** (`input.touch_transform`) rotates or flips touch axes live; and built-in touch/tablet drivers (`libwacom-common`, Wacom, Goodix, Elan, Silead, Surface HID) ship out of the box ([Chapter 5](05-everyday-use-and-peripherals.md#touchpad-touchscreens--stylus-pens), [Chapter 12](12-settings-reference.md)).
+- **2006–2007 32-Bit EFI Intel Macs, VirtualBox Mainline Integration & Old World RAM:** The PC Installer `.iso` now formats a spec-compliant 36 MB FAT32 EFI System Partition carrying `BOOTIA32.EFI` and `BOOTX64.EFI` (use the PC `.iso` on 2006–2007 32-bit EFI Intel Macs while keeping the Universal `.img.xz` MBR layout for Raspberry Pi 4 compatibility); VirtualBox guests use built-in mainline kernel drivers (`vboxguest`, `vmwgfx`/`vboxvideo`) surfaced clearly in **Diagnostics** with no `VBoxLinuxAdditions.run` needed; and **Old World PowerPC** (`64`/`128`/`256`/`512 MB`) and **Compact 68k** per-machine RAM settings stay cleanly isolated in **Startup Disk → Options…**, Web **`#/storage`**, and **`#/machine`** ([Chapter 1](01-system-requirements.md), [Chapter 4](04-first-start-and-mac-library.md), [Chapter 11](11-updates-recovery-and-troubleshooting.md)).
+- **Raspberry Pi Wi-Fi Tuning (`brcmfmac` & `WIFI_COUNTRY`):** Disables Broadcom `brcmfmac` power saving via `iw`, NetworkManager (`wifi.powersave=2`, scan MAC randomization off), and `roamoff=1`, sets the Wi-Fi regulatory domain automatically from `WIFI_COUNTRY` in `retroboot/network.conf` or your system time zone, and adds a 15-second Wi-Fi scan cooldown so idle desktops and downloads never stutter ([Chapter 7](07-networking-airport-and-web-helper.md)).
+- **Planet Gemini PDA A/B Software Updates:** Adds dual system directories (`/retroboot` for slot `a`, `/retroboot-b` for slot `b`), shared persistent data (`/retroboot-data`), `/.retroboot-slots.env` atomic trial fallback, and signed `arm64` Gemini `.rbu` bundles (`gemini-install.sh --keep-data --activate` upgrades existing installs into A/B mode) ([Chapter 11](11-updates-recovery-and-troubleshooting.md#software-updates)).
 
 ---
 
@@ -137,7 +148,7 @@ Manual instructions use PC key labels unless noted otherwise:
 
 RetroBoot separates local Platinum UI renders from live guest captures (decision D079):
 
-- **Platinum UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's Apple Platinum + Iconfactory Copland theme (`docs/manual/scripts/capture_manual_shots.py`).
+- **Platinum UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's Apple Platinum + Iconfactory Copland theme (`docs/manual/scripts/capture_manual_shots.py`, refreshed for RetroBoot `6.2.0`).
 - **Live Proxmox captures:** `../images/retroboot-proxmox-boot.gif` (captured on Proxmox in 3.0.0) and live Mac OS / local panel shots (`panel-main-341.png`, `panel-printers-341.png`, `macos9-print-dialog.png`, `macos9-volume-osd.png`, `finder-mega-deluxe-v7.png`, `zero2w-system755.png`) are captured from running RetroBoot systems (`3.5.1` for main panel, `3.4.2` for Printers/Volume OSD, `mega-deluxe-v7` for Finder) and clearly labeled as virtual-machine or board captures.
 - **Redacted & synthetic examples:** Live pairing codes, session cookies, SSH keys, and home Wi-Fi credentials are never published; pairing screens show temporary/synthetic example values.
 - **Public guides:** Topic-focused quick guides remain available for [Installing](../guide/installing.md), [Families & Kids](../guide/families-and-kids.md), [Mac Disk Library](../guide/disk-library.md), [Web Management](../guide/web-management.md), [Image Servers](../guide/image-servers.md), and [Upgrading](../guide/upgrading.md).

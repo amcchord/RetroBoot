@@ -689,6 +689,12 @@ export function render() {
                 },
               })
             : null,
+          button('Options…', {
+            className: 'btn-small',
+            variant: 'quiet',
+            focusKey: `options-${m.id}`,
+            onClick: () => openMachineOptions(m),
+          }),
           button('Checkpoints', {
             className: 'btn-small',
             variant: 'quiet',
@@ -1214,6 +1220,110 @@ export function render() {
       );
     }
     swap(cpEl, explain, picker, body);
+  }
+
+  async function openMachineOptions(m) {
+    let info;
+    try {
+      info = await get(`/api/v1/machines/${encodeURIComponent(m.id)}/settings`);
+    } catch {
+      info = { family: m.family, guest_os: m.guest_os, settings: m.settings || {}, gl_available: false };
+    }
+    const fam = info.family || m.family || 'powermac';
+    const gos = info.guest_os || m.guest_os || 'classic';
+    const cur = info.settings || m.settings || {};
+    const glAvail = !!info.gl_available;
+    const fields = [];
+    let buildChanges = () => ({});
+
+    const mkSelect = (label, choices, currentVal, disabled = false) => {
+      const id = uid('opt');
+      const sel = h(
+        'select',
+        { id, disabled },
+        ...choices.map(([val, text]) => h('option', { value: String(val), selected: String(val) === String(currentVal) }, text)),
+      );
+      fields.push(h('div', { class: 'field' }, h('label', { for: id }, label), h('div', { class: 'select-wrap' }, sel)));
+      return sel;
+    };
+
+    if (fam === 'oldworld-ppc') {
+      const ramSel = mkSelect('Memory (RAM)', [64, 128, 256, 512].map((v) => [v, `${v} MB`]), cur.ram_mb || 128);
+      fields.push(h('p', { class: 'muted small' }, 'Power Macintosh 7500 (PowerPC 604e) · Built-in Control display.'));
+      buildChanges = () => ({ ram_mb: Number(ramSel.value) });
+    } else if (fam === 'compact68k') {
+      const model = cur.model || 'macclassic';
+      const kbChoices = model === 'mac128k' ? [128] : model === 'mac512k' ? [512] : [1024, 2048, 4096];
+      const ramSel = mkSelect(
+        'Memory (RAM)',
+        kbChoices.map((kb) => [kb, kb < 1024 ? `${kb} KB` : `${kb / 1024} MB`]),
+        cur.ram_kb || kbChoices[kbChoices.length - 1],
+        kbChoices.length <= 1,
+      );
+      let romDiskChk = null;
+      if (model === 'macclassic') {
+        const rid = uid('opt-rd');
+        romDiskChk = h('input', { type: 'checkbox', id: rid, checked: !!cur.rom_disk });
+        fields.push(h('label', { class: 'check', for: rid }, romDiskChk, h('span', null, 'Boot built-in System 6.0.3 ROM disk')));
+      }
+      buildChanges = () => ({
+        ram_kb: Number(ramSel.value),
+        ...(romDiskChk ? { rom_disk: !!romDiskChk.checked } : {}),
+      });
+    } else if (fam === 'quadra800') {
+      const ramSel = mkSelect('Memory (RAM)', [64, 128, 256].map((v) => [v, `${v} MB`]), cur.ram_mb || 128);
+      fields.push(h('p', { class: 'muted small' }, 'Quadra 800 (Motorola 68040) · Built-in 68k display.'));
+      buildChanges = () => ({ ram_mb: Number(ramSel.value) });
+    } else if (fam === 'pippin') {
+      const ramSel = mkSelect('Memory (RAM)', [5, 6, 8, 13, 16].map((v) => [v, `${v} MB`]), cur.ram_mb || 13);
+      const vidSel = mkSelect('Video Output', [['ntsc', 'NTSC'], ['pal', 'PAL'], ['vga', 'VGA']], cur.video_out || 'ntsc');
+      const bootSel = mkSelect('Startup Mode', [['chooser', 'Show Pippin Game Chooser'], ['direct', 'Boot straight into game']], cur.boot_mode || 'chooser');
+      buildChanges = () => ({ ram_mb: Number(ramSel.value), video_out: vidSel.value, boot_mode: bootSel.value });
+    } else if (fam === 'powermac-g5') {
+      const cpuOpts = gos === 'macosx-10.3' ? [[1, '1 CPU'], [2, '2 CPUs']] : [[1, '1 CPU'], [2, '2 CPUs'], [4, '4 CPUs']];
+      const cpuSel = mkSelect('Processors', cpuOpts, cur.g5_cpus || 2);
+      const ramSel = mkSelect('Memory (RAM)', [512, 1024, 1536, 2048, 3072, 4096, 6144, 8192].map((v) => [v, `${v} MB`]), cur.g5_ram_mb || 2048);
+      const gfxSel = mkSelect('Graphics', [['ati-radeon9800', 'ATI Radeon 9800'], ['ati-radeon7000', 'ATI Radeon 7000'], ['standard', 'Standard VGA']], cur.g5_graphics || 'ati-radeon9800');
+      const glSel = mkSelect('3D Acceleration', [['on', 'Full GL'], ['fast', 'Fast'], ['off', 'Software (Off)']], cur.g5_gl_mode || 'on');
+      buildChanges = () => ({
+        g5_cpus: Number(cpuSel.value),
+        g5_ram_mb: Number(ramSel.value),
+        g5_graphics: gfxSel.value,
+        g5_gl_mode: glSel.value,
+      });
+    } else if (gos.startsWith('macosx-')) {
+      const choices = (gos === 'macosx-10.4' ? [256, 384, 512, 768, 896, 1024, 1536, 2048] : [128, 256, 384, 512, 768, 896, 1024, 1536, 2048]).map((v) => [v, `${v} MB`]);
+      const ramSel = mkSelect('Memory (RAM)', choices, cur.osx_ram_mb || 1024);
+      const gfxOpts = glAvail || cur.graphics === 'ati-radeon' ? [['vga', 'Standard VGA'], ['ati-radeon', 'ATI Radeon (3D)']] : [['vga', 'Standard VGA']];
+      const gfxSel = mkSelect('Graphics', gfxOpts, cur.graphics || 'vga');
+      buildChanges = () => ({ osx_ram_mb: Number(ramSel.value), graphics: gfxSel.value });
+    } else {
+      const ramSel = mkSelect('Memory (RAM)', [256, 384, 512, 768, 896].map((v) => [v, `${v} MB`]), cur.ram_mb || 512);
+      const cpuSel = mkSelect('Processor', [['7400', 'PowerPC G4 (7400)'], ['g3', 'PowerPC G3']], cur.cpu || '7400');
+      const gfxOpts = glAvail || cur.graphics === 'ati-radeon' ? [['vga', 'Standard VGA'], ['ati-radeon', 'ATI Radeon (3D)']] : [['vga', 'Standard VGA']];
+      const gfxSel = mkSelect('Graphics', gfxOpts, cur.graphics || 'vga');
+      const netSel = mkSelect('Network Adapter', [['ethernet', 'Ethernet'], ['airport', 'AirPort']], cur.guest_adapter || 'ethernet');
+      buildChanges = () => ({ ram_mb: Number(ramSel.value), cpu: cpuSel.value, graphics: gfxSel.value, guest_adapter: netSel.value });
+    }
+
+    const choice = await dialog({
+      title: `Options for “${m.name}”`,
+      icon: m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'mac',
+      message: ['Changes are saved for this Mac and take effect the next time it starts.'],
+      content: h('div', null, ...fields),
+      buttons: [
+        { label: 'Cancel', value: 'cancel' },
+        { label: 'Save', value: 'ok', variant: 'default', primary: true },
+      ],
+    });
+    if (choice !== 'ok') return;
+    try {
+      await patch(`/api/v1/machines/${encodeURIComponent(m.id)}/settings`, buildChanges());
+      toast(`${m.name} options saved. Changes take effect the next time this Mac starts.`, { level: 'ok', timeout: 7000 });
+      await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    }
   }
 
   /** DELETE /api/v1/machines/{id}: never the running, startup or only Mac (hostd says why). */

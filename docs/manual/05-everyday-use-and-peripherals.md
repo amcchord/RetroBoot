@@ -271,18 +271,19 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
   - **Two-finger right-click:** Click or tap with two fingers (`clickfinger` + `LRM` tap mapping) for **Control-click** contextual menus on Mac OS 8.0–9.2.2 and right-click on Mac OS X.
   - **Disable-while-typing (palm rejection):** Automatically ignores accidental palm brushes on the trackpad while you type on the laptop keyboard.
   - **Relative pointer compatibility:** Works seamlessly across both absolute-tablet guests (Mac OS 9, Quadra 800, OS X 10.3/10.4) and relative-pointer classic guests (Compact 68k 128K–SE, Power Mac 7500, Pippin, and OS X 10.2 Jaguar).
-- **Touchscreen (`input.touch_gestures`, shown when a touch screen is attached):** Built-in touchscreens map automatically to the internal panel; USB touch monitors pair with external displays by name (`RETROBOOT_OUTPUT` udev override available if needed):
+- **Touchscreen (`input.touch_gestures`, `input.touch_transform`, shown when a touch screen is attached):** Built-in touchscreens map automatically to the internal panel; USB touch monitors pair with external displays by name (`RETROBOOT_OUTPUT` udev override available if needed). Taps hold for **50 ms** (`RB_TOUCH_TAP_RELEASE_MS = 50`, and relative-mode button transitions space cleanly) so Classic Mac OS (60 Hz tick) and Mac OS X (`10 ms` USB tablet polling) catch every tap—including fast double-taps:
 
 | Touch Gesture | Action in Mac OS / RetroBoot |
 | --- | --- |
-| **Tap / Tap twice** | Left-click / Double-click |
+| **Tap / Tap twice** | Left-click / Double-click (50 ms timed release; fast double-taps preserved) |
 | **Drag** | Press and drag icons, windows, scroll bars, or text |
 | **Touch and hold** | Right-click (Control-click contextual menu; slide to choose an item). On the boot **checkerboard**, opens **Startup Details** (same as **Escape**) |
 | **Tap with two fingers** | Right-click (Control-click contextual menu) |
+| **Tap with three fingers** | Opens the **RetroBoot** Control Panel (ideal on keyboardless x86 tablets; on the preboot view, opens startup details) |
 | **Drag two fingers** | Scrolls the window under the pointer (requires USB Overdrive; also scrolls lists in the RetroBoot panel) |
 
-Unchecking **Touch gestures** turns touch into a plain single-button mouse (press, drag, release).
+Unchecking **Touch gestures** turns touch into a plain single-button mouse (press, drag, release). Use **Touchscreen orientation** (`input.touch_transform`, applies live in **Keyboard & Mouse** and Web **Display & Input**) if touches land rotated or flipped relative to the display (`Standard`, `Swap X and Y`, `Flip horizontally`, `Flip vertically`, `Flip X and Y (180°)`, and rotated variants).
 
-- **Stylus Pens:** Hovering moves the Mac OS pointer accurately; touching the screen with the pen tip acts as a left-click, and pressing the pen's **barrel button** sends a right-click (Control-click contextual menu).
+- **Graphics Tablets & Stylus Pens (`presenter.c`, `input.c`, `libwacom-common`):** Hovering moves the Mac OS pointer accurately, touching the surface with the pen tip acts as a left-click, and pressing the pen's **barrel button** sends a right-click (Control-click contextual menu). **Indirect USB/Bluetooth graphics tablets** (such as Wacom Intuos/Bamboo, Huion, and XP-Pen pads without a built-in screen) automatically map their full pad area onto the active Mac guest rectangle (or the full RetroBoot panel when open) with no dead letterbox margins, while **direct pen displays** map 1:1 to their physical display scanout; button-only and proximity-out events never jump the pointer.
 
 [← Previous](04-first-start-and-mac-library.md) · [Table of Contents](README.md) · [Next →](06-display-and-3d-graphics.md)

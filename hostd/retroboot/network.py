@@ -29,18 +29,108 @@ import uuid
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from .util import run as run_cmd
+from .util import mono, run as run_cmd, wall
 
 log = logging.getLogger("retroboot.network")
 
 Runner = Callable[..., Awaitable[tuple[int, str, str]]]
 
 SSID_MAX = 32
+SCAN_COOLDOWN_S = 15.0
 NM_CONNECTIONS = Path("/var/lib/retroboot/network/connections")
 # cfg80211 registers every Wi-Fi radio here as soon as its driver binds, before
 # NetworkManager lists the device (hostboot: hostd now starts ahead of NetworkManager).
 IEEE80211 = Path("/sys/class/ieee80211")
 LEGACY_NM_CONNECTIONS = Path("/etc/NetworkManager/system-connections")
+ZONE1970_TAB = Path("/usr/share/zoneinfo/zone1970.tab")
+ZONEINFO_DIR = Path("/usr/share/zoneinfo")
+
+
+def normalize_country(code: str | None) -> str | None:
+    """Return an uppercase 2-letter ISO 3166-1 alpha-2 country code, or None."""
+    if not isinstance(code, str):
+        return None
+    cc = code.strip().upper()
+    return cc if re.fullmatch(r"[A-Z]{2}", cc) else None
+
+
+def _detect_timezone(timezone: str | None = None,
+                     localtime_path: Path = Path("/etc/localtime"),
+                     timezone_file: Path = Path("/etc/timezone"),
+                     zoneinfo_dir: Path = ZONEINFO_DIR) -> str | None:
+    if isinstance(timezone, str) and timezone.strip():
+        return timezone.strip()
+    env_tz = os.environ.get("TZ", "").strip().lstrip(":")
+    if env_tz:
+        return env_tz
+    try:
+        tz_text = timezone_file.read_text(encoding="utf-8", errors="replace").strip().splitlines()
+        if tz_text and tz_text[0].strip():
+            return tz_text[0].strip()
+    except OSError:
+        pass
+    try:
+        resolved = Path(os.path.realpath(str(localtime_path)))
+        base = Path(os.path.realpath(str(zoneinfo_dir)))
+        if base in resolved.parents:
+            return resolved.relative_to(base).as_posix()
+        parts = resolved.parts
+        if "zoneinfo" in parts:
+            idx = len(parts) - 1 - parts[::-1].index("zoneinfo")
+            if idx + 1 < len(parts):
+                return "/".join(parts[idx + 1:])
+    except OSError:
+        pass
+    return None
+
+
+def country_from_timezone(timezone: str | None = None,
+                          zone_tab: Path = ZONE1970_TAB,
+                          *,
+                          localtime_path: Path = Path("/etc/localtime"),
+                          timezone_file: Path = Path("/etc/timezone"),
+                          zoneinfo_dir: Path = ZONEINFO_DIR) -> str | None:
+    """Derive the primary 2-letter ISO country code for an IANA timezone using zone1970.tab."""
+    tz = _detect_timezone(timezone, localtime_path=localtime_path,
+                          timezone_file=timezone_file, zoneinfo_dir=zoneinfo_dir)
+    if not tz or tz in ("UTC", "Etc/UTC", "GMT", "Etc/GMT"):
+        return None
+    try:
+        text = Path(zone_tab).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    zones: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        cols = line.split("\t")
+        if len(cols) < 3:
+            continue
+        cc = normalize_country(cols[0].split(",", 1)[0])
+        if cc:
+            zones[cols[2].strip()] = cc
+    if tz in zones:
+        return zones[tz]
+    # Follow backward-compatibility zoneinfo symlinks (e.g. US/Eastern -> America/New_York).
+    try:
+        candidate = Path(zoneinfo_dir) / tz
+        if candidate.is_symlink():
+            resolved = Path(os.path.realpath(str(candidate)))
+            base = Path(os.path.realpath(str(zoneinfo_dir)))
+            if base in resolved.parents:
+                return zones.get(resolved.relative_to(base).as_posix())
+    except OSError:
+        pass
+    return None
+
+
+def resolve_wifi_country(wifi_country: str | None = None,
+                         timezone: str | None = None,
+                         zone_tab: Path = ZONE1970_TAB,
+                         **kw) -> str | None:
+    """Prefer explicit WIFI_COUNTRY, else derive a 2-letter country code from timezone."""
+    return normalize_country(wifi_country) or country_from_timezone(timezone, zone_tab=zone_tab, **kw)
 
 
 class NetworkError(Exception):
@@ -75,7 +165,8 @@ class NetworkAdapter:
     def __init__(self, enabled: bool = True, runner: Runner | None = None,
                  nm_connections_dir: Path = NM_CONNECTIONS,
                  hostname_cmd: list[str] | None = None,
-                 ieee80211_dir: Path = IEEE80211):
+                 ieee80211_dir: Path = IEEE80211,
+                 scan_cooldown_s: float = SCAN_COOLDOWN_S):
         self.enabled = enabled
         self.ieee80211_dir = Path(ieee80211_dir)
         self.run = runner or run_cmd
@@ -84,6 +175,9 @@ class NetworkAdapter:
         self.hostname_cmd = hostname_cmd if hostname_cmd is not None else ["hostnamectl", "set-hostname"]
         self.last_scan: list[dict] = []
         self.scanned_at: str | None = None
+        self.scan_cooldown_s = max(0.0, float(scan_cooldown_s))
+        self._last_rescan_mono: float | None = None
+        self._scan_dirty: bool = False
         self._wifi_cache: tuple[float, bool, str | None] | None = None
 
     # -- addresses ---------------------------------------------------------
@@ -237,14 +331,50 @@ class NetworkAdapter:
                 res.append({"name": p[0], "uuid": p[1], "id": p[1], "ssid": ssid})
         return res
 
-    async def scan(self) -> list[dict]:
+    async def set_regdom(self, country: str | None = None, timezone: str | None = None,
+                         *, zone_tab: Path = ZONE1970_TAB) -> str | None:
+        """Set the wireless regulatory domain via ``iw reg set <CC>`` (best-effort)."""
+        if not self.enabled:
+            return None
+        cc = resolve_wifi_country(country, timezone, zone_tab=zone_tab)
+        if not cc:
+            return None
+        iw_bin = "iw"
+        if self.run is run_cmd:
+            iw_bin = shutil.which("iw") or ("/usr/sbin/iw" if os.path.exists("/usr/sbin/iw") else "")
+            if not iw_bin:
+                return None
+        try:
+            rc, _, err = await self.run([iw_bin, "reg", "set", cc], timeout=5)
+        except OSError as exc:
+            log.debug("iw reg set %s skipped: %s", cc, exc)
+            return None
+        if rc != 0:
+            log.warning("iw reg set %s failed: %s", cc, err.strip())
+            return None
+        return cc
+
+    async def scan(self, force: bool = False) -> list[dict]:
         async with self.lock:
             dev = await self.wifi_device()
             if not dev:
                 raise NetworkError("No Wi-Fi hardware", "no_wifi")
-            await self.run(["nmcli", "device", "wifi", "rescan", "ifname", dev], timeout=20)
-            rc, out, err = await self.run(["nmcli", "-t", "-f", "IN-USE,SSID,BSSID,SIGNAL,SECURITY,CHAN",
-                                           "device", "wifi", "list", "ifname", dev], timeout=20)
+            now = mono()
+            on_cooldown = (
+                not force
+                and self._last_rescan_mono is not None
+                and (now - self._last_rescan_mono) < self.scan_cooldown_s
+            )
+            if on_cooldown and not self._scan_dirty:
+                return list(self.last_scan)
+            if not on_cooldown:
+                await self.run(["nmcli", "device", "wifi", "rescan", "ifname", dev], timeout=20)
+                self._last_rescan_mono = mono()
+            list_cmd = ["nmcli", "-t", "-f", "IN-USE,SSID,BSSID,SIGNAL,SECURITY,CHAN",
+                        "device", "wifi", "list", "ifname", dev]
+            if on_cooldown:
+                list_cmd += ["--rescan", "no"]
+            rc, out, err = await self.run(list_cmd, timeout=20)
             if rc != 0:
                 raise NetworkError("Scanning for networks failed.", "scan_failed")
             nets: dict[str, dict] = {}
@@ -263,9 +393,9 @@ class NetworkAdapter:
                 if cur is None or signal > cur["signal"]:
                     nets[ssid] = entry
             self.last_scan = sorted(nets.values(), key=lambda n: (-n["in_use"], -n["signal"], n["ssid"]))
-            from .util import wall
             self.scanned_at = wall()
-            return self.last_scan
+            self._scan_dirty = False
+            return list(self.last_scan)
 
     @staticmethod
     def validate(ssid: str, psk: str | None) -> None:
@@ -408,6 +538,7 @@ class NetworkAdapter:
                 await self.run(["nmcli", "connection", "delete", "uuid", con_uuid], timeout=10)
                 path.unlink(missing_ok=True)
                 raise NetworkError(msg, "join_failed")
+            self._scan_dirty = True
             return {"ssid": ssid, "profile": con_uuid}
 
     async def forget(self, profile: str) -> None:
@@ -420,6 +551,7 @@ class NetworkAdapter:
             rc, _, _ = await self.run(["nmcli", "connection", "delete", "uuid", profile], timeout=15)
             if rc != 0:
                 raise NetworkError("The network could not be forgotten.", "forget_failed")
+            self._scan_dirty = True
 
 
 def is_ip(host: str) -> bool:

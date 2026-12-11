@@ -835,6 +835,11 @@ class Hostd:
             t = self.health.sample()["text"]
             if t:
                 rows["Power and temperature"] = t
+        host_graphics = getattr(self, "host_graphics", None)
+        gfx = host_graphics() if callable(host_graphics) else None
+        vbox = gfx.get("virtualbox_guest") if isinstance(gfx, dict) else None
+        if isinstance(vbox, dict) and vbox.get("note"):
+            rows["VirtualBox integration"] = vbox["note"]
         return rows
 
     def host_graphics(self) -> dict:
@@ -845,6 +850,7 @@ class Hostd:
         return gpuinfo.collect_host_graphics(
             sysfs_drm=str(sysfs_root / "class" / "drm"),
             dmi_dir=str(sysfs_root / "class" / "dmi" / "id"),
+            sysfs_module=str(sysfs_root / "module"),
             host_gl=graphics.host_gl(),
             g5_gl=g5_graphics.host_gl(),
             osx_gl=osx_graphics.host_gl(),
@@ -1942,13 +1948,17 @@ class Hostd:
                     merged["g5_graphics"] = a["display.g5_graphics"]
                 if a.get("display.g5_gl_mode") in ("fast", "on", "off"):
                     merged["g5_gl_mode"] = a["display.g5_gl_mode"]
+            elif m.oldworld or m.compact68k:
+                # Old World PowerPC and Compact 68k settings live solely in machine.json["settings"].
+                pass
             elif m.osx and isinstance(a.get("machine.osx_ram_mb"), int):
                 merged["osx_ram_mb"] = a["machine.osx_ram_mb"]
             elif not m.osx:
                 k = "machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"
                 if isinstance(a.get(k), int):
                     merged["ram_mb"] = a[k]
-            if not m.pippin and not m.g5 and a.get("display.graphics") in ("vga", "ati-radeon"):
+            if not m.pippin and not m.g5 and not m.oldworld and not m.compact68k and not m.quadra \
+                    and a.get("display.graphics") in ("vga", "ati-radeon"):
                 merged["graphics"] = a["display.graphics"]
         if m.g5 and "g5_gl_mode" not in merged:
             desired_gl = self.settings.desired.get("display.g5_gl_mode")
@@ -1991,12 +2001,16 @@ class Hostd:
                     sync["display.g5_graphics"] = updated["g5_graphics"]
                 if "g5_gl_mode" in changes:
                     sync["display.g5_gl_mode"] = updated["g5_gl_mode"]
+            elif m.oldworld or m.compact68k:
+                # Per-machine settings live solely in machine.json["settings"]; never sync into
+                # New World global keys (e.g. machine.ram_mb only allows 256..1024).
+                pass
             else:
                 if "osx_ram_mb" in changes or (m.osx and "ram_mb" in changes):
                     sync["machine.osx_ram_mb"] = updated["osx_ram_mb"]
                 elif "ram_mb" in changes:
                     sync["machine.quadra_ram_mb" if m.quadra else "machine.ram_mb"] = updated["ram_mb"]
-                if "graphics" in changes:
+                if "graphics" in changes and not m.quadra:
                     sync["display.graphics"] = "standard" if updated["graphics"] == "vga" else updated["graphics"]
                 if "guest_adapter" in changes and not m.osx and not m.quadra:
                     sync["network.guest_adapter"] = updated["guest_adapter"]

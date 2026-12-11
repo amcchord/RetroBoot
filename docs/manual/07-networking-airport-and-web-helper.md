@@ -23,7 +23,7 @@ Both interfaces work like the classic AirPort menu:
 2. Click any network once to join it. Secured networks prompt for a password (8–63 characters, or a 64-digit hex key) with a **Show password** checkbox.
 3. Previously joined networks appear under **Saved networks** and can be removed at any time with **Forget…**.
 
-> **Realtek RTL8821CE adapters:** RetroBoot automatically disables Wi-Fi power saving on Realtek RTL8821CE and related adapters. In hardware testing on the Celeron N5105 laptop, deep power saving caused system freezes and light power saving slowed network responses by 50–100×.
+> **Realtek RTL8821CE & Raspberry Pi Broadcom (`brcmfmac`) tuning:** RetroBoot automatically disables Wi-Fi power saving on Realtek RTL8821CE and Broadcom `brcmfmac` (Raspberry Pi 4/5 and Pi Zero 2 W) adapters. On Raspberry Pi boards, RetroBoot also turns off `brcmfmac` roaming (`roamoff=1`) and scan MAC randomization, runs `iw dev <iface> set power_save off` via NetworkManager dispatcher on interface up, configures the wireless regulatory domain (`iw reg set`) from `WIFI_COUNTRY` or your configured time zone (`zone1970.tab`), and enforces a 15-second Wi-Fi scan cooldown so idle desktops and Mac downloads remain smooth.
 
 ### Headless Wi-Fi Setup (`retroboot/network.conf`)
 
@@ -34,6 +34,7 @@ WIFI_SSID=My Network
 WIFI_PASSWORD=my wifi passphrase
 # WIFI_SECURITY=wpa-psk   # wpa-psk (default for passwords), sae (WPA3-only), or open
 # WIFI_HIDDEN=no          # set to yes for hidden SSIDs
+# WIFI_COUNTRY=US         # optional 2-letter ISO Wi-Fi regulatory domain
 ```
 
 The file must be 4 KB or smaller. RetroBoot imports it once on boot into a NetworkManager profile and never prints or logs the password.

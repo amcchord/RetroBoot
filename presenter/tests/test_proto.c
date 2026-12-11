@@ -391,20 +391,26 @@ static void test_requests(void)
         CHECK(in.has_chord && !strcmp(rb_chord_name(in.chord), chords[i]));
         cJSON_Delete(j);
     }
-    j = J("{\"touch_gestures\":false,\"legacy_mouse\":true,\"mouse_dpi\":64000,\"gamepad_mode\":\"wasd\",\"natural_scroll\":true,\"tap_to_click\":false}");
+    j = J("{\"touch_gestures\":false,\"touch_transform\":\"none\",\"legacy_mouse\":true,\"mouse_dpi\":64000,\"gamepad_mode\":\"wasd\",\"natural_scroll\":true,\"tap_to_click\":false}");
     CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
     CHECK(in.has_touch_gestures && !in.touch_gestures);
+    CHECK(in.has_touch_transform && in.touch_transform == 0);
     CHECK(in.has_legacy_mouse && in.legacy_mouse);
     CHECK(in.has_mouse_dpi && in.mouse_dpi == 64000);
     CHECK(in.has_gamepad_mode && in.gamepad_mode == 1);
     CHECK(in.has_natural_scroll && in.natural_scroll);
     CHECK(in.has_tap_to_click && !in.tap_to_click);
     cJSON_Delete(j);
+    j = J("{\"touch_transform\":\"swap-xy,invert-x,invert-y\"}");
+    CHECK_EQ(rb_parse_input_config(j, &in, err, sizeof err), 0);
+    CHECK(in.has_touch_transform && in.touch_transform == 7);
+    cJSON_Delete(j);
     const char *bad_input[] = {"{\"swap_command_option\":1}", "{\"recovery_chord\":\"ctrl+c\"}",
                                "{\"recovery_chord\":\"F12\"}", "{\"recovery_chord\":\"ctrl+alt+f12\"}",
                                "{\"recovery_chord\":12}",
                                "{\"pointer_speed\":0.1}", "{\"pointer_speed\":\"fast\"}",
                                "{\"pointer_speed\":5}", "{\"touch_gestures\":1}", "{\"tap_to_click\":0}",
+                               "{\"touch_transform\":\"rotate-90\"}", "{\"touch_transform\":12}",
                                "{\"legacy_mouse\":\"true\"}", "{\"mouse_dpi\":99}", "{\"mouse_dpi\":100001}",
                                "{\"mouse_dpi\":1200.5}", "{\"mouse_dpi\":\"64000\"}",
                                "{\"gamepad_mode\":\"analog\"}", "{\"natural_scroll\":1}"};

@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Awaitable, Callable
 
-from . import __version__
+from . import __version__, gpuinfo
 from .config import Config
 from .util import Redactor, atomic_write_json, evidence_id, run as run_cmd, tail_lines, wall
 
@@ -40,6 +40,17 @@ class Diagnostics:
         self.guest_stuck: Callable[[], bool] | None = None          # QMP not answering
         self.last_guest_frame: Callable[[], bytes | None] | None = None
         self.last_evidence: str | None = None
+
+    def virtualbox_guest(self, host_graphics: dict | None = None) -> dict | None:
+        """Return structured VirtualBox mainline guest integration summary, if on VirtualBox."""
+        if isinstance(host_graphics, dict) and "virtualbox_guest" in host_graphics:
+            vb = host_graphics.get("virtualbox_guest")
+            return dict(vb) if isinstance(vb, dict) else None
+        sysfs = Path(self.cfg.sysfs_path)
+        return gpuinfo.detect_virtualbox_guest(
+            dmi_dir=sysfs / "class" / "dmi" / "id",
+            sysfs_module=sysfs / "module",
+        )
 
     async def logs(self, source: str, lines: int) -> list[str]:
         lines = max(1, min(int(lines), 5000))
@@ -154,8 +165,12 @@ class Diagnostics:
                     members[f"startup-details/{f.name}"] = self.redact(f.read_text(errors="replace")).encode()
                 except OSError:
                     pass
+            vbox_guest = self.virtualbox_guest(extra.get("host_graphics") if isinstance(extra, dict) else None)
+            if vbox_guest is None and isinstance(status, dict):
+                vbox_guest = self.virtualbox_guest(status.get("host_graphics"))
             manifest = {"id": bid, "created": wall(), "hostd_version": __version__, "screenshots": shots,
                         "contents": sorted(list(members) + [f"screen-{k}.png" for k, v in shots.items() if v]),
+                        **({"virtualbox_guest": vbox_guest} if vbox_guest is not None else {}),
                         **self.redact.obj(extra)}
             members["manifest.json"] = json.dumps(manifest, indent=2).encode()
             if progress:

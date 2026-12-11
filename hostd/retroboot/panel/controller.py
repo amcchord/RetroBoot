@@ -2817,9 +2817,38 @@ class DisplaySound(Screen):
             if self.speaker_output else None,
             ui.buttons(ui.btn("test-sound", "Test Sound", align="left"))])]
 
+    def _touch_devices_text(self) -> str | None:
+        presenter = getattr(self.app, "presenter", None)
+        inp = getattr(presenter, "input", None) or {}
+        devs = inp.get("touch_devices") or []
+        parts = []
+        for t in devs:
+            if not isinstance(t, dict):
+                continue
+            name = str(t.get("name") or "").strip()
+            kind = ("Display pen" if t.get("direct") else "Graphics tablet") if t.get("kind") == "pen" else "Touchscreen"
+            label = f"{name} ({kind})" if name else kind
+            if t.get("output"):
+                label += f" on {t['output']}"
+            parts.append(label)
+        return "Detected: " + ", ".join(parts) if parts else None
+
     def _keyboard_page(self, v: dict, caps: dict) -> list:
         swap = bool(v.get("input.swap_command_option"))
         gamepad_opts = _choice_items("input.gamepad_mode", GAMEPAD_MODE_LABELS)
+        touch_items: list = []
+        if caps.get("touch"):
+            touch_text = self._touch_devices_text()
+            if touch_text:
+                touch_items.append(ui.text(touch_text, "small"))
+            touch_items += [
+                ui.checkbox("input.touch_gestures", "Touch gestures",
+                            bool(v.get("input.touch_gestures", True))),
+                ui.text("Hold or 2-finger tap for menus, 2-finger scroll, 3-finger tap for RetroBoot menu.", "small"),
+                ui.popup("input.touch_transform", "Touchscreen orientation:",
+                         _choice_items("input.touch_transform", schema.TOUCH_TRANSFORM_LABELS),
+                         str(v.get("input.touch_transform", "none"))),
+            ]
         return [ui.group("Keyboard and Mouse", [
             ui.popup("input.swap_command_option", "Command key:",
                      [("mac", "Mac-style (Win = Command)"), ("pc", "PC-style (Alt = Command)")],
@@ -2844,10 +2873,7 @@ class DisplaySound(Screen):
                 ui.field("input.mouse_dpi", "", str(v["input.mouse_dpi"]), max_length=6, width=80),
                 ui.text("0 = automatic", "small"),
             ),
-            # touchscreens and pens (4.8): only when one is connected
-            ui.checkbox("input.touch_gestures", "Touch gestures: hold for menus, two fingers scroll",
-                        bool(v.get("input.touch_gestures", True)))
-            if caps.get("touch") else None])]
+            *touch_items])]
 
     def doc(self):
         app = self.app

@@ -29,6 +29,11 @@ ENV_SIZE = 1024
 ENV_SIG = b"# GRUB Environment Block\n"
 ENV_NAME = "grub/retroboot/slots.env"
 RPI_ENV_NAME = "retroboot/slots.env"
+GEMINI_ENV_NAME = ".retroboot-slots.env"
+GEMINI_SLOT_DIR = {"a": "retroboot", "b": "retroboot-b"}
+GEMINI_DATA_DIR = "retroboot-data"
+GEMINI_COUNTER_NAME = ".retroboot-boot-attempts"
+GEMINI_INITRD_STATE = "/run/retroboot-initrd/state"
 SLOTS = ("a", "b")
 SLOT_PARTN = {"a": 3, "b": 4}
 SLOT_LABEL = {"a": "RBROOT_A", "b": "RBROOT_B"}
@@ -484,9 +489,83 @@ def booted_slot(cmdline: dict, lay: dict | None) -> str | None:
     return (lay or {}).get("current")
 
 
+def read_gemini_initrd_state(path: str | Path = GEMINI_INITRD_STATE) -> dict[str, str]:
+    """Parse ``/run/retroboot-initrd/state`` KEY=VALUE pairs; ``{}`` when absent."""
+    try:
+        text = Path(path).read_text(errors="replace")
+    except OSError:
+        return {}
+    out: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        k = k.strip()
+        v = v.strip()
+        if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+            v = v[1:-1]
+        out[k] = v
+    return out
+
+
+def gemini_layout(sysfs: str = "/sys", state_path: str | Path = GEMINI_INITRD_STATE) -> dict:
+    """Discover Gemini PDA partitions (PARTNAME=linux, boot, para) and active initrd slot."""
+    init_state = read_gemini_initrd_state(state_path)
+    want_linux = init_state.get("RB_LINUX_DEV") or ""
+    block_dir = Path(sysfs) / "block"
+    candidates: list[tuple[int, Path, dict[str, str]]] = []
+    try:
+        disks = sorted(block_dir.iterdir())
+    except OSError:
+        disks = []
+    for disk in disks:
+        if not disk.is_dir():
+            continue
+        parts: dict[str, str] = {}
+        try:
+            children = sorted(disk.iterdir())
+        except OSError:
+            continue
+        for child in children:
+            if not (child / "partition").exists():
+                continue
+            pname = _uevent(child).get("PARTNAME", "")
+            if pname:
+                parts[pname] = "/dev/" + child.name
+        if "linux" in parts and "boot" in parts:
+            rank = 2
+            if want_linux and parts["linux"] == want_linux:
+                rank = 0
+            elif disk.name.startswith("mmcblk"):
+                rank = 1
+            candidates.append((rank, disk, parts))
+    if not candidates:
+        raise SlotError("Gemini eMMC partitions (linux, boot) were not found.")
+    candidates.sort(key=lambda item: (item[0], item[1].name))
+    _, best_disk, best_parts = candidates[0]
+    cur = init_state.get("RB_SLOT") if init_state.get("RB_SLOT") in SLOTS else None
+    return {
+        "mode": "gemini",
+        "disk": "/dev/" + best_disk.name,
+        "linux_dev": best_parts["linux"],
+        "boot_dev": best_parts["boot"],
+        "para_dev": best_parts.get("para"),
+        "current": cur,
+        "trial": init_state.get("RB_TRIAL") == "1",
+        "a": GEMINI_SLOT_DIR["a"],
+        "b": GEMINI_SLOT_DIR["b"],
+        "data": GEMINI_DATA_DIR,
+        "root_subdir": init_state.get("RB_ROOT_SUBDIR") or (GEMINI_SLOT_DIR[cur] if cur else None),
+        "data_subdir": init_state.get("RB_DATA_SUBDIR") or GEMINI_DATA_DIR,
+        "slots_env": init_state.get("RB_SLOTS_ENV") or ("/" + GEMINI_ENV_NAME),
+    }
+
+
 # --- boot state ------------------------------------------------------------------------
 
-def boot_state(env: dict, cmdline: dict, booted: str | None, grub_slotted: bool, *, mode: str = "grub") -> dict:
+def boot_state(env: dict, cmdline: dict, booted: str | None, grub_slotted: bool, *, mode: str = "grub",
+               initrd_state: dict | None = None) -> dict:
     """What this boot is, from the environment and kernel command line.
 
     kind:
@@ -495,7 +574,9 @@ def boot_state(env: dict, cmdline: dict, booted: str | None, grub_slotted: bool,
       ``fell-back``   previous boot tried ``rb_next`` and came back on active slot
       ``not-tried``   ``rb_next`` is armed on GRUB with ``rb_tries=1`` (GRUB could not write)
       ``other``       booted a slot bootloader was not asked for (fallback entry, manual)"""
-    trial = cmdline.get("retroboot.trial") == "1"
+    trial = cmdline.get("retroboot.trial") == "1" or (
+        mode == "gemini" and (initrd_state or {}).get("RB_TRIAL") == "1"
+    )
     nxt = env.get("rb_next") or ""
     active = env.get("rb_active", "a")
     if not grub_slotted:
@@ -503,7 +584,8 @@ def boot_state(env: dict, cmdline: dict, booted: str | None, grub_slotted: bool,
             return {"kind": "trial", "slot": booted, "active": active}
         if mode == "rpi" and nxt and booted == active:
             return {"kind": "fell-back", "slot": booted, "active": active, "failed": nxt}
-        return {"kind": "normal", "slot": booted, "active": "a", "legacy_grub": mode == "grub"}
+        return {"kind": "normal", "slot": booted, "active": "a" if mode != "gemini" else active,
+                "legacy_grub": mode == "grub"}
     if trial and booted and booted == nxt:
         return {"kind": "trial", "slot": booted, "active": active}
     if nxt and booted == active and env.get("rb_tries") == "0":

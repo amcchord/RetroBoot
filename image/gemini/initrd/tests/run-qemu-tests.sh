@@ -108,6 +108,7 @@ out=/var/lib/rbtest/result.txt
 mkdir -p /var/lib/rbtest
 {
   echo "findmnt_root=$(findmnt -no SOURCE,FSROOT,FSTYPE,OPTIONS /)"
+  echo "findmnt_data=$(findmnt -no SOURCE,FSROOT,FSTYPE,OPTIONS /var/lib/retroboot)"
   echo "mountinfo_root=$(awk '$5=="/"' /proc/self/mountinfo)"
   echo "pid1=$(cat /proc/1/comm)"
   sed 's/^/state_/' /run/retroboot-initrd/state
@@ -173,6 +174,8 @@ out=/rbtest-result.txt
 {
   echo "pid=$$"
   echo "mountinfo_root=$(awk '$5=="/"' /proc/self/mountinfo)"
+  echo "mountinfo_data=$(awk '$5=="/var/lib/retroboot"{print $4, $5}' /proc/self/mountinfo)"
+  echo "data_marker=$(cat /var/lib/retroboot/marker 2>/dev/null || true)"
   sed 's/^/state_/' /run/retroboot-initrd/state
   echo "mounts=$(awk '{print $2}' /proc/self/mounts | tr '\n' ' ')"
 } > $out 2>&1
@@ -187,6 +190,7 @@ if [ "$(cat /etc/rbtest.mode)" = crash ] && [ ! -e /rbtest-crashed ]; then
 fi
 echo "done=1" >> $out
 sync
+umount /var/lib/retroboot 2>/dev/null || true
 mount -o remount,ro / && echo "rbtest: remount / ro ok" > /dev/console
 poweroff -f
 EOF
@@ -305,6 +309,18 @@ mk_linux_tree() {  # mk_linux_tree DIR ROOTKIND(systemd|bb|bb-crash|none|empty) 
   [ -z "${3:-}" ] || echo "$3" > "$d/.retroboot-boot-attempts"
 }
 
+write_slots_env() {  # write_slots_env DIR ACTIVE NEXT TRIES OTHER_OK
+  local d=$1 active=$2 next=$3 tries=$4 other_ok=$5
+  python3 - "$d/.retroboot-slots.env" "$active" "$next" "$tries" "$other_ok" <<'PY'
+import pathlib, sys
+out, active, nxt, tries, ok = sys.argv[1:]
+body = f"# GRUB Environment Block\nrb_active={active}\nrb_next={nxt}\nrb_tries={tries}\nrb_other_ok={ok}\n".encode()
+data = body + b"#" * (1024 - len(body))
+for p in (out, out + ".bak"):
+    pathlib.Path(p).write_bytes(data)
+PY
+}
+
 # ---- Scenarios ------------------------------------------------------------------------------------------
 T=$RUN/tmp; mkdir -p "$T"
 
@@ -322,7 +338,9 @@ if want systemd; then
   expect "PID 1 is systemd" grep -q '^pid1=systemd' "$RUN/$CUR/report.txt"
   expect "/ is the linux partition's /retroboot" grep -Eq '^findmnt_root=/dev/vda5\[/retroboot\] +/retroboot +ext4 +rw' "$RUN/$CUR/report.txt"
   expect "one / mount, root /retroboot" grep -q '^mountinfo_root=.* /retroboot / rw' "$RUN/$CUR/report.txt"
+  expect "/var/lib/retroboot is /retroboot-data" grep -Eq '^findmnt_data=/dev/vda5\[/retroboot-data\] +/retroboot-data +ext4 +rw' "$RUN/$CUR/report.txt"
   expect "initrd state for userspace" grep -q '^state_RB_COUNTER_FILE=/.retroboot-boot-attempts' "$RUN/$CUR/report.txt"
+  expect "initrd state RB_SLOT=a RB_TRIAL=0" sh -c "grep -q '^state_RB_SLOT=a$' '$RUN/$CUR/report.txt' && grep -q '^state_RB_TRIAL=0$' '$RUN/$CUR/report.txt' && grep -q '^state_RB_DATA_SUBDIR=retroboot-data$' '$RUN/$CUR/report.txt' && grep -q '^state_RB_SLOTS_ENV=/.retroboot-slots.env$' '$RUN/$CUR/report.txt'"
   expect "userspace saw counter 1" grep -q '^counter_seen=1' "$RUN/$CUR/report.txt"
   expect "by-partlabel/linux mount alongside /" grep -q '^partlabel_mount=ok' "$RUN/$CUR/report.txt"
   expect "no failed units" grep -q '^failed_units= *$' "$RUN/$CUR/report.txt"
@@ -500,6 +518,81 @@ if want chargerrecovery; then
   run_qemu chargerrecovery "$T/disk.img" 300 -dtb "$T/charger8.dtb"
   expect "qemu exited by reboot" [ "$EXIT_KIND" = reboot ]
   expect "logged" serial_has "para requests recovery after a charger boot: rebooting into it"
+fi
+
+if want ab_trial_fallback; then
+  begin ab_trial_fallback "A/B slot b trial (rb_tries=1->0) then unconfirmed reboot falls back to slot a"
+  mk_linux_tree "$T/tree" bb
+  make_bb_root "$T/tree/retroboot-b" record
+  mkdir -p "$T/tree/retroboot-data"
+  echo "shared-ab-data" > "$T/tree/retroboot-data/marker"
+  write_slots_env "$T/tree" a b 1 0
+  make_disk "$T/disk.img" "$T/tree"; snap=$(snapshot "$T/disk.img")
+  run_qemu ab_trial_fallback-1 "$T/disk.img" 300
+  mv "$RUN/ab_trial_fallback-1/serial.log" "$RUN/$CUR/serial.log"
+  linux_attach "$T/disk.img"
+  dfs "cat /retroboot-b/rbtest-result.txt" > "$RUN/$CUR/report-trial.txt"
+  dfs "cat /.retroboot-slots.env" > "$RUN/$CUR/slots.env"
+  dfs "cat /.retroboot-slots.env.bak" > "$RUN/$CUR/slots.env.bak"
+  expect "trial qemu powered off" [ "$EXIT_KIND" = poweroff ]
+  expect "trial booted slot b" grep -q '^state_RB_SLOT=b$' "$RUN/$CUR/report-trial.txt"
+  expect "trial set RB_TRIAL=1" grep -q '^state_RB_TRIAL=1$' "$RUN/$CUR/report-trial.txt"
+  expect "trial root is /retroboot-b" grep -q '^mountinfo_root=.* /retroboot-b / rw' "$RUN/$CUR/report-trial.txt"
+  expect "trial mounted /retroboot-data" grep -q '^data_marker=shared-ab-data$' "$RUN/$CUR/report-trial.txt"
+  expect "rb_tries cleared to 0 in primary env" grep -q '^rb_tries=0$' "$RUN/$CUR/slots.env"
+  expect "rb_tries cleared to 0 in backup env" grep -q '^rb_tries=0$' "$RUN/$CUR/slots.env.bak"
+  linux_detach
+  # Second boot without hostd committing -> sees rb_tries=0 and returns to slot a
+  run_qemu ab_trial_fallback-2 "$T/disk.img" 300
+  mv "$RUN/ab_trial_fallback-2/serial.log" "$RUN/$CUR/serial-fallback.log"
+  linux_attach "$T/disk.img"
+  dfs "cat /retroboot/rbtest-result.txt" > "$RUN/$CUR/report-fallback.txt"
+  expect "fallback qemu powered off" [ "$EXIT_KIND" = poweroff ]
+  expect "fallback booted slot a" grep -q '^state_RB_SLOT=a$' "$RUN/$CUR/report-fallback.txt"
+  expect "fallback set RB_TRIAL=0" grep -q '^state_RB_TRIAL=0$' "$RUN/$CUR/report-fallback.txt"
+  expect "fallback root is /retroboot" grep -q '^mountinfo_root=.* /retroboot / rw' "$RUN/$CUR/report-fallback.txt"
+  expect "fallback kept /retroboot-data" grep -q '^data_marker=shared-ab-data$' "$RUN/$CUR/report-fallback.txt"
+  expect "filesystem clean" fs_clean
+  linux_detach
+  expect "other partitions untouched" [ "$(snapshot "$T/disk.img")" = "$snap" ]
+fi
+[ ! -d "$RUN/ab_trial_fallback-1" ] || rmdir "$RUN/ab_trial_fallback-1" 2>/dev/null || true
+[ ! -d "$RUN/ab_trial_fallback-2" ] || rmdir "$RUN/ab_trial_fallback-2" 2>/dev/null || true
+
+if want ab_missing_init; then
+  begin ab_missing_init "trial slot b missing /sbin/init → clears rb_tries and falls back to slot a"
+  mk_linux_tree "$T/tree" bb
+  mkdir -p "$T/tree/retroboot-b/etc" "$T/tree/retroboot-data"
+  write_slots_env "$T/tree" a b 1 0
+  make_disk "$T/disk.img" "$T/tree"; snap=$(snapshot "$T/disk.img")
+  run_qemu ab_missing_init "$T/disk.img" 300
+  linux_attach "$T/disk.img"
+  dfs "cat /retroboot/rbtest-result.txt" > "$RUN/$CUR/report.txt"
+  dfs "cat /.retroboot-slots.env" > "$RUN/$CUR/slots.env"
+  expect "qemu powered off (did not reboot to Gemian)" [ "$EXIT_KIND" = poweroff ]
+  expect "booted slot a" grep -q '^state_RB_SLOT=a$' "$RUN/$CUR/report.txt"
+  expect "RB_TRIAL=0" grep -q '^state_RB_TRIAL=0$' "$RUN/$CUR/report.txt"
+  expect "rb_tries cleared to 0" grep -q '^rb_tries=0$' "$RUN/$CUR/slots.env"
+  linux_detach
+  expect "para still zero" [ "$(para_head "$T/disk.img")" = "$PARA_ZERO_HEX" ]
+fi
+
+if want data_migrate; then
+  begin data_migrate "first boot migrates /retroboot/var/lib/retroboot → /retroboot-data"
+  mk_linux_tree "$T/tree" bb
+  mkdir -p "$T/tree/retroboot/var/lib/retroboot"
+  echo "migrated-ok" > "$T/tree/retroboot/var/lib/retroboot/marker"
+  make_disk "$T/disk.img" "$T/tree"
+  run_qemu data_migrate "$T/disk.img" 300
+  linux_attach "$T/disk.img"
+  dfs "cat /retroboot/rbtest-result.txt" > "$RUN/$CUR/report.txt"
+  expect "qemu powered off" [ "$EXIT_KIND" = poweroff ]
+  expect "migrated marker seen inside /var/lib/retroboot" grep -q '^data_marker=migrated-ok$' "$RUN/$CUR/report.txt"
+  expect "mountinfo shows /retroboot-data bound to /var/lib/retroboot" grep -q '^mountinfo_data=/retroboot-data /var/lib/retroboot$' "$RUN/$CUR/report.txt"
+  expect "/retroboot-data/marker exists on disk" file_has /retroboot-data/marker "migrated-ok"
+  expect "/retroboot/var/lib/retroboot emptied" sh -c "! debugfs -R 'stat /retroboot/var/lib/retroboot/marker' $LINUXP 2>&1 | grep -q Inode:"
+  expect "filesystem clean" fs_clean
+  linux_detach
 fi
 
 rm -rf "$T"

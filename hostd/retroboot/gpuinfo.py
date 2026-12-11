@@ -16,6 +16,7 @@ from typing import Any, Iterable, Sequence
 
 DEFAULT_SYSFS_DRM = "/sys/class/drm"
 DEFAULT_DMI_DIR = "/sys/class/dmi/id"
+DEFAULT_SYSFS_MODULE = "/sys/module"
 DEFAULT_PCI_IDS_PATHS: tuple[str, ...] = (
     "/usr/share/misc/pci.ids",
     "/usr/share/hwdata/pci.ids",
@@ -459,6 +460,65 @@ def _virtualbox_controller(
     return None
 
 
+def _resolve_sysfs_module(dmi_dir: str | Path, sysfs_module: str | Path | None) -> Path:
+    if sysfs_module is not None:
+        return Path(sysfs_module)
+    dmi_path = Path(dmi_dir)
+    if str(dmi_path) == DEFAULT_DMI_DIR:
+        return Path(DEFAULT_SYSFS_MODULE)
+    if len(dmi_path.parts) >= 3 and dmi_path.parts[-3:] == ("class", "dmi", "id"):
+        return dmi_path.parents[2] / "module"
+    return dmi_path.parent / "module"
+
+
+def detect_virtualbox_guest(
+    *,
+    dmi_dir: str | Path = DEFAULT_DMI_DIR,
+    sysfs_module: str | Path | None = None,
+    cards: Iterable[dict[str, Any]] = (),
+) -> dict[str, Any] | None:
+    """Summarize built-in mainline VirtualBox guest kernel integration when on VirtualBox."""
+    if _detect_dmi_hypervisor(dmi_dir) != "virtualbox":
+        return None
+    mod_dir = _resolve_sysfs_module(dmi_dir, sysfs_module)
+    vboxguest_loaded = (mod_dir / "vboxguest").is_dir()
+    vboxsf_loaded = (mod_dir / "vboxsf").is_dir()
+
+    controller: str | None = None
+    gfx_driver: str | None = None
+    for card in cards:
+        if not isinstance(card, dict):
+            continue
+        drv = card.get("driver")
+        ctrl = card.get("virtualbox_controller")
+        if ctrl or drv in ("vmwgfx", "vboxvideo"):
+            controller = ctrl or ("VMSVGA" if drv == "vmwgfx" else "VBoxVGA")
+            gfx_driver = drv
+            break
+
+    if gfx_driver and controller:
+        gfx_desc = f"{gfx_driver} ({controller})"
+    else:
+        gfx_desc = gfx_driver or controller
+
+    if vboxguest_loaded:
+        active = f"mainline vboxguest + {gfx_desc} active" if gfx_desc else "mainline vboxguest active"
+    else:
+        active = f"vboxguest module not loaded; {gfx_desc} active" if gfx_desc else "vboxguest module not loaded"
+    note = (
+        f"Built-in VirtualBox integration ({active}; X11 Guest Additions ISO not needed). "
+        "Use RetroBoot Share or Web Files for file transfer."
+    )
+    return {
+        "hypervisor": "virtualbox",
+        "vboxguest_loaded": vboxguest_loaded,
+        "vboxsf_loaded": vboxsf_loaded,
+        "controller": controller,
+        "driver": gfx_driver,
+        "note": note,
+    }
+
+
 def _map_render_nodes(drm_dir: Path) -> dict[str, str]:
     """Map resolved sysfs device path -> '/dev/dri/renderDN'."""
     by_dev: dict[str, str] = {}
@@ -601,6 +661,7 @@ def collect_host_graphics(
     g5_gl: dict | None = None,
     osx_gl: dict | None = None,
     dmi_dir: str | Path = DEFAULT_DMI_DIR,
+    sysfs_module: str | Path | None = None,
 ) -> dict[str, Any]:
     """Collect host DRM GPU inventory and 3D acceleration readiness."""
     drm_dir = Path(sysfs_drm)
@@ -765,6 +826,12 @@ def collect_host_graphics(
                 raw_reason = "no-render-node"
         reason = human_gl_reason(raw_reason, cards=cards, dmi_dir=dmi_dir)
 
+    vbox_guest = detect_virtualbox_guest(
+        dmi_dir=dmi_dir,
+        sysfs_module=sysfs_module,
+        cards=cards,
+    )
+
     return {
         "cards": cards,
         "accel_3d": {
@@ -776,4 +843,5 @@ def collect_host_graphics(
             "version": version,
             "reason": reason,
         },
+        "virtualbox_guest": vbox_guest,
     }

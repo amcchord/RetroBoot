@@ -6,11 +6,11 @@ Sources:
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh 6.0.2 Web Management UI screenshots against an
+  - Group C (15 images): fresh 6.2.0 Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (Apple Platinum +
     Iconfactory Copland bundle via --platinum-bundle when present), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (13 images): fresh 6.0.2 local Platinum panel renders generated from
+  - Group D (13 images): fresh 6.2.0 local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (Apple Platinum + Iconfactory Copland via
     RBUI_ASSETS when --platinum-bundle is present, 960x540, checkerboard,
@@ -533,8 +533,8 @@ def build_manual_mock(platinum_bundle: Path | None = None):
     # Scrub 0.2.0-dev from seeded logs
     for src_name, lines in m.logs.items():
         m.logs[src_name] = [
-            line.replace("0.2.0-dev", "6.0.2")
-            .replace("0.2.0", "6.0.2")
+            line.replace("0.2.0-dev", "6.2.0")
+            .replace("0.2.0", "6.2.0")
             .replace("os921", "os922-mega-deluxe-v7")
             .replace("9.2.0-rb3", "9.2.0-rb22")
             for line in lines
@@ -622,18 +622,18 @@ def build_manual_mock(platinum_bundle: Path | None = None):
         "available": True,
         "reason": None,
         "current": {
-            "version": "6.0.2",
-            "build_id": "6.0.2-20261208T191532Z-c0f01e4d",
+            "version": "6.2.0",
+            "build_id": "6.2.0-20261211T160000Z-92c02e7c",
             "flavor": "product",
-            "label": "6.0.2 (build 2026-12-08 19:15)",
+            "label": "6.2.0 (build 2026-12-11 16:00)",
             "slot": "a",
         },
         "boot": {"kind": "normal", "committed": True},
         "staged": None,
         "previous": {
-            "version": "5.2.2",
-            "build_id": "5.2.2-20261203T234202Z-a900f207",
-            "label": "5.2.2 (build 2026-12-03 23:42)",
+            "version": "6.1.0",
+            "build_id": "6.1.0-20261209T094422Z-59419e86",
+            "label": "6.1.0 (build 2026-12-09 09:44)",
             "newer": False,
             "update_capable": True,
             "slot": "b",
@@ -641,36 +641,36 @@ def build_manual_mock(platinum_bundle: Path | None = None):
         "last_result": {
             "kind": "update",
             "result": "installed",
-            "version": "6.0.2",
-            "at": "2026-12-08T19:15:32Z",
-            "message": "RetroBoot was updated to 6.0.2.",
+            "version": "6.2.0",
+            "at": "2026-12-11T16:00:00Z",
+            "message": "RetroBoot was updated to 6.2.0.",
         },
         "history": [
             {
                 "kind": "update",
                 "result": "installed",
-                "version": "6.0.2",
-                "at": "2026-12-08T19:15:32Z",
-                "message": "RetroBoot was updated to 6.0.2.",
+                "version": "6.2.0",
+                "at": "2026-12-11T16:00:00Z",
+                "message": "RetroBoot was updated to 6.2.0.",
             },
             {
                 "kind": "update",
                 "result": "installed",
-                "version": "5.2.2",
-                "at": "2026-12-03T23:42:02Z",
-                "message": "RetroBoot was updated to 5.2.2.",
+                "version": "6.1.0",
+                "at": "2026-12-09T09:44:22Z",
+                "message": "RetroBoot was updated to 6.1.0.",
             },
         ],
         "usb": [],
         "check": {
-            "at": "2026-12-08T19:25:00Z",
+            "at": "2026-12-11T16:05:00Z",
             "url": "https://mcchord.net/retroboot-downloads/feed.json",
             "found": None,
             "latest": {
-                "version": "6.0.2",
-                "build_id": "6.0.2-20261208T191532Z-c0f01e4d",
-                "label": "6.0.2 (build 2026-12-08 19:15)",
-                "bytes": 608_112_640,
+                "version": "6.2.0",
+                "build_id": "6.2.0-20261211T160000Z-92c02e7c",
+                "label": "6.2.0 (build 2026-12-11 16:00)",
+                "bytes": 611_573_760,
                 "notes": None,
             },
         },
@@ -682,7 +682,7 @@ def build_manual_mock(platinum_bundle: Path | None = None):
 
     def patched_status_json() -> dict:
         d = orig_status_json()
-        d["host"]["version"] = "6.0.2"
+        d["host"]["version"] = "6.2.0"
         active_id = m.applied.get("machine.active")
         active_m = m.machines.get(active_id) or {}
         if active_m:
@@ -693,15 +693,15 @@ def build_manual_mock(platinum_bundle: Path | None = None):
             d["guest"]["cpu"] = active_m.get("cpu_label")
             d["graphics"]["family"] = active_m.get("family", "powermac")
         d["versions"] = {
-            "RetroBoot": "6.0.2",
-            "RetroBoot service": "6.0.2",
-            "Display service": "6.0.2",
+            "RetroBoot": "6.2.0",
+            "RetroBoot service": "6.2.0",
+            "Display service": "6.2.0",
             "Emulator": "QEMU 11.0.2 + ClassicMac patches",
             "G5 emulator": "QEMU 11.0.2 (PowerMac7,3)",
             "68k emulator": "QEMU 11.0.2 (Quadra 800)",
             "Host kernel": "6.12.118-amd64",
-            "Image": "retroboot-6.0.2-20261208T191532Z-c0f01e4d",
-            "Previous slot": "5.2.2-20261203T234202Z-a900f207",
+            "Image": "retroboot-6.2.0-20261211T160000Z-92c02e7c",
+            "Previous slot": "6.1.0-20261209T094422Z-59419e86",
             "Package manifest": "sha256:7d1e9c0b4a…31f0",
             "Settings schema": str(m.schema_version),
         }
@@ -864,7 +864,7 @@ def capture_web(chrome: str, url: str, out: Path, size: tuple[int, int], scale: 
 
 def build_group_c(platinum_bundle: Path | None = None) -> None:
     label = f"Platinum bundle: {platinum_bundle}" if platinum_bundle else "built-in Platinum fallback"
-    print(f"=== Group C: 6.0.2 Web Management UI Screenshots ({label}) ===")
+    print(f"=== Group C: 6.2.0 Web Management UI Screenshots ({label}) ===")
     chrome = find_chrome()
     print(f"  Using browser: {chrome}")
     mock_server, m, handler_cls = build_manual_mock(platinum_bundle=platinum_bundle)
@@ -909,7 +909,7 @@ def build_group_c(platinum_bundle: Path | None = None) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Group D — 13 Fresh 6.0.2 Local Platinum Panel Renders (rbui-render)
+# Group D — 13 Fresh 6.2.0 Local Platinum Panel Renders (rbui-render)
 # ---------------------------------------------------------------------------
 
 def _pure_qr_matrix(text: str) -> list[str]:
@@ -1269,23 +1269,23 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # and the Close button (#11); a fresh render replaces the 3.2.0 live capture.
         km_doc = c.DisplaySound(p, page="keyboard").doc()
 
-        # 39. Software Update (6.0.2 installed, 5.2.2 previous, Clean Update)
+        # 39. Software Update (6.2.0 installed, 6.1.0 previous, Clean Update)
         app.updates.public = lambda: {
             "available": True,
             "reason": None,
             "current": {
-                "version": "6.0.2",
-                "build_id": "6.0.2-20261208T191532Z-c0f01e4d",
+                "version": "6.2.0",
+                "build_id": "6.2.0-20261211T160000Z-92c02e7c",
                 "flavor": "product",
-                "label": "6.0.2 (build 2026-12-08 19:15)",
+                "label": "6.2.0 (build 2026-12-11 16:00)",
                 "slot": "a",
             },
             "boot": {"kind": "normal", "committed": True},
             "staged": None,
             "previous": {
-                "version": "5.2.2",
-                "build_id": "5.2.2-20261203T234202Z-a900f207",
-                "label": "5.2.2 (build 2026-12-03 23:42)",
+                "version": "6.1.0",
+                "build_id": "6.1.0-20261209T094422Z-59419e86",
+                "label": "6.1.0 (build 2026-12-09 09:44)",
                 "newer": False,
                 "update_capable": True,
                 "slot": "b",
@@ -1294,14 +1294,14 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             "history": [],
             "usb": [],
             "check": {
-                "at": "2026-12-08T19:25:00Z",
+                "at": "2026-12-11T16:05:00Z",
                 "url": "https://mcchord.net/retroboot-downloads/feed.json",
                 "found": None,
                 "latest": {
-                    "version": "6.0.2",
-                    "build_id": "6.0.2-20261208T191532Z-c0f01e4d",
-                    "label": "6.0.2 (build 2026-12-08 19:15)",
-                    "bytes": 608_112_640,
+                    "version": "6.2.0",
+                    "build_id": "6.2.0-20261211T160000Z-92c02e7c",
+                    "label": "6.2.0 (build 2026-12-11 16:00)",
+                    "bytes": 611_573_760,
                     "notes": None,
                 },
             },
@@ -1327,9 +1327,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         bt_scr = bt_panel.BluetoothDevices(p)
         bt_doc = bt_scr.doc()
 
-        # 41. Diagnostics (6.0.2 and 192.168.1.50, with example host GPU / VRAM / 3D status)
+        # 41. Diagnostics (6.2.0 and 192.168.1.50, with example host GPU / VRAM / 3D status)
         saved_ctrl_ver = c.__version__
-        c.__version__ = "6.0.2"
+        c.__version__ = "6.2.0"
         saved_host_gfx = getattr(app, "host_graphics", None)
         app.host_graphics = lambda: {
             "cards": [
@@ -1535,7 +1535,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
 
 def build_group_d(platinum_bundle: Path | None = None) -> None:
     label = f"Platinum bundle: {platinum_bundle}" if platinum_bundle else "built-in Platinum fallback"
-    print(f"=== Group D: 6.0.2 Local Platinum Panel Renders ({label}) ===")
+    print(f"=== Group D: 6.2.0 Local Platinum Panel Renders ({label}) ===")
     if not RBUI_RENDER.exists():
         raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
 

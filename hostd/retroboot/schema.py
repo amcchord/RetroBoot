@@ -30,6 +30,26 @@ GUEST_SIZES = ("auto", "512x384", "640x480", "800x600", "1024x768", "1152x870", 
 ROTATIONS = ("auto", "0", "90", "180", "270")
 ROTATION_LABELS = {"auto": "Automatic", "0": "Standard", "90": "90° clockwise", "180": "180°",
                    "270": "90° counterclockwise"}
+TOUCH_TRANSFORMS = (
+    "none",
+    "swap-xy",
+    "invert-x",
+    "invert-y",
+    "invert-x,invert-y",
+    "swap-xy,invert-x",
+    "swap-xy,invert-y",
+    "swap-xy,invert-x,invert-y",
+)
+TOUCH_TRANSFORM_LABELS = {
+    "none": "Standard",
+    "swap-xy": "Swap X and Y",
+    "invert-x": "Flip horizontally",
+    "invert-y": "Flip vertically",
+    "invert-x,invert-y": "Flip X and Y (180°)",
+    "swap-xy,invert-x": "Swap X/Y and flip X",
+    "swap-xy,invert-y": "Swap X/Y and flip Y",
+    "swap-xy,invert-x,invert-y": "Swap X/Y and flip both",
+}
 PIXEL_SCALES = ("auto", "1", "2", "3", "4")
 # The presenter's chords (presenter/src/keymap.c). Control-Shift-Delete and the single
 # keys are for VM windows and desktops that keep Control-Alt for themselves; a single
@@ -903,7 +923,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="input.touch_gestures", type="bool", default=True, apply=LIVE, capability="touch", group="input",
        label="Touch gestures",
        help="On a touchscreen: tap to click, drag to move things, touch and hold or tap with two fingers for a "
-            "contextual menu, and drag two fingers to scroll. Off: a touch is a plain mouse button."),
+            "contextual menu, drag two fingers to scroll, and tap with three fingers to open the RetroBoot menu. "
+            "Off: a touch is a plain mouse button."),
+    _s(key="input.touch_transform", type="enum", default="none", choices=TOUCH_TRANSFORMS,
+       choice_labels=TOUCH_TRANSFORM_LABELS, apply=LIVE, capability="touch", group="input",
+       label="Touchscreen orientation",
+       help="Adjust touchscreen axes if touches land rotated or flipped relative to the display."),
     _s(key="input.gamepad_mode", type="enum", default="arrows", choices=GAMEPAD_MODES,
        choice_labels=GAMEPAD_MODE_LABELS, apply=LIVE, group="input", label="Game controller",
        help="Map USB and Bluetooth game controllers to Mac OS Arrow keys, WASD, Apple Pippin AppleJack, or turn mapping off."),

@@ -1,0 +1,22 @@
+#!/bin/sh
+# RetroBoot (Raspberry Pi): disable brcmfmac firmware power save when the
+# interface comes up. NetworkManager's wifi.powersave=2 does not always reach
+# Broadcom SDIO firmware on every driver/kernel path; iw ensures power_save off.
+case "${2:-}" in
+  up|connectivity-change) ;;
+  *) exit 0 ;;
+esac
+[ -n "${1:-}" ] || exit 0
+sys_net=${RB_SYSFS_NET:-/sys/class/net}
+drv=$(basename "$(readlink "$sys_net/$1/device/driver" 2>/dev/null)" 2>/dev/null || true)
+if [ -z "$drv" ] && [ -r "$sys_net/$1/device/uevent" ]; then
+  drv=$(sed -n 's/^DRIVER=//p' "$sys_net/$1/device/uevent" 2>/dev/null | head -n1 || true)
+fi
+[ "$drv" = "brcmfmac" ] || exit 0
+iw_bin=${RB_IW_BIN:-/usr/sbin/iw}
+if [ -x "$iw_bin" ]; then
+  "$iw_bin" dev "$1" set power_save off >/dev/null 2>&1 || true
+elif command -v iw >/dev/null 2>&1; then
+  iw dev "$1" set power_save off >/dev/null 2>&1 || true
+fi
+exit 0

@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 72 Keys)
+## Settings Schema Reference (All 73 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 72 settings keys (`68` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum panel and the Web UI read and validate the exact same 73 settings keys (`69` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -65,7 +65,8 @@ Both the local Platinum panel and the Web UI read and validate the exact same 72
 | `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. |
 | `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Used when `input.legacy_mouse` is active to normalize hardware DPI. |
-| `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap, drag, long-press/two-finger right-click, and two-finger scroll. |
+| `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap (50 ms release), drag, long-press/two-finger right-click, two-finger scroll, and three-finger tap to open the RetroBoot menu. |
+| `input.touch_transform` | Touchscreen orientation | `"none"` | `"none"`, `"swap-xy"`, `"invert-x"`, `"invert-y"`, `"invert-x,invert-y"`, `"swap-xy,invert-x"`, `"swap-xy,invert-y"`, `"swap-xy,invert-x,invert-y"` | Live | Requires `touch` capability; adjusts touchscreen axes if touches land rotated or flipped relative to the display (`Standard`, `Swap X and Y`, `Flip horizontally`, `Flip vertically`, `Flip X and Y (180°)`, and rotated variants). |
 | `input.gamepad_mode` | Game controller | `"arrows"` | `"arrows"`, `"wasd"`, `"pippin"` (AppleJack), `"off"` | Live | Maps USB and Bluetooth game controllers to Arrow keys, WASD, Apple Pippin AppleJack, or disables mapping. |
 | `input.pippin_stick_mode` | Pippin analog stick mode | `"bothTrackball"` | `"bothTrackball"`, `"leftTrackball"`, `"rightTrackball"`, `"leftDpadRightTrackball"`, `"disabled"` | Live | Maps analog thumbsticks to the Pippin AppleJack trackball and D-Pad. |
 | `input.pippin_keyboard_mode` | Pippin keyboard controller mapping | `true` | `true`, `false` | Live | Maps keyboard keys (Arrows, `Z/X/C/V`, `Q/E`, `1/2/3`) to AppleJack buttons alongside physical gamepads. |
@@ -182,11 +183,12 @@ These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` an
 
 | Gesture / Pen Input | Mac OS / Panel Behavior |
 | --- | --- |
-| **Tap** / **Tap twice** | Click / Double-click |
+| **Tap** / **Tap twice** | Click / Double-click (50 ms timed release; fast double-taps preserved) |
 | **Press & drag** | Click and drag icons, windows, or text |
 | **Touch and hold** *(or two-finger tap)* | Right-click (`Control-click` contextual menu); on the checkerboard, opens **Startup Options** |
+| **Three-finger tap** | Opens the **RetroBoot** Control Panel (keyboardless tablets; on preboot view, opens startup details) |
 | **Two-finger drag** | Scroll window under pointer (requires USB Overdrive on Mac OS 9) |
-| **Stylus hover / tip / barrel button** | Moves pointer / primary mouse button / right-click (`Control-click`) |
+| **Stylus hover / tip / barrel button** | Moves pointer / primary mouse button / right-click (`Control-click`); indirect tablets map full pad area onto the active Mac screen (or full RetroBoot panel when open) |
 
 ---
 

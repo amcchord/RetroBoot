@@ -688,7 +688,7 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
             merged["model"] = v
         elif machine.compact68k and k == "ram_kb":
             from . import compact68k
-            model = merged.get("model") or machine.settings().get("model") or "macclassic"
+            model = merged.get("model") or compact68k.model_of(machine)
             if model not in compact68k.MODELS:
                 model = "macclassic"
             choices = compact68k.MODELS[model]["ram_choices_kb"]
@@ -697,7 +697,7 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
             merged["ram_kb"] = v
         elif machine.compact68k and k == "ram_mb":
             from . import compact68k
-            model = merged.get("model") or machine.settings().get("model") or "macclassic"
+            model = merged.get("model") or compact68k.model_of(machine)
             if model not in compact68k.MODELS:
                 model = "macclassic"
             choices = compact68k.MODELS[model]["ram_choices_kb"]

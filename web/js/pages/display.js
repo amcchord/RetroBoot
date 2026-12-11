@@ -131,10 +131,16 @@ function rotationText(s) {
   return `${TURNS[d.user_rotation] || `${d.user_rotation}°`}${pending} — ${how}${d.orientation ? `, ${d.orientation}` : ''}`;
 }
 
+function touchDeviceLabel(t) {
+  const kind = t.kind === 'pen' ? (t.direct ? 'Display pen' : 'Graphics tablet') : 'Touchscreen';
+  const name = t.name ? `${t.name} (${kind})` : kind;
+  return t.output ? `${name} on ${t.output}` : name;
+}
+
 function touchText(s) {
   const devs = (s.input && s.input.touch_devices) || [];
   if (!devs.length) return null;
-  return devs.map((t) => `${t.kind === 'pen' ? 'Pen' : 'Touchscreen'}${t.output ? ` on ${t.output}` : ''}`).join(', ');
+  return devs.map(touchDeviceLabel).join(', ');
 }
 
 const size = (a) => (a ? `${a[0]} × ${a[1]}` : null);
@@ -305,7 +311,29 @@ export function render() {
   const piEl = h('div');
   let piSelected = null;
   let piBusy = false;
-  const panels = scope.add(settingsPanels('display'));
+  const touchExtra = () => {
+    const box = h('div', { class: 'touch-summary', hidden: true });
+    const renderTouch = () => {
+      const s = store.status || {};
+      const m = store.settings;
+      const hasTouchCap = !!(m && (m.defs.get('input.touch_gestures')?.available || m.defs.get('input.touch_transform')?.available));
+      const devsText = touchText(s);
+      if (!hasTouchCap && !devsText) {
+        box.hidden = true;
+        box.replaceChildren();
+        return;
+      }
+      box.hidden = false;
+      box.replaceChildren(
+        devsText ? h('p', { class: 'muted small' }, `Detected touch devices: ${devsText}`) : null,
+        h('p', { class: 'muted small' }, 'Touch gestures: tap to click, drag to move, touch and hold or tap with two fingers for menus, drag two fingers to scroll, and tap with three fingers to open the RetroBoot menu.'),
+      );
+    };
+    renderTouch();
+    const off = subscribe('status', renderTouch);
+    return { el: box, update: renderTouch, destroy: off };
+  };
+  const panels = scope.add(settingsPanels('display', { extras: { 'Keyboard and Pointer': touchExtra } }));
   const outer = scope.add(liveScreen({ what: 'composed', interval: 3000, placeholder: () => null }));
   const el = h(
     'div',

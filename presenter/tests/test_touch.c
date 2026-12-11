@@ -248,6 +248,7 @@ struct rec {
     char log[64][32];
     int n;
     double x, y;
+    int menus;
 };
 
 static void r_point(void *d, double x, double y)
@@ -267,6 +268,13 @@ static void r_pan(void *d, double dx, double dy)
     struct rec *r = d;
     if (r->n < 64)
         snprintf(r->log[r->n++], 32, "pan%+.0f,%+.0f", dx, dy);
+}
+static void r_menu(void *d)
+{
+    struct rec *r = d;
+    r->menus++;
+    if (r->n < 64)
+        snprintf(r->log[r->n++], 32, "menu");
 }
 
 static bool logged(const struct rec *r, const char *const *want, int n)
@@ -289,7 +297,7 @@ static bool logged(const struct rec *r, const char *const *want, int n)
 static void gesture_new(struct rb_gesture *g, struct rec *r, bool enabled)
 {
     memset(r, 0, sizeof *r);
-    struct rb_gesture_cb cb = {r_point, r_button, r_pan};
+    struct rb_gesture_cb cb = {r_point, r_button, r_pan, r_menu};
     rb_gesture_init(g, &cb, r);
     rb_gesture_configure(g, enabled, 10);
 }
@@ -300,23 +308,46 @@ static void test_gestures(void)
     struct rec r;
     uint64_t t = 1000;
 
-    /* tap = click where it landed (small jitter does not move it) */
+    /* tap = press where it landed, released after RB_TOUCH_TAP_RELEASE_MS */
     gesture_new(&g, &r, true);
     rb_gesture_down(&g, 0, 100, 50, t);
     CHECK_EQ(r.x, 100);
     rb_gesture_motion(&g, 0, 104, 53, t + 40);
     rb_gesture_up(&g, 0, t + 90);
-    CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50"}, 2));
+    CHECK(logged(&r, (const char *const[]){"+L@100,50"}, 1));
     CHECK_EQ(g.st, RB_G_IDLE);
+    CHECK_EQ(rb_gesture_tick(&g, t + 90), RB_TOUCH_TAP_RELEASE_MS);
+    CHECK_EQ(rb_gesture_tick(&g, t + 90 + 20), RB_TOUCH_TAP_RELEASE_MS - 20);
+    CHECK_EQ(rb_gesture_tick(&g, t + 90 + RB_TOUCH_TAP_RELEASE_MS), -1);
+    CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50"}, 2));
 
-    /* double-tap: the second tap lands on the first one's pixel */
+    /* double-tap: fast second finger down flushes pending release, then snaps to first tap */
     rb_gesture_down(&g, 1, 106, 46, t + 300);
     rb_gesture_up(&g, 1, t + 360);
+    CHECK_EQ(rb_gesture_tick(&g, t + 360 + RB_TOUCH_TAP_RELEASE_MS), -1);
     CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50", "+L@100,50", "-L@100,50"}, 4));
-    /* ... but not a later or a distant one */
-    rb_gesture_down(&g, 0, 106, 46, t + 2000);
-    rb_gesture_up(&g, 0, t + 2050);
-    CHECK_EQ(r.x, 106);
+
+    /* fast double-tap within RB_TOUCH_TAP_RELEASE_MS: down flushes -L before pressing +L */
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 100, 50, t);
+    rb_gesture_up(&g, 0, t + 30);
+    CHECK_EQ(r.n, 1);
+    rb_gesture_down(&g, 0, 105, 52, t + 45);
+    CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50"}, 2));
+    rb_gesture_up(&g, 0, t + 70);
+    CHECK_EQ(rb_gesture_tick(&g, t + 70 + RB_TOUCH_TAP_RELEASE_MS), -1);
+    CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50", "+L@100,50", "-L@100,50"}, 4));
+
+    /* distant fast tap flushes -L at old position before moving pointer to new position */
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 100, 50, t);
+    rb_gesture_up(&g, 0, t + 20);
+    rb_gesture_down(&g, 0, 400, 400, t + 30);
+    CHECK(logged(&r, (const char *const[]){"+L@100,50", "-L@100,50"}, 2));
+    CHECK_EQ(r.x, 400);
+    rb_gesture_up(&g, 0, t + 2000);
+    CHECK_EQ(rb_gesture_tick(&g, t + 2000 + RB_TOUCH_TAP_RELEASE_MS), -1);
+    CHECK_EQ(r.x, 400);
 
     /* drag: pressed where the finger came down, then follows it */
     gesture_new(&g, &r, true);
@@ -344,12 +375,15 @@ static void test_gestures(void)
     rb_gesture_up(&g, 0, t + 1000);
     CHECK(logged(&r, (const char *const[]){"+R@200,100", "-R@230,160"}, 2));
 
-    /* two-finger tap = secondary click where the first finger was */
+    /* two-finger tap = secondary click where the first finger was, timed release */
     gesture_new(&g, &r, true);
     rb_gesture_down(&g, 0, 300, 300, t);
     rb_gesture_down(&g, 1, 340, 305, t + 40);
     rb_gesture_up(&g, 0, t + 150);
     rb_gesture_up(&g, 1, t + 170);
+    CHECK(logged(&r, (const char *const[]){"+R@300,300"}, 1));
+    CHECK_EQ(rb_gesture_tick(&g, t + 170), RB_TOUCH_TAP_RELEASE_MS);
+    CHECK_EQ(rb_gesture_tick(&g, t + 170 + RB_TOUCH_TAP_RELEASE_MS), -1);
     CHECK(logged(&r, (const char *const[]){"+R@300,300", "-R@300,300"}, 2));
     /* ... not when held too long */
     gesture_new(&g, &r, true);
@@ -397,6 +431,79 @@ static void test_gestures(void)
     rb_gesture_down(&g, RB_TOUCH_SLOTS, 0, 0, t);
     rb_gesture_up(&g, 3, t);
     CHECK_EQ(g.ndown, 0);
+
+    /* cancel releases a pending timed tap release */
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 50, 50, t);
+    rb_gesture_up(&g, 0, t + 20);
+    CHECK_EQ(r.n, 1);
+    rb_gesture_cancel(&g);
+    CHECK(logged(&r, (const char *const[]){"+L@50,50", "-L@50,50"}, 2));
+    CHECK_EQ(rb_gesture_tick(&g, t + 100), -1);
+
+    /* three-finger tap = opens RetroBoot menu */
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 200, 200, t);
+    rb_gesture_down(&g, 1, 240, 205, t + 20);
+    rb_gesture_down(&g, 2, 280, 200, t + 40);
+    CHECK_EQ(g.st, RB_G_THREE);
+    CHECK(!strcmp(rb_gesture_state_name(g.st), "three-finger"));
+    rb_gesture_motion(&g, 1, 244, 207, t + 60); /* small jitter within slop */
+    CHECK_EQ(g.st, RB_G_THREE);
+    rb_gesture_up(&g, 0, t + 100);
+    rb_gesture_up(&g, 1, t + 110);
+    CHECK_EQ(r.menus, 0);
+    rb_gesture_up(&g, 2, t + 120);
+    CHECK_EQ(g.st, RB_G_IDLE);
+    CHECK_EQ(r.menus, 1);
+    CHECK(logged(&r, (const char *const[]){"menu"}, 1));
+
+    /* three-finger tap cancelled if held too long, moved > slop, after scroll, or 4th finger */
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 200, 200, t);
+    rb_gesture_down(&g, 1, 240, 200, t + 20);
+    rb_gesture_down(&g, 2, 280, 200, t + 40);
+    rb_gesture_up(&g, 0, t + RB_TOUCH_TAP_MS + 10);
+    rb_gesture_up(&g, 1, t + RB_TOUCH_TAP_MS + 20);
+    rb_gesture_up(&g, 2, t + RB_TOUCH_TAP_MS + 30);
+    CHECK_EQ(r.menus, 0);
+    CHECK_EQ(r.n, 0);
+
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 200, 200, t);
+    rb_gesture_down(&g, 1, 240, 200, t + 20);
+    rb_gesture_down(&g, 2, 280, 200, t + 40);
+    rb_gesture_motion(&g, 2, 320, 200, t + 60); /* > slop */
+    CHECK_EQ(g.st, RB_G_DONE);
+    rb_gesture_up(&g, 0, t + 80);
+    rb_gesture_up(&g, 1, t + 90);
+    rb_gesture_up(&g, 2, t + 100);
+    CHECK_EQ(r.menus, 0);
+
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 200, 200, t);
+    rb_gesture_down(&g, 1, 240, 200, t + 20);
+    rb_gesture_motion(&g, 0, 200, 170, t + 40);
+    rb_gesture_motion(&g, 1, 240, 170, t + 40); /* entered RB_G_SCROLL */
+    CHECK_EQ(g.st, RB_G_SCROLL);
+    rb_gesture_down(&g, 2, 280, 170, t + 50);
+    CHECK_EQ(g.st, RB_G_SCROLL);
+    rb_gesture_up(&g, 0, t + 70);
+    rb_gesture_up(&g, 1, t + 80);
+    rb_gesture_up(&g, 2, t + 90);
+    CHECK_EQ(r.menus, 0);
+
+    gesture_new(&g, &r, true);
+    rb_gesture_down(&g, 0, 200, 200, t);
+    rb_gesture_down(&g, 1, 240, 200, t + 20);
+    rb_gesture_down(&g, 2, 280, 200, t + 30);
+    rb_gesture_down(&g, 3, 320, 200, t + 40); /* 4th finger */
+    CHECK_EQ(g.st, RB_G_DONE);
+    rb_gesture_up(&g, 0, t + 60);
+    rb_gesture_up(&g, 1, t + 70);
+    rb_gesture_up(&g, 2, t + 80);
+    rb_gesture_up(&g, 3, t + 90);
+    CHECK_EQ(r.menus, 0);
 
     /* wheel notches: content follows the fingers */
     CHECK(fabs(rb_touch_pan_v120(-RB_TOUCH_NOTCH_PX, 1) - 120) < 1e-9);    /* fingers up: scroll down */
@@ -498,6 +605,8 @@ static void test_gemini_touch(void)
     rb_gesture_down(&g, 0, 600, 300, t);
     rb_gesture_motion(&g, 0, 630, 320, t + 50); /* a finger's wobble: still a tap */
     rb_gesture_up(&g, 0, t + 120);
+    CHECK(logged(&r, (const char *const[]){"+L@600,300"}, 1));
+    CHECK_EQ(rb_gesture_tick(&g, t + 120 + RB_TOUCH_TAP_RELEASE_MS), -1);
     CHECK(logged(&r, (const char *const[]){"+L@600,300", "-L@600,300"}, 2));
     gesture_new(&g, &r, true);
     rb_gesture_configure(&g, true, slop);
@@ -514,6 +623,61 @@ static void test_gemini_touch(void)
     CHECK(logged(&r, (const char *const[]){"+R@800,400", "-R@800,400"}, 2));
 }
 
+static void test_indirect_tablet_and_transform(void)
+{
+    double x, y;
+    /* Guest active with letterbox margins on 1920x1080: 640x480 scaled 2x -> dst {320, 60, 1280, 960} */
+    rb_layout l = {0};
+    CHECK_EQ(rb_layout_compute_ex(&l, 1920, 1080, 640, 480, RB_SCALING_INTEGER, 2, 1), 0);
+    rb_tablet_map_indirect(0.0, 0.0, true, 640, 480, l.dst.x, l.dst.y, l.dst.w, l.dst.h, 1920, 1080, &x, &y);
+    CHECK_EQ((int)x, l.dst.x);
+    CHECK_EQ((int)y, l.dst.y);
+    int gx, gy;
+    rb_layout_screen_to_src(&l, (int)lround(x), (int)lround(y), &gx, &gy);
+    CHECK_EQ(gx, 0);
+    CHECK_EQ(gy, 0);
+
+    rb_tablet_map_indirect(1.0, 1.0, true, 640, 480, l.dst.x, l.dst.y, l.dst.w, l.dst.h, 1920, 1080, &x, &y);
+    CHECK_EQ((int)x, l.dst.x + l.dst.w - 1);
+    CHECK_EQ((int)y, l.dst.y + l.dst.h - 1);
+    rb_layout_screen_to_src(&l, (int)lround(x), (int)lround(y), &gx, &gy);
+    CHECK_EQ(gx, 639);
+    CHECK_EQ(gy, 479);
+
+    rb_tablet_map_indirect(0.5, 0.5, true, 640, 480, l.dst.x, l.dst.y, l.dst.w, l.dst.h, 1920, 1080, &x, &y);
+    rb_layout_screen_to_src(&l, (int)lround(x), (int)lround(y), &gx, &gy);
+    CHECK_EQ(gx, 320);
+    CHECK_EQ(gy, 240);
+
+    /* Out-of-bounds values clamp inside dst */
+    rb_tablet_map_indirect(-0.2, 1.4, true, 640, 480, l.dst.x, l.dst.y, l.dst.w, l.dst.h, 1920, 1080, &x, &y);
+    CHECK_EQ((int)x, l.dst.x);
+    CHECK_EQ((int)y, l.dst.y + l.dst.h - 1);
+    rb_layout_free(&l);
+
+    /* Panel / non-guest maps onto full frame (0..W-1, 0..H-1) */
+    rb_tablet_map_indirect(0.0, 0.0, false, 640, 480, 320, 60, 1280, 960, 1920, 1080, &x, &y);
+    CHECK_EQ((int)x, 0);
+    CHECK_EQ((int)y, 0);
+    rb_tablet_map_indirect(1.0, 1.0, false, 640, 480, 320, 60, 1280, 960, 1920, 1080, &x, &y);
+    CHECK_EQ((int)x, 1919);
+    CHECK_EQ((int)y, 1079);
+
+    /* touch_transform "none" and all 8 values round-trip */
+    static const char *const tts[] = {
+        "none", "swap-xy", "invert-x", "invert-y", "invert-x,invert-y",
+        "swap-xy,invert-x", "swap-xy,invert-y", "swap-xy,invert-x,invert-y",
+    };
+    char buf[48];
+    for (size_t i = 0; i < sizeof tts / sizeof tts[0]; i++) {
+        int fl = rb_touch_transform_parse(tts[i]);
+        CHECK(fl >= 0);
+        CHECK(!strcmp(rb_touch_transform_name(fl, buf, sizeof buf), tts[i]));
+    }
+    CHECK_EQ(rb_touch_transform_parse("none"), 0);
+    CHECK_EQ(rb_touch_transform_parse("bogus"), -1);
+}
+
 int main(void)
 {
     test_gemini_touch();
@@ -523,5 +687,6 @@ int main(void)
     test_portrait_rules();
     test_gestures();
     test_binding();
+    test_indirect_tablet_and_transform();
     TEST_DONE();
 }

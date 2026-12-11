@@ -218,6 +218,9 @@ def check_manifest(m: dict) -> dict:
     need(re.fullmatch(r"[0-9a-f]{64}", str(files.get("sha256", ""))), "file list hash")
     kernel = m.get("kernel") or {}
     need(isinstance(kernel.get("cmdline"), str) and kernel["cmdline"], "kernel arguments")
+    if normalize_board(m.get("board")) == "gemini":
+        boot = m.get("boot") or {}
+        need(re.fullmatch(r"[0-9a-f]{64}", str(boot.get("gemini_bootimg_sha256", ""))), "gemini boot image hash")
     return m
 
 

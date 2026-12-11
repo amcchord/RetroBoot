@@ -19,6 +19,8 @@
  *     secondary click where the first finger is; two fingers moving
  *     together: scrolling (pan, which the presenter turns into wheel notches,
  *     content following the fingers);
+ *   - three fingers that touch down before scrolling starts and lift within
+ *     RB_TOUCH_TAP_MS without moving: opens the RetroBoot Control Panel / menu;
  *   - a tap within RB_TOUCH_DOUBLE_MS and 2 x slop of the previous one lands
  *     on exactly the same pixel, so a double-tap is a double-click.
  *
@@ -33,6 +35,7 @@
 #define RB_TOUCH_LONG_MS 650
 #define RB_TOUCH_TAP_MS 450
 #define RB_TOUCH_DOUBLE_MS 500
+#define RB_TOUCH_TAP_RELEASE_MS 50
 /* Two-finger scrolling: one wheel notch (USB Overdrive: 3 lines) per this
  * many Mac pixels of finger travel. */
 #define RB_TOUCH_NOTCH_PX 48
@@ -44,6 +47,7 @@ enum rb_gesture_state {
     RB_G_LONG,    /* secondary button held (long press), following the finger */
     RB_G_TWO,     /* two fingers, undecided (tap or scroll) */
     RB_G_SCROLL,  /* two fingers scrolling */
+    RB_G_THREE,   /* three fingers, undecided (tap to open menu) */
     RB_G_DONE,    /* decided and finished: wait until every finger is up */
     RB_G_DIRECT,  /* gestures off: primary button held */
 };
@@ -52,6 +56,7 @@ struct rb_gesture_cb {
     void (*point)(void *data, double x, double y);      /* move the pointer (frame pixels) */
     void (*button)(void *data, int button, bool down);   /* 0 primary, 2 secondary */
     void (*pan)(void *data, double dx, double dy);       /* two-finger scroll (frame pixels) */
+    void (*menu)(void *data);                            /* three-finger tap: open RetroBoot menu */
 };
 
 struct rb_gesture {
@@ -68,6 +73,8 @@ struct rb_gesture {
     int primary;         /* slot of the first finger */
     uint64_t t0;         /* first finger down */
     uint64_t long_at;    /* long-press deadline (PENDING), 0 = none */
+    uint64_t release_at; /* pending tap-release deadline, 0 = none */
+    int release_btn;     /* button held for timed tap release (0 or 2) */
     double px, py;       /* where the first finger went down (after double-tap snapping) */
     double cx, cy;       /* two-finger centroid at the last pan */
     bool have_tap;
@@ -84,8 +91,8 @@ void rb_gesture_up(struct rb_gesture *g, int slot, uint64_t t_ms);
 /* The device was lost or the touch cancelled: release what is held, forget
  * every contact. */
 void rb_gesture_cancel(struct rb_gesture *g);
-/* Work due at t (the long press). Returns the ms until the next deadline, or
- * -1 when none is pending. */
+/* Work due at t (tap release and long press). Returns the ms until the next
+ * deadline, or -1 when none is pending. */
 int rb_gesture_tick(struct rb_gesture *g, uint64_t t_ms);
 const char *rb_gesture_state_name(enum rb_gesture_state s);
 
@@ -98,6 +105,12 @@ enum { RB_TOUCH_SWAP_XY = 1, RB_TOUCH_INVERT_X = 2, RB_TOUCH_INVERT_Y = 4 };
 int rb_touch_transform_parse(const char *s);
 void rb_touch_transform_apply(int flags, double *nx, double *ny);
 const char *rb_touch_transform_name(int flags, char *buf, size_t n);
+
+/* Map indirect tablet normalized coordinates (nx, ny in 0..1) onto the active
+ * guest rectangle (when guest_active is true) or the full frame (frame_w x frame_h). */
+void rb_tablet_map_indirect(double nx, double ny, bool guest_active, int guest_w, int guest_h,
+                            int dst_x, int dst_y, int dst_w, int dst_h, int frame_w, int frame_h,
+                            double *x, double *y);
 
 /* Wheel notches for a two-finger pan of dy frame pixels at k frame pixels per
  * Mac pixel: content follows the fingers (fingers up = scroll down = positive

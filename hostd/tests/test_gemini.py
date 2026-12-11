@@ -648,7 +648,7 @@ class GeminiHostdTests(unittest.IsolatedAsyncioTestCase):
         cfg = self.app.apply_engine.input_config()
         self.assertEqual((cfg["swap_command_option"], cfg["recovery_chord"], cfg["keyboard_layout"]),
                          (False, "ctrl+alt+backspace", "us"))
-        self.assertNotIn("touch_transform", cfg)
+        self.assertEqual(cfg["touch_transform"], "none")
         # no GRUB: rb-bootdisplay is never run (display.cfg, background, startup timing)
         marker = self.root / "bootdisplay-ran"
         self.app.cfg.bootdisplay_cmd = ["touch", str(marker)]
@@ -787,7 +787,8 @@ class PcHostdUnchangedTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app.lidsleep.action, "blank")
             self.assertEqual(set(app.apply_engine.input_config()),
                              {"swap_command_option", "recovery_chord", "pointer_speed",
-                              "legacy_mouse", "mouse_dpi", "touch_gestures", "tap_to_click"})
+                              "legacy_mouse", "mouse_dpi", "touch_gestures", "touch_transform",
+                              "tap_to_click"})
             self.assertFalse(app.capabilities()["speaker_switch"])
             marker = root / "bootdisplay-ran"
             app.cfg.bootdisplay_cmd = ["touch", str(marker)]

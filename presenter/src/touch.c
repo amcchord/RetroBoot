@@ -15,6 +15,7 @@ const char *rb_gesture_state_name(enum rb_gesture_state s)
     case RB_G_LONG: return "long-press";
     case RB_G_TWO: return "two-finger";
     case RB_G_SCROLL: return "scroll";
+    case RB_G_THREE: return "three-finger";
     case RB_G_DONE: return "done";
     case RB_G_DIRECT: return "direct";
     }
@@ -79,6 +80,7 @@ void rb_gesture_cancel(struct rb_gesture *g)
     g->ndown = 0;
     g->st = RB_G_IDLE;
     g->long_at = 0;
+    g->release_at = 0;
     g->primary = -1;
 }
 
@@ -86,6 +88,10 @@ void rb_gesture_down(struct rb_gesture *g, int slot, double x, double y, uint64_
 {
     if (slot < 0 || slot >= RB_TOUCH_SLOTS || g->c[slot].down)
         return;
+    if (g->release_at) {
+        g->release_at = 0;
+        press(g, g->release_btn, false);
+    }
     g->c[slot].down = true;
     g->c[slot].x = g->c[slot].x0 = x;
     g->c[slot].y = g->c[slot].y0 = y;
@@ -119,6 +125,20 @@ void rb_gesture_down(struct rb_gesture *g, int slot, double x, double y, uint64_
         g->long_at = 0;
         g->have_tap = false;
         centroid(g, &g->cx, &g->cy);
+        break;
+    case RB_G_TWO:
+        if (g->ndown == 3 && t - g->t0 <= RB_TOUCH_TAP_MS) {
+            bool within_slop = true;
+            for (int i = 0; i < RB_TOUCH_SLOTS; i++)
+                if (g->c[i].down && dist(g->c[i].x, g->c[i].y, g->c[i].x0, g->c[i].y0) > g->slop)
+                    within_slop = false;
+            g->st = within_slop ? RB_G_THREE : RB_G_DONE;
+        } else {
+            g->st = RB_G_DONE;
+        }
+        break;
+    case RB_G_THREE:
+        g->st = RB_G_DONE;
         break;
     default: /* decided: extra fingers change nothing */
         break;
@@ -177,6 +197,10 @@ void rb_gesture_motion(struct rb_gesture *g, int slot, double x, double y, uint6
         g->cy = ny;
         break;
     }
+    case RB_G_THREE:
+        if (dist(x, y, g->c[slot].x0, g->c[slot].y0) > g->slop)
+            g->st = RB_G_DONE;
+        break;
     default:
         break;
     }
@@ -197,11 +221,12 @@ void rb_gesture_up(struct rb_gesture *g, int slot, uint64_t t)
         }
         break;
     case RB_G_PENDING:
-        /* a tap: click where it landed */
+        /* a tap: press where it landed and schedule timed release */
         g->long_at = 0;
         point(g, g->px, g->py);
         press(g, 0, true);
-        press(g, 0, false);
+        g->release_btn = 0;
+        g->release_at = t + RB_TOUCH_TAP_RELEASE_MS;
         g->have_tap = true;
         g->tap_x = g->px;
         g->tap_y = g->py;
@@ -226,8 +251,16 @@ void rb_gesture_up(struct rb_gesture *g, int slot, uint64_t t)
                 /* a two-finger tap: secondary click where the first finger was */
                 point(g, g->px, g->py);
                 press(g, 2, true);
-                press(g, 2, false);
+                g->release_btn = 2;
+                g->release_at = t + RB_TOUCH_TAP_RELEASE_MS;
             }
+            g->st = RB_G_IDLE;
+        }
+        break;
+    case RB_G_THREE:
+        if (last) {
+            if (t - g->t0 <= RB_TOUCH_TAP_MS && g->cb.menu)
+                g->cb.menu(g->data);
             g->st = RB_G_IDLE;
         }
         break;
@@ -244,17 +277,27 @@ void rb_gesture_up(struct rb_gesture *g, int slot, uint64_t t)
 
 int rb_gesture_tick(struct rb_gesture *g, uint64_t t)
 {
-    if (g->st != RB_G_PENDING || !g->long_at)
-        return -1;
-    if (t < g->long_at)
-        return (int)(g->long_at - t);
-    /* a long press: secondary button down where the finger is */
-    g->long_at = 0;
-    g->have_tap = false;
-    point(g, g->px, g->py);
-    press(g, 2, true);
-    g->st = RB_G_LONG;
-    return -1;
+    if (g->release_at && t >= g->release_at) {
+        g->release_at = 0;
+        press(g, g->release_btn, false);
+    }
+    if (g->st == RB_G_PENDING && g->long_at && t >= g->long_at) {
+        /* a long press: secondary button down where the finger is */
+        g->long_at = 0;
+        g->have_tap = false;
+        point(g, g->px, g->py);
+        press(g, 2, true);
+        g->st = RB_G_LONG;
+    }
+    int next = -1;
+    if (g->release_at)
+        next = (int)(g->release_at - t);
+    if (g->st == RB_G_PENDING && g->long_at) {
+        int rem = (int)(g->long_at - t);
+        if (next < 0 || rem < next)
+            next = rem;
+    }
+    return next;
 }
 
 double rb_touch_pan_v120(double dy, double k)
@@ -379,4 +422,41 @@ const char *rb_touch_transform_name(int flags, char *buf, size_t n)
     if (l && buf[l - 1] == ',')
         buf[l - 1] = 0;
     return buf;
+}
+
+void rb_tablet_map_indirect(double nx, double ny, bool guest_active, int guest_w, int guest_h,
+                            int dst_x, int dst_y, int dst_w, int dst_h, int frame_w, int frame_h,
+                            double *x, double *y)
+{
+    if (nx < 0.0)
+        nx = 0.0;
+    else if (nx > 1.0)
+        nx = 1.0;
+    if (ny < 0.0)
+        ny = 0.0;
+    else if (ny > 1.0)
+        ny = 1.0;
+    if (guest_active && guest_w > 0 && guest_h > 0 && dst_w > 0 && dst_h > 0) {
+        double px = dst_x + floor(nx * dst_w);
+        double py = dst_y + floor(ny * dst_h);
+        if (px < dst_x)
+            px = dst_x;
+        else if (px > dst_x + dst_w - 1)
+            px = dst_x + dst_w - 1;
+        if (py < dst_y)
+            py = dst_y;
+        else if (py > dst_y + dst_h - 1)
+            py = dst_y + dst_h - 1;
+        *x = px;
+        *y = py;
+        return;
+    }
+    double px = frame_w > 0 ? floor(nx * frame_w) : 0;
+    double py = frame_h > 0 ? floor(ny * frame_h) : 0;
+    if (frame_w > 0 && px >= frame_w)
+        px = frame_w - 1;
+    if (frame_h > 0 && py >= frame_h)
+        py = frame_h - 1;
+    *x = px;
+    *y = py;
 }

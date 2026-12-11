@@ -39,7 +39,8 @@ from . import slotenv
 from .bundle import (Bundle, BundleError, compatibility, describe_version, effective_rpi_model,
                      normalize_arch, normalize_board, trusted_keys, version_key)
 from .writer import (RealOps, SlotWriter, WriteError, _restore_or_clear_tryboot, activate_rpi_slot,
-                     arm_rpi_tryboot, clean_reset_data, commit_rpi_slot, release_info, sync_esp)
+                     arm_rpi_tryboot, clean_reset_data, commit_rpi_slot, read_gemini_env, release_info,
+                     reset_gemini_boot_attempts, sync_esp, update_gemini_env)
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..hostd import Hostd
@@ -69,8 +70,8 @@ UNAVAILABLE_PI = ("Software Update isn't available on this Raspberry Pi test bui
                   "To try a newer build, write its SD card image.")
 UNAVAILABLE_PI_LEGACY = ("This Raspberry Pi SD card uses an older partition layout without a second system slot. "
                          "Flash the latest RetroBoot SD card image once to enable Software Update.")
-UNAVAILABLE_GEMINI = ("Software Update isn't available on this Gemini PDA test build yet. "
-                      "To try a newer build, install its boot image and system again.")
+UNAVAILABLE_GEMINI = ("This Gemini PDA uses an older startup image without A/B system slots. "
+                      "Run gemini-install.sh --keep-data --activate once to enable Software Update.")
 
 
 class UpdateManager:
@@ -87,6 +88,7 @@ class UpdateManager:
         self.ops = RealOps(self.cfg.update_bwlimit_kbps)
         self.layout: dict | None = None
         self.boot_mode: str = "grub"
+        self.initrd_state: dict[str, str] = {}
         self.unavailable: str | None = "Software Update is starting."
         self.env: dict = dict(slotenv.DEFAULTS)
         self.boot: dict = {"kind": "normal"}
@@ -118,6 +120,18 @@ class UpdateManager:
         self.state["last_result"] = rec
         self.save()
 
+    def _read_env(self) -> tuple[dict, str]:
+        if self.boot_mode == "gemini":
+            return read_gemini_env(self.ops, self.layout or {}, self.work)
+        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
+        return slotenv.read_env(self.esp, env_name=env_name)
+
+    def _update_env(self, **changes) -> dict:
+        if self.boot_mode == "gemini":
+            return update_gemini_env(self.ops, self.layout or {}, self.work, **changes)
+        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
+        return slotenv.update_env(self.esp, env_name=env_name, **changes)
+
     # -- startup --------------------------------------------------------------------
     def _probe(self) -> None:
         """Blocking: layout, environment, release (worker thread)."""
@@ -125,11 +139,13 @@ class UpdateManager:
         plat = getattr(self.app, "platform", None)
         is_rpi = bool(plat is not None and (getattr(plat, "is_raspberry_pi", False)
                                             or getattr(plat, "image_model", None)))
+        is_gemini = bool((plat is not None and getattr(plat, "is_gemini", False))
+                         or getattr(self.cfg, "update_mode", None) == "gemini")
         if plat is not None:
             if not rel.get("board"):
                 if is_rpi:
                     rel["board"] = "rpi"
-                elif getattr(plat, "is_gemini", False):
+                elif getattr(plat, "is_gemini", False) or is_gemini:
                     rel["board"] = "gemini"
                 else:
                     rel["board"] = "pc"
@@ -142,11 +158,40 @@ class UpdateManager:
             self.unavailable = "Software Update isn't available while the installer is running."
             return
         if plat is not None and not plat.has_grub and not self.cfg.update_layout:
-            if is_rpi:
+            if is_rpi or is_gemini:
                 pass
             else:
-                self.unavailable = UNAVAILABLE_GEMINI if getattr(plat, "is_gemini", False) else UNAVAILABLE_PI
+                self.unavailable = UNAVAILABLE_PI
                 return
+        if is_gemini:
+            state_path = getattr(self.cfg, "gemini_initrd_state", slotenv.GEMINI_INITRD_STATE)
+            self.initrd_state = slotenv.read_gemini_initrd_state(state_path)
+            if self.cfg.update_layout:
+                self.layout = dict(self.cfg.update_layout)
+                rb_slot = self.initrd_state.get("RB_SLOT") or self.layout.get("current")
+            else:
+                if self.initrd_state.get("RB_SLOT") not in slotenv.SLOTS:
+                    self.unavailable = UNAVAILABLE_GEMINI
+                    return
+                try:
+                    self.layout = slotenv.gemini_layout(self.cfg.sysfs_path, state_path=state_path)
+                except slotenv.SlotError as exc:
+                    self.unavailable = UNAVAILABLE_GEMINI
+                    log.info("gemini update layout unavailable: %s", exc)
+                    return
+                rb_slot = self.initrd_state.get("RB_SLOT")
+            if rb_slot not in slotenv.SLOTS:
+                self.unavailable = UNAVAILABLE_GEMINI
+                return
+            self.layout.setdefault("mode", "gemini")
+            self.layout.setdefault("current", rb_slot)
+            if not (self.layout.get("linux_dev") or self.layout.get("linux_mnt")) or not self.layout.get("boot_dev"):
+                self.unavailable = UNAVAILABLE_GEMINI
+                return
+            self.boot_mode = "gemini"
+            self.env, _src = self._read_env()
+            self.unavailable = None
+            return
         if self.cfg.update_layout:
             self.layout = dict(self.cfg.update_layout)
         else:
@@ -172,8 +217,7 @@ class UpdateManager:
         else:
             self.unavailable = "RetroBoot's startup files couldn't be found."
             return
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
-        self.env, _src = slotenv.read_env(self.esp, env_name=env_name)
+        self.env, _src = self._read_env()
         self.unavailable = None
 
     async def start(self) -> None:
@@ -185,9 +229,11 @@ class UpdateManager:
             return
         cmdline = slotenv.read_cmdline(self.cfg.cmdline_path)
         booted = slotenv.booted_slot(cmdline, self.layout)
-        slotted = (slotenv.rpi_cfg_is_slotted(self.esp) if self.boot_mode == "rpi"
-                   else slotenv.grub_cfg_is_slotted(self.esp))
-        self.boot = slotenv.boot_state(self.env, cmdline, booted, slotted, mode=self.boot_mode)
+        slotted = (True if self.boot_mode == "gemini"
+                   else (slotenv.rpi_cfg_is_slotted(self.esp) if self.boot_mode == "rpi"
+                         else slotenv.grub_cfg_is_slotted(self.esp)))
+        self.boot = slotenv.boot_state(self.env, cmdline, booted, slotted, mode=self.boot_mode,
+                                       initrd_state=self.initrd_state)
         armed = self.state.get("armed") or {}
         if self.boot["kind"] in ("not-tried", "fell-back") and armed.get("boot_id") == self.app.lifecycle.boot_id:
             self.boot = {"kind": "armed", "slot": booted, "active": self.env["rb_active"]}
@@ -212,8 +258,7 @@ class UpdateManager:
         elif kind == "fell-back":
             await self._fell_back()
         elif kind == "not-tried":
-            env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
-            await asyncio.to_thread(slotenv.update_env, self.esp, env_name=env_name, rb_next="", rb_tries="0")
+            await asyncio.to_thread(self._update_env, rb_next="", rb_tries="0")
             self.env["rb_next"] = ""
             self._history(kind="not-tried", result="failed", version=(self.state.get("staged") or {}).get("version"),
                           message="This computer's startup software couldn't record the trial start, so the "
@@ -246,9 +291,9 @@ class UpdateManager:
         if self.env.get("rb_other_ok") != "1" or self.env.get("rb_active") != self.layout["current"]:
             self.other = None
             return
-        cfg = slotenv.read_slot_cfg(self.esp, oslot) or {}
+        cfg = {} if self.boot_mode == "gemini" else (slotenv.read_slot_cfg(self.esp, oslot) or {})
         cached = (self.state.get("slots") or {}).get(oslot)
-        if cached and cached.get("cfg_info") == cfg.get("info"):
+        if self.boot_mode != "gemini" and cached and cached.get("cfg_info") == cfg.get("info"):
             self.other = cached
             return
         writer = self._writer()
@@ -295,17 +340,20 @@ class UpdateManager:
         self._committing = True
         slot = self.boot.get("slot")
 
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
-
         def work():
-            env = slotenv.update_env(self.esp, env_name=env_name, rb_active=slot, rb_next="", rb_tries="0",
-                                     rb_other_ok="1")
+            env = self._update_env(rb_active=slot, rb_next="", rb_tries="0", rb_other_ok="1")
             changed = []
             try:
-                changed = (commit_rpi_slot(self.esp, slot) if self.boot_mode == "rpi"
-                           else sync_esp(self.esp, Path(self.cfg.root)))
-            except Exception as exc:   # the slot is committed; the old ESP files still boot it
-                log.error("ESP update after commit failed: %s", exc)
+                if self.boot_mode == "rpi":
+                    changed = commit_rpi_slot(self.esp, slot)
+                elif self.boot_mode == "gemini":
+                    reset_gemini_boot_attempts(self.ops, self.layout or {}, self.work)
+                    if self._writer().sync_bootimg(slot):
+                        changed = ["boot.img"]
+                else:
+                    changed = sync_esp(self.esp, Path(self.cfg.root))
+            except Exception as exc:   # the slot is committed; the old ESP/boot files still boot it
+                log.error("ESP/boot update after commit failed: %s", exc)
             slotenv.mark_healthy(str(self.paths.run), {"slot": slot, "at": wall(), "signal": signal})
             return env, changed
         self.env, changed = await asyncio.to_thread(work)
@@ -340,10 +388,19 @@ class UpdateManager:
 
     async def _fell_back(self) -> None:
         failed = self.boot.get("failed")
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
-        await asyncio.to_thread(slotenv.update_env, self.esp, env_name=env_name, rb_next="", rb_tries="0")
+        await asyncio.to_thread(self._update_env, rb_next="", rb_tries="0")
         if self.boot_mode == "rpi":
             await asyncio.to_thread(_restore_or_clear_tryboot, self.esp)
+        elif self.boot_mode == "gemini":
+            cur_slot = (self.layout or {}).get("current") or self.env.get("rb_active") or "a"
+            try:
+                await asyncio.to_thread(self._writer().sync_bootimg, cur_slot)
+            except Exception as exc:
+                log.error("Gemini boot.img restore after fallback failed: %s", exc)
+            try:
+                await asyncio.to_thread(reset_gemini_boot_attempts, self.ops, self.layout or {}, self.work)
+            except Exception as exc:
+                log.error("Gemini boot counter reset after fallback failed: %s", exc)
         self.env["rb_next"] = ""
         staged = self.state.get("staged") or {}
         armed = self.state.pop("armed", None) or {}
@@ -539,7 +596,8 @@ class UpdateManager:
         self.state["staged"] = {"version": manifest["version"], "build_id": manifest["build_id"],
                                 "flavor": manifest["flavor"], "notes": str(manifest.get("notes") or "")[:2000],
                                 "status": "writing", "at": wall(), "label": label,
-                                "settings_schema": manifest["settings_schema"], "clean": bool(clean)}
+                                "settings_schema": manifest["settings_schema"], "clean": bool(clean),
+                                "gemini_bootimg_sha256": (manifest.get("boot") or {}).get("gemini_bootimg_sha256")}
         self.save()
         self.other = None
         writer = self._writer()
@@ -562,8 +620,8 @@ class UpdateManager:
             self.save()
             self.app.lifecycle.event("update_install_failed", error=f"{type(exc).__name__}: {exc}")
             raise
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
-        self.env, _ = await asyncio.to_thread(slotenv.read_env, self.esp, env_name=env_name)
+        self.env, _ = await asyncio.to_thread(self._read_env)
+        (self.state.get("slots") or {}).pop(res["slot"], None)
         self.state["staged"].update(status="ready", slot=res["slot"], written_s=round(time.monotonic() - t0, 1),
                                     converted_grub=res["converted_grub"], clean=bool(clean))
         self.save()
@@ -603,7 +661,8 @@ class UpdateManager:
             if do_clean:
                 if getattr(self.app, "pairing", None) is not None:
                     self.app.pairing.frozen = True
-                clean_summary = await asyncio.to_thread(clean_reset_data, self.paths.data, self.esp,
+                clean_summary = await asyncio.to_thread(clean_reset_data, self.paths.data,
+                                                        None if self.boot_mode == "gemini" else self.esp,
                                                         boot_mode=self.boot_mode)
                 snap = None
             else:
@@ -617,11 +676,12 @@ class UpdateManager:
             st["clean"] = do_clean
             st["status"] = "restarting"
             self.save()
-            env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
             if self.boot_mode == "rpi":
                 await asyncio.to_thread(arm_rpi_tryboot, self.esp, target)
-            self.env = await asyncio.to_thread(slotenv.update_env, self.esp, env_name=env_name, rb_next=target,
-                                               rb_tries="1")
+            elif self.boot_mode == "gemini":
+                await asyncio.to_thread(writer.sync_bootimg, target, st.get("gemini_bootimg_sha256"))
+                await asyncio.to_thread(reset_gemini_boot_attempts, self.ops, self.layout or {}, self.work)
+            self.env = await asyncio.to_thread(self._update_env, rb_next=target, rb_tries="1")
             ev_extra = {"clean_summary": clean_summary} if clean_summary is not None else {}
             self.app.lifecycle.event("update_armed", slot=target, version=st["version"], build=st["build_id"],
                                      carried=len(carried), settings_snapshot=bool(snap), origin=origin,
@@ -649,10 +709,12 @@ class UpdateManager:
             carried = await asyncio.to_thread(writer.resync_state, target)
             await asyncio.to_thread(self.snapshot_settings)
             how = await asyncio.to_thread(self.prepare_settings_for, other.get("settings_schema"))
-            env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
             if self.boot_mode == "rpi":
                 await asyncio.to_thread(activate_rpi_slot, self.esp, target)
-            self.env = await asyncio.to_thread(slotenv.update_env, self.esp, env_name=env_name, rb_active=target,
+            elif self.boot_mode == "gemini":
+                await asyncio.to_thread(writer.sync_bootimg, target, other.get("gemini_bootimg_sha256"))
+                await asyncio.to_thread(reset_gemini_boot_attempts, self.ops, self.layout or {}, self.work)
+            self.env = await asyncio.to_thread(self._update_env, rb_active=target,
                                                rb_next="", rb_tries="0", rb_other_ok="1")
             st = self.staged()
             if st:

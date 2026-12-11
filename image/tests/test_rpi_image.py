@@ -262,3 +262,70 @@ class BootDisplayRpiTest(unittest.TestCase):
         dt.write_bytes((0).to_bytes(4, 'big'))
         self.assertFalse(self.mod.tryboot_active(str(dt)))
         self.assertIn('MemoryMax=128M', (RPI / 'scripts/customize-rpi.sh').read_text())
+
+
+class WifiTuningTest(unittest.TestCase):
+    """RPi brcmfmac power save, MAC randomization, roamoff, iw package, and WIFI_COUNTRY example."""
+
+    def test_iw_packaged_and_brcmfmac_nm_configs_present(self):
+        self.assertIn('iw', packages('packages.common'))
+        shared_ps = (IMAGE / 'rootfs/etc/NetworkManager/conf.d/50-retroboot-wifi-powersave.conf').read_text()
+        self.assertIn('driver:brcmfmac', shared_ps)
+        self.assertIn('wifi.powersave=2', shared_ps)
+
+        rpi_nm = (RPI / 'rootfs/etc/NetworkManager/conf.d/55-retroboot-rpi-wifi.conf').read_text()
+        self.assertIn('[device-retroboot-brcmfmac]', rpi_nm)
+        self.assertIn('wifi.scan-rand-mac-address=no', rpi_nm)
+        self.assertIn('[connection-retroboot-brcmfmac-powersave]', rpi_nm)
+        self.assertIn('match-device=driver:brcmfmac', rpi_nm)
+        self.assertIn('wifi.powersave=2', rpi_nm)
+
+        modprobe = (RPI / 'rootfs/etc/modprobe.d/retroboot-rpi.conf').read_text()
+        self.assertIn('options brcmfmac roamoff=1', modprobe)
+        self.assertNotIn('feature_disable', modprobe)
+
+        cust = (RPI / 'scripts/customize-rpi.sh').read_text()
+        self.assertIn('WIFI_COUNTRY', cust)
+        self.assertIn('50-retroboot-brcmfmac-powersave', cust)
+        root_cust = (IMAGE / 'scripts/customize-rootfs.sh').read_text()
+        self.assertIn('cp -a --no-preserve=ownership "$IMAGE_SRC/$board/rootfs/." "$root/"', root_cust)
+
+    def test_dispatcher_script_executable_and_toggles_brcmfmac_only(self):
+        import os
+        import stat
+        import tempfile
+
+        disp = RPI / 'rootfs/etc/NetworkManager/dispatcher.d/50-retroboot-brcmfmac-powersave'
+        self.assertEqual(stat.S_IMODE(disp.stat().st_mode) & 0o111, 0o111)
+        subprocess.run(['sh', '-n', str(disp)], check=True)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            sys_net = root / 'sys_net'
+            drivers = root / 'drivers'
+            (drivers / 'brcmfmac').mkdir(parents=True)
+            (drivers / 'rtw_8821ce').mkdir(parents=True)
+            (sys_net / 'wlan0/device').mkdir(parents=True)
+            (sys_net / 'wlan0/device/driver').symlink_to(drivers / 'brcmfmac')
+            (sys_net / 'wlan1/device').mkdir(parents=True)
+            (sys_net / 'wlan1/device/driver').symlink_to(drivers / 'rtw_8821ce')
+
+            log_file = root / 'iw.log'
+            fake_iw = root / 'iw'
+            fake_iw.write_text(f'#!/bin/sh\necho "$*" >> "{log_file}"\n')
+            fake_iw.chmod(0o755)
+
+            env = {**os.environ, 'RB_SYSFS_NET': str(sys_net), 'RB_IW_BIN': str(fake_iw)}
+            subprocess.run([str(disp), 'wlan0', 'up'], env=env, check=True)
+            subprocess.run([str(disp), 'wlan0', 'connectivity-change'], env=env, check=True)
+            subprocess.run([str(disp), 'wlan0', 'down'], env=env, check=True)
+            subprocess.run([str(disp), 'wlan1', 'up'], env=env, check=True)
+
+            self.assertEqual(log_file.read_text().splitlines(), [
+                'dev wlan0 set power_save off',
+                'dev wlan0 set power_save off',
+            ])
+
+            # Missing iw must stay non-fatal.
+            env_no_iw = {**os.environ, 'RB_SYSFS_NET': str(sys_net), 'RB_IW_BIN': str(root / 'missing-iw'), 'PATH': '/bin:/usr/bin'}
+            subprocess.run([str(disp), 'wlan0', 'up'], env=env_no_iw, check=True)

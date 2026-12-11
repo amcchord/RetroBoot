@@ -47,9 +47,13 @@ esac
 
 . /usr/share/initramfs-tools/hook-functions
 
-for module in bochs virtio-gpu qxl vmwgfx vboxvideo i915 \
+for module in bochs virtio-gpu qxl vmwgfx vboxvideo vboxguest i915 \
               hid-apple appletouch bcm5974 applespi \
               i2c-hid i2c-hid-acpi hid-multitouch psmouse elan_i2c synaptics_i2c \
+              wacom usbtouchscreen goodix_ts elants_i2c silead atmel_mxt_ts \
+              surface_hid surface_aggregator surface_aggregator_registry \
+              i2c_designware_core i2c_designware_platform i2c_designware_pci \
+              hid_sensor_hub hid_sensor_accel_3d amd_sfh \
               intel-lpss-pci intel-lpss-acpi \
               squashfs overlay iso9660 loop sr_mod uas usb_storage xfs \
               vfat nls_cp437 nls_ascii; do

@@ -59,6 +59,7 @@ WIFI_SSID=Your network name
 WIFI_PASSWORD=Your network password
 # WIFI_SECURITY=wpa-psk
 # WIFI_HIDDEN=no
+# WIFI_COUNTRY=US
 EOF
 cat > "$bfs/SETUP.txt" <<'EOF'
 RetroBoot SD card
@@ -129,4 +130,6 @@ json.dump(b, open(path, 'w'), indent=2)
 PY
 cp "$boot/boot.json" "$root/usr/lib/retroboot/boot/boot.json"
 chown -R 0:0 "$root/usr/lib/retroboot/boot"
+[ -f "$root/etc/NetworkManager/dispatcher.d/50-retroboot-brcmfmac-powersave" ] && \
+  chmod 0755 "$root/etc/NetworkManager/dispatcher.d/50-retroboot-brcmfmac-powersave"
 log "boot partition: $(du -sh "$bfs" | cut -f1), kernel8.img $(stat -c %s "$bfs/kernel8.img") bytes, initramfs8 $(stat -c %s "$bfs/initramfs8") bytes"

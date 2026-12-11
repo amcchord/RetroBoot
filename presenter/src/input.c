@@ -608,11 +608,13 @@ static void handle_event(struct rb_input *in, struct libinput_event *ev)
             button = libinput_event_tablet_tool_get_button(t);
             bdown = libinput_event_tablet_tool_get_button_state(t) == LIBINPUT_BUTTON_STATE_PRESSED;
         }
-        double nx = libinput_event_tablet_tool_get_x_transformed(t, 1);
-        double ny = libinput_event_tablet_tool_get_y_transformed(t, 1);
+        bool has_xy = prox && (libinput_event_tablet_tool_x_has_changed(t) ||
+                               libinput_event_tablet_tool_y_has_changed(t));
+        double nx = has_xy ? libinput_event_tablet_tool_get_x_transformed(t, 1) : NAN;
+        double ny = has_xy ? libinput_event_tablet_tool_get_y_transformed(t, 1) : NAN;
         if (in->cb.tablet)
             in->cb.tablet(in->data, d, prox, nx, ny, tip, button, bdown);
-        else if (in->cb.abs_norm && prox)
+        else if (in->cb.abs_norm && prox && has_xy)
             in->cb.abs_norm(in->data, nx, ny, d->direct);
         break;
     }

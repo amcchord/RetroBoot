@@ -48,6 +48,13 @@ done
 [ -z "$missing" ] || fail "modules missing from $kver:$missing"
 ok "modules $kver: $(find "$md" -name '*.ko*' | wc -l) files, depmod clean$([ -f "$kstage/System.map" ] && echo ' (no unresolved symbols against System.map)'); present: $want"
 cmp -s "$kstage/boot.img" "$root/usr/lib/retroboot/gemini/boot/boot.img" || fail "the root's boot.img is not the kernel stage's"
+python3 - "$root/usr/lib/retroboot/boot/boot.json" "$kstage/boot.img" <<'PY' || fail "boot.json invalid"
+import hashlib, json, sys
+b = json.load(open(sys.argv[1]))
+sha = hashlib.sha256(open(sys.argv[2], "rb").read()).hexdigest()
+assert b.get("board") == "gemini" and b.get("arch") == "arm64"
+assert b.get("kernel_cmdline") == "gemini" and b.get("gemini_bootimg_sha256") == sha
+PY
 ok "boot.img in the root: $(sha256sum "$kstage/boot.img" | cut -c1-16)... ($(stat -c %s "$kstage/boot.img") bytes; kernel build $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("build_id"))' "$kstage/kernel.json"))"
 
 # ---- firmware --------------------------------------------------------------

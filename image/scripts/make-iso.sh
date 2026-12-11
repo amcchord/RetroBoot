@@ -169,8 +169,8 @@ Control-Alt-Delete opens settings and troubleshooting during installation.
 Wi-Fi (optional): open the retroboot folder on this partition, rename
 network.conf.example to network.conf, and enter your network details.
 EOF
-truncate -s 8M "$tree/efi.img"
-mkfs.vfat -n RBINSTEFI "$tree/efi.img" >/dev/null
+truncate -s 36M "$tree/efi.img"
+mkfs.vfat -F 32 -n RBINSTEFI "$tree/efi.img" >/dev/null
 mmd -i "$tree/efi.img" ::/EFI ::/EFI/BOOT ::/retroboot
 mcopy -i "$tree/efi.img" "$tree/EFI/BOOT/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$tree/efi.img" "$tree/EFI/BOOT/BOOTIA32.EFI" ::/EFI/BOOT/BOOTIA32.EFI

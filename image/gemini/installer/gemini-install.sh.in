@@ -32,6 +32,9 @@ ROOTFS_BYTES='@ROOTFS_BYTES@'
 BOOTIMG='@BOOTIMG@'
 BOOTIMG_SHA256='@BOOTIMG_SHA256@'
 ROOT_DIR='@ROOT_DIR@'
+SLOT_B_DIR=/retroboot-b
+DATA_DIR=/retroboot-data
+SLOTS_ENV=/.retroboot-slots.env
 PART_BOOT='@PART_BOOT@'
 PART_PARA='@PART_PARA@'
 PART_LINUX='@PART_LINUX@'
@@ -148,6 +151,87 @@ reset_counter() {
   say "boot-attempt counter $COUNTER_FILE reset (${COUNTER_RESET:-removed})"
 }
 
+slot_dir() {
+  case "$1" in
+    b) echo "$SLOT_B_DIR" ;;
+    *) echo "$ROOT_DIR" ;;
+  esac
+}
+
+parse_slots_env() {
+  _f=$1
+  [ -f "$_f" ] || return 1
+  IFS= read -r _hdr < "$_f" || return 1
+  [ "$_hdr" = "# GRUB Environment Block" ] || return 1
+  _active=a; _next=; _tries=0; _other_ok=0; _ok=1
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    case "$_line" in
+      ""|\#*) continue ;;
+      *=*)
+        _k=${_line%%=*}
+        _v=${_line#*=}
+        case "$_k" in
+          rb_active) _active=$_v ;;
+          rb_next) _next=$_v ;;
+          rb_tries) _tries=$_v ;;
+          rb_other_ok) _other_ok=$_v ;;
+        esac
+        ;;
+      *) _ok=0; break ;;
+    esac
+  done < "$_f"
+  [ "$_ok" = 1 ] || return 1
+  case "$_active" in a|b) ;; *) _active=a ;; esac
+  case "$_next" in a|b) [ "$_next" != "$_active" ] || _next= ;; *) _next= ;; esac
+  case "$_tries" in 0|1) ;; *) _tries=0 ;; esac
+  case "$_other_ok" in 0|1) ;; *) _other_ok=0 ;; esac
+  ENV_ACTIVE=$_active
+  ENV_NEXT=$_next
+  ENV_TRIES=$_tries
+  ENV_OTHER_OK=$_other_ok
+  return 0
+}
+
+read_slots_env() {
+  if parse_slots_env "$LFS$SLOTS_ENV"; then
+    ENV_SRC=primary
+    return 0
+  fi
+  if parse_slots_env "$LFS$SLOTS_ENV.bak"; then
+    ENV_SRC=backup
+    return 0
+  fi
+  ENV_ACTIVE=a
+  ENV_NEXT=
+  ENV_TRIES=0
+  ENV_OTHER_OK=0
+  ENV_SRC=none
+  return 0
+}
+
+write_slots_env() { # active next tries other_ok
+  _tmp=$(mktemp) || die "cannot create temporary slots.env"
+  {
+    printf '# GRUB Environment Block\n'
+    printf 'rb_active=%s\n' "$1"
+    printf 'rb_next=%s\n' "$2"
+    printf 'rb_tries=%s\n' "$3"
+    printf 'rb_other_ok=%s\n' "$4"
+  } > "$_tmp"
+  _len=$(wc -c < "$_tmp" | tr -d ' ')
+  _pad=$((1024 - _len))
+  if [ "$_pad" -gt 0 ]; then
+    dd if=/dev/zero bs="$_pad" count=1 2>/dev/null | tr '\000' '#' >> "$_tmp"
+  fi
+  dd if="$_tmp" of="$LFS$SLOTS_ENV.new" bs=1024 count=1 conv=fsync 2>/dev/null &&
+    mv -f "$LFS$SLOTS_ENV.new" "$LFS$SLOTS_ENV" &&
+    dd if="$_tmp" of="$LFS$SLOTS_ENV.bak.new" bs=1024 count=1 conv=fsync 2>/dev/null &&
+    mv -f "$LFS$SLOTS_ENV.bak.new" "$LFS$SLOTS_ENV.bak" ||
+    { rm -f "$_tmp"; die "cannot write $LFS$SLOTS_ENV"; }
+  rm -f "$_tmp"
+  sync
+}
+
 para_state() {
   c=$(rbg_para_read "$PARA")
   case "$c" in
@@ -158,15 +242,18 @@ para_state() {
 }
 
 do_status() {
-  find_parts; find_lfs
+  find_parts; find_lfs; read_slots_env
   echo "partitions: $PART_BOOT=$BOOT $PART_PARA=$PARA $PART_LINUX=$LINUX (linux file system at ${LFS:-/})"
-  for t in "$ROOT_DIR" "$ROOT_DIR.old" "$ROOT_DIR.new"; do
+  for t in "$ROOT_DIR" "$SLOT_B_DIR" "$ROOT_DIR.old" "$ROOT_DIR.new" "$SLOT_B_DIR.new"; do
     [ -d "$LFS$t" ] && echo "tree $t: build $(tree_build "$LFS$t")$(is_running_root "$LFS$t" && echo ' (running)')"
   done
-  if [ -f "$LFS$ROOT_DIR$TREE_BOOTIMG" ]; then
-    s=$(stat -c %s "$LFS$ROOT_DIR$TREE_BOOTIMG")
-    [ "$(dev_sha256 "$BOOT" "$s")" = "$(sha256sum "$LFS$ROOT_DIR$TREE_BOOTIMG" | cut -d' ' -f1)" ] &&
-      echo "boot partition: the boot.img of $ROOT_DIR" || echo "boot partition: NOT the boot.img of $ROOT_DIR"
+  [ -d "$LFS$DATA_DIR" ] && echo "data $DATA_DIR: present" || echo "data $DATA_DIR: absent"
+  echo "slots env $SLOTS_ENV ($ENV_SRC): active=$ENV_ACTIVE next=${ENV_NEXT:-none} tries=$ENV_TRIES other_ok=$ENV_OTHER_OK"
+  act_dir=$(slot_dir "$ENV_ACTIVE")
+  if [ -f "$LFS$act_dir$TREE_BOOTIMG" ]; then
+    s=$(stat -c %s "$LFS$act_dir$TREE_BOOTIMG")
+    [ "$(dev_sha256 "$BOOT" "$s")" = "$(sha256sum "$LFS$act_dir$TREE_BOOTIMG" | cut -d' ' -f1)" ] &&
+      echo "boot partition: the boot.img of $act_dir" || echo "boot partition: NOT the boot.img of $act_dir"
   fi
   echo "para: $(para_state)"
   echo "boot-attempt counter $COUNTER_FILE: $(cat "$LFS$COUNTER_FILE" 2>/dev/null || echo absent)"
@@ -197,20 +284,28 @@ gen_machine_id() {
 
 do_install() {
   verify_payload
-  find_parts; find_lfs
-  new=$LFS$ROOT_DIR.new; cur=$LFS$ROOT_DIR; old=$LFS$ROOT_DIR.old
+  find_parts; find_lfs; read_slots_env
+  new=$LFS$ROOT_DIR.new; cur=$LFS$ROOT_DIR; old=$LFS$ROOT_DIR.old; slotb=$LFS$SLOT_B_DIR; data=$LFS$DATA_DIR
   is_running_root "$new" && die "$ROOT_DIR.new is the running system"
   is_running_root "$old" && die "$ROOT_DIR.old is the running system; start Gemian first"
   is_running_root "$cur" && die "start Gemian before installing so all Mac disks are closed"
-  if [ -d "$cur/var/lib/retroboot" ] && [ "$KEEP_DATA" != 1 ]; then
+  is_running_root "$slotb" && die "start Gemian before installing so all Mac disks are closed"
+  is_running_root "$LFS$SLOT_B_DIR.new" && die "$SLOT_B_DIR.new is the running system"
+  has_data=0
+  if [ -d "$data" ] && [ -n "$(ls -A "$data" 2>/dev/null)" ]; then
+    has_data=1
+  elif [ -d "$cur/var/lib/retroboot" ] && [ -n "$(ls -A "$cur/var/lib/retroboot" 2>/dev/null)" ]; then
+    has_data=1
+  fi
+  if [ "$has_data" = 1 ] && [ "$KEEP_DATA" != 1 ]; then
     die "RetroBoot is already installed. Run again with --keep-data to upgrade."
+  fi
+  state_src=$cur
+  if [ "$ENV_ACTIVE" = b ] && [ -d "$slotb" ]; then
+    state_src=$slotb
   fi
   unz=$(unzstd_cmd)
   need=$(( ROOTFS_BYTES / 1024 + 1048576 ))
-  if [ "$KEEP_DATA" = 1 ] && [ -d "$cur/var/lib/retroboot" ]; then
-    data_kib=$(du -sk "$cur/var/lib/retroboot" | awk '{print $1}')
-    need=$((need + data_kib))
-  fi
   avail=$(df -Pk "${LFS:-/}" | awk 'NR == 2 {print $4}')
   [ "$avail" -gt "$need" ] || die "${LFS:-/} has $avail KiB free, needs $need KiB"
   say "unpacking $ROOTFS into ${new} (decompressor: ${unz##*/})"
@@ -226,31 +321,56 @@ do_install() {
   mkdir -p "$new/etc"
   rm -f "$new/var/lib/dbus/machine-id"
   rm -rf "$new/var/lib/NetworkManager/"*
-  if [ "$KEEP_DATA" = 1 ] && valid_machine_id_file "$cur/etc/machine-id"; then
-    cp -f "$cur/etc/machine-id" "$new/etc/machine-id" || die "--keep-data: copying machine-id failed"
+  if [ "$KEEP_DATA" = 1 ] && valid_machine_id_file "$state_src/etc/machine-id"; then
+    cp -f "$state_src/etc/machine-id" "$new/etc/machine-id" || die "--keep-data: copying machine-id failed"
     chmod 0644 "$new/etc/machine-id"
   else
     gen_machine_id > "$new/etc/machine-id" || die "writing /etc/machine-id failed"
     chmod 0644 "$new/etc/machine-id"
   fi
-  if [ "$KEEP_DATA" = 1 ] && [ -d "$cur/var/lib/retroboot" ]; then
-    cp -a --sparse=always "$cur/var/lib/retroboot/." "$new/var/lib/retroboot/" ||
-      die "--keep-data: copying the data failed (the existing installation is intact)"
-    # Prior Gemini builds stored the download sign-in with the operating system.
-    auth="$cur/etc/retroboot/lab-auth.env"
-    if [ -f "$auth" ] && [ ! -L "$auth" ]; then
-      dst="$new/var/lib/retroboot/config"
-      install -m 0600 "$auth" "$dst/lab-auth.env" ||
-        die "--keep-data: copying the download sign-in failed"
-    fi
+  if [ "$KEEP_DATA" = 1 ]; then
     for stored in var/lib/bluetooth var/lib/gemini-gauge; do
-      if [ -d "$cur/$stored" ] && [ ! -L "$cur/$stored" ]; then
+      if [ -d "$state_src/$stored" ] && [ ! -L "$state_src/$stored" ]; then
         mkdir -p "$new/$stored" &&
-          cp -a "$cur/$stored/." "$new/$stored/" || die "--keep-data: copying $stored failed"
+          cp -a "$state_src/$stored/." "$new/$stored/" || die "--keep-data: copying $stored failed"
       fi
     done
-    say "copied Macs, settings and networks; the previous installation retains its data"
+    if [ -d "$data" ]; then
+      rm -rf "$new/var/lib/retroboot" && mkdir -p "$new/var/lib/retroboot" && chmod 0755 "$new/var/lib/retroboot" ||
+        die "creating mountpoint $new/var/lib/retroboot failed"
+      say "kept $DATA_DIR (shared persistent data)"
+    elif [ -d "$cur/var/lib/retroboot" ] && [ ! -L "$cur/var/lib/retroboot" ]; then
+      mv "$cur/var/lib/retroboot" "$data" && mkdir -p "$cur/var/lib/retroboot" && chmod 0755 "$cur/var/lib/retroboot" ||
+        die "--keep-data: migrating $ROOT_DIR/var/lib/retroboot to $DATA_DIR failed"
+      rm -rf "$new/var/lib/retroboot" && mkdir -p "$new/var/lib/retroboot" && chmod 0755 "$new/var/lib/retroboot" ||
+        die "creating mountpoint $new/var/lib/retroboot failed"
+      say "migrated $ROOT_DIR/var/lib/retroboot to $DATA_DIR"
+    elif [ -d "$new/var/lib/retroboot" ]; then
+      mv "$new/var/lib/retroboot" "$data" && mkdir -p "$new/var/lib/retroboot" && chmod 0755 "$new/var/lib/retroboot" ||
+        die "initializing $DATA_DIR failed"
+    else
+      mkdir -p "$data" "$new/var/lib/retroboot"
+    fi
+    # Prior Gemini builds stored the download sign-in with the operating system.
+    auth="$state_src/etc/retroboot/lab-auth.env"
+    if [ -f "$auth" ] && [ ! -L "$auth" ] && [ ! -e "$data/config/lab-auth.env" ]; then
+      mkdir -p "$data/config"
+      install -m 0600 "$auth" "$data/config/lab-auth.env" ||
+        die "--keep-data: copying the download sign-in failed"
+    fi
     sync
+  else
+    if [ -d "$data" ]; then
+      if [ -d "$new/var/lib/retroboot" ]; then
+        cp -a --sparse=always "$new/var/lib/retroboot/." "$data/" || die "populating $DATA_DIR failed"
+        rm -rf "$new/var/lib/retroboot" && mkdir -p "$new/var/lib/retroboot" && chmod 0755 "$new/var/lib/retroboot"
+      fi
+    elif [ -d "$new/var/lib/retroboot" ]; then
+      mv "$new/var/lib/retroboot" "$data" && mkdir -p "$new/var/lib/retroboot" && chmod 0755 "$new/var/lib/retroboot" ||
+        die "moving initial data to $DATA_DIR failed"
+    else
+      mkdir -p "$data" "$new/var/lib/retroboot"
+    fi
   fi
   if [ -d "$cur" ]; then
     if [ -d "$old" ]; then
@@ -270,6 +390,7 @@ do_install() {
       say "saved the boot partition as found in $BACKUP_DIR/boot-before-retroboot.img"
   fi
   write_bootimg "$HERE/$BOOTIMG"
+  write_slots_env a "" 0 0
   reset_counter
   if [ "$ACTIVATE" = 1 ]; then
     rbg_para_clear "$PARA" || die "clearing para failed"
@@ -291,7 +412,21 @@ do_rollback() {
     rbg_para_write "$PARA" boot-recovery || die "writing para failed"
     say "para = boot-recovery: the next boot starts Gemian (recovery partition). '$PROG --activate' or 'rb-gemini-boot-target retroboot' undoes it." ;;
   previous)
-    find_lfs
+    find_lfs; read_slots_env
+    if [ "$ENV_OTHER_OK" = 1 ]; then
+      if [ "$ENV_ACTIVE" = b ]; then target_slot=a; else target_slot=b; fi
+      target_dir=$LFS$(slot_dir "$target_slot")
+      is_running_root "$LFS$ROOT_DIR" && die "start Gemian before rolling back"
+      is_running_root "$LFS$SLOT_B_DIR" && die "start Gemian before rolling back"
+      if [ -d "$target_dir" ] && [ -f "$target_dir$TREE_BOOTIMG" ]; then
+        write_bootimg "$target_dir$TREE_BOOTIMG"
+        write_slots_env "$target_slot" "" 0 1
+        reset_counter
+        say "slots env: active=$target_slot ($(slot_dir "$target_slot"), build $(tree_build "$target_dir"))"
+        say "para: $(para_state)"
+        return 0
+      fi
+    fi
     cur=$LFS$ROOT_DIR; old=$LFS$ROOT_DIR.old; tmp=$LFS$ROOT_DIR.rollback
     is_running_root "$cur" && die "start Gemian before rolling back"
     is_running_root "$old" && die "start Gemian before rolling back"
@@ -302,6 +437,7 @@ do_rollback() {
     sync
     say "$ROOT_DIR is build $(tree_build "$cur") again; the newer one is $ROOT_DIR.old"
     write_bootimg "$cur$TREE_BOOTIMG"
+    write_slots_env a "" 0 0
     reset_counter
     say "para: $(para_state)" ;;
   *) die "--rollback recovery|previous" ;;

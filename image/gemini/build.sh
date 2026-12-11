@@ -32,7 +32,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/scripts/gemini-lib.sh"
 require_root
 
-flavor=debug; machine_dir=; guest=
+flavor=debug; machine_dir=; guest=; do_update=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --board) [ "$2" = gemini ] || die "this is the Gemini build"; shift 2 ;;
@@ -40,7 +40,8 @@ while [ $# -gt 0 ]; do
     --embed-machine) machine_dir=$(readlink -f "$2"); shift 2 ;;
     --private) guest=$(cfg guest_default); shift ;;
     --guest) guest=$2; shift 2 ;;
-    --no-iso|--no-update|--no-img|--no-xz) shift ;;   # accepted for symmetry with image/build.sh
+    --no-update) do_update=0; shift ;;
+    --no-iso|--no-img|--no-xz) shift ;;   # accepted for symmetry with image/build.sh
     *) die "unknown option $1" ;;
   esac
 done
@@ -80,19 +81,21 @@ khandoff_file=${RB_KERNEL_HANDOFF:-$(gcfg kernel_handoff)}
 
 # Boot provenance (the manifest's "boot"); the later stages add to it.
 rm -rf "$work/boot"; mkdir -p "$work/boot"
-python3 - "$work/boot/boot.json" "$(gcfg root_dir)" "$(gcfg part_boot)" "$(gcfg part_para)" "$(gcfg part_linux)" <<'PY'
-import json, sys
-out, root_dir, pboot, ppara, plinux = sys.argv[1:]
-json.dump({'board': 'gemini', 'boards': ['Planet Computers Gemini PDA (MediaTek MT6797X Helio X27)'],
-           'layout': {'root': f'directory {root_dir} of the ext4 file system on PARTNAME={plinux}, bind-mounted as / by the initrd',
+export RB_BUILD_CHROOT
+RB_BUILD_CHROOT=$("$IMAGE_SRC/rpi/scripts/build-env.sh")
+python3 "$here/scripts/stage-kernel.py" "$khandoff_file" "$work/kernel" "$(gcfg kernel_version)"
+python3 - "$work/boot/boot.json" "$work/kernel/boot.img" "$(gcfg root_dir)" "$(gcfg part_boot)" "$(gcfg part_para)" "$(gcfg part_linux)" <<'PY'
+import hashlib, json, sys
+out, bootimg, root_dir, pboot, ppara, plinux = sys.argv[1:]
+sha = hashlib.sha256(open(bootimg, 'rb').read()).hexdigest()
+json.dump({'board': 'gemini', 'arch': 'arm64', 'kernel_cmdline': 'gemini',
+           'gemini_bootimg_sha256': sha,
+           'boards': ['Planet Computers Gemini PDA (MediaTek MT6797X Helio X27)'],
+           'layout': {'root': f'directory {root_dir} (slot a) / /retroboot-b (slot b) and /retroboot-data of the ext4 file system on PARTNAME={plinux}, bind-mounted by the initrd',
                       'boot_partition': f'PARTNAME={pboot} (boot.img)', 'para_partition': f'PARTNAME={ppara}',
                       'fallback': 'Gemian on the same file system; recovery partition holds its boot.img (para=boot-recovery)'}},
           open(out, 'w'), indent=2)
 PY
-
-export RB_BUILD_CHROOT
-RB_BUILD_CHROOT=$("$IMAGE_SRC/rpi/scripts/build-env.sh")
-python3 "$here/scripts/stage-kernel.py" "$khandoff_file" "$work/kernel" "$(gcfg kernel_version)"
 "$here/scripts/fetch-upstream.sh" "$work/upstream"
 "$here/scripts/build-unzstd.sh" "$work/unzstd"
 "$IMAGE_SRC/scripts/fetch-components.sh" "$work/components"
@@ -106,6 +109,25 @@ name=retroboot-$version-$suffix
 cat "$out/check.txt" >&2
 "$here/scripts/make-payload.sh" "$work/rootfs" "$out" "$name" "$work/kernel" "$work/unzstd" "$build_id" "$suffix"
 release_dev_binds "$work/rootfs"     # device-node stand-ins, if this builder needed them
+if [ "$do_update" = 1 ] && [ -f "$work/rootfs/usr/lib/retroboot/hostd/retroboot/update/tree.py" ] && \
+   [ -n "$(find "$work/rootfs/usr/lib/retroboot/update/keys" -name '*.pub' -print -quit 2>/dev/null)" ]; then
+  log "Gemini update bundle payload (unsigned, arm64)"
+  rm -rf "$work/update-rootfs" "$work/update-rootfs.devnodes.json"
+  cp -al "$work/rootfs" "$work/update-rootfs"
+  [ ! -f "$work/rootfs.devnodes.json" ] || cp "$work/rootfs.devnodes.json" "$work/update-rootfs.devnodes.json"
+  rm -rf "$work/update-rootfs/var/lib/retroboot/machines/"* \
+         "$work/update-rootfs/var/lib/retroboot/assets/"* \
+         "$work/update-rootfs/var/lib/retroboot/state/"* \
+         "$work/update-rootfs/var/lib/retroboot/config/"* \
+         "$work/update-rootfs/var/lib/retroboot/roms/"* \
+         "$work/update-rootfs"/etc/ssh/ssh_host_* \
+         "$work/update-rootfs/etc/retroboot/lab-auth.env"
+  python3 "$IMAGE_SRC/scripts/make-update.py" build "$work/update-rootfs" \
+    "$work/update-rootfs/usr/lib/retroboot/boot/boot.json" "$out/update" \
+    --arch arm64 --build-id "$build_id" --flavor "$flavor" --version "$version" \
+    --min-version "$(cfg update_min_version)" --source-revision "$src_rev" --notes "${RB_UPDATE_NOTES:-}"
+  rm -rf "$work/update-rootfs" "$work/update-rootfs.devnodes.json"
+fi
 [ ! -f "$work/boot/ssh_host_ed25519_key.pub" ] || cp "$work/boot/ssh_host_ed25519_key.pub" "$out/"
 
 manifest=$out/$name.manifest.json

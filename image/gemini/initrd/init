@@ -25,6 +25,10 @@ export PATH
 umask 022
 
 RB_ROOT_SUBDIR=retroboot
+RB_DATA_SUBDIR=retroboot-data
+RB_SLOTS_ENV=.retroboot-slots.env
+RB_SLOT=a
+RB_TRIAL=0
 RB_COUNTER=.retroboot-boot-attempts
 RB_NOTE=.retroboot-fallback
 RB_LOG_FILE=.retroboot-initrd.log
@@ -168,6 +172,105 @@ rb_write_counter() {  # rb_write_counter N
     sync
 }
 
+# ---- A/B slots environment (/.retroboot-slots.env) ------------------------------------
+rb_slot_subdir() {
+    case "$1" in
+        b) echo "retroboot-b" ;;
+        *) echo "retroboot" ;;
+    esac
+}
+
+rb_parse_slots_env() {
+    _f=$1
+    [ -f "$_f" ] || return 1
+    IFS= read -r _hdr < "$_f" || return 1
+    [ "$_hdr" = "# GRUB Environment Block" ] || return 1
+    _active=a; _next=; _tries=0; _other_ok=0; _ok=1
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            ""|\#*) continue ;;
+            *=*)
+                _k=${_line%%=*}
+                _v=${_line#*=}
+                case "$_k" in
+                    rb_active) _active=$_v ;;
+                    rb_next) _next=$_v ;;
+                    rb_tries) _tries=$_v ;;
+                    rb_other_ok) _other_ok=$_v ;;
+                esac
+                ;;
+            *) _ok=0; break ;;
+        esac
+    done < "$_f"
+    [ "$_ok" = 1 ] || return 1
+    case "$_active" in a|b) ;; *) _active=a ;; esac
+    case "$_next" in a|b) [ "$_next" != "$_active" ] || _next= ;; *) _next= ;; esac
+    case "$_tries" in 0|1) ;; *) _tries=0 ;; esac
+    case "$_other_ok" in 0|1) ;; *) _other_ok=0 ;; esac
+    RB_ENV_ACTIVE=$_active
+    RB_ENV_NEXT=$_next
+    RB_ENV_TRIES=$_tries
+    RB_ENV_OTHER_OK=$_other_ok
+    return 0
+}
+
+rb_load_slots_env() {
+    if rb_parse_slots_env "$LINUX_MNT/$RB_SLOTS_ENV"; then
+        RB_ENV_SRC=primary
+        return 0
+    fi
+    if rb_parse_slots_env "$LINUX_MNT/$RB_SLOTS_ENV.bak"; then
+        RB_ENV_SRC=backup
+        return 0
+    fi
+    RB_ENV_ACTIVE=a
+    RB_ENV_NEXT=
+    RB_ENV_TRIES=0
+    RB_ENV_OTHER_OK=0
+    RB_ENV_SRC=none
+    return 0
+}
+
+rb_write_slots_env() {  # active next tries other_ok
+    _tmp=/tmp/slots.env.new
+    {
+        printf '# GRUB Environment Block\n'
+        printf 'rb_active=%s\n' "$1"
+        printf 'rb_next=%s\n' "$2"
+        printf 'rb_tries=%s\n' "$3"
+        printf 'rb_other_ok=%s\n' "$4"
+    } > "$_tmp"
+    _len=$(wc -c < "$_tmp" | tr -d ' ')
+    _pad=$((1024 - _len))
+    if [ "$_pad" -gt 0 ]; then
+        dd if=/dev/zero bs="$_pad" count=1 2>/dev/null | tr '\000' '#' >> "$_tmp"
+    fi
+    dd if="$_tmp" of="$LINUX_MNT/$RB_SLOTS_ENV.new" bs=1024 count=1 conv=fsync 2>/dev/null &&
+        mv -f "$LINUX_MNT/$RB_SLOTS_ENV.new" "$LINUX_MNT/$RB_SLOTS_ENV" &&
+        dd if="$_tmp" of="$LINUX_MNT/$RB_SLOTS_ENV.bak.new" bs=1024 count=1 conv=fsync 2>/dev/null &&
+        mv -f "$LINUX_MNT/$RB_SLOTS_ENV.bak.new" "$LINUX_MNT/$RB_SLOTS_ENV.bak"
+    _rc=$?
+    rm -f "$_tmp"
+    sync
+    return $_rc
+}
+
+rb_prepare_data() {
+    _data=$LINUX_MNT/$RB_DATA_SUBDIR
+    if [ ! -e "$_data" ]; then
+        if [ -d "$LINUX_MNT/retroboot/var/lib/retroboot" ] && [ ! -L "$LINUX_MNT/retroboot/var/lib/retroboot" ]; then
+            rb_log "migrating /retroboot/var/lib/retroboot to /$RB_DATA_SUBDIR"
+            mv "$LINUX_MNT/retroboot/var/lib/retroboot" "$_data" &&
+                mkdir -p "$LINUX_MNT/retroboot/var/lib/retroboot" &&
+                sync || rb_fallback "migrating /retroboot/var/lib/retroboot failed"
+        else
+            mkdir -p "$_data" || rb_fallback "cannot create /$RB_DATA_SUBDIR"
+        fi
+    elif [ ! -d "$_data" ]; then
+        rb_fallback "/$RB_DATA_SUBDIR exists and is not a directory"
+    fi
+}
+
 # ---- Failure paths ----------------------------------------------------------------
 # No way to reach Gemian automatically: never reboot-loop. Serial shell, then power off.
 rb_emergency() {
@@ -237,7 +340,7 @@ rb_resolve_in_root() {
 }
 
 rb_root_has_init() {
-    r=$LINUX_MNT/$RB_ROOT_SUBDIR
+    r=$LINUX_MNT/${1:-$RB_ROOT_SUBDIR}
     [ -d "$r" ] || return 1
     p=$(rb_resolve_in_root "$r" /sbin/init) || return 1
     [ -f "$r$p" ] && [ -x "$r$p" ]
@@ -279,13 +382,19 @@ rb_handoff() {
         echo "RB_BOOT_MODE=$RB_BOOT_MODE"
         echo "RB_LINUX_DEV=$RB_LINUX_DEV"
         echo "RB_PARA_DEV=$RB_PARA_DEV"
+        echo "RB_SLOT=$RB_SLOT"
+        echo "RB_TRIAL=$RB_TRIAL"
         echo "RB_ROOT_SUBDIR=$RB_ROOT_SUBDIR"
+        echo "RB_DATA_SUBDIR=$RB_DATA_SUBDIR"
+        echo "RB_SLOTS_ENV=/$RB_SLOTS_ENV"
         echo "RB_COUNTER_FILE=/$RB_COUNTER"
         echo "RB_BOOT_ATTEMPT=$RB_ATTEMPT"
         echo "RB_FSCK_RC=$RB_FSCK_RC"
     } > "$RUNDIR/state"
     mount --bind "$LINUX_MNT/$RB_ROOT_SUBDIR" "$NEWROOT" || rb_fallback "bind mount of /$RB_ROOT_SUBDIR failed"
-    rb_log "attempt $RB_ATTEMPT of $RB_MAX_ATTEMPTS: switching to /$RB_ROOT_SUBDIR/sbin/init on $RB_LINUX_DEV"
+    mkdir -p "$NEWROOT/var/lib/retroboot"
+    mount --bind "$LINUX_MNT/$RB_DATA_SUBDIR" "$NEWROOT/var/lib/retroboot" || rb_fallback "bind mount of /$RB_DATA_SUBDIR failed"
+    rb_log "attempt $RB_ATTEMPT of $RB_MAX_ATTEMPTS: slot $RB_SLOT (/$RB_ROOT_SUBDIR, trial=$RB_TRIAL, data=/$RB_DATA_SUBDIR) on $RB_LINUX_DEV"
     rb_persist_log
     # Only the bind mount keeps the filesystem; systemd sees a single / mount.
     umount -l "$LINUX_MNT"
@@ -350,7 +459,27 @@ RB_ATTEMPT=$n
 if [ "$n" -ge "$RB_MAX_ATTEMPTS" ]; then
     rb_fallback "$n boot attempts without a healthy RetroBoot"
 fi
-rb_root_has_init || rb_fallback "/$RB_ROOT_SUBDIR/sbin/init missing on $RB_LINUX_DEV"
+
+rb_load_slots_env
+RB_SLOT=$RB_ENV_ACTIVE
+RB_TRIAL=0
+if [ -n "$RB_ENV_NEXT" ] && [ "$RB_ENV_NEXT" != "$RB_ENV_ACTIVE" ] && [ "$RB_ENV_TRIES" = 1 ]; then
+    rb_log "trial requested for slot $RB_ENV_NEXT (active=$RB_ENV_ACTIVE); clearing rb_tries before boot"
+    if rb_write_slots_env "$RB_ENV_ACTIVE" "$RB_ENV_NEXT" 0 "$RB_ENV_OTHER_OK"; then
+        _cand_dir=$(rb_slot_subdir "$RB_ENV_NEXT")
+        if rb_root_has_init "$_cand_dir"; then
+            RB_SLOT=$RB_ENV_NEXT
+            RB_TRIAL=1
+        else
+            rb_log "trial slot $RB_ENV_NEXT (/$_cand_dir/sbin/init missing): falling back to slot $RB_ENV_ACTIVE"
+        fi
+    else
+        rb_log "WARNING: cannot update /$RB_SLOTS_ENV; skipping trial and booting slot $RB_ENV_ACTIVE"
+    fi
+fi
+RB_ROOT_SUBDIR=$(rb_slot_subdir "$RB_SLOT")
+rb_root_has_init "$RB_ROOT_SUBDIR" || rb_fallback "/$RB_ROOT_SUBDIR/sbin/init missing on $RB_LINUX_DEV"
+rb_prepare_data
 
 RB_ATTEMPT=$((n + 1))
 rb_write_counter "$RB_ATTEMPT"

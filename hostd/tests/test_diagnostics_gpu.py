@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -274,6 +275,78 @@ class HostdGraphicsWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("no-render-node", reason)
         self.assertNotIn("gl=off", reason)
 
+    async def test_virtualbox_guest_integration_status_bundle_and_no_jargon(self):
+        from retroboot import gpuinfo
+
+        sysfs = Path(self.cfg.sysfs_path)
+        drm = sysfs / "class" / "drm"
+        dmi = sysfs / "class" / "dmi" / "id"
+        dmi.mkdir(parents=True, exist_ok=True)
+        (dmi / "sys_vendor").write_text("innotek GmbH\n")
+        (dmi / "product_name").write_text("VirtualBox\n")
+        (sysfs / "module" / "vboxguest").mkdir(parents=True, exist_ok=True)
+        (sysfs / "module" / "vboxsf").mkdir(parents=True, exist_ok=True)
+        _make_drm_card(
+            drm,
+            "card0",
+            vendor="15ad",
+            device="0405",
+            driver="vmwgfx",
+            vram_bytes=128 * 1024 * 1024,
+        )
+        g5_graphics.set_host_gl({"ok": False, "reason": "no-render-node", "render_nodes": []})
+        app = self._make_hostd()
+        st = await app.status()
+
+        vb = st["host_graphics"]["virtualbox_guest"]
+        self.assertIsNotNone(vb)
+        self.assertTrue(vb["vboxguest_loaded"])
+        self.assertTrue(vb["vboxsf_loaded"])
+        self.assertEqual(vb["controller"], "VMSVGA")
+        self.assertEqual(vb["driver"], "vmwgfx")
+        self.assertIn("mainline vboxguest", vb["note"])
+        self.assertIn("vmwgfx", vb["note"])
+        self.assertIn("RetroBoot Share", vb["note"])
+        self.assertIn("Web Files", vb["note"])
+        self.assertNotIn("linux", vb["note"].lower())
+        self.assertIsNone(re.search(r"#\d+", vb["note"]))
+        self.assertEqual(st["versions"]["VirtualBox integration"], vb["note"])
+
+        job = app.bundle_job(origin="test")
+        await job.task
+        self.assertEqual(job.state, "succeeded")
+        bundle_path = app.diagnostics.bundle_path(job.result["id"])
+        bid = job.result["id"]
+        with tarfile.open(bundle_path, "r:gz") as tf:
+            manifest = json.loads(tf.extractfile(f"{bid}/manifest.json").read().decode())
+            bundled_status = json.loads(tf.extractfile(f"{bid}/status.json").read().decode())
+        self.assertTrue(manifest["virtualbox_guest"]["vboxguest_loaded"])
+        self.assertEqual(manifest["virtualbox_guest"]["controller"], "VMSVGA")
+        self.assertEqual(bundled_status["versions"]["VirtualBox integration"], vb["note"])
+
+        # Without /sys/module/vboxguest loaded
+        shutil.rmtree(sysfs / "module" / "vboxguest")
+        hg_nol = gpuinfo.collect_host_graphics(
+            sysfs_drm=drm,
+            pci_ids_paths=[],
+            dmi_dir=dmi,
+            sysfs_module=sysfs / "module",
+        )
+        self.assertFalse(hg_nol["virtualbox_guest"]["vboxguest_loaded"])
+        self.assertIn("not loaded", hg_nol["virtualbox_guest"]["note"])
+        self.assertNotIn("linux", hg_nol["virtualbox_guest"]["note"].lower())
+
+        # Non-VirtualBox host reports None
+        (dmi / "sys_vendor").write_text("Dell Inc.\n")
+        (dmi / "product_name").write_text("OptiPlex 7010\n")
+        hg_dell = gpuinfo.collect_host_graphics(
+            sysfs_drm=drm,
+            pci_ids_paths=[],
+            dmi_dir=dmi,
+            sysfs_module=sysfs / "module",
+        )
+        self.assertIsNone(hg_dell["virtualbox_guest"])
+
 
 class PlatinumDiagnosticsAndOobeTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
@@ -373,6 +446,39 @@ class PlatinumDiagnosticsAndOobeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("DRM 3.59", txt)
         self.assertNotIn("no-render-node", txt)
         self.assertNotIn("gl=off", txt)
+
+    async def test_local_diagnostics_surfaces_virtualbox_integration_row(self):
+        from retroboot.gpuinfo import collect_host_graphics
+
+        sysfs = self.root / "sysfs-vbox"
+        drm = sysfs / "class" / "drm"
+        dmi = sysfs / "class" / "dmi" / "id"
+        dmi.mkdir(parents=True)
+        (dmi / "sys_vendor").write_text("Oracle Corporation\n")
+        (dmi / "product_name").write_text("VirtualBox\n")
+        (sysfs / "module" / "vboxguest").mkdir(parents=True)
+        _make_drm_card(
+            drm, "card0", vendor="15ad", device="0405", driver="vmwgfx",
+            vram_bytes=128 * 1024 * 1024,
+        )
+        hg = collect_host_graphics(
+            sysfs_drm=drm,
+            pci_ids_paths=[],
+            g5_gl={"ok": False, "reason": "no-render-node", "render_nodes": []},
+            dmi_dir=dmi,
+        )
+        app = _make_panel_app(self.root, host_graphics_data=hg, g5_gl_st={"hardware_ready": False, "reason": "no-render-node"})
+        app.computer_rows = lambda: {
+            "Computer": "Oracle Corporation VirtualBox",
+            "VirtualBox integration": hg["virtualbox_guest"]["note"],
+        }
+        txt = _flatten_text(Diagnostics(Panel(app)).doc())
+        self.assertIn("VirtualBox integration:", txt)
+        self.assertIn("mainline vboxguest", txt)
+        self.assertIn("vmwgfx", txt)
+        self.assertIn("RetroBoot Share", txt)
+        self.assertNotIn("linux", txt.lower())
+        self.assertIsNone(re.search(r"#\d+", txt))
 
     async def test_display_mac_options_and_g5_oobe_hide_raw_gl_jargon(self):
         hg = {
@@ -611,7 +717,15 @@ try {
       cards: [
         { card: 'card0', name: 'VMware SVGA II Adapter', vendor: 'VMware', driver: 'vmwgfx', vram_bytes: 134217728, vram_label: '128 MB', virtual: true, virtualbox_controller: 'VMSVGA' }
       ],
-      accel_3d: { supported: false, status: 'unavailable', gl33_supported: false, gles_supported: false, reason: 'no-render-node' }
+      accel_3d: { supported: false, status: 'unavailable', gl33_supported: false, gles_supported: false, reason: 'no-render-node' },
+      virtualbox_guest: {
+        hypervisor: 'virtualbox',
+        vboxguest_loaded: true,
+        vboxsf_loaded: true,
+        controller: 'VMSVGA',
+        driver: 'vmwgfx',
+        note: 'Built-in VirtualBox integration (mainline vboxguest + vmwgfx (VMSVGA) active; X11 Guest Additions ISO not needed). Use RetroBoot Share or Web Files for file transfer.'
+      }
     };
   });
   await evalJs(() => fetch('/api/v1/status').then(() => document.querySelector('a[href="#/overview"]')?.click()));
@@ -629,10 +743,17 @@ try {
   console.log(JSON.stringify({ multiText, copiedMulti, vboxText, mobile }));
 } finally {
   if (ws) ws.close();
-  if (chrome) chrome.kill('SIGKILL');
+  if (chrome) {
+    await new Promise((res) => {
+      const t = setTimeout(res, 1500);
+      chrome.once('exit', () => { clearTimeout(t); res(); });
+      chrome.kill('SIGKILL');
+    });
+  }
   mock.kill('SIGKILL');
-  fs.rmSync(shareDir, { recursive: true, force: true });
-  fs.rmSync(userDataDir, { recursive: true, force: true });
+  for (const dir of [shareDir, userDataDir]) {
+    try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {}
+  }
 }
 '''
         out = subprocess.check_output(["node", "--input-type=module", "-e", node_script, str(repo)], text=True)
@@ -659,8 +780,13 @@ try {
         self.assertIn("128 MB", vbox)
         self.assertIn("VMSVGA", vbox)
         self.assertIn("Unavailable", vbox)
+        self.assertIn("VirtualBox integration", vbox)
+        self.assertIn("Built-in active", vbox)
+        self.assertIn("mainline vboxguest", vbox)
+        self.assertIn("RetroBoot Share", vbox)
         self.assertNotIn("no-render-node", vbox)
         self.assertNotIn("gl=off", vbox)
+        self.assertIsNone(re.search(r"#\d+", vbox))
         self.assertLessEqual(data["mobile"]["sw"], data["mobile"]["iw"])
 
 

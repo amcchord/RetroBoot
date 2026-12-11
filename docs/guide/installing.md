@@ -2,16 +2,16 @@
 
 Turn a spare x86-64 PC, Intel Mac, or Raspberry Pi into a classic Macintosh in three simple steps: download, flash to USB or microSD, and choose **Kids & Family Mega Deluxe v7** or **Clean Mac OS 9.2.2**.
 
-All **24 ready-to-run Macs** are built into RetroBoot's catalog—no extra setup is required.
+All **29 ready-to-run Macs** are built into RetroBoot's catalog—no extra setup is required.
 
 > **Hardware notes.** Verified in Proxmox VMs (UEFI and legacy BIOS) and tested on physical mini PCs, laptops, and Raspberry Pi 4/5/Zero 2 W boards.
 
 ## Quick 3-step overview
 
-1. **Download:** Pick your installer from the [RetroBoot 6.0.2 downloads portal](https://mcchord.net/retroboot-downloads/):
-   - **x86-64 PC or Intel Mac:** download `retroboot-installer-6.0.2-product.iso` (USB/DVD) or `retroboot-installer-6.0.2-universal-product.img.xz` (universal USB/SD image for 64-bit/32-bit UEFI and BIOS x86 PCs/Macs plus Raspberry Pi 4/5).
-   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-6.0.2-rpi-product.img.xz` directly).
-   - **Raspberry Pi Zero 2 W:** download `retroboot-6.0.2-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5, Mac OS 8.1, and RetroBoot Idle 1.1; requires a USB OTG adapter/hub for keyboard & mouse).
+1. **Download:** Pick your installer from the [RetroBoot 6.2.0 downloads portal](https://mcchord.net/retroboot-downloads/):
+   - **x86-64 PC or Intel Mac:** download `retroboot-installer-6.2.0-product.iso` (USB/DVD; **required for 2006–2007 32-bit EFI Intel Macs** via its 36 MB FAT32 `BOOTIA32.EFI` ESP) or `retroboot-installer-6.2.0-universal-product.img.xz` (universal MBR USB/SD image for 64-bit UEFI/BIOS PCs plus Raspberry Pi 4/5).
+   - **Raspberry Pi 4, Pi 5, Pi 400, CM4:** open **Raspberry Pi Imager**, add custom repository URL `https://mcchord.net/retroboot-downloads/rpi-imager.json` (or download `retroboot-6.2.0-rpi-product.img.xz` directly).
+   - **Raspberry Pi Zero 2 W:** download `retroboot-6.2.0-rpi-zero2w-product.img.xz` (tuned for 512 MB boards with System 7.5.5, Mac OS 8.1, `brcmfmac` Wi-Fi tuning, and RetroBoot Idle 1.1; requires a USB OTG adapter/hub for keyboard & mouse).
 2. **Flash to USB or SD:** Use **balenaEtcher**, **Raspberry Pi Imager**, `dd` ([terminal examples](../dev/testing-other-hardware.md#write-the-stick)), or **Rufus in DD Image mode**.
    - **Windows Rufus tip:** When Rufus prompts for image mode, always select **Write in DD Image mode** (ISO mode breaks dual UEFI/BIOS boot and the `RBINSTEFI` setup folder).
    - **macOS popup warning:** Right after flashing finishes, macOS may say *"The disk you inserted was not readable by this computer."* Always click **Ignore** (or **Eject**) — **never click Initialize**, or it will erase the card/USB stick.
@@ -24,7 +24,7 @@ All **24 ready-to-run Macs** are built into RetroBoot's catalog—no extra setup
 
 ### What you need
 
-- An x86-64 PC or Intel Mac with 64-bit UEFI (`BOOTX64.EFI`), 32-bit UEFI (`BOOTIA32.EFI` + UGA framebuffer for 2006–2007 Core 2 Duo Macs), or legacy BIOS firmware (**Secure Boot must be turned off**; turning off *Fast Boot* also helps USB devices initialize cleanly). Pure 32-bit x86 CPUs (such as early Core Duo / Core Solo Macs) are not supported.
+- An x86-64 PC or Intel Mac with 64-bit UEFI (`BOOTX64.EFI`), 32-bit UEFI (`BOOTIA32.EFI` + UGA framebuffer for 2006–2007 Core 2 Duo Macs — flash `retroboot-installer-6.2.0-product.iso`), or legacy BIOS firmware (**Secure Boot must be turned off**; turning off *Fast Boot* also helps USB devices initialize cleanly). Pure 32-bit x86 CPUs (such as early Core Duo / Core Solo Macs) are not supported.
 - A target disk of at least **8 GiB** that RetroBoot may **erase completely**. (Note: use **Product** builds for everyday family use; **Debug** is only for developer logs.)
 - Optional: Ethernet or Wi-Fi to download Macs from the built-in catalog during installation.
 
@@ -56,12 +56,12 @@ On erase confirmation, **Cancel** is always the default safe button:
 
 ### 4. Choose the Macs to install
 
-**Choose Macs to Install** lists all 24 Macs from the built-in RetroBoot catalog (plus any **Image Servers…** or **USB disk** archives you add). Right near the top you can choose between **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with focused productivity/audio apps, Color Oregon Trail, Kid Pix Studio Deluxe, Zoombinis, clean ACTION Menus™, GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot) or **Clean Mac OS 9.2.2**, or check multiple Macs and set **Starts first**.
+**Choose Macs to Install** lists all 29 Macs organized by OS era from the built-in RetroBoot catalog (plus any **Image Servers…** or **USB disk** archives you add). Right near the top you can choose between **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with focused productivity/audio apps, Color Oregon Trail, Kid Pix Studio Deluxe, Zoombinis, clean ACTION Menus™, GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot) or **Clean Mac OS 9.2.2**, or check multiple Macs and set **Starts first**.
 
 | Source | Where the Mac comes from |
 | --- | --- |
 | On this disc | Pre-bundled Macs in private custom installer images |
-| Internet | The built-in RetroBoot 24-Mac library (free, public HTTPS, SHA-256 verified) |
+| Internet | The built-in RetroBoot 29-Mac library (free, public HTTPS, SHA-256 verified) |
 | Image Servers… | Additional custom HTTPS catalogs (such as ClassicMac) |
 | USB disk | `.tar.gz` machine archives on an attached USB stick |
 
@@ -99,7 +99,7 @@ When installation completes, pull the USB stick out and click **Restart** to boo
 
 Verified on VirtualBox 6.0 and 7.1 (`x86_64` host):
 
-1. Create a **64-bit Linux** VM (for example **Debian (64-bit)** or **Other Linux (64-bit)**) with at least **1024 MiB RAM** (**2048 MiB+** recommended), **I/O APIC enabled**, **VMSVGA** graphics with **128 MB Video Memory** (avoid **VBoxVGA** and **VBoxSVGA**, which are 2D-only and can flash on mouse movement), and at least an **8 GiB** target disk. Do not pick 32-bit or **Mac OS X (32-bit)** guest profiles (`x86_64` CPU required). On **VirtualBox 7.0+**, enabling **3D Acceleration** with **VMSVGA** exposes Mesa **SVGA3D** (`vmwgfx`) hardware 3D; VirtualBox **6.0** `VMSVGA` lacks Linux SVGA3D render-node support and uses built-in software graphics cleanly.
+1. Create a **64-bit Linux** VM (for example **Debian (64-bit)** or **Other Linux (64-bit)**) with at least **1024 MiB RAM** (**2048 MiB+** recommended), **I/O APIC enabled**, **VMSVGA** graphics with **128 MB Video Memory** (avoid **VBoxVGA** and **VBoxSVGA**, which are 2D-only and can flash on mouse movement), and at least an **8 GiB** target disk. Do not pick 32-bit or **Mac OS X (32-bit)** guest profiles (`x86_64` CPU required). On **VirtualBox 7.0+**, enabling **3D Acceleration** with **VMSVGA** exposes Mesa **SVGA3D** (`vmwgfx`) hardware 3D; VirtualBox **6.0** `VMSVGA` lacks Linux SVGA3D render-node support and uses built-in software graphics cleanly. Mainline `vboxguest` and `vmwgfx`/`vboxvideo` are already built into RetroBoot (`VBoxLinuxAdditions.run` is not needed; use **RetroBoot Share** or **Web Files** for file transfer).
 2. **Preferred boot media:** Attach `retroboot-installer-6.0.2-product.iso` to the IDE/SATA optical drive, or convert the extracted `.img` to a raw VMDK (`VBoxManage internalcommands createrawvmdk`) on SATA/IDE — both boot in UEFI and BIOS modes.
 3. **If booting the Universal `.img` over VirtualBox USB:** VirtualBox's UEFI firmware loads EHCI (USB 2.0) and xHCI (USB 3.0) drivers, **not** USB 1.1 OHCI. Leaving USB 1.1 (OHCI) active prevents VirtualBox UEFI from seeing the USB stick (`No bootable option` / `No mapping found` in the EFI shell). Either enable **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** *and* disable OHCI, or boot from the `.iso` / SATA raw VMDK instead.
 4. **Opening RetroBoot:** VirtualBox does not pass **Ctrl+Alt+Delete** from the keyboard. Choose **Input → Keyboard → Insert Ctrl-Alt-Del** (or press **Host+Delete**; Host is Right Ctrl by default). In the window that opens you can set **Display & Sound → Keyboard → Recovery keys** to **Control-Shift-Delete**, **F12**, **F13** or **Pause/Break** instead.
