@@ -75,6 +75,23 @@ class PPCFPUSources(unittest.TestCase):
         self.assertIn('return fv4_madd(r, a, c, b, nmsub);', body)
         self.assertIn('(fv_have_fma() ? fv4_madd_fma(r, a, c, b, nmsub)', body)
 
+    def test_ff_lazy_exact(self):
+        """Single-precision results test exactness only when rounding to
+        single needs it (emulator/tests/ppcfpu conf: hashes equal)."""
+        name = 'emulator/patches/retroboot-ppc-ff-lazy-exact.patch'
+        paths = [e['path'] for e in LOCK['retroboot_patches']]
+        e = LOCK['retroboot_patches'][paths.index(name)]
+        self.assertEqual(e['sha256'], sha(ROOT / name))
+        self.assertEqual(touched(name), ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(e['files'], ['target/ppc/fpu_fast.c.inc'])
+        self.assertEqual(paths.index(name),
+                         paths.index('emulator/patches/retroboot-ppc-vmx-fma3.patch') + 1)
+        body = '\n'.join(added(name))
+        self.assertIn('#define FF_TO_SINGLE_LAZY(s, EXACT, res, inexact)', body)
+        self.assertIn('(lo_ == 0 || lo_ == FF_S_HALF) ? (EXACT) : false', body)
+        self.assertIn('FF_TO_SINGLE_LAZY(s, ff_sum_exact(da, db, s), res, inexact)', body)
+        self.assertIn('FF_TO_SINGLE_LAZY(t, ff_sum_exact(p, db, t), res, inexact)', body)
+
     def test_only_target_ppc(self):
         for name in (FAST, VMX, R17):
             for f in touched(name):
