@@ -550,6 +550,60 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-wait-until-idle.patch",
+      "sha256": "d8862e500e513ad7aa68410271737356e7f19a3a8e5f579129f6382a7d80c292",
+      "purpose": "graphics (ati-vga R100): WAIT_UNTIL reads back the 2D and 3D idle-clean bits once the engine is idle (ati-vga.x-wait-until-idle, default on; off = the stored value only). Mac OS 9's ATI driver (ARMQSSynchronize) polls it up to 100 times 1 ms apart and stops early only on those bits, which RAVE never writes, so every sync waited 100 ms",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_int.h",
+        "hw/display/ati_regs.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-2d-sync-range.patch",
+      "sha256": "c2302559828f7d5b7f0620fc819e0c93eccc82642a703827c090284565a7314e",
+      "purpose": "graphics (ati-vga R100): a 2D blit reads back only the 3D render targets it reads or writes, and those of a host-data blit still open (ati-vga.x-2d-sync-range, default on; off = every target, as before). Mac OS's ATI drivers upload textures with 2D host-data blits, and each one read back every target",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-track-retire.patch",
+      "sha256": "5b806902ad8caa501ca3ec99c830f70c1c4e8a0805d1103829ddf4ffa23f96cd",
+      "purpose": "graphics (ati-vga R100): a render target defined over VRAM that other tracked targets cover retires them, after reading back what GL still owns there (ati-vga.x-track-retire, default on; off = they stay). Bugdom's level allocates its back buffer inside the one its menus used; the stale target kept each frame's 2D clear from being done as a GL clear",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-gl-present.patch",
+      "sha256": "8fb2574be5d3844a46c8db3f32159b62a9d0b2bcdce2b35847b489c5ba6dd134",
+      "purpose": "graphics (ati-vga R100): a plain 2D copy onto scanout rows (from their first pixel) from a GL-owned render target is a GL blit, read back asynchronously like a flipped frame, at most one in flight, bytes the CPU writes into those rows meanwhile kept (ati-vga.x-gl-present, default on; off = a synchronous readback for the 2D engine, as before). For games that present by a blit: Cro-Mag Rally, Bugdom",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-lazy-readback.patch",
+      "sha256": "cd8ccd92b6eecdd645c6539846db328626e2475f29da2682bba3d8db80b9ca2b",
+      "purpose": "graphics (ati-vga R100): an idle status read (RBBM_STATUS, GUI_STAT, WAIT_UNTIL) arms an MMIO trap over the VRAM of each GL-owned render target instead of reading them all back; the CPU's first access there reads back the targets it meets, removes the trap and completes in VRAM, so the CPU still sees the engine's output (ati-vga.x-lazy-readback, default on; off = synchronous readback at every status read)",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
