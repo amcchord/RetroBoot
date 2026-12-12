@@ -131,6 +131,7 @@ Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting i
   - *Missing ATI software on older disks:* Clean `os922-full-v5` and later curated editions already include ATI's software. On older OS 9 disks (such as 9.2.1), add your Mac OS 9.2.1 CD image in **Storage & Media** and click **Install ATI Software…** on Web **Display & Input**.
 - **Mac OS X Panther & Tiger (`Quartz Extreme` & `OpenGL`):** On qualified x86-64 builds (`hostd/retroboot/osx_graphics.py`), **Mac OS X 10.3.9 Panther (`7W98`)** and **10.4.11 Tiger (`8S165`)** support hardware-accelerated **Quartz Extreme** and **OpenGL** through the emulated ATI Radeon. Desktop resolution is managed inside Mac OS X **System Preferences → Displays** (when `Best for this display` is selected, `osx_ati_screen` avoids sub-`1024×600` modes like `960×540` and defaults to `1024×768` or `800×600`). **Tiger Deluxe** enables ATI Radeon automatically on capable PCs.
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
+- **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses Cirrus VGA (`-vga cirrus`) in 2D. See [Chapter 14](14-windows-311-95-98.md).
 
 ### Host GPU Requirement (`EGL` / `GLES 3`), VirtualBox `VMSVGA` / `SVGA3D` & Diagnostics
 

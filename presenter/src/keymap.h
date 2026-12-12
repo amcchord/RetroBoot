@@ -35,6 +35,9 @@ enum {
 int rb_evdev_to_qcode(unsigned code);
 /* Applies the Command/Option swap: alt<->meta_l, alt_r<->meta_r. */
 int rb_qcode_swap_command_option(int qcode);
+/* Translates qcode for the active guest family: when is_winpc is true,
+ * Command/Option are never swapped so Left/Right Meta pass as Windows Start keys. */
+int rb_qcode_for_guest(int qcode, bool swap_command_option, bool is_winpc);
 const char *rb_qcode_name(int qcode);
 bool rb_evdev_is_modifier(unsigned code);
 

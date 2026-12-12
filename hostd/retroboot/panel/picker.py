@@ -109,7 +109,7 @@ def choice_os_group(c: Choice) -> str | None:
     if c.os_version:
         return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": c.os_version})
     text = f"{c.machine_id or ''} {c.name}".lower()
-    if any(k in text for k in ("mac os", "os9", "os8", "system ", "sys1", "sys3", "sys5", "sys6", "sys7", "tiger", "panther", "jaguar")):
+    if any(k in text for k in ("win311", "win95", "win98", "windows", "mac os", "os9", "os8", "system ", "sys1", "sys3", "sys5", "sys6", "sys7", "tiger", "panther", "jaguar")):
         return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": ""})
     if c.source == "disc":
         return _catalogs.os_group({"id": c.machine_id or "", "name": c.name, "osVersion": ""})
@@ -208,7 +208,7 @@ def archive_choice(a: dict) -> Choice:
 
 
 def hosted_choices(sources: list[tuple[str, list[dict], str, object]], disc: list[Choice],
-                   families: set[str] | None = None) -> dict[str, list[Choice]]:
+                   families: set[str] | None = None, platform=None) -> dict[str, list[Choice]]:
     """Catalog entries as choices per source (``(source, entries, url, auth)`` in priority
     order) with :func:`catalogs.arrange`, the same list rules as the installed system's: an id
     in two catalogs once, families together newest first, versions older than the newest
@@ -218,7 +218,7 @@ def hosted_choices(sources: list[tuple[str, list[dict], str, object]], disc: lis
                                [f"{c.family}-v{c.version}" for c in disc if c.family])
     meta = {src: (url, auth) for src, _, url, auth in sources}
     out: dict[str, list[Choice]] = {src: [] for src, *_ in sources}
-    for it in arrange(runnable([(src, entries) for src, entries, _, _ in sources], families), known, newest):
+    for it in arrange(runnable([(src, entries) for src, entries, _, _ in sources], families, platform), known, newest):
         if it.known:
             continue
         e = it.entry
@@ -409,7 +409,8 @@ class Picker:
     def _rebuild_hosted(self) -> None:
         sources = ("lab", "catalog", *self.custom)
         order = [(src, *self.raw[src]) for src in sources if src in self.raw]
-        got = hosted_choices(order, self.found["disc"], runnable_families(self.app.paths, self.app.platform))
+        got = hosted_choices(order, self.found["disc"], runnable_families(self.app.paths, self.app.platform),
+                             self.app.platform)
         for src in sources:
             self.found[src] = got.get(src, [])
 

@@ -1017,6 +1017,17 @@ class UpdateRomPolicyTest(unittest.TestCase):
         (root / 'var/lib/retroboot/roms/x.rom').write_bytes(b'x')
         with self.assertRaises(SystemExit):
             mu.audit(str(root))
+        (root / 'var/lib/retroboot/roms/x.rom').unlink()
+        x86_share = root / 'usr/lib/retroboot/qemu-x86/share/qemu'
+        x86_share.mkdir(parents=True)
+        (x86_share / 'efi-pcnet.rom').write_bytes(b'ipxe pcnet')
+        (x86_share / 'efi-e1000.rom').write_bytes(b'ipxe e1000')
+        (x86_share / 'bios-256k.bin').write_bytes(b'seabios')
+        (x86_share / 'acpi-rb-battery.aml').write_bytes(b'aml')
+        mu.audit(str(root))
+        (x86_share / 'bad.rom').write_bytes(b'bad')
+        with self.assertRaises(SystemExit):
+            mu.audit(str(root))
 
 
 class QuadraMachineJsonTest(unittest.TestCase):
@@ -1310,16 +1321,24 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
 
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=6\.2\.0$')
+        self.assertRegex(image_conf, r'(?m)^version=7\.0\.0$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()
         self.assertIn('RB_QEMU_G5_PACKAGE', fetch)
         self.assertIn('linux-ppc64-g5', fetch)
         self.assertIn('qemu-g5', fetch)
+        self.assertIn('RB_QEMU_X86_PACKAGE', fetch)
+        self.assertIn('RB_REQUIRE_X86', fetch)
+        self.assertIn('linux-x86', fetch)
+        self.assertIn('qemu-x86', fetch)
+        self.assertIn('RB_WIN98_BUNDLE', fetch)
 
         customize = (IMAGE / 'scripts/customize-rootfs.sh').read_text()
         self.assertIn('/usr/lib/retroboot/qemu-g5', customize)
+        self.assertIn('/usr/lib/retroboot/qemu-x86', customize)
+        self.assertIn('/usr/lib/retroboot/win98-theme', customize)
+        self.assertIn('fsck.fat', customize)
         self.assertIn('/etc/modules-load.d/retroboot-gamepads.conf', customize)
         self.assertIn('find "$root/lib/modules"', customize)
         for mod in ('uhid', 'hid-playstation', 'hid-sony', 'hid-nintendo', 'xpad', 'hid-microsoft'):

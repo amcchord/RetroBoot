@@ -70,7 +70,7 @@ def supports_usb_overdrive(machine=None, *, family: str | None = None,
         meta = getattr(machine, "meta", None) or {}
         guest_os = guest_os or getattr(machine, "guest_os", None) or meta.get("guest_os")
         os_version = os_version or meta.get("os_version")
-    if family == "quadra800":
+    if family in ("quadra800", "winpc"):
         return False
     os_str = str(guest_os or "").strip().lower()
     ver_str = str(os_version or "").strip().lower()
@@ -123,6 +123,14 @@ def scene_input_flags(machine, *, usb_mouse: bool | None = None) -> dict[str, bo
     from .osx import relative_mouse_only as osx_relative_mouse_only
 
     family = getattr(machine, "family", None)
+    if family == "winpc":
+        from .winpc import profile_of
+        prof = profile_of(machine)
+        return {
+            "absolute_pointer": True,
+            "scroll_supported": prof in ("win95", "win98"),
+            "ctrl_right_click": False,
+        }
     is_osx = bool(getattr(machine, "osx", False))
     is_oldworld = bool(getattr(machine, "oldworld", False)) or family == "oldworld"
     is_compact = bool(getattr(machine, "compact68k", False)) or family == "compact68k"

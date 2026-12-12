@@ -24,10 +24,11 @@ When the boot checkerboard appears, RetroBoot plays a Macintosh power-on chime (
 
 RetroBoot prepares the audio output stage (`ucm_prepare`, `hda_output_stage`, `vc4_softvol` / `ensure_softvol`, and `warm_up` on ES8336 codecs) before playing the chime once per launch and waiting for it to finish cleanly before starting QEMU so amplifiers never pop or get cut off on cold boot.
 
-### Happy Mac Progress Bar
+### Happy Mac Progress Bar & Windows BIOS POST Splash
 
-While Linux, audio, and the emulator initialize silently underneath the checkerboard, a classic **Happy Mac** sits in the exact coordinates where Mac OS will draw its own startup icon (`presenter/src/startup.c`). Its screen displays a progress bar learned from your machine's recent startup timings (`LAUNCH_MS` / `startup.py`), advancing smoothly until Mac OS draws its first frame—then fading into the smiling Happy Mac in roughly a quarter of a second.
+While Linux, audio, and the emulator initialize silently underneath the checkerboard, classic Mac OS guests show a **Happy Mac** sitting in the exact coordinates where Mac OS will draw its own startup icon (`presenter/src/startup.c`). Its screen displays a progress bar learned from your machine's recent startup timings (`LAUNCH_MS` / `startup.py`), advancing smoothly until Mac OS draws its first frame—then fading into the smiling Happy Mac in roughly a quarter of a second.
 
+- When starting a **Windows 3.11 / 95 / 98** PC (`winpc`), `rb-presenter` instead displays the **RetroBoot Modular BIOS v7.00PG** POST progress screen (`bios-post-60pct.png` / `bios-post-100pct.png` in [Chapter 14](14-windows-311-95-98.md)) while quiet SeaBIOS boots into Windows.
 - To show a plain checkerboard without the progress bar on Classic Mac OS, uncheck **Show progress while Mac OS starts** in **Ctrl+Alt+Delete → Startup Disk** (`startup.progress_indicator`).
 - Mac OS X guests display Apple's own startup gray screen and spinner instead.
 
@@ -35,8 +36,9 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 
 ## Clean Shut Down, Restart, Power Button & Screensaver Wake
 
-- **Shut Down:** Choose **Special ▸ Shut Down** (Classic Mac OS) or **Apple ▸ Shut Down…** (Mac OS X). Once Mac OS finishes closing its volumes cleanly, RetroBoot powers off the computer automatically without flashing Linux text.
-- **Restart:** Choose **Special ▸ Restart** to reboot Mac OS cleanly back through the checkerboard.
+- **Shut Down:** Choose **Special ▸ Shut Down** (Classic Mac OS), **Apple ▸ Shut Down…** (Mac OS X), or **Start ▸ Shut Down…** / Windows `0x530E` APM / ACPI shutdown (Windows 3.11 / 95 / 98). Once the guest finishes closing its volumes cleanly, RetroBoot powers off the computer automatically without flashing Linux text.
+- **Restart:** Choose **Special ▸ Restart** (or Windows **Restart**) to reboot the guest cleanly back through startup.
+  - **Windows PC (`win311` / `win95` / `win98`):** RetroBoot captures `Ctrl+Alt+Delete` locally to open the **RetroBoot** window, and provides **Send Ctrl+Alt+Delete to Windows** (`POST /api/v1/guest/send-cad`) in the Web UI (`#/screen`, `#/machine`, `#/recovery`, Start Menu) whenever you want to send `Ctrl+Alt+Delete` directly into Windows.
   - **Compact 68k Macs (`System 1.1`–`7.1`):** Compact Macs have no soft-power ADB Shut Down key, so RetroBoot drives Finder's **Special** menu cleanly over QMP (`power_compact.py`)—issuing **Special ▸ Restart** or **Special ▸ Shut Down** (and waiting for *"You may now switch off your Macintosh safely."* on System 5.0–7.1, `RESET` on System 3.2, or a clean quiesced exit on System 1.1).
   - **68040 Quadra 800 & Old World Power Mac 7500:** RetroBoot performs **Restart** reliably as a clean guest **Shut Down** followed by a fresh emulator start (preserving NVRAM and avoiding warm-reset hangs).
 - **Mac OS X (RetroBoot's Shut Down, Restart and Restart to Update):** RetroBoot answers Mac OS X's own Shut Down question and presses Return only after it recognizes the measured English question on two screen frames; a Restart is a Shut Down followed by a fresh start. On **10.3 Panther** and **10.4 Tiger** it opens **Apple ▸ Shut Down…** from the keyboard. **10.2.8 Jaguar** ships with Full Keyboard Access off and has only a relative mouse, so RetroBoot (`5.2.2` and later) presses the keyboard's power key instead, which brings up Jaguar's **Restart / Sleep / Cancel / Shut Down** alert as on a real Mac; it first moves Jaguar's cursor to the left edge of the screen so the cursor can't cover the alert. Application save questions stay yours to answer. If RetroBoot can't recognize the question (another language or appearance, or a full-screen game hiding it), it presses nothing and reports *"Mac OS X's Shut Down controls could not be verified"*: choose Shut Down in Mac OS X yourself, or use **Force Shut Down**. RetroBoot `5.2.1` and earlier reported this for every Jaguar Shut Down, Restart and Restart to Update.

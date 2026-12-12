@@ -73,6 +73,12 @@ export RB_QEMU_PACKAGE
 [ -d "$RB_ARTIFACTS/qemu/$RB_QEMU_PACKAGE/bin" ] || die "emulator package $RB_ARTIFACTS/qemu/$RB_QEMU_PACKAGE missing"
 file -L "$RB_ARTIFACTS/qemu/$RB_QEMU_PACKAGE/bin/qemu-system-ppc" | grep -q 'ARM aarch64' ||
   die "$RB_QEMU_PACKAGE is not an aarch64 build"
+export RB_REQUIRE_X86=${RB_REQUIRE_X86:-1}
+if [ -n "${RB_QEMU_X86_PACKAGE:-}" ] && [ "$RB_QEMU_X86_PACKAGE" != none ]; then
+  [ -d "$RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE/bin" ] || die "x86 emulator package $RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE missing"
+  file -L "$RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE/bin/qemu-system-i386" | grep -q 'ARM aarch64' ||
+    die "$RB_QEMU_X86_PACKAGE is not an aarch64 build"
+fi
 for c in hostd presenter classic-ui; do
   [ -f "$RB_WORK_ROOT/src/components/$c/component.json" ] || die "component $c not staged (image/lab/stage_components.py)"
 done

@@ -249,6 +249,24 @@ void rbui_set_emitter(rbui *ui, rbui_emit_fn fn, void *ctx)
     ui->emit_ctx = ctx;
 }
 
+void rbui_set_theme(rbui *ui, int theme)
+{
+    if (!ui) return;
+    int norm = (theme == RBUI_THEME_WIN98) ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
+    if (ui->theme == norm) return;
+    ui->theme = norm;
+    if (ui->have_doc) {
+        layout_doc(ui);
+        if (ui->focus) ui_reveal(ui, ui->focus);
+    }
+    ui_damage_all(ui);
+}
+
+int rbui_get_theme(const rbui *ui)
+{
+    return ui ? ui->theme : RBUI_THEME_PLATINUM;
+}
+
 /* ---- Documents ---------------------------------------------------------------- */
 
 static int same(const char *a, const char *b)
@@ -362,6 +380,8 @@ int rbui_set_doc(rbui *ui, const char *json, size_t len, char *err, size_t errle
     ui->menu = NULL;
     ui->doc = nd;
     ui->have_doc = 1;
+    int prev_theme = ui->theme;
+    if (nd.theme >= 0) ui->theme = nd.theme;
     ui->focus = ui->tnode = ui->flash = ui->click_node = NULL;
     layout_doc(ui);
     {
@@ -427,8 +447,12 @@ int rbui_set_doc(rbui *ui, const char *json, size_t len, char *err, size_t errle
     free(flash_id);
     free(click_id);
     ui_caret_reset(ui);
-    ui_damage(ui, before);
-    ui_damage(ui, window_area(ui));
+    if (ui->theme != prev_theme)
+        ui_damage_all(ui);
+    else {
+        ui_damage(ui, before);
+        ui_damage(ui, window_area(ui));
+    }
     return 0;
 }
 
@@ -532,8 +556,8 @@ void rbui_pointer(rbui *ui, int x, int y, unsigned buttons)
 {
     if (!ui) return;
     if (x != ui->px || y != ui->py) {
-        ui_damage(ui, cursor_bounds(ui->px, ui->py));
-        ui_damage(ui, cursor_bounds(x, y));
+        ui_damage(ui, cursor_bounds_themed(ui->px, ui->py, ui->theme));
+        ui_damage(ui, cursor_bounds_themed(x, y, ui->theme));
     }
     if (ui->have_doc) input_pointer(ui, x, y, buttons);
     ui->px = x;
@@ -583,25 +607,31 @@ static void render_area(rbui *ui, uint32_t *xrgb, int stride, int background, co
                         int bg_stride, int show_cursor, rb_rect r)
 {
     rb_gfx g = {xrgb, stride, ui->cw, ui->ch, r, 0, 0};
-    if (background == RBUI_BG_IMAGE && bg) {
+    if (background == RBUI_BG_BLACK) {
+        g_fillr(&g, r, C_BLACK);
+    } else if (background == RBUI_BG_IMAGE_DIMMED) {
+        if (bg) {
+            for (int y = r.y; y < r.y + r.h; ++y) {
+                const uint32_t *s = bg + (size_t)y * bg_stride + r.x;
+                uint32_t *d = xrgb + (size_t)y * stride + r.x;
+                for (int x = 0; x < r.w; ++x) d[x] = (s[x] >> 1) & 0x7F7F7Fu;
+            }
+        } else {
+            g_fillr(&g, r, C_BLACK);
+        }
+    } else if (ui->theme == RBUI_THEME_WIN98) {
+        g_fillr(&g, r, W98_DESKTOP);
+    } else if (background == RBUI_BG_IMAGE && bg) {
         for (int y = r.y; y < r.y + r.h; ++y)
             memcpy(xrgb + (size_t)y * stride + r.x, bg + (size_t)y * bg_stride + r.x,
                    (size_t)r.w * sizeof(*xrgb));
-    } else if (background == RBUI_BG_IMAGE_DIMMED && bg) {
-        for (int y = r.y; y < r.y + r.h; ++y) {
-            const uint32_t *s = bg + (size_t)y * bg_stride + r.x;
-            uint32_t *d = xrgb + (size_t)y * stride + r.x;
-            for (int x = 0; x < r.w; ++x) d[x] = (s[x] >> 1) & 0x7F7F7Fu;
-        }
-    } else if (background == RBUI_BG_BLACK || background == RBUI_BG_IMAGE_DIMMED) {
-        g_fillr(&g, r, C_BLACK);
     } else {
         rbui_draw_checkerboard(xrgb, stride, r.x, r.y, r.w, r.h);
     }
     if (!r_empty(r_and(r, window_area(ui))))
         render_doc(ui, &g);
-    if (show_cursor && !r_empty(r_and(r, cursor_bounds(ui->px, ui->py))))
-        cursor_draw(&g, ui->px, ui->py, NULL);
+    if (show_cursor && !r_empty(r_and(r, cursor_bounds_themed(ui->px, ui->py, ui->theme))))
+        cursor_draw_themed(&g, ui->px, ui->py, NULL, ui->theme);
     ui->dmg = 0;
     ui->damage = rr(0, 0, 0, 0);
 }
@@ -710,6 +740,7 @@ char *rbui_describe(const rbui *ui)
     cJSON *o = cJSON_CreateObject();
     if (!o) return NULL;
     cJSON_AddStringToObject(o, "doc", rbui_doc_id(ui));
+    cJSON_AddStringToObject(o, "theme", ui->theme == RBUI_THEME_WIN98 ? "win98" : "platinum");
     int cv[2] = {ui->cw, ui->ch};
     cJSON_AddItemToObject(o, "canvas", cJSON_CreateIntArray(cv, 2));
     if (ui->have_doc) {

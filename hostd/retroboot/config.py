@@ -32,11 +32,13 @@ class Paths:
     installer_override: Path | None = None
     guestprep_override: Path | None = None
     platinum_override: Path | None = None
+    win98_theme_override: Path | None = None
     ndrv_override: Path | None = None
     classicvirtio_override: Path | None = None
     apps_override: Path | None = None
     qemu_osx_package_override: Path | None = None
     qemu_g5_package_override: Path | None = None
+    qemu_x86_package_override: Path | None = None
 
     def _r(self, rel: str) -> Path:
         return self.root / rel.lstrip("/")
@@ -66,6 +68,11 @@ class Paths:
         Macs, D044), installed beside the PowerPC one.  Optional: without it only the
         68k Macs can't start."""
         return self.qemu_m68k_package_override or self.lib / "qemu-m68k"
+
+    @property
+    def qemu_x86_package(self) -> Path:
+        """Classic Windows PC x86 emulator package (``linux-x86-rN``: qemu-system-i386)."""
+        return self.qemu_x86_package_override or self.lib / "qemu-x86"
 
     @property
     def ndrv_dir(self) -> Path:
@@ -103,6 +110,19 @@ class Paths:
     def platinum_assets(self) -> Path:
         """Generated Platinum bundle (Apple-derived, from the user's own disk; served at /assets/platinum/)."""
         return self.data / "assets" / "platinum"
+
+    @property
+    def win98_theme(self) -> Path:
+        """Windows 98 icon bundle (/usr/lib/retroboot/win98-theme, env RB_WIN98_BUNDLE)."""
+        env = os.environ.get("RB_WIN98_BUNDLE")
+        if env:
+            return Path(env)
+        return self.win98_theme_override or self.lib / "win98-theme"
+
+    @property
+    def win98_assets(self) -> Path:
+        """Optional local extracted Windows 98 bundle under RBDATA."""
+        return self.data / "assets" / "win98"
 
     @property
     def apps_lib(self) -> Path:
@@ -422,6 +442,7 @@ class Config:
     qemu_osx_package: str | None = None
     qemu_g5_package: str | None = None
     qemu_m68k_package: str | None = None     # 68k emulator package (default <lib>/qemu-m68k)
+    qemu_x86_package: str | None = None      # x86 emulator package (default <lib>/qemu-x86)
     web_static: str | None = None
     installer_dir: str | None = None
     # The installer's disk layouts (install-to-disk --board): "auto" is "rpi" on a Raspberry
@@ -619,6 +640,8 @@ class Config:
             p.qemu_g5_package_override = Path(self.qemu_g5_package)
         if self.qemu_m68k_package:
             p.qemu_m68k_package_override = Path(self.qemu_m68k_package)
+        if self.qemu_x86_package:
+            p.qemu_x86_package_override = Path(self.qemu_x86_package)
         if self.web_static:
             p.web_static_override = Path(self.web_static)
         if self.installer_dir:

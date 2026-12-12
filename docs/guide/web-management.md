@@ -4,7 +4,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 6.0.2 in RetroBoot's Platinum theme.</sub>
+<sub>Rendered from RetroBoot 7.0.0 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 
@@ -41,11 +41,11 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **Overview** | Whether Mac OS is running, its startup timeline, a live picture, the address and version |
 | **[Screen](screen.md)** | Seeing, hearing, and controlling Mac OS from a browser |
 | **[Files](files.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
-| **Machine & Startup** | Default Mac or Pippin console, per-Mac memory & G4/G5 hardware switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit** (live post-startup quota), time zone, battery display, automatic start and startup indicator |
-| **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration & Full GL / Fast / Software modes), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
+| **Machine & Startup** | Default Mac, Pippin, or Windows PC, per-machine memory & G4/G5 switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit**, **Send Ctrl+Alt+Delete to Windows**, time zone, battery display, automatic start and startup indicator |
+| **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration or **3dfx Voodoo2 3D** for Win95/98), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
 | **Printers** | Configure physical/network/USB **CUPS** printers, switch Mac output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
-| **Storage & Media** | Your Macs, automatic **Fresh Install** & manual checkpoints, 14-Mac catalog imports, **Apple Pippin Console & Archive.org Game Library**, USB drive sharing, and CD-ROM disc |
+| **Storage & Media** | Your Macs & Windows PCs, automatic **Fresh Install** & manual checkpoints, 29-Mac catalog + **Windows 98 / 95 / 3.11** groups, **Apple Pippin Console & Archive.org Game Library**, **New Blank Windows PC Disk**, USB drive sharing, and CD-ROM disc |
 | **Network** | Quick-jump sections, **Modern Web Helper** with **Sites not to help (whitelist)** passthrough, Wi-Fi, Mac OS AirPort networking, and the remote screen |
 | **Diagnostics** | Versions, host graphics card(s) / VRAM / 3D acceleration status, screenshots, the startup timeline, logs and evidence bundles |
 | **Recovery** | Clean and forced restarts and shutdowns, the last settings that worked, and hidden **Developer Tools** unlock (5-tap version badge) |
@@ -127,4 +127,4 @@ On Product builds, RetroBoot keeps Linux invisible and keeps SSH disabled (`ssh.
 - Wi-Fi passwords go to the computer's network manager and are never shown, logged or given to Mac OS.
 - Mac OS itself can't reach this page or any other service on the computer.
 
-<sub>Screenshots on this page are rendered from RetroBoot 6.0.2's Platinum Web UI and local panel. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>
+<sub>Screenshots on this page are rendered from RetroBoot 7.0.0's Platinum and Windows 98 Web UI and local panels. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>

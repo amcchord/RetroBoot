@@ -17,6 +17,7 @@ enum rb_guest_family {
     RB_FAMILY_PIPPIN = 3,
     RB_FAMILY_COMPACT68K = 4,
     RB_FAMILY_OLDWORLD_PPC = 5,
+    RB_FAMILY_WINPC = 6,
 };
 
 const char *rb_scene_name(enum rb_scene s);

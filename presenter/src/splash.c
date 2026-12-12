@@ -110,7 +110,7 @@ static void diag_overlay(struct splash *sp, struct splash_frame *f)
 {
     if (sp->diag.visible)
         rb_diag_render(f->frame, f->lw, f->lh, f->lw, f->s, sp->diag.doc);
-    else if (sp->diag.hint)
+    else if (sp->diag.hint && sp->boot.style != RB_STARTUP_WINPC)
         rb_diag_render_hint(f->frame, f->lw, f->lh, f->lw, f->s);
 }
 
@@ -146,8 +146,18 @@ static int draw_device(struct splash *sp, int slot)
         return -1;
     rb_startup_geometry(&f->geom, f->lw, f->lh, f->s, rb_boot_pixel_scale(NULL), sp->boot.guest_w,
                         sp->boot.guest_h);
-    rb_startup_scene_style(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, f->cs, &f->geom, &sp->art,
-                           sp->indicator, sp->fill, sp->lit, sp->boot.style);
+    if (sp->boot.style == RB_STARTUP_WINPC) {
+        double p = sp->indicator ? rb_progress_at(&sp->prog, rb_boot_ms()) : 0.0;
+        rb_bios_render(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, &sp->boot.bios, p);
+    } else {
+        if (sp->boot.style == RB_STARTUP_WINPC) {
+            double p = sp->indicator ? rb_progress_at(&sp->prog, rb_boot_ms()) : 0.0;
+            rb_bios_render(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, &sp->boot.bios, p);
+        } else {
+            rb_startup_scene_style(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, f->cs, &f->geom,
+                                   &sp->art, sp->indicator, sp->fill, sp->lit, sp->boot.style);
+        }
+    }
     rb_isplash_run_scene(&sp->isplash, f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, f->s,
                          rb_boot_pixel_scale(NULL), sp->boot.guest_w, sp->boot.guest_h);
     diag_overlay(sp, f);
@@ -159,7 +169,10 @@ static int draw_device(struct splash *sp, int slot)
         rb_xform_set_src_scale(&mo->xf, f->s); /* a 2x panel's frame: exact 1/2 on a 1080p mirror */
         rb_output_set_frame(mo, f->lw, f->lh, true);
         rb_output_fit_mirror(mo, f->lw, f->lh); /* 1x or more, as the presenter will */
-        rb_output_set_border(mo, sp->boot.style == RB_STARTUP_OSX ? RB_BORDER_OSX_GRAY : RB_BORDER_CHECKER,
+        rb_output_set_border(mo,
+                             sp->boot.style == RB_STARTUP_OSX ? RB_BORDER_OSX_GRAY
+                             : sp->boot.style == RB_STARTUP_WINPC ? RB_BORDER_BLACK
+                                                                  : RB_BORDER_CHECKER,
                              f->cs, rb_startup_anchor(&f->geom));
         mo->need_modeset = true;
         int mrc = rb_output_flush(mo, f->frame, f->lw);
@@ -225,7 +238,29 @@ static void splash_tick(void *data)
     if (sp->handing_off || !sp->indicator)
         return;
     uint64_t now = rb_boot_ms();
-    int fill = rb_startup_fill(rb_progress_at(&sp->prog, now));
+    double pv = rb_progress_at(&sp->prog, now);
+    if (sp->boot.style == RB_STARTUP_WINPC) {
+        int fill = rb_bios_fill(pv);
+        if (fill > sp->fill) {
+            sp->fill = fill;
+            for (int i = 0; i < MAX_DEV; i++) {
+                struct splash_frame *f = &sp->frame[i];
+                if (!sp->used[i] || !f->frame || sp->diag.visible)
+                    continue;
+                rb_rect r = rb_bios_cell_rect(f->lw, f->lh, 5, 0, 16, 80);
+                if (rb_rect_intersect(r, (rb_rect){0, 0, f->lw, f->lh}, &r)) {
+                    rb_bios_render(f->frame, f->lw, f->lw, f->lh, r, &sp->boot.bios, pv);
+                    rb_output_damage(&sp->dev[i], r);
+                    for (int m = 0; m < sp->nmirror[i]; m++)
+                        rb_output_damage(&sp->mirror[i][m], r);
+                    flush_slot(sp, i);
+                }
+            }
+        }
+        splash_arm(sp);
+        return;
+    }
+    int fill = rb_startup_fill(pv);
     bool lit = rb_startup_lit(sp->blink_t0, now);
     bool bar = fill > sp->fill, light = lit != sp->lit;
     if (bar)
@@ -252,11 +287,12 @@ static void splash_arm(struct splash *sp)
         return;
     }
     uint64_t now = rb_boot_ms(), next = now + 5000;
-    if (sp->prog.timed && sp->fill < RB_BAR_STEPS) {
-        uint64_t n = rb_progress_next_step(&sp->prog, now, RB_BAR_STEPS, 5000);
+    int steps = sp->boot.style == RB_STARTUP_WINPC ? RB_BIOS_STEPS : RB_BAR_STEPS;
+    if (sp->prog.timed && sp->fill < steps) {
+        uint64_t n = rb_progress_next_step(&sp->prog, now, steps, 5000);
         next = n < next ? n : next;
     }
-    if (sp->art.nlight) {
+    if (sp->boot.style != RB_STARTUP_WINPC && sp->art.nlight) {
         uint64_t n = sp->blink_t0 + ((now - sp->blink_t0) / RB_BLINK_MS + 1) * RB_BLINK_MS;
         next = n < next ? n : next;
     }
@@ -598,8 +634,13 @@ static void diag_ready(void *data, int fd, uint32_t events)
         struct splash_frame *f = &sp->frame[i];
         if (!sp->used[i] || !f->frame)
             continue;
-        rb_startup_scene_style(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, f->cs, &f->geom, &sp->art,
-                               sp->indicator, sp->fill, sp->lit, sp->boot.style);
+        if (sp->boot.style == RB_STARTUP_WINPC) {
+            double p = sp->indicator ? rb_progress_at(&sp->prog, rb_boot_ms()) : 0.0;
+            rb_bios_render(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, &sp->boot.bios, p);
+        } else {
+            rb_startup_scene_style(f->frame, f->lw, f->lw, f->lh, (rb_rect){0, 0, f->lw, f->lh}, f->cs, &f->geom,
+                                   &sp->art, sp->indicator, sp->fill, sp->lit, sp->boot.style);
+        }
         diag_overlay(sp, f);
         rb_output_damage(&sp->dev[i], (rb_rect){0, 0, f->lw, f->lh});
         for (int j = 0; j < sp->nmirror[i]; j++)
@@ -823,7 +864,7 @@ int rb_splash_handoff_startup(struct rb_splash_handoff *h, struct rb_splash_star
     }
     out->known = true;
     out->indicator = !strcmp(on, "on");
-    out->style = style == RB_STARTUP_OSX ? RB_STARTUP_OSX : RB_STARTUP_CLASSIC;
+    out->style = (style >= RB_STARTUP_CLASSIC && style <= RB_STARTUP_WINPC) ? style : RB_STARTUP_CLASSIC;
     out->timed = timed != 0;
     out->t0 = t0;
     out->eta = eta;

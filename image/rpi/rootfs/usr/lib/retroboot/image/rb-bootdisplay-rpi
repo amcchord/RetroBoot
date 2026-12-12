@@ -40,7 +40,8 @@ import tempfile
 
 BOOTDISPLAY = '/usr/lib/retroboot/image/rb-bootdisplay'
 KEYS = ('retroboot.progress', 'retroboot.guest_size', 'retroboot.checker_scale', 'retroboot.startup_ms',
-        'retroboot.rotation', 'retroboot.pixel_scale', 'retroboot.startup_style')
+        'retroboot.rotation', 'retroboot.pixel_scale', 'retroboot.startup_style',
+        'retroboot.bios_ram_kb', 'retroboot.bios_cpu', 'retroboot.bios_disk_mb')
 
 
 def tryboot_active(dt_path='/proc/device-tree/chosen/bootloader/tryboot'):
@@ -164,8 +165,10 @@ def main(argv, bd=None):
     words, old = parse(current)
     pixel_scale = bd.configured_pixel_scale(settings)
     progress, guest_size = bd.configured_startup(settings)
-    style = bd.configured_style(settings, opt(argv, '--machines', bd.MACHINES))
-    family = bd.configured_family(settings, opt(argv, '--machines', bd.MACHINES))
+    machines = opt(argv, '--machines', bd.MACHINES)
+    style = bd.configured_style(settings, machines)
+    family = bd.configured_family(settings, machines)
+    bios = bd.configured_bios(settings, machines) if style == 'winpc' and hasattr(bd, 'configured_bios') else None
     if style == 'macosx':
         progress = False
     guest_size = bd.startup_card_size(opt(argv, '--graphics', bd.GRAPHICS), settings) or guest_size
@@ -188,13 +191,17 @@ def main(argv, bd=None):
               'retroboot.startup_ms': str(startup_ms) if startup_ms else None,
               'retroboot.rotation': old.get('retroboot.rotation'),
               'retroboot.checker_scale': old.get('retroboot.checker_scale'),
-              'retroboot.startup_style': 'macosx' if style == 'macosx' else None}
+              'retroboot.startup_style': style if style != 'classic' else None,
+              'retroboot.bios_ram_kb': str(bios[1]) if bios else None,
+              'retroboot.bios_cpu': bios[0] if bios else None,
+              'retroboot.bios_disk_mb': str(bios[2]) if bios else None}
     if fb:
         values['retroboot.rotation'] = str(user_rot)
         scale = bd.effective_scale(lw, lh, pixel_scale)
         extra = ['--pixel-scale', pixel_scale, '--checker', 'auto', '--rotation', str(rot),
                  '--progress', 'on' if progress else 'off', '--guest-size', guest_size] + \
                 (['--style', style] if style != 'classic' else []) + \
+                (['--bios-cpu', bios[0], '--bios-ram-kb', str(bios[1]), '--bios-disk-mb', str(bios[2])] if bios else []) + \
                 (['--mm', f'{mm[0]}x{mm[1]}'] if mm else [])
         cs = checker_scale(bd, fb, scale, extra)
         if cs:

@@ -228,5 +228,27 @@ int main(void)
     solid(0x00c0c0c0u);
     rect(0, 0, W, 22, 0x00f4f4f4u);
     CHECK(rb_content_is_osx_desktop(frame, W, H, W));
+
+    /* Windows PC boot splash with animated bottom progress ribbon (~6% changing) */
+    rb_content_reset(&c);
+    solid(0);
+    CHECK_EQ(rb_content_winpc_inspect(&c, frame, W, H, W, 100), RB_CONTENT_NONE);
+    rect(0, 0, W, H - 24, 0x003388ccu);
+    for (int step = 0; step < 5; step++) {
+        rect(0, H - 24, W, 24, (uint32_t)(step * 0x112233u));
+        int r = rb_content_winpc_inspect(&c, frame, W, H, W, 200 + (uint64_t)step * 30);
+        if (step < 3)
+            CHECK_EQ(r, RB_CONTENT_NONE);
+        else if (step == 3)
+            CHECK_EQ(r, RB_CONTENT_NONBLACK);
+    }
+    CHECK(c.detected);
+
+    /* Static Windows 98 teal desktop */
+    rb_content_reset(&c);
+    solid(0x00008080u);
+    CHECK_EQ(rb_content_winpc_inspect(&c, frame, W, H, W, 500), RB_CONTENT_NONE);
+    CHECK_EQ(rb_content_winpc_inspect(&c, frame, W, H, W, 550), RB_CONTENT_NONE);
+    CHECK_EQ(rb_content_winpc_inspect(&c, frame, W, H, W, 600), RB_CONTENT_NONBLACK);
     TEST_DONE();
 }

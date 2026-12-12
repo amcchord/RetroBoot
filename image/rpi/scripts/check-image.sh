@@ -114,7 +114,8 @@ fi
 [ "$(readlink "$root/boot/efi")" = firmware ] ||
   fail "boot partition mount (/boot/firmware, /boot/efi link)"
 ok "fstab: root /, data /var/lib/retroboot, FAT /boot/firmware (/boot/efi -> firmware)"
-for b in usr/lib/retroboot/qemu-m68k/bin/qemu-system-m68k usr/lib/retroboot/bin/rb-presenter \
+for b in usr/lib/retroboot/qemu-m68k/bin/qemu-system-m68k usr/lib/retroboot/qemu-x86/bin/qemu-system-i386 \
+         usr/lib/retroboot/bin/rb-presenter \
          usr/lib/retroboot/boot/bootfs/kernel8.img usr/lib/retroboot/boot/bootfs/initramfs8 \
          usr/lib/retroboot/boot/bootfs/config.txt; do
   [ -e "$root/$b" ] || fail "$b missing"

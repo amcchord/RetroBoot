@@ -22,8 +22,9 @@ rbui_tp_lib = static_library('rbui_thirdparty',
   c_args : ['-w'])
 
 rbui_lib = static_library('rbui',
-  'src/assets.c', 'src/doc.c', 'src/gfx.c', 'src/input.c', 'src/layout.c', 'src/platinum.c',
+  'src/assets.c', 'src/doc.c', 'src/gfx.c', 'src/input.c', 'src/layout.c', 'src/platinum.c', 'src/win98.c',
   'src/png.c', 'src/rbui.c', 'src/feedback.c', 'src/render.c', 'src/fonts_data.c', 'src/icons_data.c',
+  'src/win98_icons_data.c',
   include_directories : [rbui_inc, rbui_src_inc, rbui_tp_inc],
   link_whole : rbui_tp_lib,
   dependencies : rbui_libm)

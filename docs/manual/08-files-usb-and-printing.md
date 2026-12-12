@@ -6,9 +6,11 @@ RetroBoot gives Classic Mac OS seamless ways to move documents in and out, mount
 
 ---
 
-## 8.1 RetroBoot Share (`classicvirtio` 9P Volume)
+## 8.1 RetroBoot Share (`classicvirtio` 9P Volume & Windows `Z:` SMB1 Share)
 
 On the Mac OS desktop, **RetroBoot Share** appears as a mounted disk backed directly by `/var/lib/retroboot/share/` on the RetroBoot computer's `RBDATA` partition via RetroBoot's `classicvirtio` 9P volume driver (`classicvirtio-6`).
+
+On **Windows 3.11, Windows 95, and Windows 98** guests (`winpc`), the exact same `/var/lib/retroboot/share/` folder is exposed automatically as network drive **`Z:`** (`\\10.0.2.4\RETROBOOT`) over a loopback-only SMB1 server (`win_share.py`) bridged through SLIRP `guestfwd` (`10.0.2.4:445` / `10.0.2.4:139`).
 
 ### Preserving Resource Forks and Finder Metadata
 
@@ -119,7 +121,7 @@ In any Mac OS 9 application, choose **File → Print…** (`Command-P`) and clic
 
 <img src="../images/manual/macos9-print-dialog.png" width="640" alt="Mac OS 9 Print dialog targeting RetroBoot Printer (Color LaserWriter 12/600 PS)">
 
-If you configure a printer manually on a **68k Mac** (**Desktop Printer Utility → Printer (LPR)**) or **Mac OS X** (**Printer Setup Utility → Add → IP Printer**), use RetroBoot's virtual printer endpoints (up to `64 MB` per job):
+If you configure a printer manually on a **68k Mac** (**Desktop Printer Utility → Printer (LPR)**), **Mac OS X** (**Printer Setup Utility → Add → IP Printer**), or **Windows PC** (TCP/IP LPR / IPP / Raw TCP port), use RetroBoot's virtual printer endpoints (up to `64 MB` per job):
 
 | Protocol | Endpoint | Notes |
 | --- | --- | --- |

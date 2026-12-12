@@ -88,7 +88,7 @@ struct indev {
 struct prstate {
     bool present, alive;
     int pid;
-    bool input, display, hostd, visible;
+    bool input, display, hostd, visible, winpc;
     char scene[16], view[16], driver[32], device[32], mode[32];
     uint64_t start_ms, input_ms, view_ms;
     long age_s; /* since the presenter last wrote or touched its file (heartbeat) */
@@ -1067,6 +1067,8 @@ static void presenter_read(struct bd *b)
                 p.hostd = atoi(v) != 0;
             else if (!strcmp(k, "visible"))
                 p.visible = atoi(v) != 0;
+            else if (!strcmp(k, "winpc"))
+                p.winpc = atoi(v) != 0;
             else if (!strcmp(k, "scene"))
                 sfmt(p.scene, sizeof p.scene, "%s", v);
             else if (!strcmp(k, "view"))
@@ -1180,6 +1182,8 @@ static bool ready_now(const struct bd *b)
 /* ------------------------------------------------------------------------ */
 /* stages                                                                   */
 
+static bool bd_is_winpc(const struct bd *b) { return b->cfg.winpc || b->pr.winpc; }
+
 static const char *stage_label(const struct bd *b, int s, char *buf, size_t cap)
 {
     const char *d = b->st.detail[s];
@@ -1203,7 +1207,7 @@ static const char *stage_label(const struct bd *b, int s, char *buf, size_t cap)
         return "Display driver";
     case BD_PRESENTER: return "RetroBoot screen";
     case BD_HOSTD: return "RetroBoot service";
-    case BD_READY: return b->cfg.installer ? "Installer window shown" : "Mac OS shown";
+    case BD_READY: return b->cfg.installer ? "Installer window shown" : (bd_is_winpc(b) ? "Windows shown" : "Mac OS shown");
     }
     return "?";
 }
@@ -1218,7 +1222,7 @@ static const char *progress_text(const struct bd *b, int s)
     case BD_SWITCH_ROOT: return b->cfg.installer ? "Starting the installer" : "Starting up";
     case BD_DISPLAY: return "Starting the display";
     case BD_PRESENTER: return "Starting RetroBoot";
-    case BD_HOSTD: return b->cfg.installer ? "Starting the installer" : "Starting Mac OS";
+    case BD_HOSTD: return b->cfg.installer ? "Starting the installer" : (bd_is_winpc(b) ? "Starting Windows" : "Starting Mac OS");
     case BD_READY: return "Ready";
     }
     return "";
@@ -1760,7 +1764,7 @@ static void fb_draw(struct bd *b)
     }
     if (changed)
         b->shown_ok = false; /* regained: what is on screen is unknown, write everything */
-    int want = b->visible ? 2 : b->hint ? 1 : 0;
+    int want = b->visible ? 2 : (b->hint && !bd_is_winpc(b)) ? 1 : 0;
     if (!want && !b->fb_touched)
         return;
     if (fb_map(b) < 0)
@@ -2831,8 +2835,8 @@ static void tick(void *data)
     uint64_t now = now_ms();
     stages_eval(b);
     bool ready = b->st.done[BD_READY];
-    /* the hint after 45 s without the installer window (or Mac OS) */
-    bool hint = !ready && now >= HINT_MS;
+    /* the hint after 45 s without the installer window (or OS), suppressed on winpc BIOS POST */
+    bool hint = !ready && !bd_is_winpc(b) && now >= HINT_MS;
     if (hint != b->hint) {
         if (hint) {
             int fd = open(RB_DIAG_HINT, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);

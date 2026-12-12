@@ -7,17 +7,27 @@ import { settingsPanels, setDraft, currentValue, goToSetting } from '../settings
 import { track, activeJobs, doneMessage } from '../jobs.js';
 import { lifecycle } from '../actions.js';
 import { openRomModal, openG5ImportModal, isG5CompatibleOsx, isX86Host } from '../roms.js';
+import { isWinTheme, isWinFamily, osName } from '../theme.js';
 
 export const meta = { title: 'Storage & Media', icon: 'storage' };
 
 const importJobs = new Map(); // "catalog:id" (lab or internet) -> job id (this browser)
 const entryKey = (c) => `${c.catalog || 'internet'}:${c.id}`;
 const osxMachine = (m) => ['macosx-10.2', 'macosx-10.3', 'macosx-10.4'].includes(m.guest_os);
+const winMachine = (m) => isWinFamily(m?.family) || /^win/i.test(String(m?.guest_os || ''));
 
-/** "9.2.2" -> "Mac OS 9.2.2"; "1.1".."7.5.5" -> "System ..."; "10.2.8" -> "Mac OS X 10.2.8". */
-const systemName = (s) => {
+/** "9.2.2" -> "Mac OS 9.2.2"; "1.1".."7.5.5" -> "System ..."; "10.2.8" -> "Mac OS X 10.2.8"; Windows -> "Windows ...". */
+const systemName = (s, guestOs = null, family = null) => {
   if (typeof s !== 'string') return s;
   const v = s.trim();
+  if (isWinFamily(family) || /^win/i.test(String(guestOs || '')) || /^windows\b/i.test(v)) {
+    if (!v) return '';
+    if (/^windows\b/i.test(v)) return v;
+    if (v === '98' || /^win98/i.test(v)) return 'Windows 98 SE';
+    if (v === '95' || /^win95/i.test(v)) return 'Windows 95';
+    if (v === '3.11' || /^win311/i.test(v)) return 'Windows 3.11';
+    return `Windows ${v}`;
+  }
   if (/^10\.[2345](\.\d+)*$/.test(v)) return `Mac OS X ${v}`;
   if (/^\d+(\.\d+)*$/.test(v)) {
     const parts = v.split('.').map(Number);
@@ -28,6 +38,7 @@ const systemName = (s) => {
 };
 /** A machine family suffix where distinct from a classic Power Mac. */
 const withFamily = (text, family) => {
+  if (family === 'winpc') return [text, 'Windows PC'].filter(Boolean).join(' · ');
   if (family === 'quadra800') return [text, 'Color 68k'].filter(Boolean).join(' · ');
   if (family === 'compact68k') return [text, 'Compact Mac'].filter(Boolean).join(' · ');
   if (family === 'oldworld-ppc') return [text, 'Power Mac'].filter(Boolean).join(' · ');
@@ -80,6 +91,9 @@ const OS_GROUPS = [
   { id: 'sys6', label: 'System 6', pill: 'System 6', subtitle: 'Fast classic black-and-white Macintosh' },
   { id: 'early', label: 'Early Macs (System 1–5)', pill: 'System 1–5', subtitle: 'Original 1984–1987 black-and-white Macs' },
   { id: 'osx', label: 'Mac OS X', pill: 'Mac OS X', subtitle: 'Aqua desktop & Power Mac G5 3D (PC only)' },
+  { id: 'win98', label: 'Windows 98', pill: 'Windows 98', subtitle: 'Windows 98 SE · Pentium II & 3dfx Voodoo2 3D' },
+  { id: 'win95', label: 'Windows 95', pill: 'Windows 95', subtitle: 'Classic 32-bit Windows · Fast on all hardware incl. Pi Zero 2 W' },
+  { id: 'win311', label: 'Windows 3.11', pill: 'Windows 3.11', subtitle: 'Windows for Workgroups 3.11 · Lightweight 16-bit desktop' },
   { id: 'pippin', label: 'Apple / Bandai Pippin', pill: 'Pippin', subtitle: 'Classic game console · Archive.org & USB games' },
 ];
 
@@ -87,6 +101,15 @@ function osGroup(c) {
   const mf = c.machine_family || c.machineFamily || c.family;
   const gos = String(c.guest_os || c.guestOS || '').toLowerCase();
   if (mf === 'pippin' || gos === 'pippin') return 'pippin';
+  if (gos === 'win98' || gos === 'win98se') return 'win98';
+  if (gos === 'win95') return 'win95';
+  if (gos === 'win311' || gos === 'win3.11') return 'win311';
+  const text = `${c.name || ''} ${c.id || ''} ${c.system || c.osVersion || ''}`.toLowerCase();
+  if (mf === 'winpc' || mf === 'windowspc' || gos.startsWith('win') || /\bwindows\b/.test(text)) {
+    if (text.includes('3.11') || text.includes('311')) return 'win311';
+    if (text.includes('95')) return 'win95';
+    return 'win98';
+  }
   if (mf === 'powermac-osx' || mf === 'powermac-g5' || gos.startsWith('macosx-')) return 'osx';
   const v = String(c.system || c.osVersion || gos || '').trim();
   const nums = (v.match(/\d+/g) || []).map(Number);
@@ -99,7 +122,6 @@ function osGroup(c) {
     if (maj === 6) return 'sys6';
     if (maj >= 1 && maj <= 5) return 'early';
   }
-  const text = `${c.name || ''} ${c.id || ''}`.toLowerCase();
   if (text.includes('mac os x') || text.includes('os x')) return 'osx';
   if (text.includes('pippin')) return 'pippin';
   if (text.includes('mac os 9') || text.includes('os9')) return 'os9';
@@ -175,7 +197,13 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('storage', 'Storage & Media', 'Mac OS machines, Apple Pippin consoles and games, checkpoints, and the shared volume.'),
+    pageHeader(
+      'storage',
+      'Storage & Media',
+      isWinTheme()
+        ? 'Windows PCs, Mac OS machines, Apple Pippin consoles, checkpoints, and the shared volume.'
+        : 'Mac OS machines, Apple Pippin consoles and games, checkpoints, and the shared volume.',
+    ),
     h(
       'div',
       { class: 'two-col' },
@@ -654,7 +682,9 @@ export function render() {
     const cap = pct != null ? progressBar(pct, `${m.name} disk usage`) : null;
     if (cap) cap.classList.add('capacity');
     const canChoose = m.id !== activeDesired && store.settings && store.settings.defs.has('machine.active');
-    const machineIcon = m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'storage';
+    const winPc = winMachine(m);
+    const machineIcon = winPc ? 'winpc' : m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'storage';
+    const sysDisplay = systemName(m.system, m.guest_os, m.family);
     return h(
       'li',
       { class: 'machine' },
@@ -664,9 +694,9 @@ export function render() {
         { class: 'machine-main' },
         h('div', { class: 'machine-head' }, h('strong', null, m.name), h('span', { class: 'tag-row' }, ...tags)),
         m.blank && m.startup_volume !== 'system'
-          ? h('p', { class: 'muted' }, withFamily(osxMachine(m) ? 'No Mac OS X yet: start it up from an install disc.' : 'No Mac OS yet: start it up from a Mac OS CD to install Mac OS.', m.family))
-          : systemName(m.system) && systemName(m.system) !== m.name
-            ? h('p', { class: 'muted' }, withFamily(systemName(m.system), m.family))
+          ? h('p', { class: 'muted' }, withFamily(winPc ? 'No Windows yet: start it up from a Windows install CD to install Windows.' : osxMachine(m) ? 'No Mac OS X yet: start it up from an install disc.' : 'No Mac OS yet: start it up from a Mac OS CD to install Mac OS.', m.family))
+          : sysDisplay && sysDisplay !== m.name
+            ? h('p', { class: 'muted' }, withFamily(sysDisplay, m.family))
             : m.family === 'quadra800' ? h('p', { class: 'muted' }, 'Color 68k Mac (Quadra 800)') : null,
         cap,
         h('p', { class: 'muted small' }, used != null ? `${formatBytes(used)} used of ${formatBytes(total)}` : `${formatBytes(total)} disk`, m.checkpoints != null ? ` · ${m.checkpoints} checkpoint${m.checkpoints === 1 ? '' : 's'}` : ''),
@@ -716,11 +746,17 @@ export function render() {
     if (loadError) return swap(machinesEl, errorState(loadError, load));
     if (!data) return;
     const list = data.machines || [];
+    const hasWinBlank = (data.blank_kinds || []).some((k) => k.family === 'winpc' && k.supported !== false);
     swap(
       machinesEl,
       list.length ? h('ul', { class: 'machine-list' }, ...list.map(machineCard)) : emptyState('No machines yet. Import one from the catalog.', 'storage'),
-      h('div', { class: 'row-actions' }, button('New Blank Disk…', { icon: 'plus', className: 'btn-small', focusKey: 'new-blank', onClick: newBlankDisk })),
-      h('p', { class: 'muted small' }, 'The startup machine is chosen in ', h('a', { href: '#/machine', onclick: (e) => (e.preventDefault(), goToSetting('machine.active')) }, 'Machine & Startup'), '. Changing it takes effect when Mac OS restarts.'),
+      h(
+        'div',
+        { class: 'row-actions' },
+        button('New Blank Disk…', { icon: 'plus', className: 'btn-small', focusKey: 'new-blank', onClick: () => newBlankDisk() }),
+        hasWinBlank ? button('New Blank Windows PC Disk…', { icon: 'winpc', className: 'btn-small', focusKey: 'new-blank-winpc', onClick: () => newBlankDisk('winpc') }) : null,
+      ),
+      h('p', { class: 'muted small' }, 'The startup machine is chosen in ', h('a', { href: '#/machine', onclick: (e) => (e.preventDefault(), goToSetting('machine.active')) }, 'Machine & Startup'), `. Changing it takes effect when ${osName()} restarts.`),
     );
   }
 
@@ -728,7 +764,7 @@ export function render() {
     const b = badge(label, 'quiet');
     if (/kids/i.test(label)) b.classList.add('badge-kids');
     else if (/ready to play/i.test(label)) b.classList.add('badge-ready');
-    else if (/color 68k|compact mac|power mac|mac os x|pippin|classic/i.test(label)) b.classList.add('badge-arch');
+    else if (/color 68k|compact mac|power mac|mac os x|windows pc|3dfx|pippin|classic/i.test(label)) b.classList.add('badge-arch');
     return b;
   }
 
@@ -751,6 +787,11 @@ export function render() {
       else if (low === 'compact' || low === 'compact68k' || low === 'compact 68k') push('Compact Mac');
       else if (low === 'oldworld' || low === 'oldworld-ppc' || low === 'ppc' || low === 'power mac 7500') push('Power Mac');
       else if (low === 'powermac-g5' || low === 'powermacg5') push('Power Mac G5');
+      else if (low === 'winpc' || low === 'windowspc') push('Windows PC');
+      else if (low === 'win98' || low === 'win98se') push('Windows 98');
+      else if (low === 'win95') push('Windows 95');
+      else if (low === 'win311' || low === 'win3.11') push('Windows 3.11');
+      else if (low === '3dfx' || low === 'voodoo2') push('3dfx Voodoo2');
       else if (low === 'clean') push('Clean Install');
       else if (low === 'deluxe' || low === 'superdeluxe' || low === 'mega-deluxe' || low === 'period') push('Ready to Play');
       else if (low === 'kids' || low === 'family' || low === 'kids & family') push('Kids & Family');
@@ -769,6 +810,7 @@ export function render() {
     else if (c.machine_family === 'compact68k') push('Compact Mac');
     else if (c.machine_family === 'oldworld-ppc') push('Power Mac');
     else if (c.machine_family === 'powermac-g5') push('Power Mac G5');
+    else if (c.machine_family === 'winpc') push('Windows PC');
     return out;
   }
 
@@ -789,7 +831,9 @@ export function render() {
           ? ' · Power Mac'
           : c.machine_family === 'powermac-g5'
             ? ' · Power Mac G5'
-            : '';
+            : c.machine_family === 'winpc'
+              ? ' · Windows PC'
+              : '';
     return h(
       'li',
       { class: 'catalog-item' },
@@ -911,7 +955,11 @@ export function render() {
     }
 
     if (!defaultGroupInitialized && groups.length) {
-      if (!groups.some((g) => g.id === 'os9')) {
+      const preferred = isWinTheme() ? 'win98' : 'os9';
+      if (groups.some((g) => g.id === preferred)) {
+        openGroups.clear();
+        openGroups.add(preferred);
+      } else if (!groups.some((g) => openGroups.has(g.id))) {
         openGroups.clear();
         openGroups.add(groups[0].id);
       }
@@ -944,7 +992,7 @@ export function render() {
     const pillBar = groups.length > 1
       ? h(
           'div',
-          { class: 'catalog-eras', role: 'group', 'aria-label': 'Filter Macs by OS version' },
+          { class: 'catalog-eras', role: 'group', 'aria-label': isWinTheme() ? 'Filter systems by OS version' : 'Filter Macs by OS version' },
           makeOsPill('all', `All (${totalCount})`),
           ...groups.map((g) => makeOsPill(g.id, `${g.pill} (${g.count})`)),
         )
@@ -1014,7 +1062,7 @@ export function render() {
       const errBlock = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
       body = pippinOk ? h('div', null, errBlock, ...visibleGroups.map(renderGroupSection)) : errBlock;
     } else if (fetching) {
-      body = loading('Loading the Mac library…');
+      body = loading(isWinTheme() ? 'Loading the machine library…' : 'Loading the Mac library…');
     } else if (visibleGroups.length) {
       body = h('div', { class: 'catalog-os-groups' }, ...visibleGroups.map(renderGroupSection));
     } else {
@@ -1027,8 +1075,12 @@ export function render() {
         'p',
         { class: 'win-intro' },
         catalogs.some((k) => k.id === 'lab')
-          ? 'Download a ready-made Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current Mac keeps running while it downloads.'
-          : 'Download a ready-made Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current Mac keeps running meanwhile.',
+          ? (isWinTheme()
+            ? 'Download a ready-made Windows PC or Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current machine keeps running while it downloads.'
+            : 'Download a ready-made Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current Mac keeps running while it downloads.')
+          : (isWinTheme()
+            ? 'Download a ready-made Windows PC or Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current machine keeps running meanwhile.'
+            : 'Download a ready-made Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current Mac keeps running meanwhile.'),
       ),
       pillBar,
       body,
@@ -1060,7 +1112,7 @@ export function render() {
     }
     swap(
       fileEl,
-      h('p', { class: 'win-intro' }, 'Add a Mac OS machine from a machine archive (a .tar.gz file with config.json and disk.img, as in the catalog). RetroBoot checks the archive and adds a new machine; your current machine isn’t changed. OS X archives may include startup memory and require RetroBoot with OS X support.'),
+      h('p', { class: 'win-intro' }, `Add a ${osName()} machine from a machine archive (a .tar.gz file with config.json and disk.img, as in the catalog). RetroBoot checks the archive and adds a new machine; your current machine isn’t changed.${isWinTheme() ? '' : ' OS X archives may include startup memory and require RetroBoot with OS X support.'}`),
       ...body,
     );
   }
@@ -1074,7 +1126,7 @@ export function render() {
     const ok = await confirm({
       title: `Import ${file.name}?`,
       icon: 'note',
-      message: [`RetroBoot uploads ${formatBytes(file.size)}, checks the archive, and adds it as a new machine. Your current machine isn't changed. Mac OS keeps running meanwhile.`],
+      message: [`RetroBoot uploads ${formatBytes(file.size)}, checks the archive, and adds it as a new machine. Your current machine isn't changed. ${osName()} keeps running meanwhile.`],
       confirmLabel: 'Import',
     });
     if (!ok) return;
@@ -1119,11 +1171,29 @@ export function render() {
       const got = await openRomModal({ kind: needRom, machineName: c.name, onDone: () => loadRoms() });
       if (!got) return;
     }
+    const isWinPkg = c.machine_family === 'winpc'
+      || c.machineFamily === 'windowsPC'
+      || String(c.guest_os || c.guestOS || '').toLowerCase().startsWith('win')
+      || /^win/i.test(String(c.id || ''));
+    if (isWinPkg) payload.copyright_accepted = true;
     if (!resuming && isG5CompatibleOsx(c) && isX86Host()) {
       const g5Choice = await openG5ImportModal(c, { status: store.status });
       if (!g5Choice) return;
       payload.family = g5Choice.family;
       if (g5Choice.settings) payload.settings = g5Choice.settings;
+    } else if (!resuming && isWinPkg) {
+      const ok = await confirm({
+        title: `Copyright & Software License Notice — ${c.name}`,
+        icon: 'caution',
+        message: [
+          'Microsoft Windows operating systems, bundled software, and drivers remain copyright Microsoft Corporation and their respective authors.',
+          'RetroBoot is not affiliated with Microsoft. By downloading or installing this Windows image, you confirm that you understand the copyright notice and are responsible for your right to use the software.',
+          `RetroBoot downloads ${formatBytes(c.download_bytes)}, verifies it, and adds ${c.name} as a new machine. Your current machine isn’t changed.`,
+        ],
+        acknowledge: 'I understand the copyright notice and confirm I am responsible for my right to use this software.',
+        confirmLabel: 'Download & Import',
+      });
+      if (!ok) return;
     } else {
       const ok = await confirm({
         title: `${resuming ? 'Resume downloading' : 'Import'} ${c.name}?`,
@@ -1168,9 +1238,10 @@ export function render() {
             h('div', { class: 'select-wrap' }, h('select', { id: pickId, 'data-focus-key': 'cp-machine', onchange: (e) => ((selected = e.target.value), loadCheckpoints()) }, ...machines.map((x) => h('option', { value: x.id, selected: x.id === m.id }, x.name)))),
           )
         : null;
+    const cpOs = winMachine(m) ? 'Windows' : osName();
     const explain = h('p', { class: 'win-intro' }, m.guest_os?.startsWith('macosx-')
       ? 'A checkpoint keeps this Mac’s disk and startup memory together. Restoring brings both back. Mac OS X must shut down cleanly first.'
-      : 'A checkpoint is a copy of a machine’s disk that you can go back to later. RetroBoot takes and restores checkpoints only while Mac OS is shut down cleanly, so the disk is never copied halfway through a write.');
+      : `A checkpoint is a copy of a machine’s disk that you can go back to later. RetroBoot takes and restores checkpoints only while ${cpOs} is shut down cleanly, so the disk is never copied halfway through a write.`);
     let body;
     if (cpLoading && !cps) body = loading();
     else if (cpError) body = errorState(cpError, loadCheckpoints);
@@ -1180,9 +1251,9 @@ export function render() {
       const blockNote = blocked
         ? notice({
             level: 'info',
-            title: running ? 'Shut down Mac OS first' : 'Checkpoints are unavailable right now',
+            title: running ? `Shut down ${cpOs} first` : 'Checkpoints are unavailable right now',
             message: blocked,
-            actions: running ? [button('Shut Down Mac OS…', { icon: 'power', focusKey: 'cp-shutdown', onClick: async () => { await lifecycle('shutdown'); refreshStatus().catch(() => {}); load(); } })] : null,
+            actions: running ? [button(`Shut Down ${cpOs}…`, { icon: 'power', focusKey: 'cp-shutdown', onClick: async () => { await lifecycle('shutdown'); refreshStatus().catch(() => {}); load(); } })] : null,
           })
         : null;
       const isFresh = (cp) => cp.label === 'Fresh Install' || cp.kind === 'fresh';
@@ -1291,6 +1362,24 @@ export function render() {
         g5_graphics: gfxSel.value,
         g5_gl_mode: glSel.value,
       });
+    } else if (fam === 'winpc') {
+      const ramVal = cur.winpc_ram_mb ?? cur.ram_mb ?? 'auto';
+      const ramChoices = [['auto', 'Automatic'], ...[16, 32, 64, 128, 256, 512].map((v) => [v, `${v} MB`])];
+      const ramSel = mkSelect('Memory (RAM)', ramChoices, ramVal);
+      const gfxSel = mkSelect(
+        '3D Acceleration (3dfx Voodoo2)',
+        [
+          ['auto', 'Automatic (Hardware EGL when available)'],
+          ['on', 'On (Hardware EGL)'],
+          ['off', 'Off (Standard VGA / 2D)'],
+        ],
+        cur.winpc_3d || 'auto',
+      );
+      fields.push(h('p', { class: 'muted small' }, 'Windows PC (Pentium II · QEMU x86). Changes apply the next time this Windows PC starts.'));
+      buildChanges = () => ({
+        winpc_ram_mb: ramSel.value === 'auto' ? 'auto' : Number(ramSel.value),
+        winpc_3d: gfxSel.value,
+      });
     } else if (gos.startsWith('macosx-')) {
       const choices = (gos === 'macosx-10.4' ? [256, 384, 512, 768, 896, 1024, 1536, 2048] : [128, 256, 384, 512, 768, 896, 1024, 1536, 2048]).map((v) => [v, `${v} MB`]);
       const ramSel = mkSelect('Memory (RAM)', choices, cur.osx_ram_mb || 1024);
@@ -1306,10 +1395,12 @@ export function render() {
       buildChanges = () => ({ ram_mb: Number(ramSel.value), cpu: cpuSel.value, graphics: gfxSel.value, guest_adapter: netSel.value });
     }
 
+    const winPc = isWinFamily(fam);
+    const kindLabel = winPc ? 'Windows PC' : 'Mac';
     const choice = await dialog({
       title: `Options for “${m.name}”`,
-      icon: m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'mac',
-      message: ['Changes are saved for this Mac and take effect the next time it starts.'],
+      icon: winPc ? 'winpc' : m.family === 'pippin' ? 'pippin' : m.family === 'powermac-g5' ? 'powermac_g5' : 'mac',
+      message: [`Changes are saved for this ${kindLabel} and take effect the next time it starts.`],
       content: h('div', null, ...fields),
       buttons: [
         { label: 'Cancel', value: 'cancel' },
@@ -1319,20 +1410,22 @@ export function render() {
     if (choice !== 'ok') return;
     try {
       await patch(`/api/v1/machines/${encodeURIComponent(m.id)}/settings`, buildChanges());
-      toast(`${m.name} options saved. Changes take effect the next time this Mac starts.`, { level: 'ok', timeout: 7000 });
+      toast(`${m.name} options saved. Changes take effect the next time this ${kindLabel} starts.`, { level: 'ok', timeout: 7000 });
       await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
     }
   }
 
-  /** DELETE /api/v1/machines/{id}: never the running, startup or only Mac (hostd says why). */
+  /** DELETE /api/v1/machines/{id}: never the running, startup or only machine (hostd says why). */
   async function removeMachine(m) {
+    const winPc = winMachine(m);
+    const kindLabel = winPc ? 'Windows PC' : 'Mac';
     if (m.can_remove === false) {
       await dialog({
         title: `“${m.name}” can’t be removed`,
         icon: 'caution',
-        message: [m.remove_blocked_reason || 'RetroBoot can’t remove this Mac right now.'],
+        message: [m.remove_blocked_reason || `RetroBoot can’t remove this ${kindLabel} right now.`],
         buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }],
       });
       return;
@@ -1343,14 +1436,15 @@ export function render() {
     const what = n
       ? `its disk (${disk}) and its ${n} checkpoint${n === 1 ? '' : 's'}${m.checkpoints_bytes ? ` (${formatBytes(m.checkpoints_bytes)})` : ''}`
       : `its disk (${disk}); it has no checkpoints`;
-    const sys = systemName(m.system) && systemName(m.system) !== m.name ? ` (${systemName(m.system)})` : '';
+    const sysName = systemName(m.system, m.guest_os, m.family);
+    const sys = sysName && sysName !== m.name ? ` (${sysName})` : '';
     const ok = await confirm({
       title: `Remove “${m.name}”?`,
       icon: 'stop',
       danger: true,
       message: [
-        `RetroBoot deletes this Mac${sys} from this computer: ${what}.`,
-        'This can’t be undone. Documents, applications and settings saved on this Mac’s disk are lost. Files in the shared volume are not affected.',
+        `RetroBoot deletes this ${kindLabel}${sys} from this computer: ${what}.`,
+        `This can’t be undone. Documents, applications and settings saved on this ${kindLabel}’s disk are lost. Files in the shared volume are not affected.`,
       ],
       acknowledge: `I understand that ${m.name} and the documents on it will be deleted.`,
       confirmLabel: 'Remove',
@@ -1370,30 +1464,43 @@ export function render() {
     await Promise.all([load(), refreshSettings().catch(() => {})]);
   }
 
-  /** POST /api/v1/machines/blank: a Mac with an empty disk; Mac OS is installed on it from a CD. */
-  async function newBlankDisk() {
+  /** POST /api/v1/machines/blank: a Mac or Windows PC with an empty disk; OS is installed from a CD. */
+  async function newBlankDisk(preferredFamily = null) {
     const nameId = uid('bn');
     const sizeId = uid('bs');
     const osId = uid('bo');
     const names = new Set(((data && data.machines) || []).map((m) => m.name));
-    let def = 'Untitled Mac';
-    for (let n = 2; names.has(def); n++) def = `Untitled Mac ${n}`;
-    const input = h('input', { type: 'text', id: nameId, maxlength: '63', value: def, autocomplete: 'off' });
-    // The kind of Mac (hostd blank_kinds): PowerPC, or a 68k Quadra when this computer has the
-    // 68k emulator and a Quadra 800 ROM; each kind has its own disk sizes.
+    const defaultNameFor = (fam) => {
+      const base = fam === 'winpc' ? 'Untitled Windows PC' : 'Untitled Mac';
+      let d = base;
+      for (let n = 2; names.has(d); n++) d = `${base} ${n}`;
+      return d;
+    };
     const rawKinds = (data && data.blank_kinds) || [{ family: 'powermac', label: 'PowerPC: Mac OS 8.5–9.2.2', available: true, supported: true, sizes_gb: (data && data.blank_sizes_gb) || [2, 4, 8, 16, 32, 64], default_gb: 8 }];
     const supportedKinds = rawKinds.filter((k) => k.supported !== false);
     const kinds = supportedKinds.length ? supportedKinds : rawKinds;
-    let kind = kinds.find((k) => k.available) || kinds[0];
+    let kind = (preferredFamily && kinds.find((k) => k.family === preferredFamily && k.available !== false))
+      || (isWinTheme() && !preferredFamily && kinds.find((k) => k.family === 'winpc' && k.available !== false))
+      || kinds.find((k) => k.available !== false)
+      || kinds[0];
+    let lastAutoName = defaultNameFor(kind.family);
+    const input = h('input', { type: 'text', id: nameId, maxlength: '63', value: lastAutoName, autocomplete: 'off' });
     const select = h('select', { id: sizeId });
     const note = h('p', { class: 'muted small' });
     const osSelect = h('select', { id: osId });
     const osRow = h('div', { class: 'field' }, h('label', { for: osId }, 'Operating system'), h('div', { class: 'select-wrap' }, osSelect));
     const how = h('p', { class: 'muted small' });
+    const introP = h('p', { class: 'dialog-msg' });
     const fillOsHelp = () => {
+      if (kind.family === 'winpc') {
+        how.textContent = 'Install Windows from a Windows 98 / 95 / 3.11 install CD in a connected drive, or an .iso CD image in Files.';
+        introP.textContent = 'Makes an empty disk for a new Windows PC. The disk takes space on the RetroBoot computer only as Windows fills it.';
+        return;
+      }
       how.textContent = osSelect.value !== 'classic'
         ? 'Install Mac OS X from an install CD or DVD in a connected drive, or a disc image in Files.'
         : 'Install Mac OS from a Mac OS CD in a connected CD-ROM drive, or a CD image in Files.';
+      introP.textContent = 'Makes an empty disk for a new Mac. The disk takes space on the RetroBoot computer only as Mac OS fills it.';
     };
     osSelect.addEventListener('change', fillOsHelp);
     const sizeField = h('div', { class: 'field' }, h('label', { for: sizeId }, 'Size'), h('div', { class: 'select-wrap' }, select));
@@ -1425,7 +1532,11 @@ export function render() {
     };
     modelSelect.addEventListener('change', fillModelHelp);
     const fillSizes = () => {
-      select.replaceChildren(...kind.sizes_gb.map((g) => h('option', { value: String(g), selected: g === kind.default_gb }, `${g} GB`)));
+      if (input.value === lastAutoName) {
+        lastAutoName = defaultNameFor(kind.family);
+        input.value = lastAutoName;
+      }
+      select.replaceChildren(...(kind.sizes_gb || [4, 8, 16]).map((g) => h('option', { value: String(g), selected: g === kind.default_gb }, `${g} GB`)));
       note.textContent = kind.note || '';
       note.hidden = !kind.note;
       osRow.hidden = !kind.guest_os_choices;
@@ -1449,18 +1560,19 @@ export function render() {
         h('span', null, k.label),
       ),
     );
-    const why = kinds.filter((k) => !k.available && k.reason && k.family === 'quadra800').map((k) => h('p', { class: 'muted small' }, k.reason));
+    const why = kinds.filter((k) => !k.available && k.reason && (k.family === 'quadra800' || k.family === 'winpc')).map((k) => h('p', { class: 'muted small' }, k.reason));
     fillSizes();
+    const kindHeading = kinds.some((k) => k.family === 'winpc') ? 'Kind of Computer' : 'Kind of Mac';
     const kindField = kinds.length > 1
-      ? h('div', { class: 'field', role: 'radiogroup', 'aria-label': 'Kind of Mac' }, h('span', { class: 'setting-label' }, 'Kind of Mac'), h('div', { class: 'radio-row' }, ...kindRows), ...why)
-      : h('div', { class: 'field' }, h('span', { class: 'setting-label' }, 'Kind of Mac'), h('p', { class: 'muted small' }, kind.label), ...why);
+      ? h('div', { class: 'field', role: 'radiogroup', 'aria-label': kindHeading }, h('span', { class: 'setting-label' }, kindHeading), h('div', { class: 'radio-row' }, ...kindRows), ...why)
+      : h('div', { class: 'field' }, h('span', { class: 'setting-label' }, kindHeading), h('p', { class: 'muted small' }, kind.label), ...why);
     const choice = await dialog({
-      title: 'New Blank Disk',
-      icon: 'note',
-      message: ['Makes an empty disk for a new Mac. The disk takes space on the RetroBoot computer only as Mac OS fills it.'],
+      title: preferredFamily === 'winpc' ? 'New Blank Windows PC Disk' : 'New Blank Disk',
+      icon: preferredFamily === 'winpc' ? 'winpc' : 'note',
       content: h(
         'div',
         null,
+        introP,
         h('div', { class: 'field' }, h('label', { for: nameId }, 'Name'), input),
         kindField,
         modelRow,
@@ -1482,8 +1594,11 @@ export function render() {
     try {
       const res = await post('/api/v1/machines/blank', reqBody);
       const m = res && res.machine;
-      const osx = osSelect.value !== 'classic';
-      toast(`${m ? m.name : 'The new Mac'} is ready. Choose Start Up from ${osx ? 'Disc' : 'CD'} to install ${osx ? 'Mac OS X' : 'Mac OS'} on it.`, { level: 'ok', timeout: 9000 });
+      const winPc = kind.family === 'winpc';
+      const osx = !winPc && osSelect.value !== 'classic';
+      const targetOs = winPc ? 'Windows' : osx ? 'Mac OS X' : 'Mac OS';
+      const fallbackName = winPc ? 'The new Windows PC' : 'The new Mac';
+      toast(`${m ? m.name : fallbackName} is ready. Choose Start Up from ${osx ? 'Disc' : 'CD'} to install ${targetOs} on it.`, { level: 'ok', timeout: 9000 });
       if (m) selected = m.id;
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
@@ -1491,7 +1606,7 @@ export function render() {
     await Promise.all([load(), refreshSettings().catch(() => {})]);
   }
 
-  /** POST /api/v1/machines/{id}/start-cd: this Mac starts up from a CD once (Mac OS restarts if it runs). */
+  /** POST /api/v1/machines/{id}/start-cd: starts up from a CD once (guest restarts if it runs). */
   async function startFromCd(m) {
     const needRom = romKindForMachine(m);
     if (needRom && !hasRomKind(needRom)) {
@@ -1499,9 +1614,10 @@ export function render() {
       if (!got) return;
     }
     await load();
-    const osx = osxMachine(m);
+    const winPc = winMachine(m);
+    const osx = !winPc && osxMachine(m);
     const disc = osx ? 'disc' : 'CD';
-    const system = osx ? 'Mac OS X' : 'Mac OS';
+    const system = winPc ? 'Windows' : osx ? 'Mac OS X' : 'Mac OS';
     const cds = (data && data.cds) || [];
     const running = store.status && store.status.guest && ['running', 'starting', 'paused'].includes(store.status.guest.state);
     if (!cds.length) {
@@ -1509,7 +1625,13 @@ export function render() {
       await dialog({
         title: `No ${disc} to start up from`,
         icon: 'caution',
-        message: [osx ? (drives.length ? 'The disc drive is empty. Put a Mac OS X install disc in it, then try again.' : 'Connect a USB CD or DVD drive with a Mac OS X install disc, or add a disc image in Files, then try again.') : drives.length ? 'The CD-ROM drive connected to the RetroBoot computer is empty. Put a Mac OS CD in it, then try again.' : 'Connect a CD-ROM drive (USB) with a Mac OS CD in it to the RetroBoot computer, or add a CD image in Files, then try again.'],
+        message: [
+          winPc
+            ? (drives.length ? 'The CD-ROM drive connected to the RetroBoot computer is empty. Put a Windows install CD in it, then try again.' : 'Connect a USB CD-ROM drive with a Windows install CD, or add a Windows .iso image in Files, then try again.')
+            : osx
+              ? (drives.length ? 'The disc drive is empty. Put a Mac OS X install disc in it, then try again.' : 'Connect a USB CD or DVD drive with a Mac OS X install disc, or add a disc image in Files, then try again.')
+              : drives.length ? 'The CD-ROM drive connected to the RetroBoot computer is empty. Put a Mac OS CD in it, then try again.' : 'Connect a CD-ROM drive (USB) with a Mac OS CD in it to the RetroBoot computer, or add a CD image in Files, then try again.',
+        ],
         buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }],
       });
       return;
@@ -1519,10 +1641,10 @@ export function render() {
     const blank = m.blank && m.startup_volume !== 'system';
     const choice = await dialog({
       title: `Start Up “${m.name}” from a ${disc}`,
-      icon: 'note',
+      icon: winPc ? 'winpc' : 'note',
       message: [
         blank ? `${m.name} has no ${system} yet. The installer on the ${disc} can install ${system} on its empty disk.` : `${m.name} starts up from the ${disc} once; its own disk stays available.`,
-        running ? 'Mac OS restarts. Unsaved work in Mac OS is lost unless you save it first.' : `${m.name} becomes the startup machine.`,
+        running ? `${system} restarts. Unsaved work in ${system} is lost unless you save it first.` : `${m.name} becomes the startup machine.`,
       ],
       content: h('div', { class: 'field' }, h('label', { for: pickId }, osx ? 'Disc' : 'CD'), h('div', { class: 'select-wrap' }, select)),
       buttons: [
@@ -1550,7 +1672,7 @@ export function render() {
     const choice = await dialog({
       title: 'Create a Checkpoint',
       icon: 'note',
-      message: [`Saves a copy of ${m.name}’s disk as it is now. Mac OS stays shut down while the copy is made.`],
+      message: [`Saves a copy of ${m.name}’s disk as it is now. ${winMachine(m) ? 'Windows' : osName()} stays shut down while the copy is made.`],
       content: h('div', { class: 'field' }, h('label', { for: inputId }, 'Name (optional)'), input),
       buttons: [
         { label: 'Cancel', value: 'cancel' },
@@ -1578,7 +1700,7 @@ export function render() {
       danger: true,
       message: [
         `${m.name}’s ${m.guest_os?.startsWith('macosx-') ? 'disk and startup memory go' : 'disk goes'} back to how it was right after it was installed.`,
-        'Everything saved on that disk since then is lost, including documents, installed applications and settings made in Mac OS. Files in the shared volume are not affected.',
+        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${winMachine(m) ? 'Windows' : osName()}. Files in the shared volume are not affected.`,
       ],
       acknowledge: 'I understand that changes since Fresh Install will be lost.',
       confirmLabel: 'Reset to Fresh Install',
@@ -1605,7 +1727,7 @@ export function render() {
       danger: true,
       message: [
         `${m.name}’s ${m.guest_os?.startsWith('macosx-') ? 'disk and startup memory go' : 'disk goes'} back to how ${m.guest_os?.startsWith('macosx-') ? 'they were' : 'it was'} on ${fmtDateTime(cp.created_at)}.`,
-        'Everything saved on that disk since then is lost, including documents, installed applications and settings made in Mac OS. Files in the shared volume are not affected.',
+        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${winMachine(m) ? 'Windows' : osName()}. Files in the shared volume are not affected.`,
       ],
       acknowledge: 'I understand that changes since this checkpoint will be lost.',
       confirmLabel: 'Restore',

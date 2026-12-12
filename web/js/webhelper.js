@@ -7,6 +7,7 @@ import { h, uid } from './util.js';
 import { badge, button, dialog } from './ui.js';
 import { store, subscribe } from './store.js';
 import { currentValue, setDraft } from './settings.js';
+import { osName } from './theme.js';
 
 const KEY = 'network.web_proxy_redirects';
 const BYPASS_KEY = 'network.web_proxy_bypass';
@@ -34,12 +35,14 @@ function statusLine(wp) {
     if (c.images_converted) parts.push(plural(c.images_converted, 'picture converted', 'pictures converted'));
     if (c.downloads) parts.push(plural(c.downloads, 'download', 'downloads'));
     if (c.bypassed) parts.push(plural(c.bypassed, 'whitelisted site passed through', 'whitelisted sites passed through'));
+    const os = osName();
+    const poss = os === 'Windows' ? "Windows'" : "Mac OS's";
     text = parts.length
-      ? `Mac OS's browsers open today's web through RetroBoot: ${parts.join(', ')} so far.`
-      : "Mac OS's browsers open today's web, including secure sites, through RetroBoot.";
-    if (wp.intercepting === false) text = 'Running, but Mac OS’s web traffic is not reaching it. Turn it off and on again.';
+      ? `${poss} browsers open today's web through RetroBoot: ${parts.join(', ')} so far.`
+      : `${poss} browsers open today's web, including secure sites, through RetroBoot.`;
+    if (wp.intercepting === false) text = `Running, but ${poss.toLowerCase().replace(/^mac os/, 'Mac OS').replace(/^windows/, 'Windows')} web traffic is not reaching it. Turn it off and on again.`;
   } else if (wp.state === 'off') {
-    text = 'Mac OS connects to web sites directly. Most of today’s sites won’t open in its browsers.';
+    text = `${osName()} connects to web sites directly. Most of today’s sites won’t open in its browsers.`;
   } else if (wp.state === 'failed') {
     text = wp.error || 'The helper stopped unexpectedly. RetroBoot keeps trying to start it again.';
   } else if (wp.state === 'unavailable') {

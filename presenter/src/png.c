@@ -86,8 +86,12 @@ int rb_boot_background_render(struct rb_boot_background *b, uint32_t *buf)
     b->art_source = b->indicator ? rb_icon_art_load(&art, b->art) : RB_ICON_BUILTIN;
     if (b->style == RB_STARTUP_OSX)
         b->indicator = false;
-    rb_startup_scene_style(logical, lw, lw, lh, (rb_rect){0, 0, lw, lh}, b->checker, &b->geom, &art, b->indicator,
-                           rb_startup_fill(b->value), !b->light_off, b->style);
+    if (b->style == RB_STARTUP_WINPC) {
+        rb_bios_render(logical, lw, lw, lh, (rb_rect){0, 0, lw, lh}, &b->bios, b->value);
+    } else {
+        rb_startup_scene_style(logical, lw, lw, lh, (rb_rect){0, 0, lw, lh}, b->checker, &b->geom, &art,
+                               b->indicator, rb_startup_fill(b->value), !b->light_off, b->style);
+    }
     if (rot) {
         struct rb_xform x;
         memset(&x, 0, sizeof x);

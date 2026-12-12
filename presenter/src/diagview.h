@@ -43,6 +43,7 @@ struct rb_diag_cfg {
     bool installer;
     bool show;     /* open the view as soon as something can draw it */
     bool fb;       /* rb-bootdiag may draw on the firmware framebuffer */
+    bool winpc;    /* retroboot.startup_style=winpc (BIOS POST already handles Esc) */
 };
 void rb_diag_cmdline(const char *cmdline, struct rb_diag_cfg *c);
 /* rb_diag_cmdline of /proc/cmdline (RB_DIAG_CMDLINE overrides, for tests). */

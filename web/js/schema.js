@@ -3,6 +3,7 @@
 // range as object or pair). See web/README.md "API contract".
 
 import { sameValue } from './util.js';
+import { osName } from './theme.js';
 
 /** Which page and group each key prefix belongs to. Unknown prefixes land on Machine & Startup. */
 export const GROUPS = {
@@ -174,6 +175,7 @@ export const FAMILY_TEXT = {
   quadra800: { short: '68k', cpu: 'Motorola 68040', machine: 'Quadra 800' },
   compact68k: { short: 'Compact 68k', cpu: 'Motorola 68000', machine: 'Compact Macintosh' },
   pippin: { short: 'Pippin', cpu: 'PowerPC 603', machine: 'Apple / Bandai Pippin' },
+  winpc: { short: 'Windows PC', cpu: 'x86 (Pentium-class)', machine: 'Classic Windows PC' },
 };
 
 function schemaList(raw) {
@@ -280,6 +282,8 @@ export function validateValue(def, value) {
 
 export const APPLY_TEXT = {
   live: 'Applies right away',
-  guest_restart: 'Takes effect when Mac OS restarts',
+  get guest_restart() {
+    return `Takes effect when ${osName()} restarts`;
+  },
   host_reboot: 'Takes effect when RetroBoot restarts',
 };

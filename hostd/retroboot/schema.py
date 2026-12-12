@@ -113,12 +113,15 @@ MOUSE_DPI_MAX = 100000
 # what Mac OS 7.5.5 and 8.1 use well; extend the choices here.
 QUADRA_RAM_CHOICES = (64, 128, 256)
 QUADRA_RAM_DEFAULT = 128
+WINPC_RAM_CHOICES = ("auto", 16, 32, 64, 128, 256, 512)
+WINPC_3D_CHOICES = ("auto", "on", "off")
 # Settings that apply to one kind of Mac only (Setting.families): the web page and the panel
 # show them for the startup Mac's family; the values stay for the other family's Macs.
 POWERMAC_ONLY = ("powermac",)
 QUADRA_ONLY = ("quadra800",)
 G5_ONLY = ("powermac-g5",)
 PIPPIN_ONLY = ("pippin",)
+WINPC_ONLY = ("winpc",)
 
 _TZ_CACHE: set[str] | None = None
 
@@ -204,6 +207,7 @@ class ValidationContext:
     graphics: dict | None = None
     machine_families: dict[str, str] | None = None   # machine id -> family (machines.FAMILIES)
     quadra_ram_max_mb: int | None = None            # image/board budget (Zero 2 W: 128)
+    winpc_ram_max_mb: int | None = None             # image/board budget (Zero 2 W: 128)
     machine_guest_os: dict[str, str] | None = None   # exact selected operating-system profile
     audio_outputs: dict[str, str] | None = None      # available audio outputs: id -> label
     # The family of the Mac whose screen the display settings shape (the applied startup
@@ -327,6 +331,8 @@ class Setting:
             return ["auto"]
         if self.key == "machine.quadra_ram_mb" and ctx and ctx.quadra_ram_max_mb is not None:
             return tuple(c for c in self.choices if c <= ctx.quadra_ram_max_mb)
+        if self.key == "machine.winpc_ram_mb" and ctx and ctx.winpc_ram_max_mb is not None:
+            return tuple(c for c in self.choices if c == "auto" or (isinstance(c, int) and c <= ctx.winpc_ram_max_mb))
         if self.type == "audio_output":
             if ctx and ctx.audio_outputs is not None:
                 return ["auto"] + [k for k in ctx.audio_outputs if k != "auto"]
@@ -345,7 +351,7 @@ class Setting:
                 raise ValueError("Must be true or false.")
             return value
         if t == "enum":
-            if self.key == "machine.osx_ram_mb" and value != "auto" and type(value) is not int:
+            if self.key in ("machine.osx_ram_mb", "machine.winpc_ram_mb") and value != "auto" and type(value) is not int:
                 raise ValueError("Choose Automatic or a listed whole number of megabytes.")
             choices = self.dynamic_choices(ctx)
             if isinstance(value, bool) or (value not in choices and value not in self.hidden_choices):
@@ -546,7 +552,7 @@ WARNINGS = {
     "machine.active": {"*": "Mac OS restarts with the other machine when you apply this."},
 }
 UNITS = {"machine.ram_mb": "MB", "machine.osx_ram_mb": "MB", "machine.quadra_ram_mb": "MB",
-         "machine.g5_ram_mb": "MB", "pippin.ram_mb": "MB",
+         "machine.g5_ram_mb": "MB", "machine.winpc_ram_mb": "MB", "pippin.ram_mb": "MB",
          "audio.volume": "%", "input.pointer_speed": "×"}
 
 
@@ -794,6 +800,11 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="machine.quadra_ram_mb", type="enum", default=QUADRA_RAM_DEFAULT, choices=QUADRA_RAM_CHOICES,
        apply=GUEST_RESTART, group="machine", label="Memory", families=QUADRA_ONLY,
        help="Memory available to Mac OS on a 68k Mac, in megabytes."),
+    # Classic Windows PC (winpc.py)
+    _s(key="machine.winpc_ram_mb", type="enum", default="auto", choices=WINPC_RAM_CHOICES,
+       choice_labels={"auto": "Automatic", **{v: f"{v} MB" for v in WINPC_RAM_CHOICES if isinstance(v, int)}},
+       apply=GUEST_RESTART, group="machine", label="Memory", families=WINPC_ONLY,
+       help="Memory available to Windows PC, in megabytes. Automatic picks 16 MB (3.11), 64 MB (95), or 128 MB (98)."),
     # Power Mac G5 (g5.py)
     _s(key="machine.g5_cpus", type="int", default=2, range=(1, 16),
        apply=GUEST_RESTART, group="machine", label="G5 processors", families=G5_ONLY,
@@ -895,6 +906,11 @@ SETTINGS: tuple[Setting, ...] = (
        choice_labels={"standard": "Standard", "ati-radeon": "3D acceleration (ATI Radeon)"},
        apply=GUEST_RESTART, group="display", label="Graphics card", families=POWERMAC_ONLY,
        help=GRAPHICS_HELP),
+    _s(key="display.winpc_3d", type="enum", default="auto", choices=WINPC_3D_CHOICES,
+       choice_labels={"auto": "Automatic (Voodoo2 when supported)", "on": "On (3dfx Voodoo2)",
+                      "off": "Off (2D VGA only)"},
+       apply=GUEST_RESTART, group="display", label="3dfx Voodoo2 3D", families=WINPC_ONLY,
+       help="Emulated 3dfx Voodoo2 3D accelerator for Windows 95 and Windows 98."),
     _s(key="display.host_mode", type="host_mode", default="auto", apply=LIVE, confirm=15,
        capability="display_modes", group="display", label="Display resolution",
        help="The physical display mode. You have 15 seconds to keep a new mode before it reverts."),

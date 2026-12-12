@@ -61,7 +61,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/api/v1/session")
         self.assertEqual(await r.json() | {"version": None, "hostname": None},
                          {"paired": False, "device_name": None, "device_id": None, "csrf": None, "version": None,
-                          "mode": "normal", "hostname": None, "form_factor": "desktop"})
+                          "mode": "normal", "ui_theme": "platinum", "hostname": None, "form_factor": "desktop"})
         for method, path in (("GET", "/api/v1/status"), ("GET", "/api/v1/settings"), ("POST", "/api/v1/guest/start"),
                              ("GET", "/api/v1/logs"), ("GET", "/api/v1/screen.png"), ("POST", "/api/v1/diagnostics/bundle"),
                              ("GET", "/api/v1/devices")):

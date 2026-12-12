@@ -7,45 +7,52 @@ import { confirm, dialog, toast } from './ui.js';
 import { track, lifecycleJob, forceOrPowerJob, activeJobs, labelFor, jobOutcome, doneMessage } from './jobs.js';
 import { refreshStatus, refreshSettings, pollFast, store, emit } from './store.js';
 import { hw } from './words.js';
+import { osName, osMenuPhrase, osRestartMenuPhrase } from './theme.js';
 
 const saveNote = () => `Applications can ask to save open documents; answer those questions on ${hw().the}.`;
 
 const COPY = {
   restart: {
-    title: 'Restart Mac OS?',
+    get title() { return `Restart ${osName()}?`; },
     get message() {
-      return [`Mac OS is asked to restart, the same as choosing Restart from the Special menu. ${saveNote()}`];
+      return [`${osName()} is asked to restart, the same as choosing ${osRestartMenuPhrase()}. ${saveNote()}`];
     },
     confirmLabel: 'Restart',
     icon: 'caution',
   },
   shutdown: {
-    title: 'Shut Down Mac OS?',
+    get title() { return `Shut Down ${osName()}?`; },
     get message() {
-      return [`Mac OS is asked to shut down, the same as choosing Shut Down from the Special menu. ${saveNote()}`];
+      return [`${osName()} is asked to shut down, the same as choosing ${osMenuPhrase()}. ${saveNote()}`];
     },
     confirmLabel: 'Shut Down',
     icon: 'caution',
   },
   'force-restart': {
-    title: 'Force Restart Mac OS?',
-    message: [
-      'This stops Mac OS immediately, like pulling the power cord, and then starts it again.',
-      'Unsaved work in every application is lost. The startup disk may be checked for errors when Mac OS starts.',
-      'Use this only when Mac OS is frozen and a normal restart has not worked.',
-    ],
+    get title() { return `Force Restart ${osName()}?`; },
+    get message() {
+      const os = osName();
+      return [
+        `This stops ${os} immediately, like pulling the power cord, and then starts it again.`,
+        `Unsaved work in every application is lost. The startup disk may be checked for errors when ${os} starts.`,
+        `Use this only when ${os} is frozen and a normal restart has not worked.`,
+      ];
+    },
     confirmLabel: 'Force Restart',
     icon: 'stop',
     danger: true,
     acknowledge: 'I understand that unsaved work will be lost.',
   },
   'force-stop': {
-    title: 'Force Shut Down Mac OS?',
-    message: [
-      'This stops Mac OS immediately, like pulling the power cord. RetroBoot stays on.',
-      'Unsaved work in every application is lost. The startup disk may be checked for errors next time Mac OS starts.',
-      'Use this only when Mac OS is frozen and a normal shut down has not worked.',
-    ],
+    get title() { return `Force Shut Down ${osName()}?`; },
+    get message() {
+      const os = osName();
+      return [
+        `This stops ${os} immediately, like pulling the power cord. RetroBoot stays on.`,
+        `Unsaved work in every application is lost. The startup disk may be checked for errors next time ${os} starts.`,
+        `Use this only when ${os} is frozen and a normal shut down has not worked.`,
+      ];
+    },
     confirmLabel: 'Force Shut Down',
     icon: 'stop',
     danger: true,
@@ -53,16 +60,19 @@ const COPY = {
   },
 };
 
-const DONE_TEXT = {
-  start: 'Mac OS is running.',
-  restart: 'Mac OS restarted.',
-  shutdown: 'Mac OS shut down cleanly. RetroBoot is still on.',
-  'force-restart': 'Mac OS was force-restarted.',
-  'force-stop': 'Mac OS was stopped. RetroBoot is still on.',
-};
+function doneText(action) {
+  const os = osName();
+  return {
+    start: `${os} is running.`,
+    restart: `${os} restarted.`,
+    shutdown: `${os} shut down cleanly. RetroBoot is still on.`,
+    'force-restart': `${os} was force-restarted.`,
+    'force-stop': `${os} was stopped. RetroBoot is still on.`,
+  }[action] || 'Done.';
+}
 
-const staysOn = () => `RetroBoot stays on, so you can start Mac OS again from this page or ${hw().the}.`;
-const turnsOff = () => `When Mac OS has shut down, ${hw().the} turns off. To use it again, press its power button; this page can’t turn it back on.`;
+const staysOn = () => `RetroBoot stays on, so you can start ${osName()} again from this page or ${hw().the}.`;
+const turnsOff = () => `When ${osName()} has shut down, ${hw().the} turns off. To use it again, press its power button; this page can’t turn it back on.`;
 
 const ON_STATES = ['running', 'starting', 'stopping', 'restarting'];
 const guestOn = (status = store.status) => ON_STATES.includes(((status && status.guest) || {}).state);
@@ -160,7 +170,7 @@ export async function lifecycle(action, { skipConfirm = false } = {}) {
     if (body.power_off && !devHost(final)) {
       emit('host-power', { action: 'poweroff', bootId });
     } else {
-      toast(doneMessage(final, DONE_TEXT[action]) + (body.power_off ? ' (Development mode: RetroBoot stays on.)' : ''), { level: 'ok' });
+      toast(doneMessage(final, doneText(action)) + (body.power_off ? ' (Development mode: RetroBoot stays on.)' : ''), { level: 'ok' });
     }
   } else if (!force && (action === 'restart' || action === 'shutdown') && (forceAvailable(final) || guestOn())) {
     await offerForce(action === 'shutdown' ? 'stop' : 'restart', failureText(action === 'restart' ? 'restart' : 'shut down', final));
@@ -170,15 +180,27 @@ export async function lifecycle(action, { skipConfirm = false } = {}) {
   return final;
 }
 
+/** Send Ctrl+Alt+Delete directly into the running Windows guest. */
+export async function sendCtrlAltDelete() {
+  try {
+    await post('/api/v1/guest/send-cad', {});
+    toast(`Sent Ctrl+Alt+Delete to ${osName()}.`, { level: 'ok', timeout: 4000 });
+    return true;
+  } catch (err) {
+    toast(friendlyMessage(err), { level: 'error', timeout: 7000 });
+    return false;
+  }
+}
+
 const forceAvailable = (job) => !!(job && job.result && job.result.force_available);
 /** hostd cancels a clean request when a force action preempts it. */
 const superseded = (job) => !!(job && job.error && job.error.code === 'superseded');
 
-/** Explain a failed clean request; hostd's own message when it says Mac OS didn't respond. */
+/** Explain a failed clean request; hostd's own message when it says the guest didn't respond. */
 function failureText(verb, final) {
   const why = jobOutcome(final);
   if (forceAvailable(final)) return why;
-  return `Mac OS didn't ${verb}. ${why && why !== 'Done.' ? `RetroBoot reported: ${why}` : ''}`.trim();
+  return `${osName()} didn't ${verb}. ${why && why !== 'Done.' ? `RetroBoot reported: ${why}` : ''}`.trim();
 }
 
 /** After a clean request fails: explain and offer the explicit force action. */
@@ -187,9 +209,9 @@ export async function offerForce(kind, message) {
   const force = kind === 'stop' ? 'force-stop' : 'force-restart';
   const forceLabel = { stop: 'Force Shut Down…', restart: 'Force Restart…', poweroff: 'Force Turn Off…', reboot: 'Force Restart…' }[kind];
   const choice = await dialog({
-    title: "Mac OS Didn't Respond",
+    title: `${osName()} Didn't Respond`,
     icon: 'caution',
-    message: [message || "Mac OS didn't respond in time.", /force/i.test(message || '') ? null : 'You can wait and try again later, or force it. Forcing loses unsaved work.'].filter(Boolean),
+    message: [message || `${osName()} didn't respond in time.`, /force/i.test(message || '') ? null : 'You can wait and try again later, or force it. Forcing loses unsaved work.'].filter(Boolean),
     buttons: [
       { label: 'Wait', value: 'wait', variant: 'default', autofocus: true },
       { label: forceLabel, value: 'force' },
@@ -251,17 +273,18 @@ const POWER = {
 function powerMessage(action, force) {
   const p = POWER[action];
   const g = (store.status && store.status.guest) || {};
+  const os = osName();
   if (force) {
     return [
-      `This stops Mac OS immediately, like pulling the power cord. ${p.after}`,
-      'Unsaved work in every application is lost. The startup disk may be checked for errors next time Mac OS starts.',
+      `This stops ${os} immediately, like pulling the power cord. ${p.after}`,
+      `Unsaved work in every application is lost. The startup disk may be checked for errors next time ${os} starts.`,
     ];
   }
-  if (!guestOn()) return [`Mac OS is already shut down. ${p.after.replace(/^Then the/, 'The')}`];
+  if (!guestOn()) return [`${os} is already shut down. ${p.after.replace(/^Then the/, 'The')}`];
   return [
-    `Mac OS is asked to shut down first, the same as choosing Shut Down from the Special menu. ${saveNote()}`,
+    `${os} is asked to shut down first, the same as choosing ${osMenuPhrase()}. ${saveNote()}`,
     p.after,
-    g.state === 'running' && g.responsive === false ? 'Mac OS isn’t responding right now, so it may not shut down cleanly. If it doesn’t, you’ll be offered to force it.' : null,
+    g.state === 'running' && g.responsive === false ? `${os} isn’t responding right now, so it may not shut down cleanly. If it doesn’t, you’ll be offered to force it.` : null,
   ].filter(Boolean);
 }
 

@@ -47,6 +47,7 @@ const char *rb_guest_family_name(enum rb_guest_family f)
     case RB_FAMILY_PIPPIN: return "pippin";
     case RB_FAMILY_COMPACT68K: return "compact68k";
     case RB_FAMILY_OLDWORLD_PPC: return "oldworld-ppc";
+    case RB_FAMILY_WINPC: return "winpc";
     case RB_FAMILY_POWERMAC:
     default: return "powermac";
     }
@@ -68,6 +69,8 @@ int rb_guest_family_parse(const char *s)
         return RB_FAMILY_COMPACT68K;
     if (!strcmp(s, "oldworld-ppc"))
         return RB_FAMILY_OLDWORLD_PPC;
+    if (!strcmp(s, "winpc"))
+        return RB_FAMILY_WINPC;
     return -1;
 }
 

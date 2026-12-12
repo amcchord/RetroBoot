@@ -89,15 +89,20 @@ int tx_fit_len(const rbf_font *f, const char *s, size_t len, int maxw, int *elli
 
 /* Icons. */
 const rbi_icon *icon_get(const char *name, int size);
+const rbi_icon *icon_get_themed(const char *name, int size, int theme);
 int icon_index(const char *name);          /* -1 if not a known icon name */
 const char *icon_name(int index);
 /* dim: 0 normal, 1 disabled (50% toward the dialog gray), ICON_SELECTED (the Finder's
  * selected icon, as Mac OS 9 darkens it: largest channel halved, the others quartered). */
 #define ICON_SELECTED 2
 void icon_draw(rb_gfx *g, int index, int size, int x, int y, int dim);
+void icon_draw_themed(rb_gfx *g, int index, int size, int x, int y, int dim, int theme);
 void icon_draw_named(rb_gfx *g, const char *name, int size, int x, int y, int dim);   /* any table icon */
+void icon_draw_named_themed(rb_gfx *g, const char *name, int size, int x, int y, int dim, int theme);
 void cursor_draw(rb_gfx *g, int x, int y, rb_rect *bounds);
+void cursor_draw_themed(rb_gfx *g, int x, int y, rb_rect *bounds, int theme);
 rb_rect cursor_bounds(int x, int y);
+rb_rect cursor_bounds_themed(int x, int y, int theme);
 
 /* ---- Platinum controls (platinum.c) ---------------------------------------- */
 enum { PT_NORMAL = 0, PT_PRESSED = 1, PT_DISABLED = 2 };
@@ -134,6 +139,49 @@ void pt_menu_row(rb_gfx *g, rb_rect row);                           /* highlight
 void pt_menu_check(rb_gfx *g, int x, int baseline, uint32_t c, const rbf_font *f);
 int pt_check_text_dx(void);   /* checkbox/radio box left edge to its label */
 int pt_field_text_dx(void);   /* edit field frame left edge to its text (8.1: 5, 9.2.1: 4) */
+
+/* ---- Windows 98 Classic controls (win98.c) -------------------------------- */
+#define W98_DESKTOP 0x008080u
+#define W98_FACE 0xC0C0C0u
+#define W98_HILITE 0xFFFFFFu
+#define W98_LIGHT 0xDFDFDFu
+#define W98_SHADOW 0x808080u
+#define W98_DKSHADOW 0x000000u
+#define W98_NAVY 0x000080u
+#define W98_TITLE_HI 0x1084D0u
+#define W98_TITLE_H 26
+#define W98_FRAME 4
+
+void w98_window(rb_gfx *g, rb_rect frame, const char *title, int titled, int has_close, const rbf_font *f);
+rb_rect w98_window_content(rb_rect frame, int titled);
+int w98_window_extra_h(int titled);
+void w98_button(rb_gfx *g, rb_rect r, const char *label, int state, int is_default, const rbf_font *f);
+void w98_checkbox(rb_gfx *g, int x, int y, int checked, int state);
+void w98_radio(rb_gfx *g, int x, int y, int on, int state);
+void w98_group(rb_gfx *g, rb_rect r, const char *label, const rbf_font *f, int disabled);
+void w98_separator(rb_gfx *g, int x, int y, int w);
+void w98_sunken(rb_gfx *g, rb_rect r, uint32_t fill);
+void w98_field(rb_gfx *g, rb_rect c, int disabled, int focused);
+void w98_listbox(rb_gfx *g, rb_rect r, int disabled, int focused);
+void w98_scrollbar(rb_gfx *g, rb_rect r, int total, int visible, int first, int pressed, int thumb_y_override);
+int w98_thumb_h(rb_rect bar, int total, int visible);
+int w98_thumb_pos(rb_rect r, int total, int visible, int first);
+void w98_bar_track(rb_rect bar, int *y, int *h);
+int w98_bar_arrow(rb_rect bar, int y);
+void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font *f);
+void w98_progress(rb_gfx *g, rb_rect r, double v, int indeterminate, int phase, int disabled);
+void w98_focus_ring(rb_gfx *g, rb_rect r);
+void w98_menu(rb_gfx *g, rb_rect r);
+void w98_menu_row(rb_gfx *g, rb_rect row);
+void w98_menu_check(rb_gfx *g, int x, int baseline, uint32_t c, const rbf_font *f);
+void w98_checkmark(rb_gfx *g, int x, int y, uint32_t c);
+void w98_signal(rb_gfx *g, int x, int y, int bars, int dim);
+void w98_arrow(rb_gfx *g, int cx, int y, int down, uint32_t c);
+void w98_bevel(rb_gfx *g, rb_rect r, int pressed);
+void w98_slider(rb_gfx *g, rb_rect track, int thumb_x, int thumb_y, int pressed, int disabled);
+int w98_check_text_dx(void);
+int w98_field_text_dx(void);
+const rb_pal *w98_pal(void);
 
 /* ---- Document tree (doc.c) ------------------------------------------------- */
 enum {
@@ -212,6 +260,7 @@ typedef struct {
     int alert_icon;
     int reset;
     int min_h;              /* "height": the least content height (pages that keep one size) */
+    int theme;              /* -1 unset, RBUI_THEME_PLATINUM, RBUI_THEME_WIN98 */
 } rb_doc;
 
 int doc_parse(const char *json, size_t len, rb_doc *out, char *err, size_t errlen);
@@ -241,6 +290,7 @@ enum { SB_NONE = 0, SB_UP = 1, SB_DOWN = 2, SB_PAGEUP = 3, SB_PAGEDOWN = 4, SB_T
 struct rbui {
     rbui_emit_fn emit;
     void *emit_ctx;
+    int theme;              /* RBUI_THEME_PLATINUM or RBUI_THEME_WIN98 */
     int cw, ch;
     uint64_t now;
 
@@ -303,6 +353,10 @@ struct rbui {
 };
 
 /* rbui.c */
+static inline const rbf_font *ui_ctrl_font(const rbui *ui)
+{
+    return (ui && ui->theme == RBUI_THEME_WIN98 && ui->f_reg) ? ui->f_reg : (ui ? ui->f_sys : NULL);
+}
 void ui_damage(rbui *ui, rb_rect r);
 void ui_damage_node(rbui *ui, rb_node *n);
 void ui_damage_all(rbui *ui);

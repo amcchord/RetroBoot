@@ -281,6 +281,69 @@ elif [ "${RB_REQUIRE_M68K:-0}" = 1 ]; then
 else
   log "WARNING: no 68k emulator package: 68k Macs can't start on this image"
 fi
+# Classic Windows PC emulator package (linux-x86-rN -> /usr/lib/retroboot/qemu-x86):
+# qemu-system-i386 for Windows 3.11, 95, and 98 SE (hostd winpc.py). Never carries
+# proprietary Windows ROMs/media/keys.
+if [ -n "${RB_BUILD_CHROOT:-}" ]; then
+  x86default=$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-x86-r[0-9]*-arm64 2>/dev/null | sort -V | tail -n1 || true)
+else
+  x86default=$(cd "$artifacts/qemu" 2>/dev/null && ls -d linux-x86-r[0-9]* 2>/dev/null | grep -v -- '-arm64$' | sort -V | tail -n1 || true)
+fi
+x86pkg=${RB_QEMU_X86_PACKAGE:-$x86default}
+[ "$x86pkg" = none ] && x86pkg=
+x86dir=$artifacts/qemu/$x86pkg
+if [ -n "$x86pkg" ] && [ -f "$x86dir/bin/qemu-system-i386" ] && [ -f "$x86dir/manifest.json" ]; then
+  PYTHONPATH="$staged/hostd/hostd" python3 - "$x86dir" <<'PY' || die "x86 emulator package $x86pkg is invalid"
+import hashlib, json, sys
+from pathlib import Path
+from retroboot import winpc
+root = Path(sys.argv[1])
+if not winpc.package_capable(root):
+    sys.exit('x86 emulator package lacks qemu-system-i386 or bios-256k.bin')
+winpc.verify_package(root)
+m = json.loads((root / 'manifest.json').read_text())
+for rel, info in (m.get('files') or {}).items():
+    p = root / rel
+    if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != info.get('sha256'):
+        sys.exit(f'{rel}: missing or hash differs from manifest.json')
+PY
+  mkdir -p "$out/qemu-x86"; cp -a "$x86dir/." "$out/qemu-x86/"
+  python3 - "$x86dir/manifest.json" "$x86dir" > "$out/qemu-x86/component.json" <<'PY'
+import hashlib, json, sys
+m = json.load(open(sys.argv[1]))
+print(json.dumps({'name': 'qemu-x86', 'kind': 'artifact', 'path': sys.argv[2],
+                  'manifest_sha256': hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest(),
+                  'features': m.get('features'),
+                  'qemu': (m.get('sources') or {}).get('qemu'),
+                  'classicmac': (m.get('sources') or {}).get('classicmac'),
+                  'install': '/usr/lib/retroboot/qemu-x86 (hostd winpc.py: Windows 3.11 / 95 / 98 SE)'}))
+PY
+  log "x86 emulator package: $x86pkg"
+elif [ -n "${RB_QEMU_X86_PACKAGE:-}" ] && [ "$RB_QEMU_X86_PACKAGE" != none ]; then
+  die "x86 emulator package $RB_QEMU_X86_PACKAGE missing in $artifacts/qemu"
+elif [ "${RB_REQUIRE_X86:-0}" = 1 ]; then
+  die "no x86 emulator package (linux-x86-rN) in $artifacts/qemu"
+else
+  log "WARNING: no x86 emulator package: Classic Windows PC guests cannot start on this image"
+fi
+if [ -n "${RB_WIN98_BUNDLE:-}" ]; then
+  [ -d "$RB_WIN98_BUNDLE" ] && [ -f "$RB_WIN98_BUNDLE/manifest.json" ] && [ -d "$RB_WIN98_BUNDLE/icons" ] ||
+    die "RB_WIN98_BUNDLE is not a valid Windows 98 bundle: $RB_WIN98_BUNDLE"
+  mkdir -p "$out/win98-theme"
+  cp -a "$RB_WIN98_BUNDLE/." "$out/win98-theme/"
+  find "$out/win98-theme" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
+  python3 - "$out/win98-theme/manifest.json" "$RB_WIN98_BUNDLE" > "$out/win98-theme/component.json" <<'PY'
+import hashlib, json, sys
+p = sys.argv[1]
+json.load(open(p))
+print(json.dumps({
+    'name': 'win98-theme', 'kind': 'bundle', 'path': sys.argv[2],
+    'manifest_sha256': hashlib.sha256(open(p, 'rb').read()).hexdigest(),
+    'install': '/usr/lib/retroboot/win98-theme (hostd + presenter: Windows 98 theme icons)',
+}, indent=2))
+PY
+  log "win98-theme: staged from $RB_WIN98_BUNDLE"
+fi
 # RetroBoot video driver variant (emulator/ndrv): installed beside the QEMU package
 # (never over it, so the package manifest stays as built); hostd verifies it and
 # passes -L <dir> ahead of the package's share/qemu.

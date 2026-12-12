@@ -10,7 +10,8 @@ import { onPlatinum } from '../platinum.js';
 import { ScreenStream, WebAudioSink } from '../kvm/stream.js';
 import { InputController } from '../kvm/input.js';
 import { hw } from '../words.js';
-import { lifecycle } from '../actions.js';
+import { lifecycle, sendCtrlAltDelete } from '../actions.js';
+import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Screen', icon: 'screen' };
 
@@ -32,11 +33,20 @@ const KEYS = [
   ['esc', 'Esc', 'Escape'],
   ['force-quit', 'Force Quit…', 'Command-Option-Escape: force the application to quit'],
 ];
+const WIN_KEYS = [
+  ['esc', 'Esc', 'Escape'],
+];
 const LATCHES = [
   ['shift', 'Shift'],
   ['control', 'Control'],
   ['option', 'Option'],
   ['command', '⌘'],
+];
+const WIN_LATCHES = [
+  ['shift', 'Shift'],
+  ['control', 'Control'],
+  ['option', 'Alt'],
+  ['command', 'Win'],
 ];
 
 function pref(key, dflt) {
@@ -80,9 +90,11 @@ export function render() {
   let audioOn = false;
   let gameBarOpen = pref(GAMEBAR_KEY, touchDevice() ? 'true' : 'false') === 'true';
 
+  const os = osName();
+  const isWin = isWinTheme();
   const title = h('h1', { tabindex: '-1', class: 'page-title' }, 'Screen');
-  const canvas = h('canvas', { class: 'kvm-canvas', width: 640, height: 480, tabindex: '0', role: 'img', 'aria-label': 'Mac OS screen. Click it to use your keyboard and mouse with Mac OS.' });
-  const sink = h('textarea', { class: 'kvm-sink', 'aria-label': 'Keyboard for Mac OS', autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
+  const canvas = h('canvas', { class: 'kvm-canvas', width: 640, height: 480, tabindex: '0', role: 'img', 'aria-label': `${os} screen. Click it to use your keyboard and mouse with ${os}.` });
+  const sink = h('textarea', { class: 'kvm-sink', 'aria-label': `Keyboard for ${os}`, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
   const overlayEl = h('div', { class: 'screen-overlay', hidden: true, role: 'status' });
   // data-screen-drop: files dropped on the picture are copied to the shared volume (filecopy.js).
   const bezel = h('div', { class: 'kvm-bezel', 'data-screen-drop': '' }, canvas);
@@ -128,12 +140,12 @@ export function render() {
     setPref(SIZE_KEY, v);
     layout();
   });
-  const sourcePopup = popup('Show', [['composed', `What the ${hw().display} shows`], ['guest', 'Mac OS only']], 'composed', (v) => stream.setSource(v));
+  const sourcePopup = popup('Show', [['composed', `What the ${hw().display} shows`], ['guest', `${os} only`]], 'composed', (v) => stream.setSource(v));
   const pasteBtn = button('Paste Text…', { className: 'btn-small', onClick: () => pasteDialog() });
   const kbdBtn = button('Keyboard', { className: 'btn-small', onClick: () => sink.focus({ preventScroll: true }) });
   const soundBtn = button('Sound: Off', {
     className: 'btn-small',
-    title: 'Play Mac OS sound in this browser',
+    title: `Play ${os} sound in this browser`,
     onClick: () => toggleAudio(),
   });
   soundBtn.setAttribute('aria-pressed', 'false');
@@ -184,7 +196,7 @@ export function render() {
     touchDevice() ? kbdBtn : null,
     gameBtn,
     touchDevice() ? trackpad : null,
-    ['mac', 'ios'].includes(stream.platform) ? null : altCmd,
+    ['mac', 'ios'].includes(stream.platform) || isWin ? null : altCmd,
     fsAvailable ? fsBtn : null,
   );
 
@@ -194,16 +206,33 @@ export function render() {
     canvas.focus({ preventScroll: true });
   };
   const latchBtns = new Map();
+  const activeKeys = isWin ? WIN_KEYS : KEYS;
+  const activeLatches = isWin ? WIN_LATCHES : LATCHES;
   const keybar = h(
     'div',
     { class: 'screen-keybar', role: 'toolbar', 'aria-label': 'Keys the browser keeps for itself' },
-    ...KEYS.map(([name, label, tip]) => button(label, { className: 'btn-small key-btn', title: tip, ariaLabel: tip, onClick: () => combo(name) })),
+    ...activeKeys.map(([name, label, tip]) => button(label, { className: 'btn-small key-btn', title: tip, ariaLabel: tip, onClick: () => combo(name) })),
+    isWin
+      ? button('Send Ctrl+Alt+Delete to Windows', {
+        className: 'btn-small key-btn',
+        icon: 'recovery',
+        focusKey: 'screen-send-cad',
+        title: 'Send Ctrl+Alt+Delete into Windows',
+        onClick: () => {
+          sendCtrlAltDelete();
+          canvas.focus({ preventScroll: true });
+        },
+      })
+      : null,
     h('span', { class: 'tb-gap' }),
-    button('Shut Down…', { className: 'btn-small key-btn', title: 'The Mac’s Power key: Mac OS asks whether to shut down', onClick: () => combo('power') }),
-    button('Recovery…', { className: 'btn-small key-btn', title: `Opens the RetroBoot window on ${hw().the} (Mac OS keeps running)`, onClick: () => combo('recovery') }),
+    isWin
+      ? null
+      : button('Shut Down…', { className: 'btn-small key-btn', title: 'The Mac’s Power key: Mac OS asks whether to shut down', onClick: () => combo('power') }),
+    button('Recovery…', { className: 'btn-small key-btn', title: `Opens the RetroBoot window on ${hw().the} (${os} keeps running)`, onClick: () => combo('recovery') }),
     h('span', { class: 'tb-gap' }),
-    ...LATCHES.map(([name, label]) => {
-      const b = button(label, { className: 'btn-small latch-btn', title: `${name === 'command' ? 'Command' : label}: held down for the next key or click`, onClick: () => {
+    ...activeLatches.map(([name, label]) => {
+      const tipName = !isWin && name === 'command' ? 'Command' : label;
+      const b = button(label, { className: 'btn-small latch-btn', title: `${tipName}: held down for the next key or click`, onClick: () => {
         input.toggleLatch(name);
         canvas.focus({ preventScroll: true });
       } });
@@ -320,7 +349,7 @@ export function render() {
         typing = msg.state === 'running' ? msg : null;
         if (msg.state === 'error') dialog({ title: 'Can’t type that', icon: 'caution', message: msg.message, buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
         else if (msg.state === 'done' && msg.skipped) {
-          extraNote = `${msg.skipped} character${msg.skipped === 1 ? '' : 's'} could not be typed in Mac OS.`;
+          extraNote = `${msg.skipped} character${msg.skipped === 1 ? '' : 's'} could not be typed in ${os}.`;
           setTimeout(() => ((extraNote = null), update()), 6000);
         }
         break;
@@ -337,7 +366,7 @@ export function render() {
   function refusedOverlay(detail) {
     const code = detail && detail.code;
     if (code === 'remote-screen-off') {
-      return { title: 'The remote screen is off', text: 'Turn it on under Network → Remote Screen to see and use Mac OS from this browser.', actions: [h('a', { class: 'btn btn-small', href: '#/network' }, 'Open Network Settings')] };
+      return { title: 'The remote screen is off', text: `Turn it on under Network → Remote Screen to see and use ${os} from this browser.`, actions: [h('a', { class: 'btn btn-small', href: '#/network' }, 'Open Network Settings')] };
     }
     return { title: 'The screen isn’t available', text: (detail && detail.message) || 'RetroBoot refused the connection.', actions: [button('Try Again', { className: 'btn-small', icon: 'refresh', onClick: () => stream.start() })] };
   }
@@ -350,7 +379,7 @@ export function render() {
   // ---- status bar and overlay -------------------------------------------------------
   function update() {
     const g = (store.status && store.status.guest) || {};
-    const name = g.machine_name || (stream.hello && stream.hello.machine) || 'Mac OS';
+    const name = g.machine_name || (stream.hello && stream.hello.machine) || os;
     const host = (stream.hello && stream.hello.hostname) || (store.status && store.status.host && store.status.host.hostname);
     title.textContent = host ? `${name} on ${host}` : name;
     const s = stream.surface;
@@ -394,9 +423,9 @@ export function render() {
       } else if (displayDown) {
         ov = { title: 'Reconnecting to the display…', text: 'The picture comes back by itself.', actions: [], soft: true };
       } else if (s && s.view === 'black' && g.state === 'stopped') {
-        ov = { title: 'Mac OS is shut down', text: 'Start it to use it from here.', actions: mode === 'control' ? [button('Start Mac OS', { className: 'btn-small', variant: 'default', onClick: () => lifecycle('start') })] : [], soft: true };
+        ov = { title: `${os} is shut down`, text: 'Start it to use it from here.', actions: mode === 'control' ? [button(`Start ${os}`, { className: 'btn-small', variant: 'default', onClick: () => lifecycle('start') })] : [], soft: true };
       } else if (s && s.view === 'stopped') {
-        ov = { title: 'Mac OS isn’t running', text: g.state === 'starting' ? 'Mac OS is starting.' : 'Choose “What the screen shows” to see RetroBoot’s own screen.', actions: [], soft: true };
+        ov = { title: `${os} isn’t running`, text: g.state === 'starting' ? `${os} is starting.` : 'Choose “What the screen shows” to see RetroBoot’s own screen.', actions: [], soft: true };
       } else if (s && s.view === 'hold') {
         ov = { title: '', text: 'Showing the last picture.', actions: [], soft: true, corner: true };
       }
@@ -530,13 +559,13 @@ export function render() {
 
   // ---- paste -----------------------------------------------------------------------------
   async function pasteDialog() {
-    const area = h('textarea', { class: 'paste-text', rows: '6', 'aria-label': 'Text to type in Mac OS' });
+    const area = h('textarea', { class: 'paste-text', rows: '6', 'aria-label': `Text to type in ${os}` });
     const max = (stream.hello && stream.hello.typing && stream.hello.typing.max_chars) || 8000;
     const cps = (stream.hello && stream.hello.typing && stream.hello.typing.chars_per_second) || 20;
     const v = await dialog({
-      title: 'Type Text in Mac OS',
+      title: `Type Text in ${os}`,
       icon: 'note',
-      message: [`RetroBoot types the text into the frontmost Mac OS application, about ${Math.round(cps)} characters a second. Characters Mac OS can’t show are skipped.`],
+      message: [`RetroBoot types the text into the frontmost ${os} application, about ${Math.round(cps)} characters a second. Characters ${os} can’t show are skipped.`],
       content: area,
       buttons: [
         { label: 'Cancel', value: 'cancel' },

@@ -1,6 +1,6 @@
-# Mac disk library
+# Mac & Windows disk library
 
-RetroBoot **6.2.0** includes **29 ready-to-run Macs** right out of the box—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, and **Mac OS X**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a Mac**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+RetroBoot **7.0.0** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a Mac / System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
 
 ![Download a Mac catalog selector](../images/download-a-mac.png)
 
@@ -15,6 +15,9 @@ RetroBoot automatically filters the library to editions your hardware can run an
 | **Early Macs (System 1–5)** *(5 editions)* | **System 1.1 (`v2`, English MacWrite & MacPaint + games)**, System 3.2, **System 3.2 Deluxe**, System 5.0, **System 5.0 Deluxe** | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 | **Mac OS X** *(4 editions)* | Jaguar 10.2.8 (G4), Panther 10.3.9 (G4), Tiger 10.4.11 Period Edition & **Tiger Deluxe** (**Power Mac G5 + ATI Radeon 9800** recommended for Tiger) | x86-64 PCs |
 | **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
+| **Windows 98 SE** *(Base & Deluxe)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
+| **Windows 95 OSR2.5** *(Base & Deluxe)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
+| **Windows 3.11 for Workgroups** *(Base & Deluxe)* | Pre-installed Windows 3.11, Cirrus VGA, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & `POWER.EXE` | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 
 ## Featured & curated editions
 
@@ -25,7 +28,8 @@ RetroBoot automatically filters the library to editions your hardware can run an
 - **Early & Compact Deluxe Editions (`System 1.1 v2` through `System 7.1 v2`):** Ready-to-play black-and-white hard drives for **System 3.2 Deluxe**, **System 5.0 Deluxe**, and **System 6.0.8 Deluxe** (100 MB HD, 35+ monochrome games, After Dark Flying Toasters, MacWrite/MacPaint/Word), plus updated **System 1.1 (`v2`)** with English MacWrite & MacPaint and **System 7.1 (`v2`)** on a full 40 MB drive.
 - **Clean Classic Editions:** Clean bases for **Mac OS 9.2.2 (v6)**, **Mac OS 9.2.1 (v5)**, **Mac OS 8.1 (v3)** (with Apple's Control Strip), **System 7.5.5 (v2)**, Power Mac 7500 clean systems (`7.5.5`, `7.6.1`, `8.1`, `8.6`), and Compact Mac clean systems (`3.2`, `5.0`, `6.0.3`, `6.0.8`).
 - **SuperDeluxe v8 & Deluxe v11 (Mac OS 9.2.2):** **SuperDeluxe v8** includes 59 classic games, Color *The Oregon Trail* v1.2, full After Dark, ClarisWorks 5, Home Page 3, Audion, and SoundEdit 16 ([SuperDeluxe guide](superdeluxe-image.md)); **Deluxe v11** includes 16 classic games, Audion with Groove Salad, After Dark, QuickTime sample movies, and on-demand Myst disc mounting ([Deluxe guide](deluxe-image.md)).
-- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. On `x86_64` PCs, RetroBoot **6.2.0** recommends **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) + ATI Radeon 9800** (`gl=on` Full GL) for **10.4 Tiger** (with guided 128 KB Mac FCode ROM setup), while **10.3.9 Panther Period Edition** runs on **Power Mac G4**; you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web **Machine & Startup**.
+- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. On `x86_64` PCs, RetroBoot **7.0.0** recommends **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) + ATI Radeon 9800** (`gl=on` Full GL) for **10.4 Tiger** (with guided 128 KB Mac FCode ROM setup), while **10.3.9 Panther Period Edition** runs on **Power Mac G4**; you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web **Machine & Startup**.
+- **Windows 3.11, 95 & 98 SE (`winpc` — [Chapter 14](../manual/14-windows-311-95-98.md)):** Base and Deluxe Windows PC editions complete with **RetroBoot Modular BIOS v7.00PG** boot splash, 3dfx Voodoo2 3D (`win95`/`win98`), ORiNOCO Wi-Fi bridging, `Z:` SMB1 file sharing (`\\10.0.2.4\RETROBOOT`), battery reporting, copyright confirmation, and automatic Windows 98 theming across both the local panel and Web UI.
 
 Downloading an edition imports it as an independent Mac alongside your existing ones and creates an automatic **Fresh Install** checkpoint. Add additional third-party HTTPS catalogs anytime via **Image Servers…** ([guide](image-servers.md)).
 

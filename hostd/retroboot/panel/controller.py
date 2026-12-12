@@ -107,6 +107,7 @@ def _missing_rom_for_machine(app, m) -> str | None:
 class Screen:
     doc_id = "screen"
     tick: float | None = None
+    ui_theme: str | None = None
     guest_background_ok = True
     pairing_visible = False
 
@@ -139,6 +140,7 @@ class Panel:
         self.last_doc: dict | None = None
         self._ticker: asyncio.Task | None = None
         self.return_to: Callable[[], Awaitable[None]] | None = None
+        self.win_oobe_active = False
 
     # -- display plumbing ---------------------------------------------------------
     def _background(self, screen: Screen) -> str:
@@ -149,6 +151,8 @@ class Panel:
 
     async def show(self, screen: Screen, background: str | None = None, reset: bool = True) -> None:
         self.screen = screen
+        if getattr(screen, "ui_theme", None) == "platinum":
+            self.win_oobe_active = False
         bg = background or self._background(screen)
         if not self.visible or bg != self.background:
             await self.app.show_scene("panel", background=bg)
@@ -157,16 +161,28 @@ class Panel:
             if self.screen is not screen:
                 return
         doc = screen.doc()
+        doc["theme"] = self._doc_theme(screen)
         if reset:
             doc["reset"] = True
         self.last_doc = doc
         await self.app.presenter.try_request("ui_show", doc=doc)
         self._restart_ticker()
 
+    def _doc_theme(self, screen: Screen) -> str:
+        explicit = getattr(screen, "ui_theme", None)
+        if explicit:
+            return explicit
+        fn = getattr(self.app, "active_ui_theme", None)
+        if callable(fn):
+            return fn()
+        from ..startup import active_ui_theme
+        return active_ui_theme(self.app)
+
     async def refresh(self) -> None:
         if not self.screen or not self.visible:
             return
         doc = self.screen.doc()
+        doc["theme"] = self._doc_theme(self.screen)
         self.last_doc = doc
         await self.app.presenter.try_request("ui_show", doc=doc)
 
@@ -394,7 +410,8 @@ class JobScreen(Screen):
         msg = ui.format_job_status(j.progress, j.message or "Working…")
         items = [ui.text(self.title, "emphasis"), ui.text(msg), ui.progress(j.progress)]
         if self.allow_force:
-            items.append(ui.text("If Mac OS is not responding, you can force it to stop. Unsaved changes may be lost.",
+            noun = _guest_noun(self.app)
+            items.append(ui.text(f"If {noun} is not responding, you can force it to stop. Unsaved changes may be lost.",
                                  "small"))
             items.append(ui.buttons(ui.btn("force", "Force Stop…")))
         if self.allow_cancel and j.cancellable and not j.done.is_set():
@@ -415,12 +432,23 @@ class JobScreen(Screen):
 
 # --- normal-mode screens ---------------------------------------------------------------
 
+def _guest_noun(app, machine=None) -> str:
+    sup = getattr(app, "supervisor", None)
+    m = machine or (sup.machine if sup and sup.active and sup.machine is not None else (sup.active_machine() if sup else None))
+    if m is not None and getattr(m, "winpc", False):
+        return "Windows"
+    if m is None and getattr(app, "active_ui_theme", lambda: "platinum")() == "win98":
+        return "Windows"
+    return "Mac OS"
+
+
 def guest_status_text(app) -> str:
     sup = app.supervisor
+    noun = _guest_noun(app)
     if sup.state in ("running", "stopping") and sup.responsive is False:
-        return "Mac OS is not responding."
-    return {"running": "Mac OS is running.", "starting": "Mac OS is starting.", "paused": "Mac OS is paused.",
-            "stopping": "Mac OS is shutting down.", "stopped": "Mac OS is not running."}.get(sup.state, "")
+        return f"{noun} is not responding."
+    return {"running": f"{noun} is running.", "starting": f"{noun} is starting.", "paused": f"{noun} is paused.",
+            "stopping": f"{noun} is shutting down.", "stopped": f"{noun} is not running."}.get(sup.state, "")
 
 
 def unresponsive_detail(app) -> str | None:
@@ -430,7 +458,7 @@ def unresponsive_detail(app) -> str | None:
         return None
     if sup.unresponsive_reason == "display":
         return "The screen has stopped changing and the pointer does not move. If it stays this way, use Force Restart."
-    return "The emulator stopped answering. If Mac OS stays frozen, use Force Restart."
+    return f"The emulator stopped answering. If {_guest_noun(app)} stays frozen, use Force Restart."
 
 
 class RetroBootWindow(Screen):
@@ -607,6 +635,13 @@ class RetroBootWindow(Screen):
             return True
         return getattr(sup, "family", None) == "pippin"
 
+    def _is_winpc(self) -> bool:
+        sup = self.app.supervisor
+        m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
+        if m is not None and getattr(m, "family", None) == "winpc":
+            return True
+        return getattr(sup, "family", None) == "winpc"
+
     def panes(self) -> list[dict]:
         webproxy = getattr(self.app, "webproxy", None)
         if self._is_pippin():
@@ -639,7 +674,9 @@ class RetroBootWindow(Screen):
             rows.append(ui.row("webhelper", "Modern Web Helper", self._webhelper_summary(), "web"))
         if self.app.bluetooth.capable():
             rows.append(ui.row("bluetooth", "Bluetooth", self._bluetooth_summary(), "bluetooth"))
-        rows += [ui.row("download", "Download a Mac", self._download_summary(), "mac"),
+        dl_label = "Install Windows" if self._is_winpc() else "Download a Mac"
+        dl_icon = "winpc" if self._is_winpc() else "mac"
+        rows += [ui.row("download", dl_label, self._download_summary(), dl_icon),
                  ui.row("update", "Software Update", self._update_summary(), "update"),
                  ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
                  ui.row("diagnostics", "Diagnostics", self._diagnostics_summary(), "profiler")]
@@ -667,7 +704,7 @@ class RetroBootWindow(Screen):
         m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
         idle = "Paused" if sup.paused else "Not running" if not sup.active else None
         out.append(ui.meters(
-            ui.meter(m.name if m else "Mac OS", f"{round(mac * 100)}%" if mac is not None else idle, mac, "mac"),
+            ui.meter(m.name if m else _guest_noun(app), f"{round(mac * 100)}%" if mac is not None else idle, mac, "mac"),
             ui.meter(f"All {cores} processors" if cores and cores > 1 else "Processor",
                      f"{round(host * 100)}%" if host is not None else None, host, "chip")))
         u = app.updates.public()
@@ -679,7 +716,8 @@ class RetroBootWindow(Screen):
         desired = app.settings.desired.get("machine.active")
         running = sup.machine.id if sup.active and sup.machine is not None else None
         if running and desired and desired != running and app.machines.get(desired) is not None:
-            out.append(ui.text(f"“{app.machines.get(desired).name}” starts the next time Mac OS restarts.", "small"))
+            what = "the system restarts" if self._is_winpc() else "Mac OS restarts"
+            out.append(ui.text(f"“{app.machines.get(desired).name}” starts the next time {what}.", "small"))
         return out
 
     def doc(self):
@@ -704,7 +742,18 @@ class RetroBootWindow(Screen):
             items.append(ui.text(self.notice or f"Last problem: {sup.failure.get('message')} "
                                                 f"Evidence {sup.failure.get('evidence')}."))
         is_pippin = self._is_pippin()
-        guest_label = "Pippin" if is_pippin else "Mac OS"
+        is_winpc = self._is_winpc()
+        guest_label = "Pippin" if is_pippin else ("Windows" if is_winpc else "Mac OS")
+        if is_winpc:
+            state = "Windows is paused" if mode == "paused" else (
+                "Windows is running" if mode == "running" else "Windows is shut down"
+            )
+            if frozen:
+                items[0] = ui.columns(ui.icon("caution", 32), ui.stack(ui.text("Windows is not responding.", "emphasis"),
+                                                                       ui.text(frozen, "small")))
+            elif mode == "paused":
+                items[0] = ui.text(f"Windows is paused while you choose. Start Windows to continue starting “{m.name}”."
+                                   if m else "Windows is paused while you choose.")
         items.append(ui.icon_view("pane", rows, self.selected, columns=4, header=f"{len(rows)} items, {state}"))
         items += self.about()
         chosen = self.selected is not None
@@ -740,17 +789,18 @@ class RetroBootWindow(Screen):
                 await p.close()                      # Mac OS goes on starting
             else:
                 m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
+                noun = _guest_noun(self.app, m)
                 miss = _missing_rom_for_machine(self.app, m)
                 if miss:
                     from .g5_oobe import RomDownloadScreen
                     await p.show(RomDownloadScreen(
                         p, kind=miss, back=p.show_recovery,
                         on_ready=lambda: p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
-                                                     "Starting Mac OS", self._after_start),
+                                                     f"Starting {noun}", self._after_start),
                         machine_name=m.name if m else None,
                     ))
                     return
-                await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
+                await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {noun}",
                                   self._after_start)
         elif id in ("power", "poweroff"):
             await p.show(PowerAlert(p, back=p.show_recovery))
@@ -761,7 +811,8 @@ class RetroBootWindow(Screen):
         elif id == "force-shutdown":
             await p.show(ConfirmForce(p, "shutdown", back=self))
         elif id == "restart":                        # (older documents and tests)
-            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), "Restarting Mac OS",
+            noun = _guest_noun(self.app)
+            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), f"Restarting {noun}",
                               self._after_clean, allow_force=True)
         elif id == "shutdown":
             await p.start_job(lambda: self.app.lifecycle_job("shutdown", poweroff=False, origin="panel"),
@@ -820,7 +871,8 @@ class RetroBootWindow(Screen):
         if job.state == SUCCEEDED:
             await self.panel.close()
         else:
-            await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
+            noun = _guest_noun(self.app)
+            await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
 PANES = ("disk", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
@@ -834,10 +886,11 @@ class StartInstaller(Screen):
 
     def doc(self):
         active = self.app.supervisor.active
+        noun = _guest_noun(self.app)
         return ui.alert(self.doc_id, "caution", "Start the RetroBoot Installer?",
-                        ("Mac OS shuts down first, as if you chose Shut Down. " if active else "") +
+                        (f"{noun} shuts down first, as if you chose Shut Down. " if active else "") +
                         "The computer then restarts once into the installer on this card, where you can install "
-                        "RetroBoot again or choose other Macs. If you don’t install, RetroBoot starts as before "
+                        "RetroBoot again or choose other systems. If you don’t install, RetroBoot starts as before "
                         "the next time.",
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("restart", "Restart")))
 
@@ -865,7 +918,8 @@ def start_installer_job(app: "Hostd") -> Job:
             raise JobFailed("The installer is no longer on this card.", None, "no-installer")
         sup = app.supervisor
         if sup.active:
-            job.update(0.1, "Shutting down Mac OS…")
+            noun = "Windows" if (sup.machine is not None and getattr(sup.machine, "winpc", False)) else "Mac OS"
+            job.update(0.1, f"Shutting down {noun}…")
             await sup.job_clean(job, "shutdown", poweroff=False, purpose="host-reboot")
         app.lifecycle.event("installer_tryboot", build=info.get("build"))
         job.update(0.95, "Restarting…")
@@ -897,14 +951,16 @@ class CorruptDiskRecovery(Screen):
     def doc(self):
         mid = self._machine_id()
         m = self.app.machines.get(mid) if mid else None
-        name = m.name if m else (mid or "This Mac")
+        is_win = m is not None and getattr(m, "winpc", False)
+        unit = "PC" if is_win else "Mac"
+        name = m.name if m else (mid or f"This {unit}")
         clean_cp = self.info.get("last_clean_checkpoint")
         fresh_cp = self.info.get("fresh_install_checkpoint")
         can_clean = bool(clean_cp) or callable(getattr(self.app, "restore_last_clean_checkpoint_job", None))
         can_fresh = bool(fresh_cp) or callable(getattr(self.app, "reset_to_fresh_install_job", None))
         detail = (
             f"The disk for “{name}” could not be repaired automatically. A backup snapshot was saved before "
-            "checking the disk. Restore the last clean checkpoint, reset to a fresh install, or choose another Mac."
+            f"checking the disk. Restore the last clean checkpoint, reset to a fresh install, or choose another {unit}."
         )
         btns = []
         if can_clean:
@@ -952,11 +1008,15 @@ class CorruptDiskRecovery(Screen):
             await p.message("stop", "Recovery did not complete.", job.message,
                             then=lambda: p.show(CorruptDiskRecovery(p, self.info)))
             return
+        mid = self._machine_id()
+        m = self.app.machines.get(mid) if mid else None
+        noun = _guest_noun(self.app, m)
+        unit = "PC" if noun == "Windows" else "Mac"
         if self.app.settings.desired.get("startup.autostart"):
             await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
-                              "Starting Mac OS", self._after_start)
+                              f"Starting {noun}", self._after_start)
         else:
-            await p.show_startup_options("The Mac disk was recovered.")
+            await p.show_startup_options(f"The {unit} disk was recovered.")
 
     async def _after_start(self, job):
         if job.state == SUCCEEDED:
@@ -974,11 +1034,12 @@ class Unresponsive(Screen):
 
     def doc(self):
         # Three buttons: wider than the default alert, or the first one is clipped.
-        return ui.alert(self.doc_id, "caution", "Mac OS is not responding.", self.detail,
+        noun = _guest_noun(self.app)
+        return ui.alert(self.doc_id, "caution", f"{noun} is not responding.", self.detail,
                         ui.buttons(ui.btn("force-shutdown", "Force Shut Down…"),
                                    ui.btn("force-restart", "Force Restart…"),
-                                   ui.btn("cancel", "Return to Mac OS", default=True)),
-                        extra=[ui.text("Unsaved changes may be lost if you force Mac OS to stop.", "small")],
+                                   ui.btn("cancel", f"Return to {noun}", default=True)),
+                        extra=[ui.text(f"Unsaved changes may be lost if you force {noun} to stop.", "small")],
                         width=500)
 
     async def action(self, id, values):
@@ -998,12 +1059,13 @@ class ConfirmForce(Screen):
         self.kind, self.back = kind, back
 
     def doc(self):
+        noun = _guest_noun(self.app)
         if self.kind == "restart":
-            msg, label = "Force Mac OS to restart?", "Force Restart"
+            msg, label = f"Force {noun} to restart?", "Force Restart"
         else:
-            msg, label = "Force Mac OS to stop and shut down this computer?", "Force Shut Down"
+            msg, label = f"Force {noun} to stop and shut down this computer?", "Force Shut Down"
         return ui.alert(self.doc_id, "stop", msg,
-                        "Unsaved changes may be lost. Use this only if Mac OS is not responding.",
+                        f"Unsaved changes may be lost. Use this only if {noun} is not responding.",
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("force", label)))
 
     async def action(self, id, values):
@@ -1013,12 +1075,13 @@ class ConfirmForce(Screen):
             else:
                 await self.panel.close()
             return
+        noun = _guest_noun(self.app)
         if self.kind == "restart":
             await self.panel.start_job(lambda: self.app.lifecycle_job("force-restart", origin="panel"),
-                                       "Forcing Mac OS to restart", self._after)
+                                       f"Forcing {noun} to restart", self._after)
         else:
             await self.panel.start_job(lambda: self.app.lifecycle_job("force-stop", poweroff=True, origin="panel"),
-                                       "Forcing Mac OS to stop", self._after)
+                                       f"Forcing {noun} to stop", self._after)
 
     async def _after(self, job: Job):
         eid = (job.result or {}).get("evidence") if isinstance(job.result, dict) else None
@@ -1041,11 +1104,12 @@ class ForceRebootAlert(Screen):
 
     def doc(self):
         active = bool(self.app.supervisor.active)
+        noun = _guest_noun(self.app)
         return ui.alert(
             self.doc_id, "stop", "Force reboot or restart?",
-            "Unsaved changes in Mac OS may be lost. Use Shut Down… first if Mac OS is still responding.",
+            f"Unsaved changes in {noun} may be lost. Use Shut Down… first if {noun} is still responding.",
             ui.buttons(ui.btn("cancel", "Cancel", default=True),
-                       ui.btn("force-restart-mac", "Force Restart Mac OS", disabled=not active),
+                       ui.btn("force-restart-mac", f"Force Restart {noun}", disabled=not active),
                        ui.btn("force-reboot-host", "Force Reboot Computer")))
 
     async def action(self, id, values):
@@ -1055,9 +1119,10 @@ class ForceRebootAlert(Screen):
             else:
                 await self.panel.close()
             return
+        noun = _guest_noun(self.app)
         if id == "force-restart-mac":
             await self.panel.start_job(lambda: self.app.lifecycle_job("force-restart", origin="panel"),
-                                       "Forcing Mac OS to restart", self._after_mac)
+                                       f"Forcing {noun} to restart", self._after_mac)
         elif id == "force-reboot-host":
             await self.panel.start_job(lambda: self.app.host_job("reboot", force=True, origin="panel"),
                                        "Forcing computer to reboot", self._after_host)
@@ -1067,7 +1132,8 @@ class ForceRebootAlert(Screen):
         if job.state == SUCCEEDED:
             await self.panel.close()
             return
-        await self.panel.message("stop", "Mac OS could not be restarted.",
+        noun = _guest_noun(self.app)
+        await self.panel.message("stop", f"{noun} could not be restarted.",
                                  f"{job.message} Evidence {eid}." if eid else job.message,
                                  then=self.panel.show_recovery)
 
@@ -1115,7 +1181,7 @@ class FailureAlert(Screen):
                 await self.panel.show(RomDownloadScreen(
                     self.panel, kind=miss, back=lambda: self.panel.show(self),
                     on_ready=lambda: self.panel.start_job(
-                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                        lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {_guest_noun(self.app, m)}", self._after),
                     machine_name=m.name if m else None,
                 ))
         elif id == "restart":
@@ -1125,11 +1191,11 @@ class FailureAlert(Screen):
                 await self.panel.show(RomDownloadScreen(
                     self.panel, kind=miss, back=lambda: self.panel.show(self),
                     on_ready=lambda: self.panel.start_job(
-                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                        lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {_guest_noun(self.app, m)}", self._after),
                     machine_name=m.name if m else None,
                 ))
                 return
-            await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
+            await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {_guest_noun(self.app, m)}",
                                        self._after)
 
     async def _after(self, job: Job):
@@ -1139,7 +1205,7 @@ class FailureAlert(Screen):
             sup = self.app.supervisor
             if not isinstance(self.panel.screen, FailureAlert):
                 f = sup.failure or {}
-                await self.panel.show_failure("Mac OS could not start.", f.get("message") or job.message,
+                await self.panel.show_failure(f"{_guest_noun(self.app)} could not start.", f.get("message") or job.message,
                                               f.get("evidence"))
 
 
@@ -3170,12 +3236,14 @@ class StartupDisk(Screen):
             parts = []
             if m.needs_cd():
                 size = (m.meta.get("source") or {}).get("size_bytes")
-                parts.append(("No Mac OS X yet" if m.osx else "No Mac OS yet")
-                             + (f" · {ui.human_bytes(size)} disk" if size else ""))
+                empty_lbl = "No Windows yet" if getattr(m, "winpc", False) else ("No Mac OS X yet" if m.osx else "No Mac OS yet")
+                parts.append(empty_lbl + (f" · {ui.human_bytes(size)} disk" if size else ""))
             else:
                 from ..catalogs import os_label
-                parts.append(os_label(m.meta.get("os_version")) or "Mac OS")    # "8.1" reads "Mac OS 8.1"
-            if m.quadra:
+                parts.append(os_label(m.meta.get("os_version")) or ("Windows" if getattr(m, "winpc", False) else "Mac OS"))    # "8.1" reads "Mac OS 8.1"
+            if getattr(m, "winpc", False):
+                parts.append("Windows PC")
+            elif m.quadra:
                 parts.append(FAMILY_LABELS[QUADRA800])          # "Mac OS 8.1 · 68k"
             elif getattr(m, "compact68k", False):
                 from .. import compact68k
@@ -3197,26 +3265,32 @@ class StartupDisk(Screen):
             elif m.id == desired and running:
                 parts.append("Starts next")
             icon_name = "pippin" if getattr(m, "family", None) == "pippin" else (
-                "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "disk"
+                "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else (
+                    "winpc" if getattr(m, "family", None) == "winpc" else "disk"
+                )
             )
             rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=m.id == desired))
         sel = app.machines.get(self.selected) if self.selected else None
-        items = [ui.text("Choose the Mac that starts with this computer."),
+        is_win_theme = getattr(app, "active_ui_theme", lambda: "platinum")() == "win98"
+        items = [ui.text("Choose the system that starts with this computer." if is_win_theme else "Choose the Mac that starts with this computer."),
                  ui.lst("machine", rows, self.selected, rows=5),
                  ui.buttons(ui.btn("setup-system", "Set Up Mac or Pippin…", align="left"),
-                            ui.btn("download", "Download a Mac…", align="left"),
+                            ui.btn("download", "Install Windows…" if is_win_theme else "Download a Mac…", align="left"),
                             ui.btn("new", "New Blank Disk…", align="left"),
-                            ui.btn("cd", "Start Up from Disc…" if sel and sel.osx else "Start Up from CD…",
+                            ui.btn("cd", "Start Up from Disc…" if sel and (sel.osx or getattr(sel, "winpc", False)) else "Start Up from CD…",
                                    align="left", disabled=sel is None))]
         if running and desired and desired != running and desired in ids:
             name = app.machines.get(desired).name
-            items.append(ui.text(f"“{name}” starts the next time Mac OS restarts.", "small"))
+            items.append(ui.text(f"“{name}” starts the next time the system restarts." if is_win_theme
+                                 else f"“{name}” starts the next time Mac OS restarts.", "small"))
             items.append(ui.buttons(ui.btn("restart", "Restart Now")))
         startup = app.machines.get(desired) if desired else None
         osx = bool(startup and startup.osx)
+        winpc_s = bool(startup and getattr(startup, "winpc", False))
         items.append(ui.group("When This Computer Starts", [
-            ui.checkbox("autostart", "Start Mac OS automatically", app.settings.desired["startup.autostart"]),
-            ui.checkbox("progress", "Show progress while Mac OS starts",
+            ui.checkbox("autostart", "Start Windows automatically" if winpc_s else "Start Mac OS automatically",
+                        app.settings.desired["startup.autostart"]),
+            ui.checkbox("progress", "Show BIOS splash while Windows starts" if winpc_s else "Show progress while Mac OS starts",
                         app.settings.desired.get("startup.progress_indicator", True), disabled=osx),
             ui.text("Mac OS X shows its own startup screen and progress.", "small") if osx else None]))
         if self.usb_drives:
@@ -3239,7 +3313,8 @@ class StartupDisk(Screen):
                                 ui.btn("options", "Options…", align="left", disabled=sel is None),
                                 ui.btn("checkpoints", "Checkpoints…", align="left", disabled=sel is None),
                                 ui.btn("cancel", "Done", default=not use),
-                                ui.btn("use", "Use This Mac", default=use, disabled=not use)))
+                                ui.btn("use", "Use This PC" if (sel and getattr(sel, "winpc", False)) else "Use This Mac",
+                                       default=use, disabled=not use)))
         return ui.window(self.doc_id, "Startup Disk", items, width=540)
 
     async def change(self, id, value):
@@ -3376,6 +3451,8 @@ class MacOptions(Screen):
         self.g5_gl_mode = str(cur.get("g5_gl_mode") or self.app.settings.desired.get("display.g5_gl_mode", "on"))
         self.pippin_ram_mb = str(cur.get("ram_mb") or self.app.settings.desired.get("pippin.ram_mb", 13))
         self.pippin_video = str(cur.get("video_out") or self.app.settings.desired.get("pippin.video_out", "ntsc"))
+        self.winpc_ram_mb = str(cur.get("winpc_ram_mb") or self.app.settings.desired.get("machine.winpc_ram_mb", "auto"))
+        self.winpc_3d = str(cur.get("winpc_3d") or self.app.settings.desired.get("display.winpc_3d", "auto"))
         if m is not None and getattr(m, "compact68k", False):
             from .. import compact68k
             self.compact_model = compact68k.model_of(m)
@@ -3436,6 +3513,30 @@ class MacOptions(Screen):
         if m is None:
             return ui.alert(self.doc_id, "caution", "That Mac is no longer available.", None,
                             ui.buttons(ui.btn("cancel", "OK", default=True)))
+        if getattr(m, "family", None) == "winpc":
+            max_ram = getattr(getattr(self.app, "platform", None), "winpc_ram_max_mb", 512)
+            ram_vals = [c for c in schema.BY_KEY["machine.winpc_ram_mb"].choices
+                        if c == "auto" or (isinstance(c, int) and c <= max_ram)]
+            ram_opts = [(str(v), "Automatic" if v == "auto" else f"{v} MB") for v in ram_vals]
+            is_311 = getattr(m, "guest_os", "") == "win311"
+            d3_opts = [("auto", "Automatic"), ("on", "On (3dfx Voodoo2)"), ("off", "Off (2D VGA)")]
+            items = [
+                ui.columns(
+                    ui.icon("winpc", 32),
+                    ui.stack(
+                        ui.text(f"Options for “{m.name}”", "emphasis"),
+                        ui.text("Shared with Web Settings. Changes take effect on Windows restart.", "small"),
+                    ),
+                ),
+                ui.popup("winpc_ram_mb", "Memory (RAM):", ram_opts, self.winpc_ram_mb),
+                ui.popup("winpc_3d", "3dfx Voodoo2 3D:", d3_opts, "off" if is_311 else self.winpc_3d,
+                         disabled=is_311),
+                ui.text("3dfx Voodoo2 3D requires Windows 95 or Windows 98 SE.", "small") if is_311 else None,
+            ]
+            if self.error:
+                items.append(ui.text(self.error, "emphasis"))
+            items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)))
+            return ui.window(self.doc_id, "Windows PC Options", items, width=480)
         if getattr(m, "family", None) == "pippin":
             items = [
                 ui.columns(
@@ -3581,6 +3682,10 @@ class MacOptions(Screen):
             self.compact_ram_kb = str(value)
         elif id == "compact_rom_disk":
             self.compact_rom_disk = bool(value)
+        elif id == "winpc_ram_mb":
+            self.winpc_ram_mb = str(value)
+        elif id == "winpc_3d":
+            self.winpc_3d = str(value)
 
     async def action(self, id, values):
         if id == "cancel":
@@ -3616,6 +3721,13 @@ class MacOptions(Screen):
                 changes["rom_disk"] = bool(values.get("compact_rom_disk", self.compact_rom_disk))
         elif getattr(m, "oldworld", False):
             changes = {"ram_mb": int(values.get("ram", self.ram))}
+        elif getattr(m, "family", None) == "winpc":
+            rstr = str(values.get("winpc_ram_mb", self.winpc_ram_mb))
+            rval: Any = "auto" if rstr == "auto" else (int(rstr) if rstr.isdecimal() else rstr)
+            changes = {
+                "winpc_ram_mb": rval,
+                "winpc_3d": str(values.get("winpc_3d", self.winpc_3d)),
+            }
         elif getattr(m, "family", None) == "pippin":
             changes = {
                 "ram_mb": int(values.get("pippin_ram_mb", self.pippin_ram_mb)),
@@ -3848,9 +3960,12 @@ class NewBlankDisk(Screen):
         ]
         family_item = (ui.radio("family", "Kind of Mac:", family_opts, self.family)
                        if len(kinds) > 1 else ui.text(f"Kind of Mac: {kind['label']}", "small"))
-        items = [ui.columns(ui.icon("disk", 32),
-                            ui.stack(ui.text("Make an empty disk for a new Mac.", "emphasis"),
-                                     ui.text("To install Mac OS X on it, start it up from an install disc."
+        items = [ui.columns(ui.icon("winpc" if self.family == "winpc" else "disk", 32),
+                            ui.stack(ui.text("Make an empty disk for a new system." if self.family == "winpc"
+                                             else "Make an empty disk for a new Mac.", "emphasis"),
+                                     ui.text("To install Windows on it, start it up from a Windows CD or ISO."
+                                             if self.family == "winpc" else
+                                             "To install Mac OS X on it, start it up from an install disc."
                                              if self.guest_os != "classic" else
                                              "To install Mac OS on it, start it up from a Mac OS CD."))),
                  ui.field("name", "Name:", self.name, max_length=63),
@@ -3894,8 +4009,12 @@ class NewBlankDisk(Screen):
         ]:
             if value != self.family:
                 self.family = str(value)
-                self.guest_os = "classic"
-                self.size = str(self.kind()["default_gb"])
+                new_kind = self.kind()
+                if self.family == "winpc" and new_kind.get("guest_os_choices"):
+                    self.guest_os = new_kind["guest_os_choices"][0]["value"]
+                else:
+                    self.guest_os = "classic"
+                self.size = str(new_kind["default_gb"])
                 self.error = None
             await self.panel.refresh()
         elif id == "guest_os" and value in [c["value"] for c in self.kind().get("guest_os_choices", [])]:
@@ -3963,7 +4082,9 @@ class NewBlankDisk(Screen):
             return
         await self.panel.message(
             "note", f"“{m['name']}” is ready.",
-            ("To install Mac OS X on it, connect an install CD or DVD (or add a disc image), "
+            ("To install Windows on it, attach a Windows CD/ISO in Media Library, then choose Start Up from Disc."
+             if self.family == "winpc" else
+             "To install Mac OS X on it, connect an install CD or DVD (or add a disc image), "
              "then choose Start Up from Disc." if self.guest_os != "classic" else
              "To install Mac OS on it, put a Mac OS CD in this computer's CD-ROM drive (or add a CD image), "
              "then choose Start Up from CD."), then=lambda: self.disk.reopen(m["id"]))
@@ -4026,12 +4147,13 @@ class StartFromCD(Screen):
     def doc(self):
         m = self.app.machines.get(self.machine_id)
         if m is None:
-            return ui.alert(self.doc_id, "caution", "That Mac isn't on this computer anymore.", None,
+            return ui.alert(self.doc_id, "caution", "That system isn't on this computer anymore.", None,
                             ui.buttons(ui.btn("cancel", "OK", default=True)))
         sup = self.app.supervisor
         blank = m.needs_cd()
-        disc = "disc" if m.osx else "CD"
-        system = "Mac OS X" if m.osx else "Mac OS"
+        is_win = getattr(m, "winpc", False)
+        disc = "disc" if (m.osx or is_win) else "CD"
+        system = "Windows" if is_win else ("Mac OS X" if m.osx else "Mac OS")
         if blank:
             lead = f"“{m.name}” starts up from the {disc} you choose. Its installer can install {system} on the empty disk."
         else:
@@ -4044,17 +4166,20 @@ class StartFromCD(Screen):
             if m.osx:
                 what = ("The disc drive is empty. Put a Mac OS X install disc in it." if self.drives else
                         "Connect a USB CD or DVD drive with a Mac OS X install disc, or add a disc image to Files on the web page.")
+            elif is_win:
+                what = ("The disc drive is empty. Put a Windows CD in it." if self.drives else
+                        "Connect a USB CD or DVD drive with a Windows CD, or add a disc image to Files on the web page.")
             elif self.drives:
                 what = "The CD-ROM drive is empty. Put a Mac OS CD in it."
             else:
                 what = "Connect a CD-ROM drive (USB) with a Mac OS CD in it, or add a CD image to Files on the web page."
             items.append(ui.text(what))
         if sup.active:
-            items.append(ui.text("Mac OS restarts. Save your work in Mac OS first.", "small"))
+            items.append(ui.text(f"{system} restarts. Save your work in {system} first.", "small"))
         items.append(ui.buttons(ui.btn("cancel", "Cancel"),
                                 ui.btn("start", "Restart" if sup.active else "Start Up", default=True,
                                        disabled=not self.selected)))
-        return ui.window(self.doc_id, "Start Up from Disc" if m.osx else "Start Up from CD", items, width=480)
+        return ui.window(self.doc_id, "Start Up from Disc" if (m.osx or is_win) else "Start Up from CD", items, width=480)
 
     async def change(self, id, value):
         if id == "cd":
@@ -4067,20 +4192,26 @@ class StartFromCD(Screen):
             return
         if id == "start" and self.selected:
             src = self.selected
+            m = self.app.machines.get(self.machine_id)
+            disc = "disc" if (m is not None and (m.osx or getattr(m, "winpc", False))) else "CD"
             await self.panel.start_job(lambda: self.app.cd_start_job(self.machine_id, src, origin="panel"),
-                                       "Starting up from the CD", self._after, allow_force=True)
+                                       f"Starting up from the {disc}", self._after, allow_force=True)
 
     async def _after(self, job):
         if job.state == SUCCEEDED:
             if isinstance(self.panel.screen, JobScreen):
                 await self.panel.close()
             return
-        await self.panel.message("caution", "Mac OS could not start up from the CD.", job.message,
+        m = self.app.machines.get(self.machine_id)
+        is_win = m is not None and getattr(m, "winpc", False)
+        noun = "Windows" if is_win else "Mac OS"
+        disc = "disc" if (m is not None and (m.osx or is_win)) else "CD"
+        await self.panel.message("caution", f"{noun} could not start up from the {disc}.", job.message,
                                  then=lambda: self.disk.reopen())
 
 
 class NeedsCD(Screen):
-    """A start was refused: a blank disk without Mac OS and no CD to install it from."""
+    """A start was refused: a blank disk without an OS and no CD to install it from."""
     doc_id = "needs-cd"
 
     def __init__(self, panel, name: str, blank: bool):
@@ -4089,10 +4220,11 @@ class NeedsCD(Screen):
 
     def doc(self):
         from ..supervisor import needs_cd_parts
-        machine = self.app.supervisor.active_machine()
+        machine = self.app.supervisor.machine or self.app.supervisor.active_machine()
         osx = bool(machine and machine.osx)
-        lead, detail = needs_cd_parts(self.name, self.blank, osx)
-        msg = (lead if osx else
+        winpc = bool(machine and getattr(machine, "winpc", False)) or _guest_noun(self.app) == "Windows"
+        lead, detail = needs_cd_parts(self.name, self.blank, osx, winpc=winpc)
+        msg = (lead if (osx or winpc) else
                f"There's no Mac OS on “{self.name}” yet." if self.blank else "The CD isn't available anymore.")
         return ui.alert(self.doc_id, "note", msg, detail,
                         ui.buttons(ui.btn("options", "Startup Options…"),
@@ -4117,6 +4249,8 @@ class ConfirmRestore(Screen):
         machine = self.app.machines.get(self.machine_id)
         detail = ("Mac OS X shuts down first. Its disk and startup memory return to this checkpoint; "
                   "changes made since then will be replaced." if machine is not None and machine.osx else
+                  "Windows shuts down first. Everything changed on its disk since the checkpoint will be replaced."
+                  if machine is not None and getattr(machine, "winpc", False) else
                   "Mac OS shuts down first. Everything changed on its disk since the checkpoint will be replaced.")
         return ui.alert(self.doc_id, "caution", "Restore this checkpoint?", detail,
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("restore", "Restore")))
@@ -5196,7 +5330,8 @@ class RpiOobeStartupMac(Screen):
         if job.state == SUCCEEDED:
             await self.panel.close()
         else:
-            await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
+            noun = _guest_noun(self.app)
+            await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
     async def _after_download(self, panel: Panel, job: Job, back) -> None:
         if stopped_by_user(job):

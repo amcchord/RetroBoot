@@ -199,6 +199,7 @@ rb_rect field_inner(const rb_node *n)
 
 static int field_text_w(rbui *ui, rb_node *n, int upto)
 {
+    const rbf_font *f = ui_ctrl_font(ui);
     if (field_masked(n)) {
         int count = 0;
         size_t i = 0;
@@ -206,9 +207,9 @@ static int field_text_w(rbui *ui, rb_node *n, int upto)
             rbf_utf8_next(n->buf, (size_t)upto, &i);
             ++count;
         }
-        return count * rbf_advance(ui->f_sys, 0x2022);
+        return count * rbf_advance(f, 0x2022);
     }
-    return rbf_width(ui->f_sys, n->buf, (size_t)upto);
+    return rbf_width(f, n->buf, (size_t)upto);
 }
 
 int field_offset_x(rbui *ui, rb_node *n, int off)
@@ -232,10 +233,11 @@ int field_x_to_offset(rbui *ui, rb_node *n, int x)
     /* x relative to the text origin (scroll applied by the caller). */
     size_t i = 0;
     int w = 0;
+    const rbf_font *f = ui_ctrl_font(ui);
     while (i < (size_t)n->len) {
         size_t j = i;
         uint32_t cp = rbf_utf8_next(n->buf, (size_t)n->len, &j);
-        int a = field_masked(n) ? rbf_advance(ui->f_sys, 0x2022) : rbf_advance(ui->f_sys, cp);
+        int a = field_masked(n) ? rbf_advance(f, 0x2022) : rbf_advance(f, cp);
         if (x < w + a / 2) break;
         w += a;
         i = j;
@@ -247,7 +249,7 @@ int field_x_to_offset(rbui *ui, rb_node *n, int x)
 
 int button_width(const rbui *ui, const rb_node *b)
 {
-    int w = tx_width(ui->f_sys, 1, b->text, b->text ? strlen(b->text) : 0) + 24;
+    int w = tx_width(ui_ctrl_font(ui), 1, b->text, b->text ? strlen(b->text) : 0) + 24;
     if (b->width_hint > w) w = b->width_hint;
     return w < RB_BUTTON_MIN_W ? RB_BUTTON_MIN_W : w;
 }
@@ -255,7 +257,7 @@ int button_width(const rbui *ui, const rb_node *b)
 rb_rect radio_opt_rect(const rbui *ui, const rb_node *n, int i)
 {
     const char *l = n->opts[i].label;
-    int tw = tx_width(ui->f_sys, 1, l, strlen(l));
+    int tw = tx_width(ui_ctrl_font(ui), 1, l, strlen(l));
     int maxw = n->r.x + n->r.w - n->ctl.x;
     int w = 18 + tw + 4;
     if (w > maxw + 2) w = maxw + 2;
@@ -272,7 +274,7 @@ slider_parts slider_geom(const rbui *ui, const rb_node *n)
     slider_parts s;
     int x = n->r.x, y = n->r.y;
     s.label_x = x;
-    int lw = n->text && n->text[0] ? tx_width(ui->f_sys, 1, n->text, strlen(n->text)) : 0;
+    int lw = n->text && n->text[0] ? tx_width(ui_ctrl_font(ui), 1, n->text, strlen(n->text)) : 0;
     int tw = n->width_hint > 0 ? n->width_hint : SLIDER_TRACK_W;
     if (n->r.w > 0 && lw > 0) {
         int rest = (n->icon >= 0 ? 16 + 6 : 0) + tw + (n->icon2 >= 0 ? 7 + 16 : 0);
@@ -319,14 +321,15 @@ int qr_module(const rb_node *n, int avail_w)
 static int label_text_w(const rbui *ui, const rb_node *n)
 {
     if (!n->text || !n->text[0]) return 0;
-    return tx_width(ui->f_sys, 1, n->text, strlen(n->text));
+    return tx_width(ui_ctrl_font(ui), 1, n->text, strlen(n->text));
 }
 
 static int popup_natural_w(const rbui *ui, const rb_node *n)
 {
     int maxw = 0;
+    const rbf_font *f = ui_ctrl_font(ui);
     for (int i = 0; i < n->nopts; ++i) {
-        int tw = tx_width(ui->f_sys, 1, n->opts[i].label, strlen(n->opts[i].label));
+        int tw = tx_width(f, 1, n->opts[i].label, strlen(n->opts[i].label));
         if (tw > maxw) maxw = tw;
     }
     return maxw + 41;
@@ -690,8 +693,9 @@ void layout_doc(rbui *ui)
     int W = d->width;
     if (W > ui->cw - 16) W = ui->cw - 16;
     if (W < 160) W = 160;
-    int extra = pt_window_extra_h(titled);
-    int cw = W - 12;                                   /* content width */
+    int w98 = ui->theme == RBUI_THEME_WIN98;
+    int extra = w98 ? w98_window_extra_h(titled) : pt_window_extra_h(titled);
+    int cw = W - (w98 ? 2 * W98_FRAME : 2 * PT_FRAME);   /* content width */
     int tx = RB_MARGIN, tw = cw - 2 * RB_MARGIN;       /* item column (content relative) */
     if (is_alert && d->alert_icon >= 0) {
         tx = RB_MARGIN + 2 + 32 + ALERT_ICON_GAP;
@@ -719,7 +723,7 @@ void layout_doc(rbui *ui)
     int fx = (ui->cw - W) / 2, fy = (ui->ch - H) / 2;
     if (fy < 0) fy = 0;
     ui->frame = rr(fx, fy, W, H);
-    ui->content = pt_window_content(ui->frame, titled);
+    ui->content = w98 ? w98_window_content(ui->frame, titled) : pt_window_content(ui->frame, titled);
     rb_rect c = ui->content;
 
     int gap_above_buttons = (ui->scrollable && !ui->pinned_band) ? 12 : 16;
@@ -766,8 +770,9 @@ void menu_layout(rbui *ui)
     if (!n || n->nopts == 0) return;
     rb_rect b = ui_node_screen(ui, n, n->ctl);
     int maxw = 0;
+    const rbf_font *f = ui_ctrl_font(ui);
     for (int i = 0; i < n->nopts; ++i) {
-        int tw = tx_width(ui->f_sys, 1, n->opts[i].label, strlen(n->opts[i].label));
+        int tw = tx_width(f, 1, n->opts[i].label, strlen(n->opts[i].label));
         if (tw > maxw) maxw = tw;
     }
     int w = maxw + 20 + 18;

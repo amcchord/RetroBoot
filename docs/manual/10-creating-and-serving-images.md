@@ -170,10 +170,10 @@ RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIE
 | Field | Type | Allowed Values / Notes |
 | --- | --- | --- |
 | `name` | string | Display name for the machine (truncated to 100 characters) |
-| `machineFamily` | string | `"powerMacG4"` (default if omitted), `"quadra800"`, `"compact68k"`, `"oldworldPpc"` (`"oldworld-ppc"` / `"pmac7500"`), or `"powerMacOSX"` |
+| `machineFamily` | string | `"powerMacG4"` (default if omitted), `"quadra800"`, `"compact68k"`, `"oldworldPpc"` (`"oldworld-ppc"` / `"pmac7500"`), `"powerMacOSX"`, or `"windowsPC"` |
 | `compactModel` | string | For `compact68k`: `"mac128k"`, `"mac512k"`, `"macplus"`, `"macse-fdhd"`, or `"macclassic"` |
 | `romDisk` | boolean | For `compact68k` (`"macclassic"`): enables Classic `rom-disk=on` built-in System 6.0.3 boot ROM |
-| `guestOS` | string | `"classic"` (default), `"macosx-10.2"`, `"macosx-10.3"`, or `"macosx-10.4"`. Must be `macosx-*` if and only if `machineFamily` is `"powerMacOSX"` |
+| `guestOS` | string | `"classic"` (default), `"macosx-10.2"`, `"macosx-10.3"`, `"macosx-10.4"`, or Windows PC (`"win311"`, `"win95"`, `"win98"` when `machineFamily` is `"windowsPC"`) |
 | `ramMB` | integer | Suggested RAM in MiB (e.g., `128`, `512`, `1024`, `2048`) |
 | `useG4CPU` | boolean | `true` for PowerPC G4 (`7400`); `false` sets default `cpu` to `"g3"` on PowerPC Classic |
 | `width` | integer | Default screen width in pixels (e.g., `800`, `1024`) |
@@ -185,7 +185,7 @@ RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIE
 | `diskSizeGB` | integer | Nominal disk capacity in GB |
 | `directFramebuffer` | boolean | Default `false`. Opts PowerPC Classic into `untracked-vram=on` dirty-row scanning for games that write VRAM directly without dirty-page faults |
 | `osxDisplaySetup` | string | Only `"firmware-desktop-1"` is accepted, and only when `guestOS` is `"macosx-10.4"`. Enables paired 1280×800 EDID / 1920×1080 desktop handling with ATI Radeon |
-| `recommendedSettings` | object | Optional per-Mac defaults applied on import (`ram_mb`, `osx_ram_mb`, `graphics`, `guest_adapter`, `cpu`; integers or strings up to 40 characters) |
+| `recommendedSettings` | object | Optional per-machine defaults applied on import (`ram_mb`, `osx_ram_mb`, `winpc_ram_mb`, `winpc_3d`, `graphics`, `guest_adapter`, `cpu`; integers or strings up to 40 characters) |
 
 *(ClassicMac templates also commonly include `"diskImageName": "disk.img"` and `"bootFromCD": false`; `catalog.py` safely ignores those two legacy keys during import.)*
 

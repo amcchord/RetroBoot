@@ -29,6 +29,7 @@ struct rb_boot_background {
     const char *art;      /* Platinum bundle icon (.rbi), NULL = built-in art */
     double value;         /* bar progress drawn (0 for GRUB) */
     bool light_off;       /* the green light off (renders of the blink; GRUB: on) */
+    struct rb_bios_config bios; /* winpc BIOS POST settings */
     /* results */
     int checker_multiple;
     int art_source;

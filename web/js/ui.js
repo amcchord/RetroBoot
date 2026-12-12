@@ -3,13 +3,14 @@
 import { h, uid, copyText } from './util.js';
 import { pixelIcon, lineIcon } from './icons.js';
 import { friendlyMessage } from './api.js';
+import { isWinTheme, osName } from './theme.js';
 
 /**
  * A Platinum document window: frame, pinstriped title bar with close/zoom/collapse
  * boxes, and a content area.  title may be a string or a node (e.g. the page's h1).
  * boxes: any of 'close' | 'zoom' | 'collapse'; onBox(kind) handles clicks.
  */
-export function docWindow({ title, icon, id, className, boxes = [], onBox, labelledBy, headingLevel = 2 }, ...body) {
+export function docWindow({ title, icon, id, className, boxes = [], onBox, labelledBy, headingLevel = 2, statusbar = false }, ...body) {
   const headingId = uid('doc');
   const heading = title instanceof Node ? title : h(`h${headingLevel}`, { id: headingId }, title);
   if (title instanceof Node && !heading.id) heading.id = headingId;
@@ -25,14 +26,25 @@ export function docWindow({ title, icon, id, className, boxes = [], onBox, label
   );
   const bar = h('div', { class: 'doc-title' }, h('span', { class: 'doc-stripes', 'aria-hidden': 'true' }), titleText, ...boxEls);
   const bodyEl = h('div', { class: 'doc-body' }, ...body);
+  const sbMain = statusbar ? h('span', { class: 'win98-sb-pane win98-sb-main' }, '') : null;
+  const sbSide = statusbar ? h('span', { class: 'win98-sb-pane win98-sb-side' }, '') : null;
+  const sbEl = statusbar ? h('div', { class: 'win98-statusbar', 'aria-hidden': 'true' }, sbMain, sbSide, h('span', { class: 'win98-sb-grip' })) : null;
   const el = h(
     'section',
     { class: ['doc', boxes.includes('zoom') && 'has-zoom', boxes.includes('close') && 'has-close', className], id, 'aria-labelledby': labelledBy || heading.id },
     bar,
     bodyEl,
+    sbEl,
   );
   el.body = bodyEl;
   el.titleText = titleText;
+  el.setStatus = (mainText = '', sideText = '') => {
+    if (sbMain) sbMain.textContent = mainText;
+    if (sbSide) {
+      sbSide.textContent = sideText;
+      sbSide.hidden = !sideText;
+    }
+  };
   snapTitle(el);
   return el;
 }
@@ -50,6 +62,7 @@ function snapTitle(doc) {
         if (!d || !d.titleText) continue;
         const t = d.titleText;
         t.style.marginLeft = '0px';
+        if (isWinTheme()) continue;
         const W = d.offsetWidth - 1;
         const tw = t.offsetWidth - 5;
         if (W > 0 && tw > 0) t.style.marginLeft = `${Math.max(0, Math.floor((W - tw) / 2) - 3)}px`;
@@ -226,6 +239,12 @@ export function dialog({ title, icon = 'note', message, content, buttons, acknow
       if (b.needsAck && ackBox) ackBox.addEventListener('change', () => (el.disabled = !ackBox.checked));
       return el;
     });
+    const winBar = h(
+      'div',
+      { class: 'win98-dlg-bar', 'aria-hidden': 'true' },
+      h('span', { class: 'win98-dlg-title' }, title),
+      h('button', { type: 'button', class: 'win98-dlg-close', tabindex: '-1', onclick: () => d.close('cancel') }),
+    );
     form.append(
       h(
         'div',
@@ -242,7 +261,7 @@ export function dialog({ title, icon = 'note', message, content, buttons, acknow
       ),
       h('div', { class: 'dlg-buttons' }, ...btnEls),
     );
-    const d = h('dialog', { class: ['dlg', wide && 'dlg-wide'], 'aria-labelledby': titleId, 'aria-describedby': message ? descId : null }, form);
+    const d = h('dialog', { class: ['dlg', wide && 'dlg-wide'], 'aria-labelledby': titleId, 'aria-describedby': message ? descId : null }, winBar, form);
     // Return in a text field activates the primary (last) button rather than the first.
     const primary = btnEls[(buttons || []).findIndex((b) => b.primary)] || btnEls[btnEls.length - 1];
     form.addEventListener('keydown', (e) => {
@@ -311,25 +330,26 @@ export function errorDialog(title, err) {
 /** Wording and tone for the guest state (Starting/Running/Shutting Down/Stopped/Needs attention). */
 export function guestStateInfo(status) {
   const g = (status && status.guest) || {};
-  const name = g.machine_name || g.system || 'Mac OS';
+  const os = osName();
+  const name = g.machine_name || g.system || os;
   switch (g.state) {
     case 'running':
       if (g.responsive === false) {
-        return { word: 'Needs attention', tone: 'bad', detail: 'Mac OS has stopped responding.' };
+        return { word: 'Needs attention', tone: 'bad', detail: `${os} has stopped responding.` };
       }
       return { word: 'Running', tone: 'ok', detail: `${name} is running.` };
     case 'starting':
-      return { word: 'Starting', tone: 'busy', detail: g.content ? 'Mac OS is starting up.' : 'RetroBoot is launching Mac OS.' };
+      return { word: 'Starting', tone: 'busy', detail: g.content ? `${os} is starting up.` : `RetroBoot is launching ${os}.` };
     case 'stopping':
       return g.detail === 'restart'
-        ? { word: 'Restarting', tone: 'busy', detail: 'Mac OS is closing applications and will start again.' }
-        : { word: 'Shutting Down', tone: 'busy', detail: 'Mac OS is closing applications and shutting down.' };
+        ? { word: 'Restarting', tone: 'busy', detail: `${os} is closing applications and will start again.` }
+        : { word: 'Shutting Down', tone: 'busy', detail: `${os} is closing applications and shutting down.` };
     case 'restarting':
-      return { word: 'Restarting', tone: 'busy', detail: 'Mac OS will start again shortly.' };
+      return { word: 'Restarting', tone: 'busy', detail: `${os} will start again shortly.` };
     case 'stopped':
-      return { word: 'Stopped', tone: 'off', detail: 'Mac OS is shut down. RetroBoot is still on.' };
+      return { word: 'Stopped', tone: 'off', detail: `${os} is shut down. RetroBoot is still on.` };
     case 'failed':
-      return { word: 'Needs attention', tone: 'bad', detail: g.detail || "Mac OS stopped unexpectedly and didn't start again." };
+      return { word: 'Needs attention', tone: 'bad', detail: g.detail || `${os} stopped unexpectedly and didn't start again.` };
     case undefined:
     case null:
       return { word: 'Checking…', tone: 'off', detail: 'Waiting for RetroBoot.' };

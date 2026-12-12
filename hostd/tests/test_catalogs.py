@@ -411,7 +411,8 @@ class ArrangeTests(unittest.TestCase):
         )
         for item, expected in cases:
             self.assertEqual(catalogs.os_group(item), expected, item)
-        self.assertEqual([g[0] for g in catalogs.OS_GROUPS], ["os9", "os8", "sys7", "sys6", "early", "osx", "pippin"])
+        self.assertEqual([g[0] for g in catalogs.OS_GROUPS],
+                         ["os9", "os8", "sys7", "sys6", "early", "osx", "pippin", "win98", "win95", "win311"])
         self.assertEqual(catalogs.friendly_family_label("quadra800"), "Color 68k")
         self.assertEqual(catalogs.friendly_family_label("compact68k"), "Compact Mac")
         self.assertEqual(catalogs.friendly_family_label("oldworld-ppc"), "Power Mac")

@@ -519,11 +519,12 @@ class Graphics:
 
     def begin(self) -> None:
         """Start the host GL probe beside hostd's start (only with a capable package)."""
-        from . import g5, osx_graphics
+        from . import g5, osx_graphics, winpc
         paths = getattr(self.app, "paths", None)
         native = osx_graphics.EGL_FEATURE in package_features(getattr(paths, "qemu_osx_package", None))
         g5_cap = g5.package_capable(getattr(paths, "qemu_g5_package", None))
-        if self._probe_task is None and (package_capable(getattr(paths, "qemu_package", None)) or native or g5_cap):
+        win_cap = winpc.package_capable(getattr(paths, "qemu_x86_package", None))
+        if self._probe_task is None and (package_capable(getattr(paths, "qemu_package", None)) or native or g5_cap or win_cap):
             self._probe_task = asyncio.get_running_loop().create_task(self.start(), name="graphics-probe")
 
     async def wait_probe(self, timeout: float = 30.0) -> None:
@@ -847,8 +848,42 @@ class Graphics:
         return out
 
     def public(self) -> dict[str, Any]:
-        from . import g5, g5_graphics, osx_graphics
+        from . import g5, g5_graphics, osx_graphics, winpc
         m = self.app.supervisor.active_machine()
+        if getattr(m, "winpc", False):
+            plat = getattr(self.app, "platform", None)
+            gl = host_gl() or {}
+            is_zero = bool(getattr(plat, "is_zero2w", False))
+            x86_pkg = getattr(getattr(self.app, "paths", None), "qemu_x86_package", None)
+            r3d = winpc.resolve_3d(
+                m,
+                self.app.settings.applied,
+                gl_available=bool(gl.get("ok")),
+                is_zero2w=is_zero,
+                pkg_features=winpc.package_features(x86_pkg) or None,
+            )
+            running_card = self.running if self.app.supervisor.active else None
+            return {
+                "capable": winpc.package_capable(x86_pkg),
+                "family": "winpc",
+                "mode": r3d["requested"],
+                "requested": r3d["requested"],
+                "effective": r3d["card"],
+                "card": r3d["card"],
+                "running": running_card,
+                "voodoo2_enabled": bool(r3d["enabled"]),
+                "gl_available": bool(gl.get("ok")),
+                "renderer": gl.get("renderer") or r3d["renderer"],
+                "reason": r3d["reason"],
+                "available": winpc.PROFILES[winpc.profile_of(m)]["supports_3d"],
+                "unavailable_reason": None if winpc.PROFILES[winpc.profile_of(m)]["supports_3d"] else "win311",
+                "unavailable_message": r3d["reason"],
+                "host_gl": {"ok": bool(gl.get("ok")), "reason": gl.get("reason"),
+                            "renderer": gl.get("renderer"), "software": gl.get("software"),
+                            "render_nodes": len(gl.get("render_nodes") or []),
+                            "render_node": gl.get("render_node"),
+                            "checked": host_gl() is not None},
+            }
         pkg = self._pkg_for(m)
         settings = machine_settings(self.app.settings.applied, m, pkg)
         gl = host_gl() or {}

@@ -175,6 +175,7 @@ class WebServer:
         r.add_post("/api/v1/developer/reset", self.developer_reset)
         r.add_route("*", "/api/{tail:.*}", self.api_not_found)
         r.add_get("/assets/platinum/{path:.+}", self.platinum_file)
+        r.add_get("/assets/win98/{path:.+}", self.win98_file)
         r.add_get("/", self.static_index)
         r.add_get("/{path:.+}", self.static_file)
         return app
@@ -360,6 +361,7 @@ class WebServer:
                                   "device_id": dev["id"] if dev else None,
                                   "csrf": self.hostd.pairing.csrf_for(token) if dev else None,
                                   "version": __version__, "mode": self.hostd.mode,
+                                  "ui_theme": self.hostd.active_ui_theme(),
                                   "hostname": self.hostd.settings.applied["management.hostname"],
                                   "form_factor": self.hostd.hardware["form_factor"]})
 
@@ -504,6 +506,14 @@ class WebServer:
 
     async def guest_action(self, request):
         action = request.match_info["action"]
+        if action == "send-cad":
+            if self.hostd.mode != "normal":
+                raise ApiError(409, "installer", "Guest actions are unavailable while the installer is running.")
+            try:
+                res = await self.hostd.supervisor.send_cad()
+            except Exception as exc:
+                raise ApiError(409, "guest-unavailable", str(exc))
+            return web.json_response(res)
         if action not in ("start", "restart", "shutdown", "force-stop", "force-restart"):
             raise ApiError(404, "not_found", "RetroBoot doesn't have that Mac OS action.")
         data = await self.body(request, required=False)
@@ -697,6 +707,11 @@ class WebServer:
             if not isinstance(data["settings"], dict):
                 raise ApiError(422, "invalid", "Machine settings must be an object.")
             spec["settings"] = data["settings"]
+        if "copyright_accepted" in data:
+            if type(data["copyright_accepted"]) is not bool:
+                raise ApiError(422, "invalid", "copyright_accepted must be true or false.",
+                               {"copyright_accepted": "Must be a boolean."})
+            spec["copyright_accepted"] = data["copyright_accepted"]
         return self.jobres(self.begin(lambda: self.hostd.import_job(spec, origin="web")))
 
     async def _upload(self, request):
@@ -1167,16 +1182,11 @@ class WebServer:
                                  "<p>The RetroBoot web client is not installed. The API is at /api/v1/.</p>",
                             content_type="text/html")
 
-    async def platinum_file(self, request):
-        """The generated Platinum bundle (fonts, icons, sprites), falling back to the
-        image-embedded theme (/usr/lib/retroboot/platinum-theme).  The client versions
-        every URL with the manifest's build id, so everything but the manifest can be
-        cached for good."""
-        rel = request.match_info["path"]
+    async def _serve_theme_asset(self, rel: str, roots: tuple[Path, ...]):
         if "\0" in rel or any(part in ("..", "") or part.startswith(".") for part in rel.split("/")):
             raise web.HTTPNotFound()
         p = None
-        for candidate_root in (self.hostd.paths.platinum_assets, self.hostd.paths.platinum_theme):
+        for candidate_root in roots:
             try:
                 root = candidate_root.resolve(strict=True)
                 cand = (root / rel).resolve(strict=True)
@@ -1190,6 +1200,21 @@ class WebServer:
         cache = "no-cache" if rel == "manifest.json" else "public, max-age=31536000, immutable"
         ctype = {".ttf": "font/ttf", ".png": "image/png", ".json": "application/json"}.get(p.suffix, "application/octet-stream")
         return web.FileResponse(p, headers={"Cache-Control": cache, "Content-Type": ctype})
+
+    async def platinum_file(self, request):
+        """The generated Platinum bundle (fonts, icons, sprites), falling back to the
+        image-embedded theme (/usr/lib/retroboot/platinum-theme)."""
+        return await self._serve_theme_asset(
+            request.match_info["path"],
+            (self.hostd.paths.platinum_assets, self.hostd.paths.platinum_theme),
+        )
+
+    async def win98_file(self, request):
+        """The Windows 98 icon bundle (/usr/lib/retroboot/win98-theme or RBDATA assets/win98)."""
+        return await self._serve_theme_asset(
+            request.match_info["path"],
+            (self.hostd.paths.win98_assets, self.hostd.paths.win98_theme),
+        )
 
     async def static_file(self, request):
         rel = request.match_info["path"]

@@ -1,0 +1,475 @@
+"""Classic Windows PC backend (Windows for Workgroups 3.11, Windows 95, Windows 98 SE).
+
+Runs ``qemu-system-i386`` from ``/usr/lib/retroboot/qemu-x86/`` (``linux-x86-rN``,
+``Paths.qemu_x86_package``).  Never falls back to PowerPC or 68k emulator binaries
+and never shares Mac OS ROMs, PRAM, or classic Mac disk preparation.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .audio import qemu_audiodev
+from .machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError, MachineUnavailable, safe_path
+from .util import read_json
+
+if TYPE_CHECKING:
+    from .config import Paths
+    from .machines import LaunchOptions, Machine
+
+log = logging.getLogger("retroboot.winpc")
+
+# --- Package layout (/usr/lib/retroboot/qemu-x86/) ---------------------------------------
+PACKAGE_BIN = "bin/qemu-system-i386"
+BIOS_FILE = "share/qemu/bios-256k.bin"
+VGABIOS_STD = "share/qemu/vgabios-stdvga.bin"
+VGABIOS_CIRRUS = "share/qemu/vgabios-cirrus.bin"
+ACPI_BATTERY_AML = "share/qemu/acpi-rb-battery.aml"
+PACKAGE_MANIFEST = "manifest.json"
+PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE, VGABIOS_STD, VGABIOS_CIRRUS, ACPI_BATTERY_AML)
+CRITICAL_PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE)
+
+NO_PACKAGE = ("Classic Windows PC support requires the RetroBoot x86 emulator package "
+              "(/usr/lib/retroboot/qemu-x86).")
+
+PROFILES: dict[str, dict[str, Any]] = {
+    "win311": {
+        "os_label": WIN_OS_CHOICES["win311"],
+        "cpu": "486",
+        "cpu_label": "Intel 80486DX",
+        "auto_ram_mb": 16,
+        "vga": "cirrus",
+        "supports_3d": False,
+        "supports_usb": False,
+        "supports_acpi": False,
+        "supports_airport": True,
+        "nic": "pcnet",
+        "audio": "sb16",
+        "pointer": "vmmouse",
+    },
+    "win95": {
+        "os_label": WIN_OS_CHOICES["win95"],
+        "cpu": "pentium",
+        "cpu_label": "Intel Pentium",
+        "auto_ram_mb": 64,
+        "vga": "std",
+        "supports_3d": True,
+        "supports_usb": False,
+        "supports_acpi": False,
+        "supports_airport": True,
+        "nic": "pcnet",
+        "audio": "sb16",
+        "pointer": "vmmouse",
+    },
+    "win98": {
+        "os_label": WIN_OS_CHOICES["win98"],
+        "cpu": "pentium2",
+        "cpu_label": "Intel Pentium II",
+        "auto_ram_mb": 128,
+        "vga": "std",
+        "supports_3d": True,
+        "supports_usb": True,
+        "supports_acpi": True,
+        "supports_airport": True,
+        "nic": "pcnet",
+        "audio": "ES1370",
+        "pointer": "usb-tablet",
+    },
+}
+
+VALID_RAM_INTS = (16, 32, 64, 128, 256, 512)
+VALID_CPUS = ("486", "pentium", "pentium2")
+GUEST_SMB_IP = "10.0.2.4"
+GUEST_SMB_PORTS = (445, 139)
+
+
+def profile_of(machine: "Machine | None") -> str:
+    """Return the validated Windows profile ('win311', 'win95', or 'win98')."""
+    if machine is None:
+        return "win98"
+    gos = str(getattr(machine, "guest_os", None) or "").strip().lower()
+    if gos in WIN_PROFILES:
+        return gos
+    meta = getattr(machine, "meta", None) or {}
+    tpl = meta.get("template") if isinstance(meta.get("template"), dict) else {}
+    t_gos = str(tpl.get("guestOS") or tpl.get("machineFamily") or "").strip().lower()
+    if t_gos in WIN_PROFILES:
+        return t_gos
+    return "win98"
+
+
+def package_features(package_root: Path | None) -> set[str]:
+    """Read optional ``manifest.json`` features for the x86 package."""
+    if package_root is None:
+        return set()
+    try:
+        data = read_json(Path(package_root) / PACKAGE_MANIFEST, 16 * 1024 * 1024)
+    except (OSError, ValueError):
+        return set()
+    feats = data.get("features") if isinstance(data, dict) else None
+    return {str(f) for f in feats} if isinstance(feats, list) else set()
+
+
+def package_present(paths: "Paths") -> bool:
+    """True when ``qemu-system-i386`` exists in ``paths.qemu_x86_package``."""
+    return (Path(paths.qemu_x86_package) / PACKAGE_BIN).is_file()
+
+
+def package_capable(package_root: Path | None) -> bool:
+    """True when ``package_root`` holds the x86 emulator binary and BIOS."""
+    if package_root is None:
+        return False
+    root = Path(package_root)
+    return (root / PACKAGE_BIN).is_file() and (root / BIOS_FILE).is_file()
+
+
+def resolve_ram_mb(machine: "Machine | None", settings: dict | None = None, *,
+                   max_ram_mb: int = 512) -> int:
+    """Resolve effective guest RAM in MiB from per-machine or global ``machine.winpc_ram_mb``."""
+    profile = profile_of(machine)
+    spec = PROFILES[profile]
+    per = machine.settings() if machine is not None else {}
+    req = per.get("winpc_ram_mb")
+    if req is None and "ram_mb" in per:
+        req = per.get("ram_mb")
+    if req is None and settings:
+        req = settings.get("machine.winpc_ram_mb", "auto")
+    if req in (None, "auto"):
+        mb = int(spec["auto_ram_mb"])
+    elif type(req) is int and req in VALID_RAM_INTS:
+        mb = req
+    else:
+        mb = int(spec["auto_ram_mb"])
+    return max(16, min(mb, int(max_ram_mb)))
+
+
+def resolve_cpu(machine: "Machine | None") -> tuple[str, str]:
+    """Return ``(qemu_cpu_arg, human_cpu_label)``."""
+    profile = profile_of(machine)
+    spec = PROFILES[profile]
+    per = machine.settings() if machine is not None else {}
+    cpu = per.get("cpu") if per.get("cpu") in VALID_CPUS else spec["cpu"]
+    labels = {
+        "486": "Intel 80486DX",
+        "pentium": "Intel Pentium",
+        "pentium2": "Intel Pentium II",
+    }
+    return cpu, labels.get(cpu, spec["cpu_label"])
+
+
+def resolve_3d(machine: "Machine | None", settings: dict | None = None, *,
+               gl_available: bool = True, is_zero2w: bool = False,
+               pkg_features: set[str] | None = None) -> dict[str, Any]:
+    """Resolve 3dfx Voodoo2 state for a Windows PC guest."""
+    profile = profile_of(machine)
+    spec = PROFILES[profile]
+    per = machine.settings() if machine is not None else {}
+    mode = per.get("winpc_3d") or (settings or {}).get("display.winpc_3d", "auto")
+    if mode not in ("auto", "on", "off"):
+        mode = "auto"
+
+    if not spec["supports_3d"]:
+        return {
+            "enabled": False,
+            "requested": mode,
+            "gl": False,
+            "card": spec["vga"],
+            "renderer": "Cirrus GD5446",
+            "reason": "3dfx Voodoo2 requires Windows 95 or Windows 98.",
+        }
+    if mode == "off":
+        return {
+            "enabled": False,
+            "requested": mode,
+            "gl": False,
+            "card": spec["vga"],
+            "renderer": "Standard VGA" if spec["vga"] == "std" else "Cirrus GD5446",
+            "reason": "Disabled by setting.",
+        }
+    if mode == "auto" and is_zero2w:
+        return {
+            "enabled": False,
+            "requested": mode,
+            "gl": False,
+            "card": spec["vga"],
+            "renderer": "Standard VGA" if spec["vga"] == "std" else "Cirrus GD5446",
+            "reason": "Disabled automatically on Raspberry Pi Zero 2 W.",
+        }
+    if pkg_features is not None and "voodoo2" in pkg_features:
+        has_dev = True
+    else:
+        has_dev = pkg_features is None or not pkg_features or "no-voodoo2" not in pkg_features
+    if not has_dev:
+        return {
+            "enabled": False,
+            "requested": mode,
+            "gl": False,
+            "card": spec["vga"],
+            "renderer": "Standard VGA" if spec["vga"] == "std" else "Cirrus GD5446",
+            "reason": "Emulator package does not provide Voodoo2.",
+        }
+    use_gl = bool(gl_available) and not is_zero2w
+    return {
+        "enabled": True,
+        "requested": mode,
+        "gl": use_gl,
+        "card": "voodoo2",
+        "renderer": "3dfx Voodoo2 (Host OpenGL)" if use_gl else "3dfx Voodoo2 (Software)",
+        "reason": None if use_gl else "Host OpenGL unavailable; using Voodoo2 software renderer.",
+    }
+
+
+def bios_info(machine: "Machine | None", settings: dict | None = None,
+              paths: "Paths | None" = None, *, gl_available: bool = True,
+              max_ram_mb: int = 512, is_zero2w: bool = False) -> dict[str, Any]:
+    """Return presenter BIOS splash config dict for ``startup.py``."""
+    profile = profile_of(machine)
+    spec = PROFILES[profile]
+    _, cpu_label = resolve_cpu(machine)
+    ram_mb = resolve_ram_mb(machine, settings, max_ram_mb=max_ram_mb)
+    disk_mb = 0
+    if machine is not None:
+        try:
+            disk_mb = max(1, machine.disk.stat().st_size // (1024 * 1024))
+        except OSError:
+            disk_mb = 0
+    pkg_feats = package_features(paths.qemu_x86_package) if paths is not None else None
+    r3d = resolve_3d(machine, settings, gl_available=gl_available,
+                     is_zero2w=is_zero2w, pkg_features=pkg_feats)
+    return {
+        "cpu": cpu_label,
+        "ram_kb": ram_mb * 1024,
+        "disk_mb": disk_mb,
+        "os_label": spec["os_label"],
+        "has_3d": bool(r3d["enabled"]),
+    }
+
+
+def _netdev_arg(smb_port: int | None, *, net_id: str = "net0") -> str:
+    """User-mode SLIRP netdev, optionally forwarding SMB1 (ports 445/139) to loopback."""
+    base = f"user,id={net_id}"
+    if smb_port is None:
+        return base
+    port = int(smb_port)
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid SMB port")
+    fwds = ",".join(f"guestfwd=tcp:{GUEST_SMB_IP}:{gp}-tcp:127.0.0.1:{port}"
+                    for gp in GUEST_SMB_PORTS)
+    return f"{base},{fwds}"
+
+
+def verify_package(root: Path) -> dict[str, str]:
+    """Verify present x86 package files against ``manifest.json``."""
+    from .machines import sha256_file
+    root = Path(root)
+    manifest_path = root / PACKAGE_MANIFEST
+    try:
+        manifest = read_json(manifest_path, 16 * 1024 * 1024)
+    except (OSError, ValueError) as exc:
+        raise MachineError(f"x86 emulator package manifest unreadable: {exc}") from exc
+    out: dict[str, str] = {}
+    files_map = manifest.get("files") if isinstance(manifest, dict) else {}
+    for name in PACKAGE_FILES:
+        p = root / name
+        if name not in CRITICAL_PACKAGE_FILES and not p.is_file():
+            continue
+        if not p.is_file():
+            raise MachineError(f"Emulator package is missing {name}")
+        expected = (files_map.get(name) or {}).get("sha256") if isinstance(files_map, dict) else None
+        actual = sha256_file(p)
+        if expected and actual != expected:
+            raise MachineError(f"Package hash mismatch: {name}")
+        out[name] = actual
+    return out
+
+
+def in_argv(argv: list[str]) -> bool:
+    """True if ``argv`` invokes ``qemu-system-i386``."""
+    return bool(argv) and os.path.basename(str(argv[0])) == "qemu-system-i386"
+
+
+def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict | None,
+               options: "LaunchOptions") -> list[str]:
+    """Build structured ``qemu-system-i386`` arguments for a Windows PC machine."""
+    root = Path(paths.qemu_x86_package)
+    if not (root / PACKAGE_BIN).is_file():
+        raise MachineUnavailable(NO_PACKAGE)
+    package = safe_path(root, "x86 emulator package", "dir")
+    share = Path(package) / "share/qemu"
+    qemu = safe_path(Path(package) / PACKAGE_BIN, "qemu-system-i386")
+    bios = safe_path(Path(package) / BIOS_FILE, "SeaBIOS")
+    disk = safe_path(machine.disk, "disk")
+    serial = safe_path(paths.serial_log, "serial log", "output")
+
+    profile = profile_of(machine)
+    spec = PROFILES[profile]
+    feats = package_features(root)
+    cpu, _ = resolve_cpu(machine)
+    ram_mb = resolve_ram_mb(machine, settings, max_ram_mb=getattr(options, "winpc_ram_max_mb", 512))
+    r3d = resolve_3d(
+        machine,
+        settings,
+        gl_available=getattr(options, "winpc_gl", True),
+        is_zero2w=getattr(options, "winpc_is_zero2w", False),
+        pkg_features=feats or None,
+    )
+
+    tb = getattr(options, "tb_size_mb", 512)
+    if type(tb) is not int or tb not in (32, 64, 128, 256, 512):
+        raise MachineError("Unsupported translation buffer size")
+    if tb == 32 and "tcg-tb-evict" not in feats:
+        tb = 64
+
+    acpi_opt = "on" if spec["supports_acpi"] else "off"
+    mach_opt = f"pc,acpi={acpi_opt}"
+    if spec["supports_usb"]:
+        mach_opt += ",vmport=off"
+    args = [
+        qemu,
+        "-accel", f"tcg,tb-size={tb}",
+        "-M", mach_opt,
+        "-cpu", cpu,
+        "-m", str(ram_mb),
+        "-L", str(share),
+        "-bios", bios,
+        "-vga", spec["vga"],
+    ]
+
+    if r3d["enabled"]:
+        gl_flag = "on" if r3d["gl"] else "off"
+        args += ["-device", f"voodoo2,gl={gl_flag}"]
+
+    # Storage: Primary master IDE HDD + Secondary master IDE CD-ROM
+    args += ["-drive", f"file={disk},format=raw,if=ide,index=0,media=disk"]
+
+    def cd_medium(path: Path, drive: bool, label: str) -> str:
+        if drive:
+            return f",file.driver=host_cdrom,file.filename={safe_path(path, label, 'device')},format=raw"
+        return ",file=" + safe_path(path, label) + ",format=raw"
+
+    boot_cd = options.boot_cd is not None
+    cd = "if=ide,index=2,media=cdrom,readonly=on"
+    if boot_cd:
+        cd += cd_medium(options.boot_cd, options.boot_cd_drive, "cd")
+    elif options.cd_image is not None:
+        cd += cd_medium(options.cd_image, False, "cd image")
+    args += ["-drive", cd]
+
+    if options.cd_drive is not None and not (boot_cd and options.boot_cd_drive):
+        args += ["-drive", "if=ide,index=3,media=cdrom,readonly=on" + cd_medium(options.cd_drive, True, "cd drive")]
+
+    if boot_cd:
+        args += ["-boot", "once=d,order=dc"]
+    else:
+        args += ["-boot", "order=cd"]
+
+    for idx, flp_name in enumerate(("floppy.img", "floppy2.img")):
+        flp = machine.dir / flp_name
+        if flp.is_file():
+            args += ["-drive", f"file={safe_path(flp, flp_name)},format=raw,if=floppy,index={idx}"]
+
+    # Audio
+    audio_on = bool(settings.get("audio.enabled", True)) and options.audio_capable
+    audio = qemu_audiodev(options.audio_device) if audio_on else "none,id=snd0"
+    args += ["-audiodev", audio]
+    if audio_on:
+        audio_dev = spec["audio"]
+        if audio_dev == "sb16":
+            args += ["-device", "sb16,audiodev=snd0"]
+        else:
+            args += ["-device", f"{audio_dev},audiodev=snd0"]
+
+    # Pointer / USB (-M pc auto-attaches vmmouse when vmport=on; explicit -device vmmouse fails)
+    if spec["supports_usb"]:
+        args += ["-usb", "-device", "usb-tablet"]
+
+    # Battery passthrough (ACPI SSDT on Win98; APM 1.2 + rb-battery on all WinPC profiles)
+    aml_path = Path(package) / ACPI_BATTERY_AML
+    if options.power_socket is not None:
+        if spec["supports_acpi"] and aml_path.is_file():
+            args += ["-acpitable", f"file={safe_path(aml_path, 'acpi-rb-battery.aml')}"]
+        args += [
+            "-chardev", f"socket,id=power0,path={safe_path(options.power_socket, 'power socket', 'output')}",
+            "-device", "rb-battery,chardev=power0",
+        ]
+
+    # Network + SMB1 share forwarding
+    per = machine.settings()
+    adapter = per.get("guest_adapter") or settings.get("network.guest_adapter", "ethernet")
+    net_on = settings.get("network.guest", "nat") == "nat"
+    share_on = bool(settings.get("share.enabled", True)) and not boot_cd
+    smb_port = getattr(options, "win_share_port", None) if share_on else None
+    airport_sock = getattr(options, "airport_socket", None)
+    use_airport = net_on and adapter == "airport" and spec["supports_airport"] and airport_sock is not None
+
+    if use_airport:
+        args += [
+            "-netdev", _netdev_arg(smb_port, net_id="wifi0"),
+            "-chardev", f"socket,id=airport0,path={safe_path(airport_sock, 'airport socket', 'output')}",
+            "-device", "rb-wifi-pci,netdev=wifi0,chardev=airport0",
+        ]
+    elif net_on or smb_port is not None:
+        args += ["-netdev", _netdev_arg(smb_port, net_id="net0"), "-device", f"{spec['nic']},netdev=net0"]
+    else:
+        args += ["-nic", "none"]
+
+    name = re.sub(r"[^A-Za-z0-9 ._-]", "", machine.name)[:40] or machine.id
+    args += ["-name", name]
+
+    if options.display_backend == "retroboot":
+        args += ["-display", f"retroboot,socket={safe_path(paths.display_sock, 'display socket', 'output')}"]
+    elif options.display_backend == "vnc":
+        args += ["-display", "none", "-vnc", f"unix:{safe_path(paths.vnc_sock, 'vnc socket', 'output')}"]
+    else:
+        raise MachineError("Unsupported display backend")
+
+    args += [
+        "-qmp", f"unix:{safe_path(paths.qmp_control, 'qmp control', 'output')},server=on,wait=off",
+        "-qmp", f"unix:{safe_path(paths.qmp_events, 'qmp events', 'output')},server=on,wait=off",
+    ]
+    if options.lab_qmp is not None:
+        args += ["-qmp", f"unix:{safe_path(options.lab_qmp, 'lab qmp', 'output')},server=on,wait=off"]
+
+    args += ["-action", "reboot=shutdown", "-rtc", "base=localtime", "-serial", f"file:{serial}"]
+    return args
+
+
+def launch_spec(machine: "Machine", argv: list[str], paths: "Paths", session: str, settings: dict,
+                run_as: str | None, display_backend: str, lab_qmp: Path | None = None) -> dict:
+    """Build the ``argv.json`` launch document consumed by ``guest-launcher``."""
+    from .util import wall
+
+    pkg_root = Path(paths.qemu_x86_package)
+    verify_list = [f for f in PACKAGE_FILES if (f in CRITICAL_PACKAGE_FILES) or (pkg_root / f).is_file()]
+    writable = [str(machine.dir), str(machine.disk)]
+    for flp_name in ("floppy.img", "floppy2.img"):
+        flp = machine.dir / flp_name
+        if flp.is_file():
+            writable.append(str(flp))
+    return {
+        "schema": 1,
+        "session": session,
+        "machine": machine.id,
+        "family": WINPC,
+        "guest_os": profile_of(machine),
+        "created": wall(),
+        "argv": argv,
+        "package": {"root": str(pkg_root), "verify": verify_list},
+        "qmp_events": str(paths.qmp_events),
+        "qmp_control": str(paths.qmp_control),
+        "sockets": ([str(paths.qmp_events), str(paths.qmp_control)]
+                    + ([str(paths.vnc_sock)] if display_backend == "vnc" else [])
+                    + ([str(lab_qmp)] if lab_qmp else [])),
+        "serial_log": str(paths.serial_log),
+        "status": str(paths.status_json),
+        "lifecycle_log": str(paths.lifecycle_log),
+        "stderr_log": str(paths.logs / "qemu-stderr.log"),
+        "run_as": run_as,
+        "writable": writable,
+        "cwd": str(machine.dir),
+        "boot_speed": "realtime",
+        "timezone": settings.get("system.timezone", "UTC"),
+    }

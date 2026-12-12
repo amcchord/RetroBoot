@@ -21,11 +21,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "bios_splash.h"
 #include "checker.h"
 #include "region.h"
 
-enum rb_startup_style { RB_STARTUP_CLASSIC = 0, RB_STARTUP_OSX = 1, RB_STARTUP_PIPPIN = 2 };
+enum rb_startup_style { RB_STARTUP_CLASSIC = 0, RB_STARTUP_OSX = 1, RB_STARTUP_PIPPIN = 2, RB_STARTUP_WINPC = 3 };
 #define RB_OSX_BOOT_GRAY 0x00c0c0c0u /* measured on original Jaguar and Panther BootX */
+#define RB_WIN98_DESKTOP_TEAL 0x00008080u /* classic Windows 98 #008080 desktop */
 
 /* Pippin boot reveal: transition from checkerboard to Taos display once
  * genuine non-blank Pippin pixels (>= 1% non-black) hold for >= 48 ms. */
@@ -226,6 +228,7 @@ struct rb_boot_startup {
     int guest_w, guest_h; /* 0 = auto */
     int checker_scale;    /* 0 = absent */
     uint64_t startup_ms;  /* 0 = absent */
+    struct rb_bios_config bios; /* winpc BIOS POST settings from kernel cmdline */
 };
 void rb_cmdline_startup(const char *cmdline, struct rb_boot_startup *o);
 /* rb_cmdline_startup of a file (NULL = /proc/cmdline). */

@@ -9,6 +9,7 @@ import { hw } from '../words.js';
 import { hostPower } from '../actions.js';
 import { openRomModal, isG5CompatibleOsx } from '../roms.js';
 import { formatValue } from '../schema.js';
+import { isWinTheme } from '../theme.js';
 
 export const meta = { title: 'Display & Input', icon: 'display' };
 
@@ -150,6 +151,27 @@ function graphicsInfo(onInstall) {
   const g = (store.status || {}).graphics;
   if (!g) return loading();
   const fam = startupFamily();
+  if (g.family === 'winpc' || fam === 'winpc') {
+    const modeVal = currentValue('display.winpc_3d') || g.mode || 'auto';
+    const format3d = (v) => (
+      v === 'on' ? 'On (3dfx Voodoo2 Hardware EGL)'
+        : v === 'off' ? 'Off (Standard VGA / 2D)'
+          : 'Automatic (Hardware EGL when available)'
+    );
+    const activeMode = g.running
+      ? `${g.card || '3dfx Voodoo2'} (${g.voodoo2_enabled ? (g.gl_available ? 'Hardware EGL' : 'Software') : 'Off'})`
+      : 'Not running';
+    return h(
+      'div',
+      null,
+      kv([
+        ['Windows uses', activeMode],
+        ['3D Acceleration', format3d(modeVal)],
+        ['Host GPU acceleration', g.gl_available ? `Ready (${g.renderer || 'OpenGL ES'})` : `Unavailable (${g.reason || 'software fallback'})`],
+      ]),
+      h('p', { class: 'muted small' }, '3dfx Voodoo2 provides Glide and Direct3D acceleration for Windows 95 and Windows 98. Changes to 3D Acceleration apply the next time Windows starts.'),
+    );
+  }
   if (g.family === 'quadra800' || fam === 'quadra800') {
     return h('p', { class: 'muted small' }, '3D acceleration needs a PowerPC Mac. The startup Mac is a 68k Mac (Quadra 800), which uses its own graphics card.');
   }
@@ -295,7 +317,7 @@ function current() {
   const mode = d.mode ? `${d.mode[0]} × ${d.mode[1]}${d.mode[2] ? `, ${d.mode[2]} Hz` : ''}` : '—';
   return kv([
     [hw().Display, mode],
-    ['Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : 'Not running'],
+    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : 'Not running'],
     ['Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,
@@ -338,7 +360,13 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('display', 'Display & Input', `How Mac OS or Pippin appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`),
+    pageHeader(
+      'display',
+      'Display & Input',
+      isWinTheme()
+        ? `How Windows appears on the ${hw().screen}, 3dfx Voodoo2 acceleration, and how pointers and keyboards behave.`
+        : `How Mac OS or Pippin appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`,
+    ),
     h(
       'div',
       { class: 'two-col' },

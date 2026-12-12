@@ -3,6 +3,7 @@ import { h, uid, guessDeviceName } from '../util.js';
 import { button, docWindow } from '../ui.js';
 import { pixelIcon, wordmark } from '../icons.js';
 import { hw } from '../words.js';
+import { isWinTheme } from '../theme.js';
 
 export const meta = { title: 'Pair', icon: 'devices' };
 
@@ -126,8 +127,8 @@ export function render({ onPaired, message }) {
       'main',
       { id: 'main', class: 'pair-main', tabindex: '-1' },
       docWindow(
-        { title: h('h1', { id: 'pair-title' }, 'Pair with RetroBoot'), className: 'pair-win' },
-        h('div', { class: 'pair-brand' }, h('span', { html: pixelIcon('mac', 32) }), h('p', { class: 'pair-intro' }, `To manage this RetroBoot from this browser, enter the 6‑digit code shown on ${hw().the}.`)),
+        { title: h('h1', { id: 'pair-title' }, 'Pair with RetroBoot'), icon: isWinTheme() ? 'winpc' : null, className: 'pair-win' },
+        h('div', { class: 'pair-brand' }, h('span', { html: pixelIcon(isWinTheme() ? 'winpc' : 'mac', 32) }), h('p', { class: 'pair-intro' }, `To manage this RetroBoot from this browser, enter the 6‑digit code shown on ${hw().the}.`)),
         message ? h('p', { class: 'pair-message', role: 'status' }, message) : null,
         connectionNote(),
         form,

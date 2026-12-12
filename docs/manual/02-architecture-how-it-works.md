@@ -28,25 +28,26 @@ Standard Linux distributions print kernel messages, initialize framebuffer conso
 | Component | Binary / Location | Role & Responsibilities |
 | --- | --- | --- |
 | **`rb-splash`** | `/usr/lib/retroboot/bin/rb-splash` | Lightweight initramfs build of the presenter (linked only with `libdrm` and `libudev`). Redraws the anchored checkerboard and animates the Happy Mac progress bar or installer box until `rb-presenter` takes over. |
-| **`rb-presenter`** | `/usr/lib/retroboot/bin/rb-presenter` | C DRM/KMS compositor, `libinput` + `evdev` gamepad router (`retroboot-presenter.service`). Composes four scenes (`splash`, `guest`, `panel`, `black`), composites guest hardware cursors (`rb_cursor_compose` / `hw_cursor_rect`) with incremental damage tracking, enforces integer/fit scaling and rotation, maps USB/Bluetooth controllers (`Arrows`, `WASD`, AppleJack), captures/fades Happy Mac art, renders Platinum UI documents, and exposes the remote frame tap. |
+| **`rb-presenter`** | `/usr/lib/retroboot/bin/rb-presenter` | C DRM/KMS compositor, `libinput` + `evdev` gamepad router (`retroboot-presenter.service`). Composes four scenes (`splash`, `guest`, `panel`, `black`), composites guest hardware cursors (`rb_cursor_compose` / `hw_cursor_rect`) with incremental damage tracking, enforces integer/fit scaling and rotation, maps USB/Bluetooth controllers (`Arrows`, `WASD`, AppleJack), captures/fades Happy Mac art, renders the **RetroBoot Modular BIOS v7.00PG** POST splash, switches between **Apple Platinum** and **Windows 98** UI themes, and exposes the remote frame tap. |
 | **`hostd`** | `/usr/lib/retroboot/hostd/` | Python appliance authority (`retroboot-hostd.service`). Owns the versioned settings store, machine registry, guest supervisor & frozen-guest watchdog, HTTPS/HTTP API (`443`/`80`) and static Web UI (`/usr/lib/retroboot/web/`), AirPort bridge, PMU power bridge, BlueZ pairing, CUPS wrapper, ROM/Pippin catalog managers, and A/B Software Update manager. |
 | **PowerPC Classic & Pippin QEMU** | `/usr/lib/retroboot/qemu/` | Isolated `qemu-system-ppc` package supporting both Power Mac G3/G4 (`mac99`, Mac OS 8.5–9.2.2 with `qemu-ndrv` and `qemu-classicvirtio`) and **Apple / Bandai Pippin** (`-M pippin`, PowerPC 603, Taos video, AppleJack ADB, MESH SCSI CD, Flash/NVRAM/PRAM). |
 | **68040 Quadra 800 QEMU** | `/usr/lib/retroboot/qemu-m68k/` | Isolated `qemu-system-m68k` (`q800`) package with `classicvirtio-68k.rom` and `q800-pram-seed.img` for System 7.5.5–Mac OS 8.1 (with `RetroBoot Idle 1.1` Launcher tuning & QFB fix). Requires user-supplied `Quadra800.rom` verified by SHA-256. |
 | **PowerPC G4 Mac OS X QEMU** | `/usr/lib/retroboot/qemu-osx/` | Isolated `qemu-system-ppc` (`10.0.13`) package with `openbios-ppc-osx` and `macosx-flash-seed.img` (16 KiB flash NVRAM) tuned for Mac OS X 10.2.8–10.4.11 on Power Mac G4 (`PowerMac3,1`). |
 | **Power Mac G5 QEMU (`PowerMac7,3`)** | `/usr/lib/retroboot/qemu-g5/` | Isolated `qemu-system-ppc64` (`-M mac99,via=pmu -cpu 970fx`) package (`g5-qemu-11.1-1`) with `openbios-ppc64-g5`, SATA storage, `VGA.host-resize=on`, ATI Radeon 7000 (`rv100`), and **ATI Radeon 9800** (`ati-radeon9800`) accelerated via **Linux EGL OpenGL 3.3 Core** (`g5_graphics.py`). |
+| **x86 Windows PC QEMU** | `/usr/lib/retroboot/qemu-x86/` | Isolated `qemu-system-i386` runtime (`bios-256k.bin` quiet SeaBIOS + APM 1.2 + `acpi-rb-battery.aml`) for **Windows 3.11**, **Windows 95**, and **Windows 98**, with **3dfx Voodoo2** (`121a:0002`), ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery`, `pcnet` NAT + SMB1 `Z:` share, and Sound Blaster 16 / ES1370 audio. |
 | **`rbwebproxy`** | `/usr/lib/retroboot/webproxy/rbwebproxy` | Sandboxed **Modern Web Helper** (`retroboot-webproxy.service`, `DynamicUser`). Intercepts guest HTTP (`:8080`) and DNS (`:8053`) to translate modern HTTPS pages into HTML/images readable by Internet Explorer 5, Netscape 4, and Classilla. |
 | **Socket-Isolated `cupsd`** | `/run/cups/cups.sock` (`cups.socket`) | Debian CUPS daemon constrained strictly to its Unix domain socket (`ListenStream=/run/cups/cups.sock`). TCP port `631` stays reserved for `hostd`'s virtual IPP server for Mac OS, preventing port collisions or external exposure. |
 | **`rbplatinum` v8** | `/usr/lib/retroboot/platinum/` | Runtime Platinum asset extractor. Extracts fonts, palettes, chrome sprites, brushed-metal assets, and authentic Mac icons (HFS+ Mac OS 9 and HFS Standard System 7.5.5 / Mac OS 8.1) from the user's own Mac OS disk into `/var/lib/retroboot/assets/platinum/`, falling back to built-in MIT art when no disk exists. |
-| **`guestprep`** | `/usr/lib/retroboot/guestprep/` | Offline HFS/HFS+ and 68k disk preparer (`rbguestprep`). Runs before launch to check/repair volumes (`fsck.hfsplus`), set Energy Saver sleep to Never, configure DHCP TCP/IP & AirPort startup networks, disable AppleTalk, provision **`RetroBoot Printer`** (Color LaserWriter 12/600 PS), install `RetroBoot Idle` (68k), and place the Control Strip / ATI `radeon-3d` helpers. |
+| **`guestprep`** | `/usr/lib/retroboot/guestprep/` | Offline disk preparer (`rbguestprep`). Runs before launch to check/repair Mac volumes (`fsck.hfsplus`) and Windows FAT16/FAT32 images (`fsck.fat -a`), set Energy Saver sleep to Never, configure DHCP TCP/IP & AirPort startup networks, disable AppleTalk, provision **`RetroBoot Printer`** (Color LaserWriter 12/600 PS), install `RetroBoot Idle` (68k), and place the Control Strip / ATI `radeon-3d` helpers. |
 
 ---
 
-## Full Runtime Component & 4-Engine Architecture
+## Full Runtime Component & 5-Engine Architecture
 
 ```mermaid
 flowchart TB
     User["Local User (Display, Keyboard, Mouse, Touch, USB/BT Gamepad)"] <-->|"DRM/KMS + libinput + evdev"| Pres["rb-presenter (C Compositor, Hardware Cursor, AppleJack)"]
-    Browser["Paired Browser (HTTPS :443 / WSS)"] <-->|"REST + Binary Screen Tiles"| Hostd["hostd (Python System Authority + ROM / Pippin Catalog)"]
+    Browser["Paired Browser (HTTPS :443 / WSS)"] <-->|"REST + Binary Screen Tiles"| Hostd["hostd (Python System Authority + Mac / Pippin / Windows Catalog)"]
 
     Hostd <-->|"presenter.sock (JSON Control, UI & Gamepad)"| Pres
     Hostd <-->|"remote.sock (Sealed Memfd Tap & Input)"| Pres
@@ -56,20 +57,25 @@ flowchart TB
     Launcher -->|"PowerPC G4 OS X"| EmuOSX["qemu-osx (qemu-system-ppc: 10.2-10.4 G4)"]
     Launcher -->|"68040 Quadra 800"| EmuM68K["qemu-m68k (qemu-system-m68k: 7.5.5-8.1)"]
     Launcher -->|"Power Mac G5 (970FX)"| EmuG5["qemu-g5 (qemu-system-ppc64: 10.4 Tiger + EGL GL 3.3 Core)"]
+    Launcher -->|"x86 Windows PC"| EmuX86["qemu-x86 (qemu-system-i386: Windows 3.11 / 95 / 98)"]
 
     EmuPPC <-->|"display.sock (Memfd XRGB8888, Hardware Cursor & Input)"| Pres
     EmuOSX <-->|"display.sock"| Pres
     EmuM68K <-->|"display.sock"| Pres
     EmuG5 <-->|"display.sock"| Pres
+    EmuX86 <-->|"display.sock"| Pres
 
     Hostd <-->|"qmp-control / qmp-events / airport / power"| EmuPPC
+    Hostd <-->|"qmp-control / qmp-events / airport / power"| EmuX86
     Hostd <-->|"qmp-control / qmp-events"| EmuG5
 
     EmuPPC -->|"Port 80/53 Redirect (nftables)"| WebProxy["rbwebproxy (DynamicUser :8080 / :8053)"]
+    EmuX86 -->|"SLIRP guestfwd 10.0.2.4:445/139"| WinShare["win_share.py (SMB1 Z: Drive)"]
     Hostd <-->|"cups.sock (Printer Discovery & Jobs)"| Cupsd["cupsd (Socket-Isolated)"]
     Hostd -->|"Virtual LPD :515 / IPP :631 / PDF"| RBDATA["RBDATA (/var/lib/retroboot)"]
     EmuPPC -->|"Disk, Flash/NVRAM, ISOs & Share"| RBDATA
     EmuG5 -->|"SATA Disk, NVRAM & Radeon ROM"| RBDATA
+    EmuX86 -->|"FAT Disk, Voodoo2 & Share"| RBDATA
 ```
 
 ### Hardware Cursor Compositing & Linux EGL OpenGL 3.3 Core

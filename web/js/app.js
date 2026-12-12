@@ -5,10 +5,11 @@ import { h } from './util.js';
 import { pixelIcon, wordmark, lineIcon } from './icons.js';
 import { store, subscribe, refreshStatus, refreshSettings, startPolling, stopPolling } from './store.js';
 import { button, toast, mountToasts, guestStateInfo, led, docWindow, dialog } from './ui.js';
-import { menubar } from './menubar.js';
+import { menubar, win98Taskbar } from './menubar.js';
 import { loadPlatinum, pixelPref, setPixelPref, autoScale, scaleExact } from './platinum.js';
 import { hw, formFactor } from './words.js';
-import { lifecycle, lifecycleAvailability, hostPower, collectEvidence } from './actions.js';
+import { lifecycle, lifecycleAvailability, hostPower, collectEvidence, sendCtrlAltDelete } from './actions.js';
+import { syncThemeFromSession, onThemeChange, onWin98Bundle, isWinTheme, osName } from './theme.js';
 import { mountTray } from './jobs.js';
 import { mountChangesBar, mountConfirmBanner, discardDraft } from './settings.js';
 import * as pair from './pages/pair.js';
@@ -55,6 +56,7 @@ async function refreshSession() {
   const s = await get('/api/v1/session', { quiet401: true });
   store.session = s;
   setCsrf(s.csrf);
+  syncThemeFromSession(s);
   return s;
 }
 
@@ -139,35 +141,48 @@ function currentPage() {
 function aboutRetroBoot() {
   const s = store.status || {};
   const v = (s.update && s.update.current && s.update.current.label) || (s.host && s.host.version) || (s.versions && s.versions.RetroBoot) || 'unknown';
-  return dialog({ title: 'RetroBoot', icon: 'mac', message: `Version ${v}.`, buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
+  return dialog({ title: 'RetroBoot', icon: isWinTheme() ? 'winpc' : 'mac', message: `Version ${v}.`, buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
+}
+
+function viewSizeItems() {
+  const pref = pixelPref();
+  const auto = autoScale();
+  const pxUnit = isWinTheme() ? 'Windows' : 'Mac';
+  return [
+    { label: `Browser Pixel Size: Automatic (${auto}×)`, checked: pref === 'auto' || !scaleExact(Number(pref)), onSelect: () => setPixelPref('auto') },
+    'separator',
+    // Only sizes this display can draw exactly (a whole number of its pixels per CSS pixel).
+    ...[1, 2, 3, 4].map((k) => ({ label: `${k}× (${k} screen pixel${k > 1 ? 's' : ''} per ${pxUnit} pixel)`, checked: pref === String(k) && scaleExact(k), disabled: !scaleExact(k), onSelect: () => setPixelPref(String(k)) })),
+  ];
+}
+
+function guestMenuItems() {
+  const a = lifecycleAvailability(store.status);
+  const os = osName();
+  const items = [
+    { label: `Start ${os}`, onSelect: () => lifecycle('start'), disabled: !a.canStart },
+    { label: isWinTheme() ? `Restart ${os}` : 'Restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
+    { label: isWinTheme() ? `Shut Down ${os}…` : 'Shut Down…', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
+    'separator',
+    { label: 'Force Restart…', href: '#/recovery' },
+    { label: 'Force Shut Down…', href: '#/recovery' },
+    'separator',
+    { label: 'Collect Evidence', onSelect: () => collectEvidence() },
+  ];
+  return items;
+}
+
+function hostPowerMenuItems() {
+  const a = lifecycleAvailability(store.status);
+  return [
+    { label: 'Restart RetroBoot…', onSelect: () => hostPower('reboot'), disabled: !a.canPower },
+    { label: 'Turn Off RetroBoot…', onSelect: () => hostPower('poweroff'), disabled: !a.canPower },
+  ];
 }
 
 function buildMenus() {
   const pageItems = () =>
     NAV.flatMap((g, i) => [i > 0 ? 'separator' : null, ...visibleNavItems(g.items).map((n) => ({ label: PAGES[n].meta.title, icon: PAGES[n].meta.icon, href: `#/${n}`, checked: currentPage() === n }))]).filter(Boolean);
-  const sizes = () => {
-    const pref = pixelPref();
-    const auto = autoScale();
-    return [
-      { label: `Browser Pixel Size: Automatic (${auto}×)`, checked: pref === 'auto' || !scaleExact(Number(pref)), onSelect: () => setPixelPref('auto') },
-      'separator',
-      // Only sizes this display can draw exactly (a whole number of its pixels per CSS pixel).
-      ...[1, 2, 3, 4].map((k) => ({ label: `${k}× (${k} screen pixel${k > 1 ? 's' : ''} per Mac pixel)`, checked: pref === String(k) && scaleExact(k), disabled: !scaleExact(k), onSelect: () => setPixelPref(String(k)) })),
-    ];
-  };
-  const macItems = () => {
-    const a = lifecycleAvailability(store.status);
-    return [
-      { label: 'Start Mac OS', onSelect: () => lifecycle('start'), disabled: !a.canStart },
-      { label: 'Restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
-      { label: 'Shut Down…', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
-      'separator',
-      { label: 'Force Restart…', href: '#/recovery' },
-      { label: 'Force Shut Down…', href: '#/recovery' },
-      'separator',
-      { label: 'Collect Evidence', onSelect: () => collectEvidence() },
-    ];
-  };
   const rbItems = () => {
     const a = lifecycleAvailability(store.status);
     return [
@@ -182,10 +197,10 @@ function buildMenus() {
     ];
   };
   return [
-    { id: 'retroboot', title: h('span', { class: 'mb-logo', html: pixelIcon('mac', 16) }), label: 'RetroBoot', items: rbItems },
-    { id: 'macos', title: 'Mac OS', items: macItems },
+    { id: 'retroboot', title: h('span', { class: 'mb-logo', html: pixelIcon(isWinTheme() ? 'winpc' : 'mac', 16) }), label: 'RetroBoot', items: rbItems },
+    { id: 'macos', title: osName(), items: guestMenuItems },
     { id: 'go', title: 'Go', items: pageItems },
-    { id: 'view', title: 'View', items: sizes },
+    { id: 'view', title: 'View', items: viewSizeItems },
   ];
 }
 
@@ -219,7 +234,7 @@ function buildShell() {
     }),
     whoami,
   );
-  const nav = h('nav', { id: 'nav', class: 'sidenav', 'aria-label': 'Sections' }, docWindow({ title: 'RetroBoot', icon: 'mac', className: 'nav-window' }, navList));
+  const nav = h('nav', { id: 'nav', class: 'sidenav', 'aria-label': 'Sections' }, docWindow({ title: 'RetroBoot', icon: isWinTheme() ? 'winpc' : 'mac', className: 'nav-window' }, navList));
   let devMobilePill = null;
   const mobileNav = h('nav', { class: 'mobile-nav', 'aria-label': 'Sections' }, ...NAV.flatMap((g) => g.items.map((n) => {
     const pill = mobileNavPill(n);
@@ -243,21 +258,52 @@ function buildShell() {
   const tray = h('section', { class: 'tray', hidden: true, 'aria-label': 'Activity' });
   const bar = h('section', { class: 'changes-bar', hidden: true, 'aria-label': 'Unsaved and pending settings' });
   const dock = h('div', { class: 'dock' }, toasts, tray, bar);
+  const taskbar = isWinTheme()
+    ? win98Taskbar({
+      pages: PAGES,
+      visibleNavItems: () => NAV.flatMap((g) => visibleNavItems(g.items)).map((id) => ({ id, label: PAGES[id].meta.title })),
+      currentPage,
+      getViewItems: viewSizeItems,
+      getGuestItems: () => {
+        const a = lifecycleAvailability(store.status);
+        return [
+          { label: 'Start Windows', icon: 'start', onSelect: () => lifecycle('start'), disabled: !a.canStart },
+          { label: 'Restart Windows', icon: 'restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
+          { label: 'Shut Down Windows…', icon: 'power', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
+          'separator',
+          { label: 'Recovery & Force Actions…', icon: 'recovery', href: '#/recovery' },
+        ];
+      },
+      getHostItems: hostPowerMenuItems,
+      onAbout: aboutRetroBoot,
+      onSendCad: () => sendCtrlAltDelete(),
+      canSendCad: () => lifecycleAvailability(store.status).on,
+      onCollectEvidence: () => collectEvidence(),
+    })
+    : null;
 
-  root.replaceChildren(h('a', { class: 'skip-link', href: '#main', onclick: (e) => (e.preventDefault(), main.focus()) }, 'Skip to content'), h('div', { class: 'top' }, header, offline, confirmEl), h('div', { class: 'layout' }, mobileNav, nav, main), dock);
+  root.replaceChildren(
+    h('a', { class: 'skip-link', href: '#main', onclick: (e) => (e.preventDefault(), main.focus()) }, 'Skip to content'),
+    h('div', { class: 'top' }, header, offline, confirmEl),
+    h('div', { class: 'layout' }, mobileNav, nav, main),
+    dock,
+    taskbar,
+  );
   mountToasts(toasts);
   mountTray(tray);
   const cleanups = [mountChangesBar(bar), mountConfirmBanner(confirmEl), () => header.destroy()];
+  if (taskbar) cleanups.push(() => taskbar.destroy());
 
   function setMenu() {
     /* The section list lives in the Go and application menus on every width. */
   }
 
+  let activeWin = null;
   const updateHeader = () => {
     const s = store.status;
     const info = isReachable() ? guestStateInfo(s) : { word: 'Not connected', tone: 'off' };
     statePill.replaceChildren(led(info.tone), h('span', { class: 'state-pill-text' }, info.word));
-    statePill.setAttribute('aria-label', isReachable() ? `Mac OS: ${info.word}` : 'Not connected to RetroBoot');
+    statePill.setAttribute('aria-label', isReachable() ? `${osName()}: ${info.word}` : 'Not connected to RetroBoot');
     statePill.className = `mb-status state-pill tone-${info.tone}`;
     const hn = (s && s.host && s.host.hostname) || (store.session && store.session.hostname);
     hostLabel.textContent = hn ? `${hn}.local` : '';
@@ -267,6 +313,12 @@ function buildShell() {
         s && s.host && s.host.version ? h('span', { class: 'muted' }, `RetroBoot ${s.host.version}`) : null,
       ].filter(Boolean),
     );
+    if (taskbar) taskbar.setStatus({ word: info.word, tone: info.tone, reachable: isReachable() });
+    if (activeWin && activeWin.setStatus) {
+      const mLabel = (s && s.guest && (s.guest.machine_label || s.guest.label)) || '';
+      const side = [hn ? `${hn}.local` : '', mLabel].filter(Boolean).join(' · ');
+      activeWin.setStatus(`${osName()}: ${info.word}`, side);
+    }
   };
   cleanups.push(subscribe('status', updateHeader));
   cleanups.push(subscribe('settings', syncDeveloperNav));
@@ -293,7 +345,20 @@ function buildShell() {
     }
   };
   cleanups.push(() => clearInterval(offlineTimer));
-  shell = { main, nav, mobileNav, appTitle, setMenu, setOffline, destroy: () => cleanups.forEach((f) => f()) };
+  shell = {
+    main,
+    nav,
+    mobileNav,
+    appTitle,
+    taskbar,
+    setActiveWindow: (w) => {
+      activeWin = w;
+      updateHeader();
+    },
+    setMenu,
+    setOffline,
+    destroy: () => cleanups.forEach((f) => f()),
+  };
 }
 
 /** Wrap a page view in its document window: the page's h1 becomes the window title. */
@@ -306,6 +371,7 @@ function pageWindow(name, view) {
       title: h1,
       icon: page.meta.icon,
       className: `page-window page-window-${name}`,
+      statusbar: isWinTheme(),
       boxes: name === 'overview' ? ['collapse'] : view.zoom ? ['close', 'zoom', 'collapse'] : ['close', 'collapse'],
       onBox: (kind) => {
         if (kind === 'close') location.hash = '#/overview';
@@ -330,7 +396,10 @@ function route() {
   teardownPage();
   const view = page.render({ signedOut });
   current = { name, view };
-  shell.main.replaceChildren(pageWindow(name, view));
+  const win = pageWindow(name, view);
+  shell.main.replaceChildren(win);
+  shell.setActiveWindow(win);
+  if (shell.taskbar) shell.taskbar.setPage(page.meta.title, page.meta.icon);
   shell.appTitle.replaceChildren(h('span', { class: 'mb-app-icon', html: pixelIcon(page.meta.icon, 16) }), h('span', null, page.meta.title));
   for (const a of shell.nav.querySelectorAll('.nav-item')) {
     if (a.dataset.page === name) a.setAttribute('aria-current', 'page');
@@ -432,9 +501,10 @@ function showPowerScreen({ action, bootId, heading, text: customText }) {
   document.body.className = 'is-pairing';
   document.title = `${off ? 'Turned Off' : 'Restarting'} · RetroBoot`;
   const statusLine = h('p', { class: 'muted small', 'aria-live': 'polite' }, off ? 'You can close this page.' : 'Waiting for RetroBoot to come back…');
+  const os = osName();
   const text = customText || (off
-    ? [`Mac OS has shut down and ${hw().the} is turning off.`, `To use it again, press ${hw().its} power button. Mac OS starts by itself, and this page works again once RetroBoot is on.`]
-    : [`Mac OS has shut down and ${hw().the} is restarting.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.']);
+    ? [`${os} has shut down and ${hw().the} is turning off.`, `To use it again, press ${hw().its} power button. ${os} starts by itself, and this page works again once RetroBoot is on.`]
+    : [`${os} has shut down and ${hw().the} is restarting.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.']);
   const el = h(
     'div',
     { class: 'pair-screen' },
@@ -443,7 +513,7 @@ function showPowerScreen({ action, bootId, heading, text: customText }) {
       { class: 'pair-main', id: 'main', tabindex: '-1' },
       docWindow(
         { title: h('h1', { id: 'power-title' }, 'RetroBoot'), className: 'pair-win' },
-        h('div', { class: 'boot-error power-state' }, h('span', { html: pixelIcon('mac', 32) }), h('div', null, h('h2', null, heading || (off ? 'RetroBoot is turning off' : 'RetroBoot is restarting')), ...text.map((t) => h('p', null, t)), statusLine)),
+        h('div', { class: 'boot-error power-state' }, h('span', { html: pixelIcon(isWinTheme() ? 'winpc' : 'mac', 32) }), h('div', null, h('h2', null, heading || (off ? 'RetroBoot is turning off' : 'RetroBoot is restarting')), ...text.map((t) => h('p', null, t)), statusLine)),
         h('div', { class: 'pair-buttons' }, button(off ? 'Reconnect' : 'Try Now', { variant: off ? null : 'default', icon: 'refresh', onClick: () => (off ? boot() : probe()) })),
       ),
     ),
@@ -520,6 +590,38 @@ async function boot() {
       if (store.session && store.session.paired) signedOut(`This browser was signed out (the pairing was removed or expired). Pair again with a code from ${hw().the}.`);
     });
     on('connectivity', (ok) => shell && shell.setOffline(ok));
+    onThemeChange(() => {
+      if (shell) {
+        const keepHash = location.hash;
+        teardownPage();
+        shell.destroy();
+        shell = null;
+        buildShell();
+        if (keepHash) history.replaceState(null, '', keepHash);
+        route();
+      } else if (document.body.classList.contains('is-pairing') && store.session && !store.session.paired) {
+        showPairing();
+      }
+    });
+    onWin98Bundle(() => {
+      if (!isWinTheme()) return;
+      if (shell) {
+        for (const a of shell.nav.querySelectorAll('.nav-item')) {
+          const ic = PAGES[a.dataset.page]?.meta?.icon;
+          const span = a.querySelector('.nav-icon');
+          if (ic && span) span.innerHTML = pixelIcon(ic, 16);
+        }
+        for (const p of shell.mobileNav.querySelectorAll('.mobile-nav-pill')) {
+          const ic = PAGES[p.dataset.page]?.meta?.icon;
+          const span = p.querySelector('.mobile-nav-icon');
+          if (ic && span) span.innerHTML = pixelIcon(ic, 16);
+        }
+        if (shell.taskbar) shell.taskbar.refreshIcons();
+        rerender();
+      } else if (document.body.classList.contains('is-pairing') && store.session && !store.session.paired) {
+        showPairing();
+      }
+    });
     window.addEventListener('hashchange', route);
   }
   let s;

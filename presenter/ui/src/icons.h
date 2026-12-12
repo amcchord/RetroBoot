@@ -15,6 +15,7 @@ typedef struct {
 } rbi_icon;
 
 const rbi_icon *assets_icon(const char *name, int size);   /* assets.c; NULL if not loaded */
+const rbi_icon *assets_win98_icon(const char *name, int size); /* assets.c; NULL if not loaded */
 
 /* A Platinum control sprite from the bundle (chrome/<name>.rbi), drawn nine-slice with
  * the bundle manifest's slice widths (platinum.c, Mac OS 9.2.1 look). */
@@ -33,5 +34,7 @@ void assets_reset(void);  /* tests */
 
 extern const rbi_icon rbui_icons[];
 extern const int rbui_icon_count;
+extern const rbi_icon rbui_win98_icons[];
+extern const int rbui_win98_icon_count;
 
 #endif

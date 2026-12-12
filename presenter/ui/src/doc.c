@@ -677,7 +677,7 @@ int doc_parse(const char *json, size_t len, rb_doc *out, char *err, size_t errle
     cJSON *root = cJSON_ParseWithLength(json, len);
     if (!root) return fail(&p, "", "invalid JSON");
     int rc = -1;
-    char *kind = NULL, *icon = NULL;
+    char *kind = NULL, *icon = NULL, *theme = NULL;
     if (!cJSON_IsObject(root)) {
         fail(&p, "", "document must be a JSON object");
         goto done;
@@ -685,6 +685,16 @@ int doc_parse(const char *json, size_t len, rb_doc *out, char *err, size_t errle
     if (get_str(&p, "", root, "id", 1, &out->id)) goto done;
     if (get_str(&p, "", root, "title", 0, &out->title)) goto done;
     if (get_str(&p, "", root, "focus", 0, &out->focus)) goto done;
+    if (get_str(&p, "", root, "theme", 0, &theme)) goto done;
+    out->theme = -1;
+    if (theme) {
+        if (strcmp(theme, "platinum") == 0) out->theme = RBUI_THEME_PLATINUM;
+        else if (strcmp(theme, "win98") == 0) out->theme = RBUI_THEME_WIN98;
+        else {
+            fail(&p, "", "unknown theme \"%.40s\"", theme);
+            goto done;
+        }
+    }
     if (get_str(&p, "", root, "kind", 0, &kind)) goto done;
     if (!kind || strcmp(kind, "window") == 0) out->kind = 0;
     else if (strcmp(kind, "alert") == 0) out->kind = 1;
@@ -739,6 +749,7 @@ int doc_parse(const char *json, size_t len, rb_doc *out, char *err, size_t errle
 done:
     free(kind);
     free(icon);
+    free(theme);
     cJSON_Delete(root);
     if (rc) doc_free(out);
     return rc;

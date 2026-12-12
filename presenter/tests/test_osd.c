@@ -88,6 +88,9 @@ static void test_render(void)
     CHECK(f[(size_t)(t.y + 3) * W + t.x + 3] == 0x123456);
     free(f);
     rb_osd_free(&o);
+    CHECK_EQ(rb_osd_show_themed(&o, RB_OSD_VOLUME, 0.5, false, 0, RBUI_THEME_WIN98), 0);
+    CHECK(o.active && o.img && (o.img[5 * o.w + 4] & 0xFFFFFFu) == 0x000080u);
+    rb_osd_free(&o);
 }
 
 int main(void)

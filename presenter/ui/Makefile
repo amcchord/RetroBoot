@@ -9,8 +9,8 @@ OUT ?= build-make
 OPT ?= -O2 -g
 CFLAGS_ALL = -std=gnu11 $(OPT) -Wall -Wextra -Iinclude -Isrc -Ithird_party -Ithird_party/cjson $(EXTRA)
 
-LIB_SRC = src/assets.c src/doc.c src/gfx.c src/input.c src/layout.c src/platinum.c src/png.c src/rbui.c src/feedback.c src/render.c \
-          src/fonts_data.c src/icons_data.c
+LIB_SRC = src/assets.c src/doc.c src/gfx.c src/input.c src/layout.c src/platinum.c src/win98.c \
+          src/png.c src/rbui.c src/feedback.c src/render.c src/fonts_data.c src/icons_data.c src/win98_icons_data.c
 TP_SRC = third_party/cjson/cJSON.c src/stb_impl.c
 TESTS = test_rbui
 LIB = $(OUT)/librbui.a

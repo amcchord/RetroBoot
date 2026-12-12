@@ -8,6 +8,7 @@ import { settingsPanels } from '../settings.js';
 import { webHelperExtras } from '../webhelper.js';
 import { bluetoothExtras } from '../bluetooth.js';
 import { track, activeJobs, jobOutcome } from '../jobs.js';
+import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Network', icon: 'network' };
 
@@ -63,7 +64,7 @@ export function render() {
     button('Modern Web Helper', { className: 'btn-small', variant: 'default', onClick: () => jumpTo('net-webhelper') }),
     button('Wi-Fi', { className: 'btn-small', onClick: () => jumpTo('net-wifi') }),
     button('Bluetooth', { className: 'btn-small', onClick: () => jumpTo('net-bt') }),
-    button('Mac OS Networking', { className: 'btn-small', onClick: () => jumpTo('net-guest') }),
+    button(`${osName()} Networking`, { className: 'btn-small', onClick: () => jumpTo('net-guest') }),
     button('Web Management', { className: 'btn-small', onClick: () => jumpTo('net-mgmt') }),
   );
 
@@ -82,7 +83,7 @@ export function render() {
       ),
       h('div', { class: 'col' },
         h('div', { id: 'net-webhelper' }, helperPanels.el),
-        h('div', { id: 'net-guest' }, win({ title: 'Mac OS Network Status', icon: 'mac' }, guestEl)),
+        h('div', { id: 'net-guest' }, win({ title: `${osName()} Network Status`, icon: isWinTheme() ? 'winpc' : 'mac' }, guestEl)),
         h('div', { id: 'net-mgmt' }, otherPanels.el),
       ),
     ),
@@ -119,7 +120,7 @@ export function render() {
       ? `Connected through ${primary.label || primary.kind || primary.name}${primary.ssid ? ` (${primary.ssid})` : ''}.`
       : host.state === 'connected'
         ? 'Connected.'
-        : 'Not connected to a network. Mac OS still starts and runs offline.';
+        : `Not connected to a network. ${osName()} still starts and runs offline.`;
     const mgmt = data.management || {};
     swap(
       connEl,
@@ -165,15 +166,16 @@ export function render() {
 
   function renderGuest() {
     const g = data.guest || {};
+    const os = osName();
     swap(
       guestEl,
       kv([
-        ['Mac OS network', g.mode === 'none' ? 'Off' : g.mode === 'nat' ? 'Shared with RetroBoot (NAT)' : g.mode],
+        [`${os} network`, g.mode === 'none' ? 'Off' : g.mode === 'nat' ? 'Shared with RetroBoot (NAT)' : g.mode],
         ['State', stateBadge(g.state)],
-        g.address ? ['Mac OS address', h('code', null, g.address)] : null,
-        g.adapter ? ['Adapter in Mac OS', g.adapter] : null,
+        g.address ? [`${os} address`, h('code', null, g.address)] : null,
+        g.adapter ? [`Adapter in ${os}`, g.adapter] : null,
       ]),
-      h('p', { class: 'muted small' }, 'Mac OS reaches the network through RetroBoot. Other computers can’t connect into Mac OS directly, and AppleTalk discovery isn’t forwarded.'),
+      h('p', { class: 'muted small' }, isWinTheme() ? `${os} reaches the network through RetroBoot (NAT). Other computers can’t connect into Windows directly.` : 'Mac OS reaches the network through RetroBoot. Other computers can’t connect into Mac OS directly, and AppleTalk discovery isn’t forwarded.'),
     );
   }
 

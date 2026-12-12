@@ -7,13 +7,14 @@ import { timeline } from './overview.js';
 import { collectEvidence, latestBundle, downloadBundle } from '../actions.js';
 import { activeJobs } from '../jobs.js';
 import { hw } from '../words.js';
+import { osName } from '../theme.js';
 
 export const meta = { title: 'Diagnostics', icon: 'diagnostics' };
 
 const SOURCES = [
   { id: 'hostd', label: 'RetroBoot service' },
   { id: 'lifecycle', label: 'Startup and shutdown events' },
-  { id: 'guest', label: 'Mac OS serial console' },
+  { id: 'guest', label: `${osName()} serial console` },
   { id: 'launcher', label: 'Emulator' },
   { id: 'presenter', label: 'Display' },
   { id: 'kernel', label: 'Host kernel' },
@@ -371,7 +372,8 @@ function screenshots(scope) {
       allowPause: false,
       placeholder: () => {
         const g = store.status && store.status.guest;
-        return g && (g.state === 'stopped' || g.state === 'failed') ? "Mac OS isn't running, so there's no Mac OS screen." : null;
+        const os = osName();
+        return g && (g.state === 'stopped' || g.state === 'failed') ? `${os} isn't running, so there's no ${os} screen.` : null;
       },
     }),
   );
@@ -390,7 +392,7 @@ function screenshots(scope) {
   return h(
     'div',
     null,
-    h('div', { class: 'shots' }, cell(`${hw().screenLower} (outer)`, `Exactly what the ${hw().display} shows, including borders and RetroBoot panels.`, outer), cell('Mac OS screen (inner)', 'The Mac OS framebuffer at its own resolution.', inner)),
+    h('div', { class: 'shots' }, cell(`${hw().screenLower} (outer)`, `Exactly what the ${hw().display} shows, including borders and RetroBoot panels.`, outer), cell(`${osName()} screen (inner)`, `The ${osName()} framebuffer at its own resolution.`, inner)),
     h('div', { class: 'row-actions' }, button('Capture Both Again', { icon: 'camera', onClick: both })),
   );
 }
@@ -403,7 +405,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('diagnostics', 'Diagnostics', 'Versions, graphics hardware, screenshots, logs and evidence for troubleshooting. Works even when Mac OS is not responding.'),
+    pageHeader('diagnostics', 'Diagnostics', `Versions, graphics hardware, screenshots, logs and evidence for troubleshooting. Works even when ${osName()} is not responding.`),
     h(
       'div',
       { class: 'two-col' },

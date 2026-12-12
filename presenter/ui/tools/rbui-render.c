@@ -155,18 +155,28 @@ int main(int argc, char **argv)
 {
     if (argc < 3) {
         fprintf(stderr, "usage: rbui-render DOC.json|builtin:NAME OUT.png [--size WxH] [--scale N]\n"
-                        "       [--background checkerboard|black|dimmed] [--focus ID] [--pointer X,Y[,down]]\n"
-                        "       [--keys K,...] [--tick MS] [--doc FILE] [--cursor|--no-cursor] [--events] [--describe]\n");
+                        "       [--background checkerboard|black|dimmed] [--theme platinum|win98] [--focus ID]\n"
+                        "       [--pointer X,Y[,down]] [--keys K,...] [--tick MS] [--doc FILE] [--cursor|--no-cursor]\n"
+                        "       [--events] [--describe]\n");
         return 2;
     }
     const char *doc = argv[1], *out = argv[2];
     int w = 960, h = 540, scale = 1, bg = RBUI_BG_CHECKERBOARD, cursor = 0, describe = 0;
+    int theme = -1;
     int cx = 0, cy = 0, cw = 0, ch = 0;
     /* First pass: canvas options that must precede the document. */
     for (int i = 3; i < argc; ++i) {
         if (strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
             if (sscanf(argv[++i], "%dx%d", &w, &h) != 2 || w < 16 || h < 16 || w > 8192 || h > 8192) {
                 fprintf(stderr, "rbui-render: bad --size\n");
+                return 2;
+            }
+        } else if (strcmp(argv[i], "--theme") == 0 && i + 1 < argc) {
+            const char *t = argv[++i];
+            if (strcmp(t, "win98") == 0) theme = RBUI_THEME_WIN98;
+            else if (strcmp(t, "platinum") == 0) theme = RBUI_THEME_PLATINUM;
+            else {
+                fprintf(stderr, "rbui-render: unknown --theme %s\n", t);
                 return 2;
             }
         } else if (strcmp(argv[i], "--events") == 0) {
@@ -176,13 +186,18 @@ int main(int argc, char **argv)
     rbui *ui = rbui_new();
     if (!ui) return 1;
     rbui_set_emitter(ui, on_event, NULL);
+    if (theme >= 0) rbui_set_theme(ui, theme);
     rbui_resize(ui, w, h);
     rbui_tick(ui, now_ms);
     if (set_doc(ui, doc)) return 1;
+    if (theme >= 0) rbui_set_theme(ui, theme);
     for (int i = 3; i < argc; ++i) {
         const char *a = argv[i];
         const char *v = i + 1 < argc ? argv[i + 1] : NULL;
         if (strcmp(a, "--size") == 0) {
+            ++i;
+        } else if (strcmp(a, "--theme") == 0 && v) {
+            rbui_set_theme(ui, strcmp(v, "win98") == 0 ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM);
             ++i;
         } else if (strcmp(a, "--events") == 0) {
         } else if (strcmp(a, "--scale") == 0 && v) {

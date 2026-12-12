@@ -63,19 +63,27 @@ COMPACT_68K = "compact68k"
 OLDWORLD_PPC = "oldworld-ppc"
 POWERMAC_G5 = "powermac-g5"
 PIPPIN = "pippin"
-FAMILIES = (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN)
+WINPC = "winpc"
+FAMILIES = (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN, WINPC)
 CLASSIC = "classic"
 OSX_PROFILES = ("macosx-10.2", "macosx-10.3", "macosx-10.4")
 ALL_OSX_PROFILES = (*OSX_PROFILES, "macosx-10.5")
+WIN_PROFILES = ("win311", "win95", "win98")
 GUEST_OS_CHOICES = {CLASSIC: "Mac OS 8.5–9.2.2", "macosx-10.2": "Mac OS X 10.2 Jaguar",
                     "macosx-10.3": "Mac OS X 10.3 Panther", "macosx-10.4": "Mac OS X 10.4 Tiger"}
 G5_OS_CHOICES = {"macosx-10.4": "Mac OS X 10.4 Tiger", "macosx-10.5": "Mac OS X 10.5 Leopard"}
+WIN_OS_CHOICES = {
+    "win98": "Windows 98 SE",
+    "win95": "Windows 95",
+    "win311": "Windows for Workgroups 3.11",
+}
 # Catalog and template (ClassicMac config.json) machineFamily values -> family.
 OSX_TEMPLATE_FAMILY = "powerMacOSX"
 G5_TEMPLATE_FAMILY = "powerMacG5"
 PIPPIN_TEMPLATE_FAMILY = "pippin"
 COMPACT_TEMPLATE_FAMILY = "compact68k"
 OLDWORLD_TEMPLATE_FAMILY = "oldworldPpc"
+WIN_TEMPLATE_FAMILY = "windowsPC"
 OSX_CATALOG_FAMILY = "powermac-osx"   # capability-filtered catalog kind; machine family stays powermac
 TEMPLATE_FAMILIES = {
     "powerMacG4": POWERMAC,
@@ -91,6 +99,11 @@ TEMPLATE_FAMILIES = {
     "pmac7500": OLDWORLD_PPC,
     G5_TEMPLATE_FAMILY: POWERMAC_G5,
     PIPPIN_TEMPLATE_FAMILY: PIPPIN,
+    WIN_TEMPLATE_FAMILY: WINPC,
+    WINPC: WINPC,
+    "win311": WINPC,
+    "win95": WINPC,
+    "win98": WINPC,
 }
 FAMILY_LABELS = {
     POWERMAC: "PowerPC",
@@ -99,6 +112,7 @@ FAMILY_LABELS = {
     OLDWORLD_PPC: "Old World PowerPC",
     POWERMAC_G5: "PowerPC G5",
     PIPPIN: "Pippin",
+    WINPC: "Windows PC",
 }
 # What each family runs, for New Blank Disk (panel and web).
 FAMILY_CHOICES = {
@@ -108,6 +122,7 @@ FAMILY_CHOICES = {
     OLDWORLD_PPC: "Power Mac 7500: System 7.5.2–Mac OS 8.1",
     POWERMAC_G5: "Power Mac G5: Mac OS X 10.3–10.4",
     PIPPIN: "Apple / Bandai Pippin",
+    WINPC: "Windows PC: Windows 3.11, 95, 98 SE",
 }
 ROM_FILE = "Quadra800.rom"           # a Quadra Mac's ROM and PRAM, in its machine directory
 PRAM_FILE = "pram.img"
@@ -127,13 +142,14 @@ def family_of_template(template) -> str | None:
 # from before 68k Macs (Go Back to the Previous Version), which reads only 1, leaves them out
 # instead of starting them as Power Macs. Schema 3 is OS X, schema 4 is G5 / Pippin (also
 # hidden from 3.5.1 and earlier); this hostd reads all four.
-SCHEMA_VERSIONS = (1, 2, 3, 4)
+SCHEMA_VERSIONS = (1, 2, 3, 4, 5)
 QUADRA_SCHEMA = 2
 OSX_SCHEMA = 3
 G5_SCHEMA = 4
 PIPPIN_SCHEMA = 4
 COMPACT_SCHEMA = 4
 OLDWORLD_SCHEMA = 4
+WIN_SCHEMA = 5
 
 
 def guest_os_of_template(template) -> str:
@@ -142,9 +158,15 @@ def guest_os_of_template(template) -> str:
     Older exports omit guestOS and retain the original classic launch route. A new
     value must fail closed instead of silently installing classic startup extensions.
     """
-    value = template.get("guestOS", CLASSIC) if isinstance(template, dict) else CLASSIC
     tag = template.get("machineFamily", "powerMacG4") if isinstance(template, dict) else "powerMacG4"
     fam = family_of_template(template)
+    if fam == WINPC:
+        default_win = tag if tag in WIN_PROFILES else "win98"
+        value = template.get("guestOS", default_win) if isinstance(template, dict) else default_win
+        if not isinstance(value, str) or value not in WIN_PROFILES:
+            raise MachineError("This Windows PC's operating system is not supported by this RetroBoot.")
+        return value
+    value = template.get("guestOS", CLASSIC) if isinstance(template, dict) else CLASSIC
     valid = (*GUEST_OS_CHOICES, "macosx-10.5") if fam == POWERMAC_G5 else tuple(GUEST_OS_CHOICES)
     if not isinstance(value, str) or value not in valid:
         raise MachineError("This Mac's operating system is not supported by this RetroBoot.")
@@ -161,6 +183,8 @@ def family_fields(template) -> dict:
     """machine.json fields for a new Mac made from ``template`` (catalog import, the
     installer, image builds): nothing for a Power Mac (machine.json stays as before)."""
     fam = family_of_template(template)
+    if fam == WINPC:
+        return {"schema_version": WIN_SCHEMA, "family": WINPC, "guest_os": guest_os_of_template(template)}
     if fam == QUADRA800:
         guest_os_of_template(template)
         return {"schema_version": QUADRA_SCHEMA, "family": QUADRA800, "rom": ROM_FILE, "pram": PRAM_FILE}
@@ -411,6 +435,10 @@ class Machine:
         return self.family == PIPPIN
 
     @property
+    def winpc(self) -> bool:
+        return self.family == WINPC
+
+    @property
     def guest_os(self) -> str:
         return self.meta.get("guest_os") or guest_os_of_template(self.meta.get("template"))
 
@@ -441,6 +469,8 @@ class Machine:
     def startup_volume(self) -> str:
         if self.pippin or (self.compact68k and not self.disk.is_file()):
             return "system"
+        if self.winpc:
+            return winpc_startup_volume(self.disk)
         return startup_volume(self.disk, osx=self.osx)
 
     def needs_cd(self) -> bool:
@@ -474,7 +504,9 @@ class Machine:
         return self.meta
 
     def _write_meta(self) -> None:
-        if self.pippin:
+        if self.winpc:
+            self.meta["schema_version"] = WIN_SCHEMA
+        elif self.pippin:
             self.meta["schema_version"] = PIPPIN_SCHEMA
         elif self.compact68k:
             self.meta["schema_version"] = COMPACT_SCHEMA
@@ -493,6 +525,10 @@ class Machine:
         return dict(raw) if isinstance(raw, dict) else {}
 
     def cpu_label(self, active_cpu: str | None = None) -> str:
+        if self.winpc:
+            cpu = self.settings().get("cpu") or {"win311": "486", "win95": "pentium", "win98": "pentium2"}.get(
+                self.guest_os, "pentium2")
+            return {"486": "Intel 80486DX", "pentium": "Intel Pentium", "pentium2": "Intel Pentium II"}.get(cpu, cpu)
         if self.quadra:
             return "Motorola 68040"
         if self.compact68k:
@@ -533,6 +569,9 @@ _PIPPIN_RAM_CHOICES = (5, 6, 8, 13, 16)
 _QUADRA_RAM_CHOICES = (64, 128, 256)
 _OLDWORLD_RAM_CHOICES = (64, 128, 256, 512)
 _COMPACT_MODELS = ("mac128k", "mac512k", "macplus", "macse", "macclassic")
+_WINPC_RAM_CHOICES = ("auto", 16, 32, 64, 128, 256, 512)
+_WINPC_CPUS = ("486", "pentium", "pentium2")
+_WINPC_3D_MODES = ("auto", "on", "off")
 _VALID_GRAPHICS = ("vga", "ati-radeon")
 _VALID_G5_GRAPHICS = ("ati-radeon9800", "ati-radeon7000", "standard")
 _VALID_G5_GL_MODES = ("fast", "on", "off")
@@ -561,6 +600,25 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
     rs = dict(recommended_settings or machine.meta.get("recommended_settings") or {})
     tpl = machine.meta.get("template") if isinstance(machine.meta.get("template"), dict) else {}
     out: dict[str, Any] = {}
+    if machine.winpc:
+        req_ram = rs.get("winpc_ram_mb") if "winpc_ram_mb" in rs else rs.get("ram_mb", tpl.get("ramMB"))
+        max_ram = quadra_max_mb if quadra_max_mb is not None else 512
+        if req_ram == "auto" or req_ram is None:
+            out["winpc_ram_mb"] = "auto"
+        elif isinstance(req_ram, int) and not isinstance(req_ram, bool):
+            valid_ints = tuple(c for c in _WINPC_RAM_CHOICES if isinstance(c, int) and c <= max_ram) or (16,)
+            out["winpc_ram_mb"] = _snap_ram(req_ram, valid_ints)
+        else:
+            out["winpc_ram_mb"] = "auto"
+        mode_3d = rs.get("winpc_3d") or tpl.get("winpc3D") or "auto"
+        out["winpc_3d"] = mode_3d if mode_3d in _WINPC_3D_MODES else "auto"
+        if machine.guest_os == "win311" and out["winpc_3d"] == "on":
+            out["winpc_3d"] = "off"
+        if rs.get("guest_adapter") in _VALID_ADAPTERS:
+            out["guest_adapter"] = rs["guest_adapter"]
+        if rs.get("cpu") in _WINPC_CPUS:
+            out["cpu"] = rs["cpu"]
+        return out
     if machine.compact68k:
         model = rs.get("model") or tpl.get("compactModel") or tpl.get("machineFamily")
         if model not in _COMPACT_MODELS:
@@ -663,7 +721,9 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
     if not isinstance(changes, dict):
         raise ValueError("Settings must be a JSON object.")
     cur = machine.settings()
-    if machine.pippin:
+    if machine.winpc:
+        allowed = {"winpc_ram_mb", "winpc_3d", "ram_mb", "guest_adapter", "cpu"}
+    elif machine.pippin:
         allowed = {"ram_mb", "video_out", "boot_mode", "active_disc"}
     elif machine.compact68k:
         allowed = {"model", "ram_kb", "ram_mb", "rom_disk", "floppy", "floppy_b"}
@@ -682,7 +742,23 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
         raise ValueError(f"Unsupported per-machine setting(s): {', '.join(sorted(unknown))}.")
     merged = dict(cur)
     for k, v in changes.items():
-        if machine.compact68k and k == "model":
+        if machine.winpc and k in ("winpc_ram_mb", "ram_mb"):
+            max_ram = quadra_max_mb if quadra_max_mb is not None else 512
+            valid = tuple(c for c in _WINPC_RAM_CHOICES if c == "auto" or (isinstance(c, int) and c <= max_ram))
+            if v != "auto" and (type(v) is not int or v not in valid):
+                raise ValueError(f"Windows PC memory must be 'auto' or one of {[c for c in valid if isinstance(c, int)]} MB.")
+            merged["winpc_ram_mb"] = v
+        elif machine.winpc and k == "winpc_3d":
+            if v not in _WINPC_3D_MODES:
+                raise ValueError("3dfx Voodoo2 3D must be auto, on, or off.")
+            if v == "on" and machine.guest_os == "win311":
+                raise ValueError("3dfx Voodoo2 requires Windows 95 or Windows 98.")
+            merged["winpc_3d"] = v
+        elif machine.winpc and k == "cpu":
+            if v not in _WINPC_CPUS:
+                raise ValueError(f"Windows PC processor must be one of {_WINPC_CPUS}.")
+            merged["cpu"] = v
+        elif machine.compact68k and k == "model":
             if v not in _COMPACT_MODELS:
                 raise ValueError(f"Compact Mac model must be one of {_COMPACT_MODELS}.")
             merged["model"] = v
@@ -857,11 +933,17 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
         raise MachineError("Unknown kind of Mac")
     profile = guest_os_of_template(meta.get("template"))
     stored_profile = meta.get("guest_os", profile)
-    valid_profiles = (*GUEST_OS_CHOICES, "macosx-10.5") if family == POWERMAC_G5 else tuple(GUEST_OS_CHOICES)
+    valid_profiles = (
+        WIN_PROFILES if family == WINPC
+        else (*GUEST_OS_CHOICES, "macosx-10.5") if family == POWERMAC_G5
+        else tuple(GUEST_OS_CHOICES)
+    )
     if not isinstance(stored_profile, str) or stored_profile not in valid_profiles:
         raise MachineError("Unknown operating system")
     if stored_profile != profile:
-        raise MachineError("The Mac's operating system does not match its settings.")
+        raise MachineError("The system's operating system does not match its settings.")
+    if family == WINPC and (profile not in WIN_PROFILES or meta["schema_version"] != WIN_SCHEMA):
+        raise MachineError("Windows PC requires schema version 5 and a supported Windows profile.")
     if profile in ALL_OSX_PROFILES and family not in (POWERMAC, POWERMAC_G5):
         raise MachineError("Mac OS X needs a PowerPC Mac.")
     if profile in ALL_OSX_PROFILES and family == POWERMAC and meta["schema_version"] != OSX_SCHEMA:
@@ -913,7 +995,32 @@ OLDWORLD_BLANK_DEFAULT_GB = 2
 OLDWORLD_BLANK_NOTE = "Power Mac 7500 runs System 7.5.2 through Mac OS 8.1 on HFS volumes up to 4 GB."
 
 
+WINPC_BLANK_SIZES_GB = (1, 2, 4, 8, 16, 32)
+
+
+def winpc_startup_volume(disk: Path) -> str:
+    """Check whether a Windows PC raw disk has a bootable MBR/FAT volume or is blank."""
+    try:
+        with open(disk, "rb") as f:
+            head = f.read(512)
+    except OSError:
+        return "empty"
+    if len(head) < 512 or not any(head):
+        return "empty"
+    if head[510:512] == b"\x55\xaa":
+        for i in range(4):
+            ent = head[446 + i * 16:462 + i * 16]
+            if ent[4] != 0 and (ent[0] == 0x80 or any(ent[8:12])):
+                return "system"
+        if b"FAT" in head[54:62] or b"FAT32" in head[82:90]:
+            return "system"
+        return "volume"
+    return "volume"
+
+
 def blank_sizes_gb(family: str = POWERMAC) -> tuple[int, ...]:
+    if family == WINPC:
+        return WINPC_BLANK_SIZES_GB
     if family == QUADRA800:
         return QUADRA_BLANK_SIZES_GB
     if family == COMPACT_68K:
@@ -999,8 +1106,10 @@ class MachineRegistry:
         from a CD (Startup Disk: Start Up from CD); until then it starts up from the CD.
         Staged under a dot name and registered by one rename, like an import."""
         name = clean_machine_name(name)
-        if family not in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5):
-            raise MachineError("Choose the kind of Mac.")
+        if family not in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, WINPC):
+            raise MachineError("Choose the kind of system.")
+        if family == WINPC and guest_os == CLASSIC:
+            guest_os = "win98"
         if family == COMPACT_68K:
             from . import compact68k
             if compact_model not in compact68k.MODELS:
@@ -1009,7 +1118,8 @@ class MachineRegistry:
         else:
             needs_disk = True
         tag = (
-            G5_TEMPLATE_FAMILY if family == POWERMAC_G5
+            WIN_TEMPLATE_FAMILY if family == WINPC
+            else G5_TEMPLATE_FAMILY if family == POWERMAC_G5
             else OSX_TEMPLATE_FAMILY if guest_os in OSX_PROFILES
             else "powerMacG4" if family == POWERMAC
             else COMPACT_TEMPLATE_FAMILY if family == COMPACT_68K
@@ -1019,10 +1129,10 @@ class MachineRegistry:
         template: dict[str, Any] = {"machineFamily": tag, "guestOS": guest_os}
         if family == COMPACT_68K:
             template["compactModel"] = compact_model
-        if family not in (POWERMAC, POWERMAC_G5) and guest_os != CLASSIC:
+        if family not in (POWERMAC, POWERMAC_G5, WINPC) and guest_os != CLASSIC:
             raise MachineError("Mac OS X needs a PowerPC Mac.")
         guest_os_of_template(template)
-        top = max(blank_sizes_gb(family)) * 1024 ** 3 if family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC) else BLANK_MAX_BYTES
+        top = max(blank_sizes_gb(family)) * 1024 ** 3 if family in (QUADRA800, COMPACT_68K, OLDWORLD_PPC, WINPC) else BLANK_MAX_BYTES
         if needs_disk and (type(size_bytes) is not int or not BLANK_MIN_BYTES <= size_bytes <= top
                            or size_bytes % (1024 * 1024)):
             raise MachineError(f"Choose a disk size from 1 GB to {top // 1024 ** 3} GB.")
@@ -1048,7 +1158,11 @@ class MachineRegistry:
                 "source": {"type": "blank", "size_bytes": size_bytes if needs_disk else 0},
                 "template": {},
             }
-            if family == QUADRA800:
+            if family == WINPC:
+                meta.update(family_fields(template), template=template)
+                meta["os_version"] = WIN_OS_CHOICES.get(guest_os)
+                meta["settings"] = {"winpc_ram_mb": "auto", "winpc_3d": "auto"}
+            elif family == QUADRA800:
                 meta.update(family_fields({"machineFamily": QUADRA800}), template={"machineFamily": QUADRA800})
                 shutil.copyfile(rom, staging / ROM_FILE)
                 os.chmod(staging / ROM_FILE, 0o644)
@@ -1250,11 +1364,19 @@ class LaunchOptions:
     tb_size_mb: int = 512                # TCG translation buffer (MB); smaller on small Raspberry Pis (platform.py)
     screamer: dict | None = None         # screamer properties (audio.screamer_options; Gemini PDA: the host lead)
     osx_48k_output: bool = False         # verified 48 kHz host sink for this Tiger machine
+    win_share_port: int | None = None    # loopback SMB1 port for Windows PC shared folder (win_share.py)
+    winpc_gl: bool = True                # host GL available for 3dfx Voodoo2
+    winpc_ram_max_mb: int = 512          # board budget (Zero 2 W: 128)
+    winpc_is_zero2w: bool = False        # board flag for Voodoo2 auto policy
+    airport_socket: Path | None = None   # /run/retroboot/airport.sock when Wi-Fi enabled
 
 
 def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | None,
                options: LaunchOptions | None = None) -> list[str]:
     options = options or LaunchOptions()
+    if machine.winpc:
+        from .winpc import build_argv as winpc_argv
+        return winpc_argv(machine, settings, paths, display, options)
     if machine.g5:
         from .g5 import build_argv as g5_argv
         return g5_argv(machine, settings, paths, display, options)
@@ -1430,6 +1552,10 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
                 run_as: str | None, display_backend: str, ndrv: dict | None = None,
                 lab_qmp: Path | None = None, loader: dict | None = None) -> dict:
     """The argv.json document consumed by guest-launcher."""
+    if machine.winpc:
+        from .winpc import launch_spec as winpc_launch_spec
+        return winpc_launch_spec(machine, argv, paths, session, settings, run_as,
+                                 display_backend, lab_qmp=lab_qmp)
     if machine.pippin:
         from . import pippin
         writable = [

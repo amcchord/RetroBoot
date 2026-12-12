@@ -215,8 +215,8 @@ class CpuPlacement:
         self.proc = Path(proc)
         self.run_file = Path(run_file) if run_file else None
         self.lifecycle = lifecycle
-        self.setaffinity = setaffinity or os.sched_setaffinity
-        self.getaffinity = getaffinity or os.sched_getaffinity
+        self.setaffinity = setaffinity or getattr(os, "sched_setaffinity", None)
+        self.getaffinity = getaffinity or getattr(os, "sched_getaffinity", None)
         self.clock = clock
         self.self_pid = self_pid if self_pid is not None else os.getpid()
         self.session: str | None = None
@@ -402,6 +402,8 @@ class CpuPlacement:
     def _set(self, tid: int, cpus: set[int], placed: dict, online: set[int]) -> bool:
         """Pin one thread (the kernel keeps offline CPUs of the mask for later; reading the
         affinity back shows only the online ones)."""
+        if self.setaffinity is None or self.getaffinity is None:
+            return False
         key = tuple(sorted(cpus))
         try:
             if placed.get(tid) == key and set(self.getaffinity(tid)) == (set(cpus) & online):

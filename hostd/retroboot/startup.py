@@ -151,7 +151,19 @@ class StartupProgress:
     # -- presenter -------------------------------------------------------------------
     @property
     def enabled(self) -> bool:
-        return self.style() != "macosx" and bool(self.app.settings.applied.get("startup.progress_indicator", True))
+        st = self.style()
+        return st not in ("macosx",) and bool(self.app.settings.applied.get("startup.progress_indicator", True))
+
+    def _active_machine(self):
+        registry = getattr(self.app, "machines", None)
+        if registry is None:
+            return None
+        sup = getattr(self.app, "supervisor", None)
+        machine = getattr(sup, "machine", None) if getattr(sup, "active", False) else None
+        if machine is None:
+            wanted = getattr(self.app.settings, "desired", None) or self.app.settings.applied
+            machine = registry.get(wanted.get("machine.active"))
+        return machine
 
     def style(self) -> str:
         if getattr(self.app, "mode", None) == "installer":
@@ -162,19 +174,20 @@ class StartupProgress:
                 if getattr(choice, "kind", None) == "dir" and getattr(choice, "path", None):
                     return machine_directory_style(choice.path)
                 entry = getattr(choice, "entry", None) or {}
-                if entry.get("machineFamily") == "powerMacOSX" and entry.get("guestOS") in \
+                mf = entry.get("machineFamily")
+                if mf in ("windowsPC", "winpc", "win311", "win95", "win98") or \
+                        entry.get("guestOS") in ("win311", "win95", "win98"):
+                    return "winpc"
+                if mf == "powerMacOSX" and entry.get("guestOS") in \
                         ("macosx-10.2", "macosx-10.3", "macosx-10.4"):
                     return "macosx"
                 return "classic"
             return embedded_style(self.app.paths.installer_dir / "embedded")
-        registry = getattr(self.app, "machines", None)
-        if registry is not None:
-            sup = getattr(self.app, "supervisor", None)
-            machine = getattr(sup, "machine", None) if getattr(sup, "active", False) else None
-            if machine is None:
-                wanted = getattr(self.app.settings, "desired", None) or self.app.settings.applied
-                machine = registry.get(wanted.get("machine.active"))
-            if machine is not None and machine.osx:
+        machine = self._active_machine()
+        if machine is not None:
+            if getattr(machine, "winpc", False):
+                return "winpc"
+            if getattr(machine, "osx", False):
                 return "macosx"
         return "classic"
 
@@ -200,8 +213,31 @@ class StartupProgress:
             return "prompt"
 
     def config(self) -> dict:
-        osx = self.style() == "macosx"
-        return {"enabled": self.enabled, "style": self.style(), "art": None if osx else self.art(),
+        st = self.style()
+        if st == "winpc":
+            from . import graphics as gfx_mod, winpc
+            m = self._active_machine()
+            plat = getattr(self.app, "platform", None)
+            gl = gfx_mod.host_gl() or {}
+            bios = winpc.bios_info(
+                m,
+                self.app.settings.applied,
+                getattr(self.app, "paths", None),
+                gl_available=bool(gl.get("ok", True)) if gl else True,
+                max_ram_mb=getattr(plat, "winpc_ram_max_mb", 512),
+                is_zero2w=bool(getattr(plat, "is_zero2w", False)),
+            )
+            return {
+                "enabled": self.enabled,
+                "style": "winpc",
+                "theme": active_ui_theme(self.app),
+                "bios": bios,
+                "art": None,
+                "capture": None,
+                "happy_mac": "prompt",
+            }
+        osx = st == "macosx"
+        return {"enabled": self.enabled, "style": st, "art": None if osx else self.art(),
                 "capture": None if osx else str(self.app.paths.startup_icon),
                 "happy_mac": "prompt" if osx else self.happy_mac()}
 
@@ -340,3 +376,30 @@ class StartupProgress:
                           "prep_ms": round(self.model["prep_ms"]) if self.model.get("prep_ms") else None,
                           "samples": self.model.get("samples", 0)},
                 "last": self.last}
+
+
+def active_ui_theme(app) -> str:
+    """Return ``'win98'`` when active boot machine is ``winpc`` or inside Windows OOBE flow, else ``'platinum'``."""
+    panel = getattr(app, "panel", None)
+    if panel is not None:
+        if getattr(panel, "win_oobe_active", False):
+            return "win98"
+        scr = getattr(panel, "screen", None)
+        if scr is not None and getattr(scr, "ui_theme", None) == "win98":
+            return "win98"
+    sup = getattr(app, "supervisor", None)
+    m = None
+    if sup is not None:
+        try:
+            m = sup.active_machine()
+        except Exception:
+            m = getattr(sup, "machine", None)
+    if m is None:
+        reg = getattr(app, "machines", None)
+        settings = getattr(app, "settings", None)
+        if reg is not None and settings is not None:
+            wanted = getattr(settings, "desired", None) or getattr(settings, "applied", {}) or {}
+            m = reg.get(wanted.get("machine.active"))
+    if m is not None and getattr(m, "winpc", False):
+        return "win98"
+    return "platinum"

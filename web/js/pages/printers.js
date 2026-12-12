@@ -4,6 +4,7 @@ import { win, kv, button, badge, pageHeader, notice, loading, errorState, emptyS
 import { pixelIcon } from '../icons.js';
 import { store, subscribe, refreshSettings, refreshStatus } from '../store.js';
 import { currentValue, setDraft, onDraftChange } from '../settings.js';
+import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Printers', icon: 'printer' };
 
@@ -60,14 +61,14 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('printer', 'Printers', 'Print from Mac OS to PDF files in RetroBoot Share or to a physical USB or network printer.'),
+    pageHeader('printer', 'Printers', `Print from ${osName()} to PDF files in RetroBoot Share or to a physical USB or network printer.`),
     h(
       'div',
       { class: 'two-col' },
       h(
         'div',
         { class: 'col' },
-        win({ title: 'Mac Printer Output', icon: 'printer' }, outputEl),
+        win({ title: `${isWinTheme() ? 'Windows' : 'Mac'} Printer Output`, icon: 'printer' }, outputEl),
         win({ title: 'Configured Linux Printers', icon: 'printer' }, configuredEl),
       ),
       h(
@@ -116,7 +117,7 @@ export function render() {
         { class: 'setting-head' },
         h('label', { class: 'check', for: id }, input, h('span', null, label)),
         edited ? badge('Edited', 'edited') : pending ? badge('Pending', 'pending') : null,
-        def && def.apply === 'guest_restart' ? badge('Mac OS restart', 'quiet') : null,
+        def && def.apply === 'guest_restart' ? badge(`${osName()} restart`, 'quiet') : null,
       ),
       help ? h('p', { class: 'muted small' }, help) : null,
     );
@@ -190,7 +191,7 @@ export function render() {
           disabled: busy,
           onchange: (e) => setEnabled(e.target.checked),
         }),
-        h('span', null, 'Enable Mac printing'),
+        h('span', null, `Enable ${isWinTheme() ? 'Windows' : 'Mac'} printing`),
       ),
     );
 
@@ -214,7 +215,7 @@ export function render() {
       h(
         'div',
         { class: 'row-actions' },
-        button(testingTarget === testQueue ? 'Printing Test…' : 'Test Mac Printer', {
+        button(testingTarget === testQueue ? 'Printing Test…' : `Test ${isWinTheme() ? 'Windows' : 'Mac'} Printer`, {
           icon: 'printer',
           className: 'btn-small',
           busy: testingTarget === testQueue,
@@ -237,11 +238,13 @@ export function render() {
       h(
         'div',
         { class: 'subsection' },
-        h('h4', { class: 'sub-title' }, 'How to print from Mac OS'),
+        h('h4', { class: 'sub-title' }, `How to print from ${osName()}`),
         h('p', { class: 'muted small' }, enabled
-          ? 'Mac OS 9 starts with “RetroBoot Printer” (Color LaserWriter 12/600 PS) already selected — just choose File → Print. AppleTalk stays off so startup stays fast.'
-          : 'Turn on “Enable Mac printing” above to print from Mac OS to PDF or a configured printer.'),
-        enabled ? h('p', { class: 'muted small' }, `Mac OS X: Printer Setup Utility → Add → IP Printer → HP JetDirect - Socket (or IPP) at ${guestIp}, model Apple Color LaserWriter 12/600 PS.`) : null,
+          ? (isWinTheme()
+            ? 'In Windows 95/98, open Printers → Add Printer and print via PostScript / LPR or IPP to RetroBoot Printer (shared to PDF or your physical printer).'
+            : 'Mac OS 9 starts with “RetroBoot Printer” (Color LaserWriter 12/600 PS) already selected — just choose File → Print. AppleTalk stays off so startup stays fast.')
+          : `Turn on “Enable ${isWinTheme() ? 'Windows' : 'Mac'} printing” above to print from ${osName()} to PDF or a configured printer.`),
+        enabled && !isWinTheme() ? h('p', { class: 'muted small' }, `Mac OS X: Printer Setup Utility → Add → IP Printer → HP JetDirect - Socket (or IPP) at ${guestIp}, model Apple Color LaserWriter 12/600 PS.`) : null,
       ),
       h(
         'details',
@@ -306,7 +309,7 @@ export function render() {
                       { class: 'tag-row' },
                       stateBadge(p.state),
                       p.accepting === false ? badge('Paused', 'warning') : null,
-                      isTarget ? badge('Mac OS output', 'ok') : null,
+                      isTarget ? badge(`${osName()} output`, 'ok') : null,
                     ),
                   ),
                   p.description && p.description !== p.name ? h('p', { class: 'muted small' }, `Queue: ${p.name}${p.location ? ` · ${p.location}` : ''}`) : p.location ? h('p', { class: 'muted small' }, p.location) : null,
@@ -316,7 +319,7 @@ export function render() {
                     'div',
                     { class: 'row-actions' },
                     !isTarget
-                      ? button('Use for Mac', {
+                      ? button(`Use for ${isWinTheme() ? 'Windows' : 'Mac'}`, {
                           className: 'btn-small',
                           disabled: busy,
                           focusKey: `use-printer-${p.name}`,
@@ -458,7 +461,7 @@ export function render() {
             ...jobs.map((j) => {
               const s = String(j.status || j.state || '').toLowerCase();
               const canCancel = ['active', 'pending', 'printing', 'processing', 'queued'].includes(s) && (j.id || j.job_id);
-              const src = SOURCE_LABELS[String(j.source || '').toLowerCase()] || j.source || 'Mac OS';
+              const src = SOURCE_LABELS[String(j.source || '').toLowerCase()] || j.source || osName();
               const metaParts = [
                 j.timestamp ? relTime(j.timestamp) : j.date || null,
                 src,
@@ -513,7 +516,7 @@ export function render() {
     renderConfigured();
     try {
       await post('/api/v1/printers/enabled', { enabled: !!enabled });
-      toast(enabled ? 'Mac printing enabled.' : 'Mac printing turned off.', { level: 'ok' });
+      toast(enabled ? `${isWinTheme() ? 'Windows' : 'Mac'} printing enabled.` : `${isWinTheme() ? 'Windows' : 'Mac'} printing turned off.`, { level: 'ok' });
       await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error' });
@@ -530,7 +533,7 @@ export function render() {
     renderConfigured();
     try {
       await post('/api/v1/printers/target', { target });
-      toast(target === 'pdf' ? 'Mac OS now prints to PDF in RetroBoot Share.' : `Mac OS now prints to ${target.slice(5)}.`, { level: 'ok' });
+      toast(target === 'pdf' ? `${osName()} now prints to PDF in RetroBoot Share.` : `${osName()} now prints to ${target.slice(5)}.`, { level: 'ok' });
       await Promise.all([load(), refreshSettings().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error' });
@@ -603,7 +606,7 @@ export function render() {
       danger: true,
       message: [
         `RetroBoot removes the printer queue “${p.name}”.`,
-        activeTarget() === `cups:${p.name}` ? 'Mac OS printing will switch back to Save as PDF.' : '',
+        activeTarget() === `cups:${p.name}` ? `${osName()} printing will switch back to Save as PDF.` : '',
       ].filter(Boolean),
       confirmLabel: 'Remove',
     });
@@ -709,7 +712,7 @@ export function render() {
           h('div', { class: 'field' }, h('label', { for: ids.path }, 'Path / Queue'), pathIn),
           h('div', { class: 'field' }, h('label', { for: ids.driver }, 'Driver'), h('div', { class: 'select-wrap' }, driverSel)),
         ),
-        h('label', { class: 'check', for: ids.def }, setDefaultChk, h('span', null, 'Set as Mac OS default printer')),
+        h('label', { class: 'check', for: ids.def }, setDefaultChk, h('span', null, `Set as ${osName()} default printer`)),
         errEl,
       ),
       buttons: [

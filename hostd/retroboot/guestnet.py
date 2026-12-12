@@ -44,7 +44,8 @@ DEFAULT_OVERLAY = "/var/lib/retroboot/config/hostd.local.json"
 
 
 def ruleset(uid: int, helper_ports: tuple[int, ...] = (8080,), helper_dns_ports: tuple[int, ...] = (8053,),
-            table: str = TABLE, printer_ports: tuple[int, ...] = (515, 631, 9100)) -> str:
+            table: str = TABLE, printer_ports: tuple[int, ...] = (515, 631, 9100),
+            smb_ports: tuple[int, ...] = ()) -> str:
     """The table, replacing any earlier copy atomically."""
     web = ", ".join(str(p) for p in sorted(set(helper_ports)))
     dns = ", ".join(str(p) for p in sorted(set(helper_dns_ports) | {53}))
@@ -52,6 +53,10 @@ def ruleset(uid: int, helper_ports: tuple[int, ...] = (8080,), helper_dns_ports:
     if printer_ports:
         prn = ", ".join(str(int(p)) for p in sorted(set(printer_ports)))
         prn_rule = f"\n    fib daddr type local tcp dport {{ {prn} }} accept"
+    smb_rule = ""
+    if smb_ports:
+        smb = ", ".join(str(int(p)) for p in sorted(set(smb_ports)))
+        smb_rule = f"\n    ip daddr 127.0.0.1 tcp dport {{ {smb} }} accept"
     return f"""add table inet {table}
 delete table inet {table}
 table inet {table} {{
@@ -60,11 +65,12 @@ table inet {table} {{
     meta skuid {uid} jump guest
   }}
   chain guest {{
-    # Mac OS (QEMU's user network) may use these services on this computer:
+    # Mac OS / Windows (QEMU's user network) may use these services on this computer:
     # DNS (a local resolver stub, the Modern Web Helper's forwarder), the helper's web port,
-    # and RetroBoot's virtual printer ports (LPD 515, IPP 631, AppSocket 9100).
+    # RetroBoot's virtual printer ports (LPD 515, IPP 631, AppSocket 9100),
+    # and the isolated loopback SMB1 shared folder when a Windows PC runs.
     fib daddr type local meta l4proto {{ tcp, udp }} th dport {{ {dns} }} accept
-    fib daddr type local tcp dport {{ {web} }} accept{prn_rule}
+    fib daddr type local tcp dport {{ {web} }} accept{prn_rule}{smb_rule}
     # ... and nothing else on this computer: hostd's web and API ports, SSH, anything on loopback.
     fib daddr type local meta l4proto tcp counter reject with tcp reset
     fib daddr type local counter reject with icmpx admin-prohibited
@@ -100,7 +106,8 @@ def nft(args: list[str], script: str | None = None, binary: str = "nft") -> subp
     return subprocess.run([binary] + args, input=script, text=True, capture_output=True, timeout=20)
 
 
-def apply(config_path: str | None = None, binary: str = "nft", overlay_path: str | None = None) -> tuple[bool, str]:
+def apply(config_path: str | None = None, binary: str = "nft", overlay_path: str | None = None,
+          smb_ports: tuple[int, ...] = ()) -> tuple[bool, str]:
     s = settings_from(config_path, overlay_path)
     try:
         uid = guest_uid(s["run_as_user"])
@@ -108,7 +115,8 @@ def apply(config_path: str | None = None, binary: str = "nft", overlay_path: str
         return False, f"guest user {s['run_as_user']!r} does not exist"
     if uid == 0:
         return False, "the guest runs as root; refusing to filter root's traffic"
-    p = nft(["-f", "-"], ruleset(uid, (int(s["webproxy_port"]),), (int(s["webproxy_dns_port"]),)), binary)
+    p = nft(["-f", "-"], ruleset(uid, (int(s["webproxy_port"]),), (int(s["webproxy_dns_port"]),),
+                                smb_ports=smb_ports), binary)
     if p.returncode != 0:
         return False, (p.stderr or "nft failed").strip()[:300]
     return True, f"guest uid {uid} isolated from this computer"

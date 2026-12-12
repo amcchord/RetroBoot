@@ -411,6 +411,8 @@ static uint32_t border_pixel(const struct rb_xform *x, int lx, int ly)
 {
     if (x->border == RB_BORDER_OSX_GRAY)
         return 0x00c0c0c0u;
+    if (x->border == RB_BORDER_WIN98_TEAL)
+        return 0x00008080u;
     if (x->border != RB_BORDER_CHECKER)
         return 0;
     if (x->k <= 0) {

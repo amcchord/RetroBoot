@@ -41,7 +41,9 @@ FIRMWARE_DIRS = ("usr/lib/retroboot/qemu/share/qemu",)
 # The 68k emulator package's two NuBus declaration ROMs (D044): original code built by
 # ClassicMac and RetroBoot, allowed by exact path; nothing else ROM-like in qemu-m68k.
 FIRMWARE_FILES = ("usr/lib/retroboot/qemu-m68k/share/qemu/mac_qfb.rom",
-                  "usr/lib/retroboot/qemu-m68k/share/qemu/classicvirtio-68k.rom")
+                  "usr/lib/retroboot/qemu-m68k/share/qemu/classicvirtio-68k.rom",
+                  "usr/lib/retroboot/qemu-x86/share/qemu/efi-pcnet.rom",
+                  "usr/lib/retroboot/qemu-x86/share/qemu/efi-e1000.rom")
 GEMINI_BOOT_FILES = ("usr/lib/retroboot/gemini/boot/boot.img",)
 # Apple ROMs by SHA-256: refused anywhere, whatever their name (the Quadra 800 ROM travels
 # with each 68k Mac on RBDATA, never in an update).

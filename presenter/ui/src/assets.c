@@ -21,6 +21,12 @@
 #ifndef RBUI_BUILTIN_ASSETS
 #define RBUI_BUILTIN_ASSETS "/usr/lib/retroboot/platinum-theme"
 #endif
+#ifndef RBUI_WIN98_ASSETS_DEFAULT
+#define RBUI_WIN98_ASSETS_DEFAULT "/var/lib/retroboot/assets/win98"
+#endif
+#ifndef RBUI_WIN98_BUILTIN_ASSETS
+#define RBUI_WIN98_BUILTIN_ASSETS "/usr/lib/retroboot/win98-theme"
+#endif
 
 /* rbui font cname -> bundle font file */
 static const struct { const char *name, *file; } kFonts[] = {
@@ -51,6 +57,9 @@ static const struct { const char *name, *bundle; } kIcons[] = {
     {"monitor_page", "monitor-page"}, {"sound_page", "sound-page"}, {"keyboard", "keyboard"},
     {"speaker_low", "speaker-low"}, {"speaker_high", "speaker-high"}, {"speaker_mute", "speaker-mute"},
     {"sun_low", "sun-low"}, {"sun_high", "sun-high"},
+    {"winpc", "winpc"}, {"overview", "overview"}, {"floppy", "floppy"},
+    {"machine", "machine"}, {"devices", "devices"}, {"cursor", "cursor"},
+    {"win98_start", "win98_start"},
 };
 #define NICONS (int)(sizeof(kIcons) / sizeof(kIcons[0]))
 
@@ -76,6 +85,8 @@ static const int kIconSizes[] = {16, 32, 40, 64};
 #define NSIZES (int)(sizeof(kIconSizes) / sizeof(kIconSizes[0]))
 static rbi_icon g_icons[NICONS * NSIZES];
 static int g_icon_n;
+static rbi_icon g_w98_icons[NICONS * NSIZES];
+static int g_w98_icon_n;
 static int g_tried;
 static int g_use_builtin;
 /* The loaded bundle's folder and its manifest's identity, to notice hostd's rebuild (a newer
@@ -337,6 +348,51 @@ int rbui_load_assets(const char *dir)
     return load_assets(dir);
 }
 
+static int load_win98_assets(const char *dir)
+{
+    int n = 0;
+    if (!dir || !*dir) return 0;
+    for (int i = 0; i < NICONS; ++i)
+        for (int k = 0; k < NSIZES; ++k) {
+            int s = kIconSizes[k];
+            char rel[128];
+            size_t len = 0;
+            unsigned char *b = NULL;
+            snprintf(rel, sizeof(rel), "icons/%s-%d.rbi", kIcons[i].name, s);
+            b = slurp(dir, rel, &len);
+            if (!b && strcmp(kIcons[i].name, kIcons[i].bundle) != 0) {
+                snprintf(rel, sizeof(rel), "icons/%s-%d.rbi", kIcons[i].bundle, s);
+                b = slurp(dir, rel, &len);
+            }
+            if (!b) continue;
+            rbi_icon ic;
+            memset(&ic, 0, sizeof(ic));
+            if (load_icon(&ic, kIcons[i].name, b, len) == 0) {
+                int dst = -1;
+                for (int j = 0; j < g_w98_icon_n; ++j)
+                    if (g_w98_icons[j].size == ic.size && strcmp(g_w98_icons[j].name, ic.name) == 0) {
+                        dst = j;
+                        break;
+                    }
+                if (dst < 0 && g_w98_icon_n < NICONS * NSIZES) dst = g_w98_icon_n++;
+                if (dst >= 0) {
+                    drop_icon(&g_w98_icons[dst]);
+                    g_w98_icons[dst] = ic;
+                    ++n;
+                } else {
+                    drop_icon(&ic);
+                }
+            }
+            free(b);
+        }
+    return n;
+}
+
+int rbui_load_win98_assets(const char *dir)
+{
+    return load_win98_assets(dir);
+}
+
 /* Tests: forget loaded assets. The memory stays with its slot until the next load reuses
  * it (an rbui object may still point at a slot). */
 void assets_reset(void)
@@ -345,6 +401,7 @@ void assets_reset(void)
     memset(g_sprite_ok, 0, sizeof(g_sprite_ok));
     g_ramp_ok = 0;
     g_icon_n = 0;
+    g_w98_icon_n = 0;
     g_tried = 0;
     pt_theme_update();
 }
@@ -355,6 +412,10 @@ static void load_builtin_and_default(void)
     load_assets(RBUI_BUILTIN_ASSETS);
     if (stat(RBUI_ASSETS_DEFAULT, &st) == 0 && S_ISDIR(st.st_mode))
         load_assets(RBUI_ASSETS_DEFAULT);
+    if (stat(RBUI_WIN98_BUILTIN_ASSETS, &st) == 0 && S_ISDIR(st.st_mode))
+        load_win98_assets(RBUI_WIN98_BUILTIN_ASSETS);
+    if (stat(RBUI_WIN98_ASSETS_DEFAULT, &st) == 0 && S_ISDIR(st.st_mode))
+        load_win98_assets(RBUI_WIN98_ASSETS_DEFAULT);
     snprintf(g_dir, sizeof(g_dir), "%s", RBUI_ASSETS_DEFAULT);
     g_stamp = manifest_stamp(RBUI_ASSETS_DEFAULT);
 }
@@ -378,9 +439,17 @@ void assets_auto(void)
 {
     if (g_tried) return;
     const char *env = getenv("RBUI_ASSETS");
+    const char *env98 = getenv("RBUI_WIN98_ASSETS");
     if (env) {
         g_use_builtin = 0;
         load_assets(env);
+        if (env98 && *env98) load_win98_assets(env98);
+        return;
+    }
+    if (env98) {
+        g_use_builtin = 0;
+        g_tried = 1;
+        load_win98_assets(env98);
         return;
     }
     g_use_builtin = 1;
@@ -398,6 +467,13 @@ const rbi_icon *assets_icon(const char *name, int size)
 {
     for (int i = 0; i < g_icon_n; ++i)
         if (g_icons[i].size == size && strcmp(g_icons[i].name, name) == 0) return &g_icons[i];
+    return NULL;
+}
+
+const rbi_icon *assets_win98_icon(const char *name, int size)
+{
+    for (int i = 0; i < g_w98_icon_n; ++i)
+        if (g_w98_icons[i].size == size && strcmp(g_w98_icons[i].name, name) == 0) return &g_w98_icons[i];
     return NULL;
 }
 

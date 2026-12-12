@@ -2,6 +2,8 @@
 // Each icon is a 16×16 grid; characters map to theme colors (see .px-* in CSS).
 
 import { bundleIcon, onPlatinum, BUILTIN_ICONS } from './platinum.js';
+import { isWinTheme, win98BundleIcon, onWin98Bundle } from './theme.js';
+import { win98PixelIcon } from './icons_win98.js';
 
 const PALETTE = {
   '#': 'ink',
@@ -357,8 +359,16 @@ function guestIcon(name, size) {
   return `<img class="pt-icon" src="${b.src}" width="${px}" height="${px}" alt="" draggable="false">`;
 }
 
-/** Use RetroBoot's pixel art until the optional guest icon becomes available. */
+/** Use RetroBoot's pixel art (Win98 bundle/SVG in win98 theme, else Platinum / built-in). */
 export function pixelIcon(name, size = 32) {
+  if (isWinTheme()) {
+    const b = win98BundleIcon(name, size);
+    if (b) {
+      return `<img class="win98-icon pt-icon" src="${b.src}" width="${b.px}" height="${b.px}" alt="" draggable="false">`;
+    }
+    const svg = win98PixelIcon(name, size);
+    return svg.replace('<svg ', `<svg data-win98-slot="${encodeURIComponent(name)}" `);
+  }
   const guest = guestIcon(name, size);
   if (guest) return guest;
   const key = `${name}:${size}`;
@@ -369,7 +379,18 @@ export function pixelIcon(name, size = 32) {
   return cache.get(key);
 }
 
+onWin98Bundle(() => {
+  if (!isWinTheme()) return;
+  for (const svg of document.querySelectorAll('svg[data-win98-slot]')) {
+    const name = decodeURIComponent(svg.dataset.win98Slot);
+    const size = Number(svg.getAttribute('width')) || 32;
+    const b = win98BundleIcon(name, size);
+    if (b) svg.outerHTML = `<img class="win98-icon pt-icon" src="${b.src}" width="${b.px}" height="${b.px}" alt="" draggable="false">`;
+  }
+});
+
 onPlatinum(() => {
+  if (isWinTheme()) return;
   // Update existing icons without replacing the surrounding form or page.
   for (const svg of document.querySelectorAll('svg[data-platinum-icon]')) {
     const icon = guestIcon(decodeURIComponent(svg.dataset.platinumIcon), Number(svg.getAttribute('width')));
@@ -562,8 +583,10 @@ function bundleLineIcon(name, size = 16) {
 
 /** A small monochrome icon (currentColor); bundle icon when loaded, else pixel/line art. */
 export function lineIcon(name, size = 18) {
-  const bundled = bundleLineIcon(name, size);
-  if (bundled) return bundled;
+  if (!isWinTheme()) {
+    const bundled = bundleLineIcon(name, size);
+    if (bundled) return bundled;
+  }
   if (LINE_PIXELS[name]) {
     return linePixels(LINE_PIXELS[name]).replace('<svg ', `<svg data-platinum-line="${encodeURIComponent(name)}" `);
   }
@@ -571,4 +594,4 @@ export function lineIcon(name, size = 18) {
 }
 
 /** Markup for the favicon-sized compact computer used as the app glyph. */
-export const appGlyph = (size = 28) => pixelIcon('mac', size);
+export const appGlyph = (size = 28) => pixelIcon(isWinTheme() ? 'winpc' : 'mac', size);

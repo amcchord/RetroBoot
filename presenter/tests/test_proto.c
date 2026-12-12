@@ -476,6 +476,12 @@ static void test_requests(void)
     CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_OLDWORLD_PPC), "oldworld-ppc"));
     CHECK_EQ(rb_guest_family_parse("compact68k"), RB_FAMILY_COMPACT68K);
     CHECK_EQ(rb_guest_family_parse("oldworld-ppc"), RB_FAMILY_OLDWORLD_PPC);
+    CHECK_EQ(rb_guest_family_parse("winpc"), RB_FAMILY_WINPC);
+    CHECK(!strcmp(rb_guest_family_name(RB_FAMILY_WINPC), "winpc"));
+    j = J("{\"guest_family\":\"winpc\"}");
+    CHECK_EQ(rb_parse_set_config(j, &cfg, err, sizeof err), 0);
+    CHECK(cfg.has_guest_family && cfg.guest_family == RB_FAMILY_WINPC);
+    cJSON_Delete(j);
     CHECK(!strcmp(rb_scene_name(RB_SCENE_BLACK), "black"));
     CHECK(!strcmp(rb_panel_bg_name(RB_PANEL_BG_GUEST_DIMMED), "guest-dimmed"));
 }

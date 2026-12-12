@@ -6,6 +6,8 @@ import { store, subscribe, refreshStatus, refreshSettings } from '../store.js';
 import { settingsPanels, startupFamily, currentValue } from '../settings.js';
 import { formatValue, machineFamily, FAMILY_TEXT } from '../schema.js';
 import { isG5CompatibleOsx, openRomModal } from '../roms.js';
+import { lifecycleAvailability, sendCtrlAltDelete } from '../actions.js';
+import { isWinTheme, isWinFamily } from '../theme.js';
 
 export const meta = { title: 'Machine & Startup', icon: 'machine' };
 
@@ -46,6 +48,15 @@ function summary(machineSettingsCache) {
       row('machine.g5_ram_mb', 'Memory'),
       row('display.g5_graphics', 'Graphics'),
     ].filter(Boolean);
+  } else if (fam === 'winpc') {
+    const ramVal = m.applied['machine.winpc_ram_mb'];
+    const ramFallback = ramVal === 'auto' || ramVal == null ? 'Automatic' : `${ramVal} MB`;
+    rows = [
+      ['Computer', FAMILY_TEXT.winpc.machine],
+      ['Processor', cpuLabel || FAMILY_TEXT.winpc.cpu],
+      row('machine.winpc_ram_mb', 'Memory') || ['Memory', ramFallback],
+      row('display.winpc_3d', '3D Graphics'),
+    ].filter(Boolean);
   } else if (fam === 'pippin') {
     rows = [
       ['Console', FAMILY_TEXT.pippin.machine],
@@ -74,7 +85,7 @@ function summary(machineSettingsCache) {
       g.system && g.system !== g.machine_name ? ['System', g.system] : null,
       ...rows,
     ]),
-    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. Disks, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
+    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. ', isWinTheme() ? 'Disks and Windows installers are on ' : 'Disks, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
   ];
 }
 
@@ -104,7 +115,9 @@ export function render() {
     try {
       const res = await patch(`/api/v1/machines/${encodeURIComponent(machineId)}/settings`, changes);
       if (res && res.settings) machineSettingsCache.set(machineId, res.settings);
-      toast(`${label} saved. Changes take effect the next time this Mac starts.`, { level: 'ok', timeout: 7000 });
+      const fam = machineFamily(store.settings?.defs, machineId);
+      const kindWord = isWinFamily(fam) || isWinTheme() ? 'Windows PC' : 'Mac';
+      toast(`${label} saved. Changes take effect the next time this ${kindWord} starts.`, { level: 'ok', timeout: 7000 });
       await Promise.all([refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
@@ -139,6 +152,25 @@ export function render() {
           const update = () => {
             const m = store.settings;
             const fam = startupFamily();
+            if (fam === 'winpc') {
+              lastOptSig = null;
+              const avail = lifecycleAvailability(store.status);
+              swap(
+                el,
+                h('p', { class: 'muted small' }, `Hardware: ${FAMILY_TEXT.winpc.machine} (${FAMILY_TEXT.winpc.cpu}). Automatic memory picks the safest RAM size for this Windows version and host hardware.`),
+                h('div', { class: 'row-actions' },
+                  button('Send Ctrl+Alt+Delete to Windows', {
+                    icon: 'recovery',
+                    className: 'btn-small',
+                    focusKey: 'machine-send-cad',
+                    disabled: !avail.on || avail.busy,
+                    onClick: () => sendCtrlAltDelete(),
+                  }),
+                  h('a', { class: 'btn btn-small', href: '#/display' }, '3dfx Voodoo2 Graphics…'),
+                ),
+              );
+              return;
+            }
             if (fam === 'quadra800') {
               lastOptSig = null;
               swap(el, h('p', { class: 'muted small' }, `Processor: ${FAMILY_TEXT.quadra800.cpu} (a 68k Mac is a ${FAMILY_TEXT.quadra800.machine}).`));
@@ -286,8 +318,14 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('machine', 'Machine & Startup', 'The emulated Mac or Apple Pippin console that runs at startup, and what happens when RetroBoot powers on.'),
-    h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: 'mac' }, sumEl))),
+    pageHeader(
+      'machine',
+      'Machine & Startup',
+      isWinTheme()
+        ? 'The emulated Windows PC, Mac, or Apple Pippin that runs at startup, and what happens when RetroBoot powers on.'
+        : 'The emulated Mac or Apple Pippin console that runs at startup, and what happens when RetroBoot powers on.',
+    ),
+    h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: isWinTheme() ? 'winpc' : 'mac' }, sumEl))),
   );
   refreshSummary = () => {
     const m = store.settings;

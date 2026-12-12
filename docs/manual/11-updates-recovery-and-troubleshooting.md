@@ -19,7 +19,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-6.2.0-product.rbu` (x86-64 PC), `retroboot-update-6.2.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-6.2.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-6.2.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.0.0-product.rbu` (x86-64 PC), `retroboot-update-7.0.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.0.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.0.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -106,7 +106,7 @@ RetroBoot protects your Mac OS disks with zero-copy XFS reflinks and automatic p
 - **Automatic "Fresh Install" checkpoint:**
   Every Mac imported from a catalog or archive automatically receives a **Fresh Install** checkpoint (`kind: "fresh-install"`) immediately after import, giving you a permanent clean baseline.
 - **Pre-repair safety snapshot & silent disk repair:**
-  Whenever a previous session did not end cleanly (such as a power loss or **Force Stop**), RetroBoot automatically saves a **Pre-repair backup** (`kind: "pre-fsck"`) checkpoint before running offline `fsck.hfsplus` (PowerPC) or `fsck.hfs` (68k) silently in the background. It also disables Mac OS's built-in *"This computer may not have been shut down properly"* dialog (`Smrt` resource / `Shutdown Check` file) so repaired volumes boot straight to the Finder without Disk First Aid interruptions.
+  Whenever a previous session did not end cleanly (such as a power loss or **Force Stop**), RetroBoot automatically saves a **Pre-repair backup** (`kind: "pre-fsck"`) checkpoint before running offline `fsck.hfsplus` (PowerPC), `fsck.hfs` (68k), or `fsck.fat -a` (Windows PC FAT16/FAT32 disks) silently in the background. It also disables Mac OS's built-in *"This computer may not have been shut down properly"* dialog (`Smrt` resource / `Shutdown Check` file) so repaired volumes boot straight to the desktop without interruptions.
 - **Broken-disk recovery dialog:**
   If offline `fsck` cannot safely repair a disk (`result == "failed"`), RetroBoot halts before launching QEMU and displays the **Disk needs recovery** alert (`corrupt-disk-recovery`) offering:
   1. **Restore Last Clean Checkpoint** (the most recent clean checkpoint before the failure)

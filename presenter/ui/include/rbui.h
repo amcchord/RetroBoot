@@ -40,15 +40,20 @@ enum { RBUI_BG_CHECKERBOARD = 0, RBUI_BG_BLACK = 1, RBUI_BG_IMAGE_DIMMED = 2,
        /* bg_image as it is (the presenter's DPI-aware checkerboard) */
        RBUI_BG_IMAGE = 3 };
 
+enum { RBUI_THEME_PLATINUM = 0, RBUI_THEME_WIN98 = 1 };
+
 /* The first rbui_new() loads the image's Platinum chrome, then optionally uses
  * fonts, icons and controls from /var/lib/retroboot/assets/platinum.
  * RBUI_ASSETS selects an explicit bundle; RBUI_ASSETS="" uses compiled-in assets.
  * rbui_load_assets() loads from a directory explicitly (before rbui_new);
  * returns the number of fonts, icons and sprites loaded. */
 int rbui_load_assets(const char *dir);
+int rbui_load_win98_assets(const char *dir);
 rbui *rbui_new(void);
 void rbui_free(rbui *ui);
 void rbui_set_emitter(rbui *ui, rbui_emit_fn fn, void *ctx);
+void rbui_set_theme(rbui *ui, int theme);
+int rbui_get_theme(const rbui *ui);
 
 /* Replace the document (JSON per §4.2). Returns 0 on success, or -1 with a
  * message in err (the previous document stays shown). Widget state (focus,
@@ -147,6 +152,7 @@ enum { RBUI_FEEDBACK_VOLUME = 0, RBUI_FEEDBACK_MUTE = 1, RBUI_FEEDBACK_BRIGHTNES
 void rbui_feedback_size(int *w, int *h);
 int rbui_feedback_steps(double level);
 void rbui_draw_feedback(uint32_t *xrgb, int stride_px, int kind, double level, int muted);
+void rbui_draw_feedback_themed(uint32_t *xrgb, int stride_px, int kind, double level, int muted, int theme);
 
 #ifdef __cplusplus
 }

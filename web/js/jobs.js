@@ -5,6 +5,7 @@ import { h } from './util.js';
 import { button, progressBar } from './ui.js';
 import { pixelIcon } from './icons.js';
 import { emit, subscribe } from './store.js';
+import { osName, isWinTheme } from './theme.js';
 
 export const KIND_LABELS = {
   'guest.start': 'Starting Mac OS',
@@ -42,7 +43,19 @@ let timer = null;
 let trayEl = null;
 
 export const isActive = (job) => job && ACTIVE.has(job.state);
-export const labelFor = (job) => (job && (KIND_LABELS[job.kind] || job.label)) || 'Working';
+export function labelFor(job) {
+  if (!job) return 'Working';
+  const os = osName();
+  const dynamic = {
+    'guest.start': `Starting ${os}`,
+    'guest.restart': `Restarting ${os}`,
+    'guest.shutdown': `Shutting down ${os}`,
+    'guest.force-stop': `Force shutting down ${os}`,
+    'guest.force-restart': `Force restarting ${os}`,
+    'machines.remove': isWinTheme() ? 'Removing a Windows PC' : 'Removing a Mac',
+  };
+  return dynamic[job.kind] || KIND_LABELS[job.kind] || job.label || 'Working';
+}
 
 /** Track a job until it finishes. Resolves with the final job object (never rejects). */
 export function track(job, { label, quiet = false } = {}) {

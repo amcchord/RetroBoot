@@ -1,0 +1,243 @@
+diff --git a/src/apm.c b/src/apm.c
+index f7c2306..28b381c 100644
+--- a/src/apm.c
++++ b/src/apm.c
+@@ -86,12 +86,35 @@ handle_155306(struct bregs *regs)
+     set_success(regs);
+ }
+ 
++#define RBAT_IOBASE      0x5300
++#define RBAT_MAGIC       0x52
++#define RBAT_REG_MAGIC   0x00
++#define RBAT_REG_FLAGS   0x01
++#define RBAT_REG_PERCENT 0x02
++#define RBAT_REG_TTEM    0x0c
++#define RBAT_REG_CMD     0x0e
++#define RBAT_REG_EVENT   0x0f
++
++#define RBAT_FLAG_PRESENT  0x01
++#define RBAT_FLAG_AC       0x02
++#define RBAT_FLAG_CHARGING 0x04
++#define RBAT_FLAG_CRITICAL 0x10
++#define RBAT_FLAG_LOW      0x20
++
++static int
++rbat_present(void)
++{
++    return inb(RBAT_IOBASE + RBAT_REG_MAGIC) == RBAT_MAGIC;
++}
++
+ void
+ apm_shutdown(void)
+ {
+     u16 pm1a_cnt = GET_GLOBAL(acpi_pm1a_cnt);
+     if (pm1a_cnt)
+         outw(0x2000, pm1a_cnt);
++    if (rbat_present())
++        outb(0x04, RBAT_IOBASE + RBAT_REG_CMD);
+ 
+     irq_disable();
+     for (;;)
+@@ -99,6 +122,7 @@ apm_shutdown(void)
+ }
+ 
+ // APM Set Power State
++
+ static void
+ handle_155307(struct bregs *regs)
+ {
+@@ -112,6 +136,8 @@ handle_155307(struct bregs *regs)
+         break;
+     case 2:
+         dprintf(1, "APM suspend request\n");
++        if (rbat_present())
++            outb(0x02, RBAT_IOBASE + RBAT_REG_CMD);
+         break;
+     case 3:
+         apm_shutdown();
+@@ -126,16 +152,66 @@ handle_155308(struct bregs *regs)
+     set_success(regs);
+ }
+ 
++#define RET_EBADDEV 0x09
++
+ // Get Power Status
+ static void
+ handle_15530a(struct bregs *regs)
+ {
+-    regs->bh = 0x01; // on line
+-    regs->bl = 0xff; // unknown battery status
+-    regs->ch = 0x80; // no system battery
+-    regs->cl = 0xff; // unknown remaining time
+-    regs->dx = 0xffff; // unknown remaining time
+-    regs->si = 0x00; // zero battery
++    if (!rbat_present()) {
++        regs->bh = 0x01; // on line
++        regs->bl = 0xff; // unknown battery status
++        regs->ch = 0x80; // no system battery
++        regs->cl = 0xff; // unknown remaining time
++        regs->dx = 0xffff; // unknown remaining time
++        regs->si = 0x00; // zero battery
++        set_success(regs);
++        return;
++    }
++    if (regs->bx != 0x0001 && regs->bx != 0x8001) {
++        if (regs->bx >= 0x8002) {
++            set_code_invalid_silent(regs, RET_EBADDEV);
++            return;
++        }
++    }
++    u8 flags = inb(RBAT_IOBASE + RBAT_REG_FLAGS);
++    u8 pct = inb(RBAT_IOBASE + RBAT_REG_PERCENT);
++    u16 tte = inw(RBAT_IOBASE + RBAT_REG_TTEM);
++
++    regs->bh = (flags & RBAT_FLAG_AC) ? 0x01 : 0x00;
++    if (!(flags & RBAT_FLAG_PRESENT)) {
++        regs->bl = 0xff;
++        regs->ch = 0x80;
++        regs->cl = 0xff;
++        regs->dx = 0xffff;
++        regs->si = 0x00;
++        set_success(regs);
++        return;
++    }
++    regs->si = 0x01;
++    regs->cl = (pct <= 100) ? pct : 0xff;
++    if (flags & RBAT_FLAG_CHARGING) {
++        regs->bl = 0x03;
++        regs->ch = 0x08 | ((flags & RBAT_FLAG_CRITICAL) ? 0x04 :
++                           (flags & RBAT_FLAG_LOW) ? 0x02 : 0x01);
++    } else if (flags & RBAT_FLAG_CRITICAL) {
++        regs->bl = 0x02;
++        regs->ch = 0x04;
++    } else if (flags & RBAT_FLAG_LOW) {
++        regs->bl = 0x01;
++        regs->ch = 0x02;
++    } else {
++        regs->bl = 0x00;
++        regs->ch = 0x01;
++    }
++    if (!(flags & RBAT_FLAG_AC) && tte != 0xffff) {
++        if (tte <= 540)
++            regs->dx = (u16)(tte * 60);
++        else
++            regs->dx = (u16)(0x8000 | (tte & 0x7fff));
++    } else {
++        regs->dx = 0xffff;
++    }
+     set_success(regs);
+ }
+ 
+@@ -145,6 +221,11 @@ handle_15530a(struct bregs *regs)
+ static void
+ handle_15530b(struct bregs *regs)
+ {
++    if (rbat_present() && (inb(RBAT_IOBASE + RBAT_REG_EVENT) & 0x01)) {
++        regs->bx = 0x0009; // Power Status Change Notification
++        set_success(regs);
++        return;
++    }
+     set_code_invalid_silent(regs, RET_ENOEVENT);
+ }
+ 
+@@ -168,7 +249,10 @@ handle_15530f(struct bregs *regs)
+ static void
+ handle_155310(struct bregs *regs)
+ {
+-    regs->bl = 0;
++    if (rbat_present() && (inb(RBAT_IOBASE + RBAT_REG_FLAGS) & RBAT_FLAG_PRESENT))
++        regs->bl = 1;
++    else
++        regs->bl = 0;
+     regs->cx = 0;
+     set_success(regs);
+ }
+diff --git a/src/boot.c b/src/boot.c
+index 5c37daf..fe94eb2 100644
+--- a/src/boot.c
++++ b/src/boot.c
+@@ -696,7 +696,7 @@ interactive_bootmenu(void)
+ {
+     if (! CONFIG_BOOTMENU)
+         return;
+-    int show_boot_menu = romfile_loadint("etc/show-boot-menu", 1);
++    int show_boot_menu = romfile_loadint("etc/show-boot-menu", 0);
+     if (!show_boot_menu)
+         return;
+ 
+@@ -704,7 +704,6 @@ interactive_bootmenu(void)
+     if (show_boot_menu == 2 && !tpm_can_show_menu()
+         && !hlist_empty(&BootList) && !BootList.first->next) {
+         dprintf(1, "Only one boot device present. Skip boot menu.\n");
+-        printf("\n");
+         return;
+     }
+ 
+@@ -716,7 +715,9 @@ interactive_bootmenu(void)
+             ;
+ 
+         char *bootmsg = romfile_loadfile("etc/boot-menu-message", NULL);
+-        printf("%s", bootmsg ?: "\nPress ESC for boot menu.\n\n");
++        if (bootmsg) {
++            printf("%s", bootmsg);
++        }
+         free(bootmsg);
+ 
+         enable_bootsplash();
+@@ -922,7 +923,7 @@ boot_cdrom(struct drive_s *drive)
+ {
+     if (! CONFIG_CDROM_BOOT)
+         return;
+-    printf("Booting from DVD/CD...\n");
++    dprintf(1, "Booting from DVD/CD...\n");
+ 
+     int status = cdrom_boot(drive);
+     if (status) {
+@@ -948,7 +949,7 @@ boot_cbfs(struct cbfs_file *file)
+ {
+     if (!CONFIG_COREBOOT_FLASH)
+         return;
+-    printf("Booting from CBFS...\n");
++    dprintf(1, "Booting from CBFS...\n");
+     cbfs_run_payload(file);
+ }
+ 
+@@ -956,7 +957,7 @@ boot_cbfs(struct cbfs_file *file)
+ static void
+ boot_rom(u32 vector)
+ {
+-    printf("Booting from ROM...\n");
++    dprintf(1, "Booting from ROM...\n");
+     struct segoff_s so;
+     so.segoff = vector;
+     call_boot_entry(so, 0);
+@@ -996,11 +997,11 @@ do_boot(int seq_nr)
+     struct bev_s *ie = &BEV[seq_nr];
+     switch (ie->type) {
+     case IPL_TYPE_FLOPPY:
+-        printf("Booting from Floppy...\n");
++        dprintf(1, "Booting from Floppy...\n");
+         boot_disk(0x00, CheckFloppySig);
+         break;
+     case IPL_TYPE_HARDDISK:
+-        printf("Booting from Hard Disk...\n");
++        dprintf(1, "Booting from Hard Disk...\n");
+         boot_disk(0x80, 1);
+         break;
+     case IPL_TYPE_CDROM:
+diff --git a/src/bootsplash.c b/src/bootsplash.c
+index 538b316..b7a4103 100644
+--- a/src/bootsplash.c
++++ b/src/bootsplash.c
+@@ -47,9 +47,8 @@ enable_vga_console(void)
+     br.ax = 0x0003;
+     call16_int10(&br);
+ 
+-    // Write to screen.
+-    printf("SeaBIOS (version %s)\n", VERSION);
+-    display_uuid();
++    /* RetroBoot: keep SeaBIOS/UUID off the VGA screen; debugcon logs remain. */
++    dprintf(1, "SeaBIOS (version %s)\n", VERSION);
+ }
+ 
+ static int

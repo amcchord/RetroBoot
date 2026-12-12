@@ -46,12 +46,12 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx
+from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx, power_winpc
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
 from .jobs import Job, JobFailed
-from .machines import (COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, LaunchOptions,
-                       MachineError, MachineUnavailable, build_argv, guest_geometry, launch_spec)
+from .machines import (COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, WINPC,
+                       LaunchOptions, MachineError, MachineUnavailable, build_argv, guest_geometry, launch_spec)
 from .qmp import (NONBLACK_FRACTION, SETTLED_CHANGE, QMPClient, QMPError, encode_png, frame_samples,
                   genuine_content, read_ppm, samples_changed)
 from .util import atomic_write_json, mono, read_json, run as run_cmd, wall
@@ -64,7 +64,14 @@ log = logging.getLogger("retroboot.supervisor")
 CD_REQUEST_TTL = 600.0     # Start Up from CD waits this long for its start (a slow Shut Down)
 
 
-def needs_cd_parts(name: str, blank: bool, osx: bool = False) -> tuple[str, str]:
+def needs_cd_parts(name: str, blank: bool, osx: bool = False, winpc: bool = False) -> tuple[str, str]:
+    if winpc:
+        if blank:
+            return (f"There's no Windows installed on “{name}” yet.",
+                    "Put a Windows install disc in this computer's CD-ROM drive, or add a CD/ISO image, "
+                    "then choose Start Up from Disc in Startup Disk.")
+        return ("The install disc isn't available anymore.",
+                "Reconnect the disc drive or choose a disc image and try again.")
     if osx:
         if blank:
             return (f"There's no Mac OS X on “{name}” yet.", "Put a Mac OS X install disc in a connected CD or DVD drive, "
@@ -77,8 +84,8 @@ def needs_cd_parts(name: str, blank: bool, osx: bool = False) -> tuple[str, str]
     return ("The CD to start up from isn't available anymore.", "Put it in the CD-ROM drive and try again.")
 
 
-def needs_cd_text(name: str, blank: bool, osx: bool = False) -> str:
-    return " ".join(needs_cd_parts(name, blank, osx))
+def needs_cd_text(name: str, blank: bool, osx: bool = False, winpc: bool = False) -> str:
+    return " ".join(needs_cd_parts(name, blank, osx, winpc=winpc))
 
 CONTENT_HISTORY = 5     # first-content times kept per machine (state.json "content_s")
 
@@ -481,9 +488,15 @@ class Supervisor:
 
     # -- disk preparation --------------------------------------------------------
     def _prep(self, machine) -> dict:
-        """The guest preparation calls for ``machine``'s kind: the Mac OS 9 (HFS+) ones, or a
-        68k Mac's (rbguestprep's 68k module through guestprep.GuestPrep.for_family)."""
+        """The guest preparation calls for ``machine``'s kind: the Mac OS 9 (HFS+) ones, a
+        68k Mac's (rbguestprep's 68k module), or a Windows PC's (FAT16/32 fsck.fat)."""
         gp = self.app.guestprep
+        if getattr(machine, "winpc", False):
+            if hasattr(gp, "for_family"):
+                return gp.for_family(WINPC)
+            async def unavailable(_image):
+                return {"result": UNAVAILABLE, "reason": "Windows PC manages its own filesystem"}
+            return {"apply": unavailable, "repair": unavailable, "version": lambda: None}
         if getattr(machine, "osx", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
             async def unavailable(_image):
                 return {"result": UNAVAILABLE, "reason": "This Mac family manages its own disk and drivers"}
@@ -549,6 +562,23 @@ class Supervisor:
         """Before a launch (guest stopped).  Returns a prep failure to tell the user about once.
         A blank disk without Mac OS yet (``no_system``: it starts up from a CD) has nothing
         to prepare: its preparation runs at the first start after Mac OS is installed."""
+        if getattr(machine, "winpc", False):
+            if not no_system and not machine.state().get("clean", True):
+                pre_fsck = await self._create_pre_fsck_backup(machine, machine.state())
+                res = await self._prep(machine)["repair"](machine.disk)
+                self.log.event("disk_repair", machine=machine.id, why="previous session did not end cleanly",
+                               last_exit=(machine.state().get("last_exit") or {}).get("reason"),
+                               pre_fsck=pre_fsck, **res)
+                if res["result"] == "ok":
+                    machine.set_state(repaired_at=wall())
+                elif res["result"] == "failed":
+                    recovery = self._build_corrupt_disk_recovery(machine, res, pre_fsck)
+                    self.corrupt_disk_recovery = recovery
+                    log_fields = {("machine_name" if k == "name" else k): v for k, v in recovery.items()}
+                    self.log.event("corrupt_disk_recovery", **log_fields)
+                    return {"corrupt_disk_recovery": recovery}
+            await self.app.ensure_guest_isolation()
+            return None
         if getattr(machine, "pippin", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
             await self.app.ensure_guest_isolation()
             return None
@@ -984,17 +1014,19 @@ class Supervisor:
                 problems.insert(0, "Choose 128 MB or less of Mac memory for the Raspberry Pi Zero 2 W image.")
         if problems:
             self.log.event("guest_start_refused", reason=reason, problems=problems)
+            noun = "Windows" if getattr(machine, "winpc", False) else "Mac OS"
             await self.app.panel.show_setup() if not self.app.machines.list() else \
-                await self.app.panel.show_failure("Mac OS could not start.", problems[0], None)
+                await self.app.panel.show_failure(f"{noun} could not start.", problems[0], None)
             return False
         plan = await self.cd_plan(machine)
         self.needs_cd = None
         if plan["want"] and plan["boot"] is None:
             # A blank disk without Mac OS and no CD to install it from (or Start Up from CD
             # with the CD gone): say how to go on instead of a firmware prompt.
+            noun = "Windows" if getattr(machine, "winpc", False) else "Mac OS"
             self.needs_cd = {"machine": machine.id, "name": machine.name, "blank": plan["no_system"]}
             self.log.event("guest_start_refused", reason=reason, machine=machine.id,
-                           problems=["no Mac OS on the disk and no CD" if plan["no_system"] else "the CD is gone"],
+                           problems=[f"no {noun} on the disk and no CD" if plan["no_system"] else "the CD is gone"],
                            drives=plan["drives"])
             await self.app.panel.show_needs_cd(machine.name, plan["no_system"])
             return False
@@ -1008,9 +1040,10 @@ class Supervisor:
         notice = await self.prepare_disk(machine, no_system=plan["no_system"])
         if notice is not None and notice.get("corrupt_disk_recovery"):
             recovery = notice["corrupt_disk_recovery"]
+            noun = "Windows" if getattr(machine, "winpc", False) else "Mac OS"
             self.corrupt_disk_recovery = recovery
             self.failure = {"reason": "corrupt_disk_recovery",
-                            "message": "Mac OS's startup disk could not be repaired safely.",
+                            "message": f"{noun}'s startup disk could not be repaired safely.",
                             "recovery": recovery}
             handler = getattr(self.app, "on_corrupt_disk_recovery", None)
             if handler is not None:
@@ -1025,8 +1058,8 @@ class Supervisor:
                         await res_cb
                 else:
                     await self.app.panel.show_failure(
-                        "Mac OS disk repair failed.",
-                        "Restore Last Clean Checkpoint or Reset to Fresh Install before starting Mac OS.",
+                        f"{noun} disk repair failed.",
+                        f"Restore Last Clean Checkpoint or Reset to Fresh Install before starting {noun}.",
                         None,
                     )
             return False
@@ -1060,7 +1093,11 @@ class Supervisor:
         from . import graphics as hostgraphics
         pippin_m = getattr(machine, "pippin", False)
         g5_m = getattr(machine, "g5", False)
-        if pippin_m:
+        winpc_m = getattr(machine, "winpc", False)
+        if winpc_m:
+            pkg_dir = self.paths.qemu_x86_package
+            settings = dict(self.app.settings.applied)
+        elif pippin_m:
             pkg_dir = self.paths.qemu_package
             settings = dict(self.app.settings.applied)
             self._pippin_direct_once = False
@@ -1083,11 +1120,17 @@ class Supervisor:
         quadra = getattr(machine, "quadra", False)
         compact_m = getattr(machine, "compact68k", False)
         oldworld_m = getattr(machine, "oldworld", False)
-        if boot and not quadra and not compact_m and not oldworld_m and not pippin_m and not g5_m and settings.get("machine.cpu") != "7400":
+        if boot and not quadra and not compact_m and not oldworld_m and not pippin_m and not g5_m and not winpc_m and settings.get("machine.cpu") != "7400":
             settings["machine.cpu"] = "7400"     # the CD route is qualified on the G4 only
         display = self.app.presenter.display
         try:
-            if quadra:
+            if winpc_m:
+                from . import winpc as winpc_mod
+                if not winpc_mod.package_present(self.paths):
+                    raise MachineUnavailable(winpc_mod.NO_PACKAGE)
+                await asyncio.to_thread(winpc_mod.verify_package, self.paths.qemu_x86_package)
+                ndrv = loader = None
+            elif quadra:
                 # A 68k Mac (quadra.py): its package, ROM and PRAM, and where it starts up from.
                 from . import quadra as q
                 if not q.package_present(self.paths):
@@ -1182,13 +1225,18 @@ class Supervisor:
                         else:
                             await self.app.apply_engine.push_volume()
             chime_proc = None
-            if not plan["no_system"]:
+            if not plan["no_system"] and not winpc_m:
                 if type(self).play_startup_chime is Supervisor.play_startup_chime:
                     chime_proc = await self._start_startup_chime(machine, audio_out=audio_out)
                 else:
                     await self.play_startup_chime(machine, audio_out=audio_out)
             self.chime_played = True
-            if quadra or compact_m or oldworld_m or machine.osx or pippin_m:   # OS X / Pippin / Compact / Old World: no OS9 device hooks
+            if winpc_m:
+                power_socket = self.app.battery.launch_socket(settings, boot_cd=bool(boot))
+                buttons = cities = None
+                usb_mouse, wheel = False, None
+                self.usb_mouse = False
+            elif quadra or compact_m or oldworld_m or machine.osx or pippin_m:   # OS X / Pippin / Compact / Old World: no OS9 device hooks
                 power_socket = buttons = cities = None
                 usb_mouse, wheel = False, None
                 self.usb_mouse = False
@@ -1204,6 +1252,14 @@ class Supervisor:
             pippin_once_disc = self._pippin_once_disc if pippin_m else None
             if pippin_m:
                 self._pippin_once_disc = None
+            win_share_port = None
+            if winpc_m and settings.get("share.enabled", True) and not boot:
+                ensure_ws = getattr(self.app, "ensure_win_share", None)
+                if callable(ensure_ws):
+                    win_share_port = await ensure_ws(settings)
+            gl_info = hostgraphics.host_gl() or {} if winpc_m else {}
+            airport_sock = ((getattr(self.app.airport, "socket_path", None) or (self.paths.run / "airport.sock"))
+                            if winpc_m and self.app.airport.capable() else None)
             cd_image = Path(pippin_once_disc) if pippin_once_disc else self.app.media.cd_for_launch(settings, self.log.event)
             argv = build_argv(machine, settings, self.paths, display,
                               LaunchOptions(display_backend=self.cfg.display_backend,
@@ -1221,19 +1277,26 @@ class Supervisor:
                                             usb_mouse=usb_mouse, usb_wheel_per_report=wheel,
                                             mac_cities=cities,
                                             tb_size_mb=self.app.platform.tcg_tb_size_mb,
-                                            screamer=screamer))
+                                            screamer=screamer,
+                                            win_share_port=win_share_port,
+                                            winpc_gl=bool(gl_info.get("ok", True)) if gl_info else True,
+                                            winpc_ram_max_mb=getattr(self.app.platform, "winpc_ram_max_mb", 512),
+                                            winpc_is_zero2w=bool(getattr(self.app.platform, "is_zero2w", False)),
+                                            airport_socket=airport_sock))
         except MachineUnavailable as exc:
             # A 68k Mac without its emulator package or its ROM: say so plainly.
+            noun = "Windows" if winpc_m else "Mac OS"
             self.unavailable = str(exc)
             eid = await self.app.diagnostics.capture_evidence("launch_config", str(exc))
             self.log.event("guest_start_failed", reason=reason, error=str(exc), evidence=eid,
                            family=machine.family, unavailable=True)
-            await self.app.panel.show_failure("Mac OS could not start.", str(exc), eid)
+            await self.app.panel.show_failure(f"{noun} could not start.", str(exc), eid)
             return False
         except (MachineError, OSError) as exc:
+            noun = "Windows" if winpc_m else "Mac OS"
             eid = await self.app.diagnostics.capture_evidence("launch_config", str(exc))
             self.log.event("guest_start_failed", reason=reason, error=str(exc), evidence=eid)
-            await self.app.panel.show_failure("Mac OS could not start.",
+            await self.app.panel.show_failure(f"{noun} could not start.",
                                               "RetroBoot's emulator files or machine settings are not valid.", eid)
             return False
         session = str(uuid.uuid4())
@@ -1245,7 +1308,7 @@ class Supervisor:
                 not self.app.cpuplace.plan.enabled:
             spec["osx_fast_cores"] = True
         self.paths.share.mkdir(parents=True, exist_ok=True)
-        if settings.get("share.enabled"):
+        if settings.get("share.enabled") and not winpc_m:
             # A Finder folder an earlier share driver left visible gets Mac OS's own flag
             from .share import SharedFolder
             try:
@@ -1717,6 +1780,9 @@ class Supervisor:
         if self.qmp:
             await self.qmp.close()
             self.qmp = None
+        stop_ws = getattr(self.app, "stop_win_share", None)
+        if callable(stop_ws):
+            await stop_ws()
         pippin_clean = bool(
             self.machine and getattr(self.machine, "pippin", False)
             and reason == "host-qmp-quit"
@@ -1976,26 +2042,36 @@ class Supervisor:
             return
         await self.app.panel.show_power_alert()
 
+    def _guest_noun(self, machine=None) -> str:
+        m = machine or self.machine or self.active_machine()
+        if self.family == WINPC or (m is not None and getattr(m, "winpc", False)):
+            return "Windows"
+        return "Mac OS"
+
     # -- lifecycle requests (job bodies) ---------------------------------------------------
     async def wait_started(self, job: Job | None, timeout: float) -> dict:
         deadline = mono() + timeout
+        noun = self._guest_noun()
         while mono() < deadline:
             if self.content_seen and self.state in (RUNNING, STOPPING):
                 return {"session": self.session, "content_after_s": None if self.t_start is None
                         else round(mono() - self.t_start, 1)}
             if self.state == STOPPED and not self.relaunching and self.failure:
                 eid = self.failure.get("evidence")
-                msg = self.failure.get("message") or "Mac OS could not start."
+                msg = self.failure.get("message") or f"{noun} could not start."
                 detail = f"{msg} Evidence {eid}." if eid else msg
                 raise JobFailed(detail, {"evidence": eid}, "start_failed")
             if self.state == STOPPED and not self.relaunching and not self.launch_lock.locked():
-                raise JobFailed("Mac OS is not running.", None, "stopped")
+                raise JobFailed(f"{noun} is not running.", None, "stopped")
             if job:
-                job.update(None, "Starting Mac OS…" if self.state != PAUSED else "Waiting at startup options…")
+                noun = self._guest_noun()
+                job.update(None, f"Starting {noun}…" if self.state != PAUSED else "Waiting at startup options…")
             await asyncio.sleep(0.25)
-        raise JobFailed("Mac OS did not finish starting in time.", None, "timeout")
+        raise JobFailed(f"{self._guest_noun()} did not finish starting in time.", None, "timeout")
 
     async def job_start(self, job: Job) -> dict:
+        target = self.active_machine()
+        noun = self._guest_noun(target)
         if self.state == PAUSED:
             await self.app.panel.close()
             await self.resume()
@@ -2005,17 +2081,37 @@ class Supervisor:
                 if self.needs_cd:
                     machine = self.app.machines.get(self.needs_cd["machine"])
                     raise JobFailed(needs_cd_text(self.needs_cd["name"], self.needs_cd["blank"],
-                                                  bool(machine and machine.osx)), None, "needs_cd")
+                                                  bool(machine and machine.osx),
+                                                  winpc=bool(machine and getattr(machine, "winpc", False))),
+                                    None, "needs_cd")
                 if self.unavailable:
                     raise JobFailed(self.unavailable, None, "machine_unavailable")
                 f = self.failure or {}
-                raise JobFailed(f.get("message") or "Mac OS could not start.", {"evidence": f.get("evidence")},
+                raise JobFailed(f.get("message") or f"{noun} could not start.", {"evidence": f.get("evidence")},
                                 "start_failed")
-        job.update(0.2, "Starting Mac OS…")
+        noun = self._guest_noun(target)
+        job.update(0.2, f"Starting {noun}…")
         return await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
+
+    async def send_cad(self) -> dict:
+        """Send Ctrl+Alt+Del to a running Windows PC guest via QMP."""
+        if not self.active or self.qmp is None or self.qmp_ok is False:
+            raise RuntimeError("Windows PC is not running.")
+        if self.machine is None or not getattr(self.machine, "winpc", False):
+            raise RuntimeError("Ctrl+Alt+Del is only available for Windows PC guests.")
+        return await power_winpc.send_ctrl_alt_del(self.qmp)
 
     async def wait_ready(self, job: Job | None) -> bool:
         """Wait until Mac OS is past its startup (mac_os_up) so it handles the power key."""
+        if self.machine is not None and getattr(self.machine, "winpc", False):
+            if self.paused:
+                await self.resume(reveal="now")
+            if not self.content_seen:
+                try:
+                    await asyncio.wait_for(self.content_event.wait(), self.cfg.finder_wait_timeout)
+                except asyncio.TimeoutError:
+                    return False
+            return self.qmp is not None and self.active
         if self.machine is not None and getattr(self.machine, "pippin", False):
             # Pippin shuts down/restarts via QMP quit without Mac OS Finder readiness.
             if self.paused:
@@ -2784,31 +2880,34 @@ class Supervisor:
 
     def _clean_failure(self, purpose: str, what: str, poweroff: bool = False) -> JobFailed:
         """User-facing failure of a clean request; the force action is always offered."""
+        noun = self._guest_noun()
         hint = self.FORCE_HINT.get(purpose, self.FORCE_HINT["shutdown"])
+        if noun != "Mac OS" and purpose in ("host-poweroff", "host-reboot"):
+            hint = hint.replace("Mac OS", noun)
         ask = "restart" if purpose == "restart" else "shut down"
         still = {"host-poweroff": " RetroBoot is still on.", "host-reboot": " RetroBoot did not restart."}.get(purpose, "")
         if what == "not-ready":
-            msg, code = f"Mac OS has not finished starting.{still} Try again in a moment. {hint}", "guest_not_ready"
+            msg, code = f"{noun} has not finished starting.{still} Try again in a moment. {hint}", "guest_not_ready"
         elif what == "not-finished":
             # Mac OS is still shutting down: when it finishes, the request completes (late_stop).
             doing = "restarting" if purpose == "restart" else "shutting down"
             after = {"restart": "it starts again", "host-reboot": "RetroBoot restarts",
                      "host-poweroff": "RetroBoot turns off"}.get(
                 purpose, "RetroBoot turns off" if poweroff else "RetroBoot stays on")
-            msg, code = (f"Mac OS did not finish {doing}; an application may be asking to save changes. "
-                         f"When Mac OS finishes, {after}. {hint}"), "guest_unresponsive"
+            msg, code = (f"{noun} did not finish {doing}; an application may be asking to save changes. "
+                         f"When {noun} finishes, {after}. {hint}"), "guest_unresponsive"
         elif what == "alert":
-            msg, code = (f"Mac OS is showing a message that needs an answer, so it can't {ask} yet.{still} Answer "
-                         f"the message in Mac OS, then try again. {hint}"), "guest_alert"
+            msg, code = (f"{noun} is showing a message that needs an answer, so it can't {ask} yet.{still} Answer "
+                         f"the message in {noun}, then try again. {hint}"), "guest_alert"
         elif what == "busy":
-            msg, code = (f"Mac OS stayed busy and didn't respond to the request to {ask}; an application may be "
+            msg, code = (f"{noun} stayed busy and didn't respond to the request to {ask}; an application may be "
                          f"working.{still} Try again in a moment. {hint}"), "guest_busy"
         elif what == "osx-ui":
             msg, code = (f"Mac OS X's Shut Down controls could not be verified.{still} "
                          "Choose Shut Down from the Apple menu in Mac OS X, and answer any save questions. "
                          f"{hint}"), "guest_control_unavailable"
         else:
-            msg, code = f"Mac OS didn't respond to the request to {ask}.{still} {hint}", "guest_unresponsive"
+            msg, code = f"{noun} didn't respond to the request to {ask}.{still} {hint}", "guest_unresponsive"
         return JobFailed(msg, {"force_available": True}, code)
 
     async def job_clean(self, job: Job, kind: str, poweroff: bool, purpose: str | None = None,
@@ -2817,13 +2916,14 @@ class Supervisor:
         request again when Mac OS finishes a Shut Down after this job gave up waiting; it
         returns None when there is nothing left to do, and the computer restarts then."""
         purpose = purpose or kind
+        noun = self._guest_noun()
         if kind != "restart" and self.launch_pending and await self._cancel_start(job):
-            job.outcome = "Mac OS was not started."
+            job.outcome = f"{noun} was not started."
             if poweroff:
                 await self.poweroff("shutdown-request")
                 return {"powered_off": True, "start_cancelled": True}
             if not (purpose or "").startswith("host-"):
-                await self.app.panel.show_stopped("Mac OS is shut down.")
+                await self.app.panel.show_stopped(f"{noun} is shut down.")
             return {"state": STOPPED, "start_cancelled": True}
         if not self.active:
             if kind == "restart":
@@ -2847,10 +2947,11 @@ class Supervisor:
         await self.app.panel.close(to_guest=True)
         await self.app.show_scene("guest", reveal="now")
         osx = bool(self.machine and self.machine.osx)
+        winpc_m = self.family == WINPC or bool(self.machine and getattr(self.machine, "winpc", False))
         pippin_m = self.family == PIPPIN or bool(self.machine and getattr(self.machine, "pippin", False))
         quadra_special = _quadra_uses_special_menu(self.machine)
         by_shutdown = kind == "restart" and (
-            (self.family == QUADRA800 and not quadra_special) or self.family == OLDWORLD_PPC or osx
+            (self.family == QUADRA800 and not quadra_special) or self.family == OLDWORLD_PPC or osx or winpc_m
         )
         if by_shutdown:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id,
@@ -2858,6 +2959,7 @@ class Supervisor:
         else:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id)
         job.update(0.3, ("Stopping Pippin…" if kind == "shutdown" else "Restarting Pippin…") if pippin_m
+                   else ("Asking Windows to shut down…" if kind == "shutdown" else "Asking Windows to restart…") if winpc_m
                    else ("Asking Mac OS to shut down…" if kind == "shutdown" else "Asking Mac OS to restart…"))
         exit_event = self.exit_event
         session = self.session
@@ -2874,6 +2976,12 @@ class Supervisor:
                 async with self.power_lock:
                     if pippin_m:
                         await self.qmp.execute("quit")
+                        dialog = True
+                    elif winpc_m:
+                        from .winpc import profile_of
+                        if by_shutdown:
+                            self.restart_by_shutdown = session
+                        await power_winpc.request_shutdown(self.qmp, profile_of(self.machine))
                         dialog = True
                     elif self.family == COMPACT_68K:
                         dialog = await self._compact_shutdown_ui(kind, job, session)
@@ -2902,7 +3010,9 @@ class Supervisor:
             if not dialog and not exit_event.is_set():
                 raise self._clean_failure(purpose, self.power_failure if self.power_failure in ("busy", "alert", "osx-ui")
                                           else "no-response")
-            job.update(0.5, "Waiting for Pippin to finish…" if pippin_m else "Waiting for Mac OS to finish…")
+            job.update(0.5, "Waiting for Pippin to finish…" if pippin_m
+                       else "Waiting for Windows to finish…" if winpc_m
+                       else "Waiting for Mac OS to finish…")
             try:
                 await asyncio.wait_for(exit_event.wait(), self.cfg.clean_stop_timeout)
             except asyncio.TimeoutError:
@@ -2941,18 +3051,19 @@ class Supervisor:
         else:
             expected = "guest-reset" if kind == "restart" else "guest-shutdown"
         if reason != expected:
-            raise JobFailed(f"Mac OS stopped unexpectedly ({reason}).", {"exit": self.last_exit}, "unexpected_exit")
+            raise JobFailed(f"{noun} stopped unexpectedly ({reason}).", {"exit": self.last_exit}, "unexpected_exit")
         if kind == "restart":
-            job.update(0.7, "Starting Mac OS again…")
+            job.update(0.7, f"Starting {noun} again…")
             await asyncio.sleep(0.5)
             started = await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
-            job.outcome = "Mac OS restarted."
+            job.outcome = f"{noun} restarted."
             return {"exit": self.last_exit, **started}
-        job.outcome = ("Mac OS shut down. RetroBoot is turning off." if poweroff else
-                       "Mac OS shut down. RetroBoot is still on.")
+        job.outcome = (f"{noun} shut down. RetroBoot is turning off." if poweroff else
+                       f"{noun} shut down. RetroBoot is still on.")
         return {"exit": self.last_exit, "powered_off": poweroff}
 
     async def job_force(self, job: Job, kind: str, poweroff: bool, origin: str) -> dict:
+        noun = self._guest_noun()
         if not self.active:
             if kind == "restart":
                 return await self.job_start(job)
@@ -2965,7 +3076,7 @@ class Supervisor:
                                                          {"session": self.session, "state": self.state},
                                                          budget_s=3.0)
         self.log.event("force_request", session=self.session, kind=kind, poweroff=poweroff, origin=origin,
-                       evidence=eid, warning="unsaved changes in Mac OS may be lost", job=job.id)
+                       evidence=eid, warning=f"unsaved changes in {noun} may be lost", job=job.id)
         self.intent = "force-restart" if kind == "restart" else ("force-stop-poweroff" if poweroff else "force-stop-hold")
         exit_event = self.exit_event
         job.update(0.3, "Stopping the emulator…")
@@ -2982,12 +3093,12 @@ class Supervisor:
             except asyncio.TimeoutError:
                 raise JobFailed("The emulator did not stop.", {"evidence": eid}, "stop_timeout")
         if kind == "restart":
-            job.update(0.6, "Starting Mac OS again…")
+            job.update(0.6, f"Starting {noun} again…")
             await asyncio.sleep(0.5)
             started = await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
-            job.outcome = f"Mac OS was restarted. Evidence {eid}."
+            job.outcome = f"{noun} was restarted. Evidence {eid}."
             return {"evidence": eid, "evidence_id": eid, **started}
-        job.outcome = f"Mac OS was stopped. Evidence {eid}."
+        job.outcome = f"{noun} was stopped. Evidence {eid}."
         return {"evidence": eid, "evidence_id": eid, "exit": self.last_exit}
 
     async def ensure_stopped_clean(self, job: Job) -> bool:

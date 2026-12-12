@@ -5,6 +5,7 @@ import { store, subscribe } from '../store.js';
 import { liveScreen } from '../screen.js';
 import { lifecycle, lifecycleAvailability, collectEvidence, evidenceNote, hostPower } from '../actions.js';
 import { hw } from '../words.js';
+import { isWinTheme, osName, osMenuPhrase } from '../theme.js';
 
 export const meta = { title: 'Overview', icon: 'mac' };
 
@@ -52,7 +53,8 @@ function stateBlock(status) {
     : g.since
       ? `Since ${fmtShortTime(g.since)} (${dur(g.since)})`
       : null;
-  const heroIcon = g.family === 'pippin' ? 'pippin' : g.family === 'powermac-g5' ? 'powermac_g5' : 'mac';
+  const heroIcon = (g.family === 'winpc' || isWinTheme()) ? 'winpc' : g.family === 'pippin' ? 'pippin' : g.family === 'powermac-g5' ? 'powermac_g5' : 'mac';
+  const os = osName();
   const parts = [
     h(
       'div',
@@ -75,30 +77,31 @@ function stateBlock(status) {
     parts.push(
       notice({
         level: 'error',
-        title: 'Mac OS stopped unexpectedly',
-        message: `${g.detail || 'RetroBoot tried to start Mac OS again and it did not succeed.'} Collect evidence if you want to report it, then try starting Mac OS again.`,
+        title: `${os} stopped unexpectedly`,
+        message: `${g.detail || `RetroBoot tried to start ${os} again and it did not succeed.`} Collect evidence if you want to report it, then try starting ${os} again.`,
       }),
       evidenceNote(g.evidence_id),
     );
   }
-  if (g.last_exit && g.last_exit.forced && g.state === 'stopped') parts.push(h('p', { class: 'muted' }, 'Mac OS was stopped without shutting down cleanly. The startup disk may be checked when it starts.'));
+  if (g.last_exit && g.last_exit.forced && g.state === 'stopped') parts.push(h('p', { class: 'muted' }, `${os} was stopped without shutting down cleanly. The startup disk may be checked when it starts.`));
   return parts;
 }
 
 function quickActions(status) {
   const a = lifecycleAvailability(status);
   const g = (status && status.guest) || {};
+  const os = osName();
   const busyLine = a.busy ? h('p', { class: 'busy-line', role: 'status' }, h('span', { class: 'spinner spinner-small', 'aria-hidden': 'true' }), `${a.busyLabel || guestStateInfo(status).word}…`) : null;
   const evidence = button('Collect Evidence', { icon: 'box', onClick: () => collectEvidence(), focusKey: 'qa-evidence' });
   if (g.state === 'stopped' || g.state === 'failed') {
-    // Mac OS is shut down and RetroBoot is still on: starting it again is the main thing to offer.
+    // Guest OS is shut down and RetroBoot is still on: starting it again is the main thing to offer.
     return [
       busyLine,
       h(
         'div',
         { class: 'start-cta' },
-        button('Start Mac OS', { variant: 'default', icon: 'power', className: 'btn-large', onClick: () => lifecycle('start'), disabled: !a.canStart, focusKey: 'qa-start' }),
-        h('p', { class: 'muted small' }, g.state === 'failed' ? `RetroBoot tries to start Mac OS again on ${hw().the}.` : `Mac OS starts on ${hw().the}, the same as when RetroBoot powers on.`),
+        button(`Start ${os}`, { variant: 'default', icon: 'power', className: 'btn-large', onClick: () => lifecycle('start'), disabled: !a.canStart, focusKey: 'qa-start' }),
+        h('p', { class: 'muted small' }, g.state === 'failed' ? `RetroBoot tries to start ${os} again on ${hw().the}.` : `${os} starts on ${hw().the}, the same as when RetroBoot powers on.`),
       ),
       h('div', { class: 'button-stack' }, button('Turn Off RetroBoot…', { icon: 'power', onClick: () => hostPower('poweroff'), disabled: !a.canPower, focusKey: 'qa-poweroff' }), evidence),
       h('p', { class: 'muted small' }, `Turn Off RetroBoot turns off ${hw().the}; press its power button to turn it on again. `, h('a', { href: '#/recovery' }, 'Restart RetroBoot and other options'), '.'),
@@ -109,11 +112,11 @@ function quickActions(status) {
     h(
       'div',
       { class: 'button-stack' },
-      button('Restart Mac OS', { icon: 'restart', onClick: () => lifecycle('restart'), disabled: !a.canRestart, focusKey: 'qa-restart' }),
-      button('Shut Down Mac OS…', { icon: 'power', onClick: () => lifecycle('shutdown'), disabled: !a.canShutdown, focusKey: 'qa-shutdown' }),
+      button(`Restart ${os}`, { icon: 'restart', onClick: () => lifecycle('restart'), disabled: !a.canRestart, focusKey: 'qa-restart' }),
+      button(`Shut Down ${os}…`, { icon: 'power', onClick: () => lifecycle('shutdown'), disabled: !a.canShutdown, focusKey: 'qa-shutdown' }),
       evidence,
     ),
-    h('p', { class: 'muted small' }, 'Restart and Shut Down ask Mac OS to finish cleanly, like its Special menu. ', h('a', { href: '#/recovery' }, 'Force options, Turn Off RetroBoot and recovery'), '.'),
+    h('p', { class: 'muted small' }, `Restart and Shut Down ask ${os} to finish cleanly, like ${osMenuPhrase()}. `, h('a', { href: '#/recovery' }, 'Force options, Turn Off RetroBoot and recovery'), '.'),
   ];
 }
 
@@ -162,7 +165,7 @@ function hostBlock(status) {
     [hw().Display, mode ? `${mode}${display.scale > 1 ? ` (scale ${display.scale}×)` : ''}` : null],
     otherDisplays(display) ? ['Other displays', otherDisplays(display)] : null,
     (display.failed_outputs || []).length ? ['Not working', `${display.failed_outputs.join(', ')} (could not be turned on at startup; Restart RetroBoot to try again)`] : null,
-    ['Mac OS screen', guestSize],
+    [`${osName()} screen`, guestSize],
     batteryText(status && status.power) ? ['Battery', batteryText(status && status.power)] : null,
     ],
     'kv-stacked',
@@ -184,27 +187,30 @@ export function render() {
         const s = store.status;
         if (!s) return 'Waiting for RetroBoot…';
         const g = s.guest || {};
-        if (g.state === 'stopped') return "Mac OS is shut down. Start it to see its screen here.";
-        if (g.state === 'failed') return "Mac OS isn't running.";
-        if (g.state === 'starting' && !g.content) return 'Mac OS is starting. Its screen appears once it draws the startup screen.';
+        const os = osName();
+        if (g.state === 'stopped') return `${os} is shut down. Start it to see its screen here.`;
+        if (g.state === 'failed') return `${os} isn't running.`;
+        if (g.state === 'starting' && !g.content) return `${os} is starting. Its screen appears once it draws the startup screen.`;
         return null;
       },
       stale: () => {
         const g = (store.status && store.status.guest) || {};
-        return g.state === 'running' && g.responsive === false ? 'Last picture before Mac OS stopped responding' : null;
+        return g.state === 'running' && g.responsive === false ? `Last picture before ${osName()} stopped responding` : null;
       },
     }),
   );
 
+  const os = osName();
+  const winIcon = isWinTheme() ? 'winpc' : 'mac';
   const el = h(
     'div',
     { class: 'page page-overview' },
-    pageHeader('mac', 'Overview', null),
+    pageHeader(winIcon, 'Overview', isWinTheme() ? 'Live status, quick actions, live screen preview, and host details.' : null),
     noticesEl,
     h(
       'div',
       { class: 'overview-grid' },
-      h('div', { class: 'col' }, win({ title: 'Mac OS', icon: 'mac' }, stateEl, actionsEl), win({ title: 'Screen', icon: 'display' }, screen.el, h('p', { class: 'screen-open' }, h('a', { class: 'btn btn-small', href: '#/screen' }, 'Use Mac OS from This Browser')))),
+      h('div', { class: 'col' }, win({ title: os, icon: winIcon }, stateEl, actionsEl), win({ title: 'Screen', icon: 'display' }, screen.el, h('p', { class: 'screen-open' }, h('a', { class: 'btn btn-small', href: '#/screen' }, `Use ${os} from This Browser`)))),
       h('div', { class: 'col' }, win({ title: 'Startup Timeline', icon: 'diagnostics' }, tlEl), win({ title: 'This RetroBoot', icon: 'network' }, hostEl)),
     ),
   );

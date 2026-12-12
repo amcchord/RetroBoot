@@ -113,8 +113,14 @@ if [ "$RB_RPI_MODEL" != zero2w ]; then
   file -L "$RB_ARTIFACTS/qemu/$RB_QEMU_PACKAGE/bin/qemu-system-ppc" | grep -q 'ARM aarch64' ||
     die "$RB_QEMU_PACKAGE is not an aarch64 build"
 fi
-# Both images must offer 68k Macs; an incomplete artifact staging is a build failure.
+# Both images must offer 68k Macs and Classic Windows PCs; an incomplete artifact staging is a build failure.
 export RB_REQUIRE_M68K=1
+export RB_REQUIRE_X86=${RB_REQUIRE_X86:-1}
+if [ -n "${RB_QEMU_X86_PACKAGE:-}" ] && [ "$RB_QEMU_X86_PACKAGE" != none ]; then
+  [ -d "$RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE/bin" ] || die "x86 emulator package $RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE missing"
+  file -L "$RB_ARTIFACTS/qemu/$RB_QEMU_X86_PACKAGE/bin/qemu-system-i386" | grep -q 'ARM aarch64' ||
+    die "$RB_QEMU_X86_PACKAGE is not an aarch64 build"
+fi
 
 # The Pi image is only useful with the supervisor and the presenter (no stand-in here).
 for c in hostd presenter classic-ui; do

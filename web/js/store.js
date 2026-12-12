@@ -2,6 +2,7 @@
 
 import { get } from './api.js';
 import { normalizeSettings } from './schema.js';
+import { syncThemeFromStatus } from './theme.js';
 
 export const store = {
   session: null, // {paired, device_name, device_id, csrf, hostname}
@@ -33,6 +34,10 @@ export function refreshStatus() {
       store.status = s;
       store.statusAt = Date.now();
       store.statusError = null;
+      syncThemeFromStatus(s);
+      if (s && s.settings_revision != null && store.settings && s.settings_revision !== store.settings.revision) {
+        refreshSettings().catch(() => {});
+      }
       emit('status', s);
       return s;
     })

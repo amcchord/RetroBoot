@@ -33,20 +33,10 @@ int rbui_feedback_steps(double level)
     return n < 1 ? 1 : n;            /* any sound or light shows one step */
 }
 
-void rbui_draw_feedback(uint32_t *xrgb, int stride_px, int kind, double level, int muted)
+void rbui_draw_feedback_themed(uint32_t *xrgb, int stride_px, int kind, double level, int muted, int theme)
 {
     rb_gfx g = {xrgb, stride_px, FB_W, FB_H, rr(0, 0, FB_W, FB_H), 0, 0};
     const rbf_font *font = rbf_get("system12");
-
-    /* Plain Platinum box: black outline, raised bevel, dialog face. */
-    g_fill(&g, 0, 0, FB_W, FB_H, C_DE);
-    g_frame(&g, rr(0, 0, FB_W, FB_H), C_BLACK);
-    g_hline(&g, 1, 1, FB_W - 2, C_WHITE);
-    g_vline(&g, 1, 1, FB_H - 2, C_WHITE);
-    g_hline(&g, 1, FB_H - 2, FB_W - 2, C_B5);
-    g_vline(&g, FB_W - 2, 1, FB_H - 2, C_B5);
-    g_pixel(&g, FB_W - 2, 1, C_DE);
-    g_pixel(&g, 1, FB_H - 2, C_DE);
 
     const char *title;
     const char *left, *right;
@@ -67,6 +57,29 @@ void rbui_draw_feedback(uint32_t *xrgb, int stride_px, int kind, double level, i
         right = "speaker_high";
         break;
     }
+
+    int steps = (kind != RBUI_FEEDBACK_BRIGHTNESS && muted) ? 0 : rbui_feedback_steps(level);
+    int bx = FB_ICON_X + 16 + 8, bw = FB_W - 2 * bx;
+
+    if (theme == RBUI_THEME_WIN98) {
+        w98_window(&g, rr(0, 0, FB_W, FB_H), title, 1, 0, font);
+        icon_draw_named_themed(&g, left, 16, FB_ICON_X, FB_ICON_Y + 2, 0, RBUI_THEME_WIN98);
+        icon_draw_named_themed(&g, right, 16, FB_W - FB_ICON_X - 16, FB_ICON_Y + 2, 0, RBUI_THEME_WIN98);
+        w98_progress(&g, rr(bx, FB_ICON_Y + 2 + (16 - FB_BAR_H) / 2, bw, FB_BAR_H),
+                     (double)steps / RBUI_FEEDBACK_STEPS, 0, 0, 0);
+        return;
+    }
+
+    /* Plain Platinum box: black outline, raised bevel, dialog face. */
+    g_fill(&g, 0, 0, FB_W, FB_H, C_DE);
+    g_frame(&g, rr(0, 0, FB_W, FB_H), C_BLACK);
+    g_hline(&g, 1, 1, FB_W - 2, C_WHITE);
+    g_vline(&g, 1, 1, FB_H - 2, C_WHITE);
+    g_hline(&g, 1, FB_H - 2, FB_W - 2, C_B5);
+    g_vline(&g, FB_W - 2, 1, FB_H - 2, C_B5);
+    g_pixel(&g, FB_W - 2, 1, C_DE);
+    g_pixel(&g, 1, FB_H - 2, C_DE);
+
     if (font) {
         int tw = tx_width(font, 1, title, strlen(title));
         tx_draw(&g, font, 1, (FB_W - tw) / 2, FB_TITLE_BASE, title, strlen(title), C_BLACK);
@@ -75,8 +88,11 @@ void rbui_draw_feedback(uint32_t *xrgb, int stride_px, int kind, double level, i
     icon_draw_named(&g, right, 16, FB_W - FB_ICON_X - 16, FB_ICON_Y, 0);
 
     /* The level in RBUI_FEEDBACK_STEPS steps, empty while muted. */
-    int bx = FB_ICON_X + 16 + 8, bw = FB_W - 2 * bx;
-    int steps = (kind != RBUI_FEEDBACK_BRIGHTNESS && muted) ? 0 : rbui_feedback_steps(level);
     pt_progress(&g, rr(bx, FB_ICON_Y + (16 - FB_BAR_H) / 2, bw, FB_BAR_H),
                 (double)steps / RBUI_FEEDBACK_STEPS, 0, 0, 0);
+}
+
+void rbui_draw_feedback(uint32_t *xrgb, int stride_px, int kind, double level, int muted)
+{
+    rbui_draw_feedback_themed(xrgb, stride_px, kind, level, muted, RBUI_THEME_PLATINUM);
 }

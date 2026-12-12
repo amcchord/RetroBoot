@@ -1,0 +1,3900 @@
+diff --git a/hw/display/meson.build b/hw/display/meson.build
+index e730c28..171552a 100644
+--- a/hw/display/meson.build
++++ b/hw/display/meson.build
+@@ -142,3 +142,5 @@ endif
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_lcdc.c'))
+ 
+ modules += { 'hw-display': hw_display_modules }
++
++system_ss.add(when: 'CONFIG_PC', if_true: files('voodoo2.c', 'voodoo2_gl.c'))
+diff --git a/hw/display/voodoo2.c b/hw/display/voodoo2.c
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/hw/display/voodoo2.c
+@@ -0,0 +1,2117 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * RetroBoot 3dfx Voodoo 2 (SST-2 / CVG) PCI device (121a:0002).
++ *
++ * Implements SST-2 registers, Triangle Setup Unit (sSetupMode/sDrawTriCMD),
++ * legacy vertex/triangle commands, CMDFIFO packets 0..5, dual TMUs (12 MiB
++ * total: 4 MiB FBI + 2x4 MiB TMUs), LFB read/write, fastfill/swapbuffer,
++ * hardware EGL/GL3.3/GLES3 offload (gl=on), software SST-2 rasterizer
++ * fallback (gl=off or no hardware GPU), and seamless VGA passthrough mux.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ */
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/display/voodoo2.h"
++#include "hw/display/voodoo2_gl.h"
++#include "hw/pci/pci.h"
++#include "migration/vmstate.h"
++#include "qemu/error-report.h"
++#include "qemu/module.h"
++#include "qemu/timer.h"
++#include "ui/console.h"
++#include <math.h>
++
++/* SST-2 FBI Register byte offsets (0x000..0x3FC) */
++#define R_STATUS          0x000
++#define R_INTRCTRL        0x004
++#define R_VERTEX_AX       0x008
++#define R_VERTEX_AY       0x00c
++#define R_VERTEX_BX       0x010
++#define R_VERTEX_BY       0x014
++#define R_VERTEX_CX       0x018
++#define R_VERTEX_CY       0x01c
++#define R_START_R         0x020
++#define R_START_G         0x024
++#define R_START_B         0x028
++#define R_START_Z         0x02c
++#define R_START_A         0x030
++#define R_START_S         0x034
++#define R_START_T         0x038
++#define R_START_W         0x03c
++#define R_DRDX            0x040
++#define R_DGDX            0x044
++#define R_DBDX            0x048
++#define R_DZDX            0x04c
++#define R_DADX            0x050
++#define R_DSDX            0x054
++#define R_DTDX            0x058
++#define R_DWDX            0x05c
++#define R_DRDY            0x060
++#define R_DGDY            0x064
++#define R_DBDY            0x068
++#define R_DZDY            0x06c
++#define R_DADY            0x070
++#define R_DSDY            0x074
++#define R_DTDY            0x078
++#define R_DWDY            0x07c
++#define R_TRIANGLE_CMD    0x080
++#define R_FVERTEX_AX      0x088
++#define R_FVERTEX_AY      0x08c
++#define R_FVERTEX_BX      0x090
++#define R_FVERTEX_BY      0x094
++#define R_FVERTEX_CX      0x098
++#define R_FVERTEX_CY      0x09c
++#define R_FSTART_R        0x0a0
++#define R_FSTART_G        0x0a4
++#define R_FSTART_B        0x0a8
++#define R_FSTART_Z        0x0ac
++#define R_FSTART_A        0x0b0
++#define R_FSTART_S        0x0b4
++#define R_FSTART_T        0x0b8
++#define R_FSTART_W        0x0bc
++#define R_FTRIANGLE_CMD   0x100
++#define R_FBZ_COLOR_PATH  0x104
++#define R_FOG_MODE        0x108
++#define R_ALPHA_MODE      0x10c
++#define R_FBZ_MODE        0x110
++#define R_LFB_MODE        0x114
++#define R_CLIP_LR         0x118
++#define R_CLIP_TB         0x11c
++#define R_NOP_CMD         0x120
++#define R_FASTFILL_CMD    0x124
++#define R_SWAPBUFFER_CMD  0x128
++#define R_FOG_COLOR       0x12c
++#define R_ZA_COLOR        0x130
++#define R_CHROMA_KEY      0x134
++#define R_CHROMA_RANGE    0x138
++#define R_USER_INTR_CMD   0x13c
++#define R_STIPPLE         0x140
++#define R_COLOR0          0x144
++#define R_COLOR1          0x148
++#define R_FBI_PIXELS_IN   0x14c
++#define R_FBI_CHROMA_FAIL 0x150
++#define R_FBI_ZFUNC_FAIL  0x154
++#define R_FBI_AFUNC_FAIL  0x158
++#define R_FBI_PIXELS_OUT  0x15c
++#define R_FOG_TABLE_BASE  0x160
++#define R_CMDFIFO_BASE    0x1e0
++#define R_CMDFIFO_BUMP    0x1e4
++#define R_CMDFIFO_RD_L    0x1e8
++#define R_CMDFIFO_RD_H    0x1ec
++#define R_CMDFIFO_AMIN    0x1f0
++#define R_CMDFIFO_AMAX    0x1f4
++#define R_CMDFIFO_DEPTH   0x1f8
++#define R_CMDFIFO_HOLES   0x1fc
++#define R_FBI_INIT4       0x200
++#define R_VRETRACE        0x204
++#define R_BACK_PORCH      0x208
++#define R_VIDEO_DIMS      0x20c
++#define R_FBI_INIT0       0x210
++#define R_FBI_INIT1       0x214
++#define R_FBI_INIT2       0x218
++#define R_FBI_INIT3       0x21c
++#define R_HSYNC           0x220
++#define R_VSYNC           0x224
++#define R_CLUT_DATA       0x228
++#define R_DAC_DATA        0x22c
++#define R_MAX_RGB_DELTA   0x230
++#define R_H_BORDER        0x234
++#define R_V_BORDER        0x238
++#define R_BORDER_COLOR    0x23c
++#define R_HV_RETRACE      0x240
++#define R_FBI_INIT5       0x244
++#define R_FBI_INIT6       0x248
++#define R_FBI_INIT7       0x24c
++#define R_FBI_SWAP_HIST   0x258
++#define R_FBI_TRIS_OUT    0x25c
++#define R_S_SETUP_MODE    0x260
++#define R_S_VX            0x264
++#define R_S_VY            0x268
++#define R_S_ARGB          0x26c
++#define R_S_RED           0x270
++#define R_S_GREEN         0x274
++#define R_S_BLUE          0x278
++#define R_S_ALPHA         0x27c
++#define R_S_VZ            0x280
++#define R_S_WB            0x284
++#define R_S_WTMU0         0x288
++#define R_S_SW0           0x28c
++#define R_S_TW0           0x290
++#define R_S_WTMU1         0x294
++#define R_S_SW1           0x298
++#define R_S_TW1           0x29c
++#define R_S_BEGIN_TRI_HW  0x2a0
++#define R_S_DRAW_TRI_HW   0x2a4
++#define R_BLT_SRC_BASE    0x2c0
++#define R_BLT_DST_BASE    0x2c4
++#define R_BLT_XY_STRIDES  0x2c8
++#define R_BLT_CLIP_X      0x2d4
++#define R_BLT_CLIP_Y      0x2d8
++#define R_BLT_SRC_XY      0x2e0
++#define R_BLT_DST_XY      0x2e4
++#define R_BLT_SIZE        0x2e8
++#define R_BLT_ROP         0x2ec
++#define R_BLT_COLOR       0x2f0
++#define R_BLT_CMD         0x2f8
++#define R_S_BEGIN_TRI     0x2f0
++#define R_S_DRAW_TRI      0x2f4
++
++/* TMU registers (0x300..0x3FC) */
++#define R_TEX_MODE        0x300
++#define R_T_LOD           0x304
++#define R_T_DETAIL        0x308
++#define R_TEX_BASE_ADDR   0x30c
++#define R_TEX_BASE_ADDR1  0x310
++#define R_TEX_BASE_ADDR2  0x314
++#define R_TEX_BASE_ADDR38 0x318
++#define R_NCC_TABLE0      0x320
++#define R_NCC_TABLE1      0x350
++
++void voodoo2_tex_dims(uint32_t tlod, uint16_t *w, uint16_t *h)
++{
++    uint32_t lodmin = MIN(tlod & 0xfu, 8u);
++    uint32_t aspect = (tlod >> 21) & 3u;
++    bool t_wider = (tlod & (1u << 23)) != 0;
++    uint32_t base = 256u >> lodmin;
++    uint32_t tw = base;
++    uint32_t th = base;
++
++    if (aspect) {
++        if (t_wider) {
++            tw = MAX(1u, base >> aspect);
++        } else {
++            th = MAX(1u, base >> aspect);
++        }
++    }
++    *w = (uint16_t)MAX(1u, tw);
++    *h = (uint16_t)MAX(1u, th);
++}
++
++static inline uint32_t rgb565_to_rgba8888(uint16_t p)
++{
++    uint32_t r = ((p >> 11) & 0x1f) * 255 / 31;
++    uint32_t g = ((p >> 5) & 0x3f) * 255 / 63;
++    uint32_t b = (p & 0x1f) * 255 / 31;
++    return 0xff000000u | (b << 16) | (g << 8) | r;
++}
++
++static inline uint16_t rgba_to_rgb565(uint8_t r, uint8_t g, uint8_t b)
++{
++    return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
++}
++
++static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t fmt, uint32_t off)
++{
++    if (fmt < 8) {
++        uint8_t v = tmu->ram[off % VOODOO2_TMU_RAM_SIZE];
++        switch (fmt) {
++        case 0: { /* RGB332 */
++            uint8_t r = ((v >> 5) & 7) * 255 / 7;
++            uint8_t g = ((v >> 2) & 7) * 255 / 7;
++            uint8_t b = (v & 3) * 255 / 3;
++            return 0xff000000u | (b << 16) | (g << 8) | r;
++        }
++        case 2: /* A8 */
++            return ((uint32_t)v << 24) | 0x00ffffffu;
++        case 3: /* I8 */
++            return 0xff000000u | (v << 16) | (v << 8) | v;
++        case 4: { /* AI44 */
++            uint8_t a = ((v >> 4) & 0xf) * 17;
++            uint8_t i = (v & 0xf) * 17;
++            return ((uint32_t)a << 24) | (i << 16) | (i << 8) | i;
++        }
++        case 5: /* P8 */
++            return tmu->palette[v] | 0xff000000u;
++        default:
++            return 0xff000000u | (v << 16) | (v << 8) | v;
++        }
++    } else {
++        uint32_t a = off % VOODOO2_TMU_RAM_SIZE;
++        uint16_t v = tmu->ram[a] | (tmu->ram[(a + 1) % VOODOO2_TMU_RAM_SIZE] << 8);
++        switch (fmt) {
++        case 8: { /* ARGB8332 */
++            uint8_t al = (v >> 8) & 0xff;
++            uint8_t r = ((v >> 5) & 7) * 255 / 7;
++            uint8_t g = ((v >> 2) & 7) * 255 / 7;
++            uint8_t b = (v & 3) * 255 / 3;
++            return ((uint32_t)al << 24) | (b << 16) | (g << 8) | r;
++        }
++        case 10: /* RGB565 */
++            return rgb565_to_rgba8888(v);
++        case 11: { /* ARGB1555 */
++            uint8_t al = (v & 0x8000) ? 255 : 0;
++            uint8_t r = ((v >> 10) & 0x1f) * 255 / 31;
++            uint8_t g = ((v >> 5) & 0x1f) * 255 / 31;
++            uint8_t b = (v & 0x1f) * 255 / 31;
++            return ((uint32_t)al << 24) | (b << 16) | (g << 8) | r;
++        }
++        case 12: { /* ARGB4444 */
++            uint8_t al = ((v >> 12) & 0xf) * 17;
++            uint8_t r = ((v >> 8) & 0xf) * 17;
++            uint8_t g = ((v >> 4) & 0xf) * 17;
++            uint8_t b = (v & 0xf) * 17;
++            return ((uint32_t)al << 24) | (b << 16) | (g << 8) | r;
++        }
++        case 13: { /* AI88 */
++            uint8_t al = v >> 8;
++            uint8_t i = v & 0xff;
++            return ((uint32_t)al << 24) | (i << 16) | (i << 8) | i;
++        }
++        default:
++            return rgb565_to_rgba8888(v);
++        }
++    }
++}
++
++uint32_t *voodoo2_decode_tex_rgba(const Voodoo2TMU *tmu, uint32_t tex_mode,
++                                  uint32_t tlod, uint32_t base,
++                                  uint16_t *out_w, uint16_t *out_h)
++{
++    uint32_t fmt = (tex_mode >> 8) & 0xfu;
++    uint32_t bpp = (fmt >= 8) ? 2 : 1;
++    uint32_t base_off = (base & 0x7ffffu) << 3;
++    uint16_t w = 0, h = 0;
++    uint32_t *rgba;
++
++    voodoo2_tex_dims(tlod, &w, &h);
++    rgba = g_new(uint32_t, (size_t)w * h);
++    for (uint16_t y = 0; y < h; y++) {
++        for (uint16_t x = 0; x < w; x++) {
++            uint32_t off = base_off + ((uint32_t)y * w + x) * bpp;
++            rgba[(size_t)y * w + x] = decode_texel(tmu, fmt, off);
++        }
++    }
++    *out_w = w;
++    *out_h = h;
++    return rgba;
++}
++
++static inline float v2_f12_4(uint32_t v)
++{
++    return (float)(int32_t)v / 16.0f;
++}
++
++static inline float v2_f16_16(uint32_t v)
++{
++    return (float)(int32_t)v / 65536.0f;
++}
++
++static inline float v2_f12_12(uint32_t v)
++{
++    return (float)(int32_t)v / 4096.0f;
++}
++
++static inline float v2_f14_18(uint32_t v)
++{
++    return (float)(int32_t)v / 262144.0f;
++}
++
++static inline float v2_f2_30(uint32_t v)
++{
++    return (float)(int32_t)v / 1073741824.0f;
++}
++
++static inline float v2_u32_to_f(uint32_t v)
++{
++    float f;
++    memcpy(&f, &v, sizeof(f));
++    return f;
++}
++
++static inline float v2_coord_f(uint32_t v)
++{
++    float f = v2_u32_to_f(v);
++    /* Unwrap Glide's (3 << 18) = 786432.0f 12.4 vertex snap bias */
++    if (f >= 782336.0f && f <= 790528.0f) {
++        f -= 786432.0f;
++    }
++    return f;
++}
++
++static Voodoo2DrawState v2_capture_state(const Voodoo2State *s)
++{
++    Voodoo2DrawState st = {
++        .fbz_color_path = s->regs[R_FBZ_COLOR_PATH / 4],
++        .fog_mode = s->regs[R_FOG_MODE / 4],
++        .alpha_mode = s->regs[R_ALPHA_MODE / 4],
++        .fbz_mode = s->regs[R_FBZ_MODE / 4],
++        .lfb_mode = s->regs[R_LFB_MODE / 4],
++        .clip_lr = s->regs[R_CLIP_LR / 4],
++        .clip_tb = s->regs[R_CLIP_TB / 4],
++        .fog_color = s->regs[R_FOG_COLOR / 4],
++        .za_color = s->regs[R_ZA_COLOR / 4],
++        .chroma_key = s->regs[R_CHROMA_KEY / 4],
++        .chroma_range = s->regs[R_CHROMA_RANGE / 4],
++        .stipple = s->regs[R_STIPPLE / 4],
++        .color0 = s->regs[R_COLOR0 / 4],
++        .color1 = s->regs[R_COLOR1 / 4],
++        .width = s->width,
++        .height = s->height,
++        .stride = s->row_stride,
++        .front_offset = s->buf_offsets[s->front_buf],
++        .back_offset = s->buf_offsets[s->back_buf],
++        .aux_offset = s->buf_offsets[s->aux_buf],
++    };
++
++    for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
++        st.tex_mode[t] = s->tmu[t].regs[0];
++        st.t_lod[t] = s->tmu[t].regs[1];
++        st.t_detail[t] = s->tmu[t].regs[2];
++        st.tex_base[t] = s->tmu[t].regs[3];
++        st.tex_base1[t] = s->tmu[t].regs[4];
++        st.tex_base2[t] = s->tmu[t].regs[5];
++        st.tex_base38[t] = s->tmu[t].regs[6];
++    }
++    memcpy(st.fog_table, s->fog_table, sizeof(st.fog_table));
++    return st;
++}
++
++static bool v2_cmp_func(uint32_t fn, int a, int b)
++{
++    switch (fn & 7) {
++    case 0: return false;
++    case 1: return a < b;
++    case 2: return a == b;
++    case 3: return a <= b;
++    case 4: return a > b;
++    case 5: return a != b;
++    case 6: return a >= b;
++    case 7: return true;
++    }
++    return true;
++}
++
++static void v2_blend_factor(uint32_t fac, bool is_src, uint8_t sr, uint8_t sg,
++                            uint8_t sb, uint8_t sa, uint8_t dr, uint8_t dg,
++                            uint8_t db, uint8_t da, uint8_t *fr, uint8_t *fg,
++                            uint8_t *fb, uint8_t *fa)
++{
++    switch (fac & 0xf) {
++    case 0: *fr = *fg = *fb = *fa = 0; break;
++    case 1: *fr = *fg = *fb = *fa = is_src ? sa : da; break;
++    case 2:
++        *fr = is_src ? dr : sr;
++        *fg = is_src ? dg : sg;
++        *fb = is_src ? db : sb;
++        *fa = is_src ? da : sa;
++        break;
++    case 3: *fr = *fg = *fb = *fa = da; break;
++    case 4: *fr = *fg = *fb = *fa = 255; break;
++    case 5: *fr = *fg = *fb = *fa = 255 - (is_src ? sa : da); break;
++    case 6:
++        *fr = 255 - (is_src ? dr : sr);
++        *fg = 255 - (is_src ? dg : sg);
++        *fb = 255 - (is_src ? db : sb);
++        *fa = 255 - (is_src ? da : sa);
++        break;
++    case 7: *fr = *fg = *fb = *fa = 255 - da; break;
++    case 15: {
++        uint8_t m = MIN(sa, 255 - da);
++        *fr = *fg = *fb = is_src ? m : 255;
++        *fa = 255;
++        break;
++    }
++    default:
++        *fr = *fg = *fb = *fa = is_src ? 255 : 0;
++        break;
++    }
++}
++
++static uint32_t v2_sample_tex(const Voodoo2TMU *tmu, uint32_t tex_mode,
++                              uint32_t tlod, uint32_t base, float s, float t)
++{
++    uint16_t tw = 0, th = 0;
++    uint32_t fmt = (tex_mode >> 8) & 0xfu;
++    uint32_t bpp = (fmt >= 8) ? 2 : 1;
++    uint32_t base_off = (base & 0x7ffffu) << 3;
++    int ix, iy;
++
++    voodoo2_tex_dims(tlod, &tw, &th);
++    ix = (int)floorf(s * ((float)tw / 256.0f));
++    iy = (int)floorf(t * ((float)th / 256.0f));
++    if (tex_mode & (1u << 10)) {
++        ix = CLAMP(ix, 0, (int)tw - 1);
++    } else {
++        ix = ((ix % tw) + tw) % tw;
++    }
++    if (tex_mode & (1u << 11)) {
++        iy = CLAMP(iy, 0, (int)th - 1);
++    } else {
++        iy = ((iy % th) + th) % th;
++    }
++    return decode_texel(tmu, fmt, base_off + ((uint32_t)iy * tw + ix) * bpp);
++}
++
++static const uint8_t v2_dither_4x4[4][4] = {
++    {  0,  8,  2, 10 },
++    { 12,  4, 14,  6 },
++    {  3, 11,  1,  9 },
++    { 15,  7, 13,  5 },
++};
++
++static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
++                           const Voodoo2Vertex raw[3], bool count_draw)
++{
++    Voodoo2Vertex v[3] = { raw[0], raw[1], raw[2] };
++    float area;
++    int minx, maxx, miny, maxy;
++    int clip_x0 = 0, clip_x1 = st->width;
++    int clip_y0 = 0, clip_y1 = st->height;
++    uint32_t target = (st->fbz_mode >> 14) & 3u;
++    uint32_t c_off = (target == 0) ? st->front_offset : st->back_offset;
++    uint32_t z_off = st->aux_offset;
++    uint16_t *cbuf = (uint16_t *)(s->fbi_ram + c_off);
++    uint16_t *zbuf = (uint16_t *)(s->fbi_ram + z_off);
++    uint32_t stride_px = st->stride / 2;
++
++    if (!st->width || !st->height) {
++        return;
++    }
++    if (st->fbz_mode & 1) {
++        clip_x0 = MAX(clip_x0, (int)((st->clip_lr >> 16) & 0x3ff));
++        clip_x1 = MIN(clip_x1, (int)(st->clip_lr & 0x3ff));
++        clip_y0 = MAX(clip_y0, (int)((st->clip_tb >> 16) & 0x3ff));
++        clip_y1 = MIN(clip_y1, (int)(st->clip_tb & 0x3ff));
++    }
++
++    area = (v[1].x - v[0].x) * (v[2].y - v[0].y) -
++           (v[2].x - v[0].x) * (v[1].y - v[0].y);
++    if (fabsf(area) < 1e-4f) {
++        return;
++    }
++    if (area < 0.0f) {
++        Voodoo2Vertex tmp = v[1];
++        v[1] = v[2];
++        v[2] = tmp;
++        area = -area;
++    }
++
++    minx = MAX(clip_x0, (int)floorf(MIN(v[0].x, MIN(v[1].x, v[2].x))));
++    maxx = MIN(clip_x1 - 1, (int)ceilf(MAX(v[0].x, MAX(v[1].x, v[2].x))));
++    miny = MAX(clip_y0, (int)floorf(MIN(v[0].y, MIN(v[1].y, v[2].y))));
++    maxy = MIN(clip_y1 - 1, (int)ceilf(MAX(v[0].y, MAX(v[1].y, v[2].y))));
++
++    for (int py = miny; py <= maxy; py++) {
++        int fb_y = (st->fbz_mode & (1u << 17)) ? ((int)st->height - 1 - py) : py;
++        float cy = (float)py + 0.5f;
++
++        if (fb_y < 0 || fb_y >= st->height) {
++            continue;
++        }
++        for (int px = minx; px <= maxx; px++) {
++            float cx = (float)px + 0.5f;
++            float w0 = ((v[2].x - v[1].x) * (cy - v[1].y) -
++                        (v[2].y - v[1].y) * (cx - v[1].x)) / area;
++            float w1 = ((v[0].x - v[2].x) * (cy - v[2].y) -
++                        (v[0].y - v[2].y) * (cx - v[2].x)) / area;
++            float w2 = 1.0f - w0 - w1;
++            float zf, oow, wcorr;
++            int zval;
++            uint32_t idx;
++            uint8_t ir, ig, ib, ia, tr = 255, tg = 255, tb = 255, ta = 255;
++            uint8_t out_r, out_g, out_b, out_a;
++
++            if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) {
++                continue;
++            }
++            s->pixels_in++;
++            idx = (uint32_t)fb_y * stride_px + (uint32_t)px;
++            if ((uint64_t)(c_off + idx * 2 + 2) > VOODOO2_FBI_RAM_SIZE) {
++                continue;
++            }
++
++            zf = w0 * v[0].z + w1 * v[1].z + w2 * v[2].z;
++            zval = CLAMP((int)(zf + 0.5f), 0, 65535);
++            if (st->fbz_mode & (1u << 4)) {
++                if ((uint64_t)(z_off + idx * 2 + 2) <= VOODOO2_FBI_RAM_SIZE &&
++                    !v2_cmp_func((st->fbz_mode >> 5) & 7, zval, zbuf[idx])) {
++                    s->zfunc_fail++;
++                    continue;
++                }
++            }
++
++            oow = w0 * v[0].w + w1 * v[1].w + w2 * v[2].w;
++            wcorr = (fabsf(oow) > 1e-9f) ? (1.0f / oow) : 1.0f;
++
++            ir = (uint8_t)CLAMP((int)(w0 * v[0].r + w1 * v[1].r + w2 * v[2].r), 0, 255);
++            ig = (uint8_t)CLAMP((int)(w0 * v[0].g + w1 * v[1].g + w2 * v[2].g), 0, 255);
++            ib = (uint8_t)CLAMP((int)(w0 * v[0].b + w1 * v[1].b + w2 * v[2].b), 0, 255);
++            ia = (uint8_t)CLAMP((int)(w0 * v[0].a + w1 * v[1].a + w2 * v[2].a), 0, 255);
++
++            if (st->fbz_color_path & (1u << 27)) {
++                if (s->tmu[0].regs[8] & 0x40000u) {
++                    /* SST-2 TREX_INIT0 config strap loopback (bit 18 = SEND_CONFIG):
++                     * Rev 4 TMU0, TMU1 present (bit 6), Rev 4 TMU1 -> 0x004042 */
++                    uint32_t cfg = 0x004042u;
++                    tr = (cfg >> 16) & 0xff;
++                    tg = (cfg >> 8) & 0xff;
++                    tb = cfg & 0xff;
++                    ta = 255;
++                } else {
++                    int active_tmu = (st->tex_mode[0] == 0 &&
++                                      ((st->tex_mode[1] >> 8) & 0xfu) != 0) ? 1 : 0;
++                    float s0 = (w0 * v[0].s0 + w1 * v[1].s0 + w2 * v[2].s0) * wcorr;
++                    float t0 = (w0 * v[0].t0 + w1 * v[1].t0 + w2 * v[2].t0) * wcorr;
++                    uint32_t tex0 = v2_sample_tex(&s->tmu[active_tmu],
++                                                  st->tex_mode[active_tmu],
++                                                  st->t_lod[active_tmu],
++                                                  st->tex_base[active_tmu],
++                                                  s0, t0);
++                    tr = tex0 & 0xff;
++                    tg = (tex0 >> 8) & 0xff;
++                    tb = (tex0 >> 16) & 0xff;
++                    ta = (tex0 >> 24) & 0xff;
++                    if ((st->fbz_mode & 2) &&
++                        abs((int)tr - (int)((st->chroma_key >> 16) & 0xff)) < 4 &&
++                        abs((int)tg - (int)((st->chroma_key >> 8) & 0xff)) < 4 &&
++                        abs((int)tb - (int)(st->chroma_key & 0xff)) < 4) {
++                        s->chroma_fail++;
++                        continue;
++                    }
++                }
++            }
++
++            {
++                uint32_t cp = st->fbz_color_path;
++                uint32_t rgb_sel = cp & 3u;
++                uint32_t a_sel = (cp >> 2) & 3u;
++                uint32_t cc_local = (cp >> 4) & 1u;
++                uint32_t cca_local = (cp >> 5) & 3u;
++                uint32_t msel = (cp >> 10) & 7u;
++                uint32_t amsel = (cp >> 19) & 7u;
++                bool cc_override = (cp & (1u << 7)) != 0;
++                int cr = (rgb_sel == 0) ? ir : (rgb_sel == 1) ? tr :
++                         (int)((st->color1 >> 16) & 0xffu);
++                int cg = (rgb_sel == 0) ? ig : (rgb_sel == 1) ? tg :
++                         (int)((st->color1 >> 8) & 0xffu);
++                int cb = (rgb_sel == 0) ? ib : (rgb_sel == 1) ? tb :
++                         (int)(st->color1 & 0xffu);
++                int lr = (cc_override && (ta & 0x80))
++                    ? (int)((st->color0 >> 16) & 0xffu)
++                    : (cc_local == 0 ? ir : (int)((st->color0 >> 16) & 0xffu));
++                int lg = (cc_override && (ta & 0x80))
++                    ? (int)((st->color0 >> 8) & 0xffu)
++                    : (cc_local == 0 ? ig : (int)((st->color0 >> 8) & 0xffu));
++                int lb = (cc_override && (ta & 0x80))
++                    ? (int)(st->color0 & 0xffu)
++                    : (cc_local == 0 ? ib : (int)(st->color0 & 0xffu));
++                int ca = (a_sel == 0) ? ia : (a_sel == 1) ? ta :
++                         (int)((st->color1 >> 24) & 0xffu);
++                int la = (cca_local == 0) ? ia :
++                         (cca_local == 1) ? (int)((st->color0 >> 24) & 0xffu) :
++                         CLAMP(zval >> 8, 0, 255);
++                int fr = 0, fg = 0, fb = 0, afac = 0;
++
++                if (cp & (1u << 8)) {
++                    cr = cg = cb = 0;
++                }
++                if (cp & (1u << 9)) {
++                    cr -= lr; cg -= lg; cb -= lb;
++                }
++                switch (msel) {
++                case 0: fr = fg = fb = 0; break;
++                case 1: fr = lr; fg = lg; fb = lb; break;
++                case 2: fr = fg = fb = ca; break;
++                case 3: fr = fg = fb = la; break;
++                case 4: fr = fg = fb = ta; break;
++                case 5: fr = tr; fg = tg; fb = tb; break;
++                default: fr = fg = fb = 0; break;
++                }
++                if (!(cp & (1u << 13))) {
++                    fr = 255 - fr;
++                    fg = 255 - fg;
++                    fb = 255 - fb;
++                }
++                cr = (cr * fr) / 255;
++                cg = (cg * fg) / 255;
++                cb = (cb * fb) / 255;
++                if (cp & (1u << 14)) {
++                    cr += lr; cg += lg; cb += lb;
++                }
++                if (cp & (1u << 15)) {
++                    cr += la; cg += la; cb += la;
++                }
++                if (cp & (1u << 16)) {
++                    cr = 255 - cr; cg = 255 - cg; cb = 255 - cb;
++                }
++                if (cp & (1u << 17)) {
++                    ca = 0;
++                }
++                if (cp & (1u << 18)) {
++                    ca -= la;
++                }
++                switch (amsel) {
++                case 0: afac = 0; break;
++                case 1: afac = la; break;
++                case 2: afac = ca; break;
++                case 3: afac = la; break;
++                case 4: afac = ta; break;
++                default: afac = 0; break;
++                }
++                if (!(cp & (1u << 22))) {
++                    afac = 255 - afac;
++                }
++                ca = (ca * afac) / 255;
++                if (cp & (1u << 23)) {
++                    ca += la;
++                }
++                if (cp & (1u << 24)) {
++                    ca += la;
++                }
++                if (cp & (1u << 25)) {
++                    ca = 255 - ca;
++                }
++                out_r = (uint8_t)CLAMP(cr, 0, 255);
++                out_g = (uint8_t)CLAMP(cg, 0, 255);
++                out_b = (uint8_t)CLAMP(cb, 0, 255);
++                out_a = (uint8_t)CLAMP(ca, 0, 255);
++            }
++
++            if (st->alpha_mode & 1) {
++                uint8_t aref = (st->alpha_mode >> 24) & 0xff;
++                if (!v2_cmp_func((st->alpha_mode >> 1) & 7, out_a, aref)) {
++                    s->afunc_fail++;
++                    continue;
++                }
++            }
++
++            if (st->alpha_mode & (1u << 4)) {
++                uint32_t d_rgba = rgb565_to_rgba8888(cbuf[idx]);
++                uint8_t dr = d_rgba & 0xff;
++                uint8_t dg = (d_rgba >> 8) & 0xff;
++                uint8_t db = (d_rgba >> 16) & 0xff;
++                uint8_t da = 255;
++                uint8_t sfr, sfg, sfb, sfa, dfr, dfg, dfb, dfa;
++
++                v2_blend_factor((st->alpha_mode >> 8) & 0xf, true,
++                                out_r, out_g, out_b, out_a, dr, dg, db, da,
++                                &sfr, &sfg, &sfb, &sfa);
++                v2_blend_factor((st->alpha_mode >> 12) & 0xf, false,
++                                out_r, out_g, out_b, out_a, dr, dg, db, da,
++                                &dfr, &dfg, &dfb, &dfa);
++                out_r = (uint8_t)MIN(255, (out_r * sfr + dr * dfr) / 255);
++                out_g = (uint8_t)MIN(255, (out_g * sfg + dg * dfg) / 255);
++                out_b = (uint8_t)MIN(255, (out_b * sfb + db * dfb) / 255);
++            }
++
++            if (st->fbz_mode & (1u << 9)) {
++                if (st->fbz_mode & (1u << 8)) {
++                    uint8_t d = v2_dither_4x4[fb_y & 3][px & 3];
++                    uint8_t r5 = (uint8_t)MIN(31u, (((uint32_t)out_r * 496u) / 255u + d) >> 4);
++                    uint8_t g6 = (uint8_t)MIN(63u, (((uint32_t)out_g * 1008u) / 255u + d) >> 4);
++                    uint8_t b5 = (uint8_t)MIN(31u, (((uint32_t)out_b * 496u) / 255u + d) >> 4);
++                    cbuf[idx] = (uint16_t)((r5 << 11) | (g6 << 5) | b5);
++                } else {
++                    cbuf[idx] = rgba_to_rgb565(out_r, out_g, out_b);
++                }
++            }
++            if ((st->fbz_mode & (1u << 10)) &&
++                (uint64_t)(z_off + idx * 2 + 2) <= VOODOO2_FBI_RAM_SIZE) {
++                zbuf[idx] = (uint16_t)zval;
++            }
++            s->pixels_out++;
++        }
++    }
++    if (count_draw) {
++        s->sw_draws++;
++    }
++}
++
++static void v2_flush_lfb_gl(Voodoo2State *s, uint32_t buf_idx)
++{
++    uint32_t idx = MIN(buf_idx, 2u);
++    size_t npix;
++    uint32_t *rgba;
++    uint32_t boff;
++    uint16_t *src;
++    Voodoo2DrawState st;
++
++    if (!s->lfb_dirty[idx] || !voodoo2_gl_active(s->v2gl) ||
++        !s->width || !s->height) {
++        return;
++    }
++    s->lfb_dirty[idx] = false;
++    npix = (size_t)s->width * s->height;
++    rgba = g_new(uint32_t, npix);
++    boff = s->buf_offsets[idx];
++    src = (uint16_t *)(s->fbi_ram + boff);
++    st = v2_capture_state(s);
++    for (size_t i = 0; i < npix; i++) {
++        uint16_t p = (boff + i * 2 + 2 <= VOODOO2_FBI_RAM_SIZE) ? src[i] : 0;
++        rgba[i] = rgb565_to_rgba8888(p);
++    }
++    voodoo2_gl_lfb_upload(s->v2gl, &st, idx == s->front_buf ? 0 : 1, rgba,
++                          s->width, s->height);
++    g_free(rgba);
++}
++
++static void v2_submit_tri(Voodoo2State *s, const Voodoo2Vertex v[3])
++{
++    Voodoo2DrawState st = v2_capture_state(s);
++    uint32_t target = (st.fbz_mode >> 14) & 3u;
++    uint32_t buf_idx = (target == 0) ? s->front_buf : s->back_buf;
++    bool gl_active = voodoo2_gl_active(s->v2gl);
++    bool is_init_probe = (s->tmu[0].regs[8] & 0x40000u) ||
++                         (target == 0 && s->regs[R_VIDEO_DIMS / 4] == 0);
++
++    v2_flush_lfb_gl(s, buf_idx);
++    s->triangles_out++;
++    if (unlikely(s->trace) && (s->triangles_out <= 8 || s->swaps >= 100)) {
++        fprintf(stderr, "voodoo2: tri #%" PRIu64 " target=%u buf=%u fbz=0x%08x cp=0x%08x clr=(%08x,%08x) xy=(%.1f,%.1f)-(%.1f,%.1f)-(%.1f,%.1f) rgb0=(%.0f,%.0f,%.0f)\n",
++                s->triangles_out, target, buf_idx, st.fbz_mode, st.fbz_color_path,
++                st.clip_lr, st.clip_tb,
++                v[0].x, v[0].y, v[1].x, v[1].y, v[2].x, v[2].y,
++                v[0].r, v[0].g, v[0].b);
++    }
++    if (gl_active && !is_init_probe) {
++        if (voodoo2_gl_draw_tri(s->v2gl, &st, v, s->tmu)) {
++            s->scanout_dirty = true;
++            return;
++        }
++    }
++    v2_sw_draw_tri(s, &st, v, !(gl_active && is_init_probe));
++    s->scanout_dirty = true;
++}
++
++static void v2_legacy_triangle(Voodoo2State *s, bool is_float)
++{
++    Voodoo2Vertex v[3];
++    float ax, ay, bx, by, cx, cy;
++    float r0, g0, b0, a0, z0, w0, s0, t0;
++    float drdx, dgdx, dbdx, dadx, dzdx, dwdx, dsdx, dtdx;
++    float drdy, dgdy, dbdy, dady, dzdy, dwdy, dsdy, dtdy;
++
++    if (is_float) {
++        ax = v2_coord_f(s->regs[R_FVERTEX_AX / 4]);
++        ay = v2_coord_f(s->regs[R_FVERTEX_AY / 4]);
++        bx = v2_coord_f(s->regs[R_FVERTEX_BX / 4]);
++        by = v2_coord_f(s->regs[R_FVERTEX_BY / 4]);
++        cx = v2_coord_f(s->regs[R_FVERTEX_CX / 4]);
++        cy = v2_coord_f(s->regs[R_FVERTEX_CY / 4]);
++        r0 = v2_u32_to_f(s->regs[R_FSTART_R / 4]);
++        g0 = v2_u32_to_f(s->regs[R_FSTART_G / 4]);
++        b0 = v2_u32_to_f(s->regs[R_FSTART_B / 4]);
++        z0 = v2_u32_to_f(s->regs[R_FSTART_Z / 4]);
++        a0 = v2_u32_to_f(s->regs[R_FSTART_A / 4]);
++        s0 = v2_u32_to_f(s->regs[R_FSTART_S / 4]);
++        t0 = v2_u32_to_f(s->regs[R_FSTART_T / 4]);
++        w0 = v2_u32_to_f(s->regs[R_FSTART_W / 4]);
++        drdx = v2_u32_to_f(s->regs[0x0c0 / 4]);
++        dgdx = v2_u32_to_f(s->regs[0x0c4 / 4]);
++        dbdx = v2_u32_to_f(s->regs[0x0c8 / 4]);
++        dzdx = v2_u32_to_f(s->regs[0x0cc / 4]);
++        dadx = v2_u32_to_f(s->regs[0x0d0 / 4]);
++        dsdx = v2_u32_to_f(s->regs[0x0d4 / 4]);
++        dtdx = v2_u32_to_f(s->regs[0x0d8 / 4]);
++        dwdx = v2_u32_to_f(s->regs[0x0dc / 4]);
++        drdy = v2_u32_to_f(s->regs[0x0e0 / 4]);
++        dgdy = v2_u32_to_f(s->regs[0x0e4 / 4]);
++        dbdy = v2_u32_to_f(s->regs[0x0e8 / 4]);
++        dzdy = v2_u32_to_f(s->regs[0x0ec / 4]);
++        dady = v2_u32_to_f(s->regs[0x0f0 / 4]);
++        dsdy = v2_u32_to_f(s->regs[0x0f4 / 4]);
++        dtdy = v2_u32_to_f(s->regs[0x0f8 / 4]);
++        dwdy = v2_u32_to_f(s->regs[0x0fc / 4]);
++    } else {
++        ax = v2_f12_4(s->regs[R_VERTEX_AX / 4]);
++        ay = v2_f12_4(s->regs[R_VERTEX_AY / 4]);
++        bx = v2_f12_4(s->regs[R_VERTEX_BX / 4]);
++        by = v2_f12_4(s->regs[R_VERTEX_BY / 4]);
++        cx = v2_f12_4(s->regs[R_VERTEX_CX / 4]);
++        cy = v2_f12_4(s->regs[R_VERTEX_CY / 4]);
++        r0 = v2_f12_12(s->regs[R_START_R / 4]);
++        g0 = v2_f12_12(s->regs[R_START_G / 4]);
++        b0 = v2_f12_12(s->regs[R_START_B / 4]);
++        z0 = v2_f12_12(s->regs[R_START_Z / 4]);
++        a0 = v2_f12_12(s->regs[R_START_A / 4]);
++        s0 = v2_f14_18(s->regs[R_START_S / 4]);
++        t0 = v2_f14_18(s->regs[R_START_T / 4]);
++        w0 = v2_f2_30(s->regs[R_START_W / 4]);
++        drdx = v2_f12_12(s->regs[R_DRDX / 4]);
++        dgdx = v2_f12_12(s->regs[R_DGDX / 4]);
++        dbdx = v2_f12_12(s->regs[R_DBDX / 4]);
++        dzdx = v2_f12_12(s->regs[R_DZDX / 4]);
++        dadx = v2_f12_12(s->regs[R_DADX / 4]);
++        dsdx = v2_f14_18(s->regs[R_DSDX / 4]);
++        dtdx = v2_f14_18(s->regs[R_DTDX / 4]);
++        dwdx = v2_f2_30(s->regs[R_DWDX / 4]);
++        drdy = v2_f12_12(s->regs[R_DRDY / 4]);
++        dgdy = v2_f12_12(s->regs[R_DGDY / 4]);
++        dbdy = v2_f12_12(s->regs[R_DBDY / 4]);
++        dzdy = v2_f12_12(s->regs[R_DZDY / 4]);
++        dady = v2_f12_12(s->regs[R_DADY / 4]);
++        dsdy = v2_f14_18(s->regs[R_DSDY / 4]);
++        dtdy = v2_f14_18(s->regs[R_DTDY / 4]);
++        dwdy = v2_f2_30(s->regs[R_DWDY / 4]);
++    }
++    if (fabsf(w0) < 1e-9f) {
++        w0 = 1.0f;
++    }
++
++    float coords[3][2] = { { ax, ay }, { bx, by }, { cx, cy } };
++    for (int i = 0; i < 3; i++) {
++        float dx = coords[i][0] - ax;
++        float dy = coords[i][1] - ay;
++        v[i].x = coords[i][0];
++        v[i].y = coords[i][1];
++        v[i].r = r0 + dx * drdx + dy * drdy;
++        v[i].g = g0 + dx * dgdx + dy * dgdy;
++        v[i].b = b0 + dx * dbdx + dy * dbdy;
++        v[i].a = a0 + dx * dadx + dy * dady;
++        v[i].z = z0 + dx * dzdx + dy * dzdy;
++        v[i].w = w0 + dx * dwdx + dy * dwdy;
++        v[i].s0 = s0 + dx * dsdx + dy * dsdy;
++        v[i].t0 = t0 + dx * dtdx + dy * dtdy;
++        v[i].w0 = v[i].w;
++        v[i].s1 = v[i].s0;
++        v[i].t1 = v[i].t0;
++        v[i].w1 = v[i].w;
++    }
++    v2_submit_tri(s, v);
++}
++
++static void v2_setup_push_vertex(Voodoo2State *s, bool draw)
++{
++    Voodoo2Vertex cur = s->setup_cur;
++
++    if (fabsf(cur.w) < 1e-9f) {
++        cur.w = 1.0f;
++    }
++    if (fabsf(cur.w0) < 1e-9f) {
++        cur.w0 = cur.w;
++    }
++    if (fabsf(cur.w1) < 1e-9f) {
++        cur.w1 = cur.w0;
++    }
++
++    if (s->setup_count < 3) {
++        s->setup_v[s->setup_count++] = cur;
++        if (s->setup_count == 3 && draw) {
++            v2_submit_tri(s, s->setup_v);
++        }
++        return;
++    }
++
++    if (s->setup_strip) {
++        /* Triangle fan / strip depending on sSetupMode bit 16 */
++        if (s->setup_mode & (1u << 16)) {
++            s->setup_v[0] = s->setup_v[1];
++            s->setup_v[1] = s->setup_v[2];
++            s->setup_v[2] = cur;
++        } else {
++            s->setup_v[1] = s->setup_v[2];
++            s->setup_v[2] = cur;
++        }
++    } else {
++        s->setup_v[0] = cur;
++        s->setup_count = 1;
++        return;
++    }
++    if (draw) {
++        v2_submit_tri(s, s->setup_v);
++    }
++}
++
++static void v2_fastfill(Voodoo2State *s)
++{
++    Voodoo2DrawState st = v2_capture_state(s);
++
++    if (voodoo2_gl_active(s->v2gl)) {
++        voodoo2_gl_fastfill(s->v2gl, &st);
++        s->scanout_dirty = true;
++        return;
++    }
++    if (!st.width || !st.height) {
++        return;
++    }
++    uint32_t target = (st.fbz_mode >> 14) & 3u;
++    uint32_t c_off = (target == 0) ? st.front_offset : st.back_offset;
++    uint32_t z_off = st.aux_offset;
++    uint16_t *cbuf = (uint16_t *)(s->fbi_ram + c_off);
++    uint16_t *zbuf = (uint16_t *)(s->fbi_ram + z_off);
++    uint16_t col = rgba_to_rgb565((st.color1 >> 16) & 0xff,
++                                  (st.color1 >> 8) & 0xff,
++                                  st.color1 & 0xff);
++    uint16_t zval = st.za_color & 0xffff;
++    int x0 = 0, x1 = st.width, y0 = 0, y1 = st.height;
++    uint32_t stride_px = st.stride / 2;
++
++    if (st.fbz_mode & 1) {
++        x0 = MAX(x0, (int)((st.clip_lr >> 16) & 0x3ff));
++        x1 = MIN(x1, (int)(st.clip_lr & 0x3ff));
++        y0 = MAX(y0, (int)((st.clip_tb >> 16) & 0x3ff));
++        y1 = MIN(y1, (int)(st.clip_tb & 0x3ff));
++    }
++    for (int y = y0; y < y1; y++) {
++        for (int x = x0; x < x1; x++) {
++            uint32_t idx = (uint32_t)y * stride_px + (uint32_t)x;
++            if ((st.fbz_mode & (1u << 9)) &&
++                (uint64_t)(c_off + idx * 2 + 2) <= VOODOO2_FBI_RAM_SIZE) {
++                cbuf[idx] = col;
++            }
++            if ((st.fbz_mode & (1u << 10)) &&
++                (uint64_t)(z_off + idx * 2 + 2) <= VOODOO2_FBI_RAM_SIZE) {
++                zbuf[idx] = zval;
++            }
++        }
++    }
++    s->scanout_dirty = true;
++}
++
++static void v2_swapbuffer(Voodoo2State *s)
++{
++    v2_flush_lfb_gl(s, s->back_buf);
++    uint32_t tmp = s->front_buf;
++    s->front_buf = s->back_buf;
++    s->back_buf = tmp;
++    s->swaps++;
++    if (unlikely(s->trace) && (s->swaps <= 3 || (s->swaps % 20) == 0 || s->swaps >= 95)) {
++        fprintf(stderr, "voodoo2: swap #%" PRIu64 " front=%u pass=%d w=%u h=%u\n",
++                s->swaps, s->front_buf, s->passthrough_active, s->width, s->height);
++    }
++    if (voodoo2_gl_active(s->v2gl)) {
++        voodoo2_gl_swap(s->v2gl, s->width, s->height);
++    }
++    s->scanout_dirty = true;
++    if (s->passthrough_active && s->con) {
++        graphic_hw_update(s->con);
++    }
++}
++
++/* Display / VGA Passthrough Mux */
++static void v2_gfx_update(void *opaque)
++{
++    Voodoo2State *s = opaque;
++    QemuConsole *con = s->con;
++    DisplaySurface *surface;
++    uint32_t *dst;
++    uint16_t w = s->width;
++    uint16_t h = s->height;
++    size_t npix;
++
++    if (unlikely(s->trace)) {
++        fprintf(stderr, "voodoo2: gfx_update pass=%d dirty=%d w=%u h=%u front=%u\n",
++                s->passthrough_active, s->scanout_dirty, w, h, s->front_buf);
++    }
++    if (!con || !s->passthrough_active || !w || !h) {
++        return;
++    }
++
++    surface = qemu_console_surface(con);
++    if (!surface || surface_width(surface) != w ||
++        surface_height(surface) != h ||
++        surface_bits_per_pixel(surface) != 32) {
++        surface = qemu_create_displaysurface(w, h);
++        dpy_gfx_replace_surface(con, surface);
++        s->scanout_dirty = true;
++    }
++    if (!s->scanout_dirty) {
++        return;
++    }
++    s->scanout_dirty = false;
++    v2_flush_lfb_gl(s, s->front_buf);
++
++    npix = (size_t)w * h;
++    if (npix > s->gl_scanout_cap) {
++        g_free(s->gl_scanout_buf);
++        s->gl_scanout_buf = g_new(uint32_t, npix);
++        s->gl_scanout_cap = npix;
++    }
++
++    dst = (uint32_t *)surface_data(surface);
++    if (voodoo2_gl_active(s->v2gl) &&
++        voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf, w, h)) {
++        uint32_t stride_px = surface_stride(surface) / 4;
++        for (uint16_t y = 0; y < h; y++) {
++            memcpy(dst + (size_t)y * stride_px,
++                   s->gl_scanout_buf + (size_t)y * w, (size_t)w * 4);
++        }
++    } else {
++        uint32_t f_off = s->buf_offsets[s->front_buf];
++        uint16_t *src = (uint16_t *)(s->fbi_ram + f_off);
++        uint32_t s_px = s->row_stride / 2;
++        uint32_t d_px = surface_stride(surface) / 4;
++        for (uint16_t y = 0; y < h; y++) {
++            for (uint16_t x = 0; x < w; x++) {
++                uint32_t off = f_off + ((uint32_t)y * s_px + x) * 2;
++                uint16_t p = (off + 2 <= VOODOO2_FBI_RAM_SIZE) ?
++                             src[(uint32_t)y * s_px + x] : 0;
++                uint32_t r = ((p >> 11) & 0x1f) * 255 / 31;
++                uint32_t g = ((p >> 5) & 0x3f) * 255 / 63;
++                uint32_t b = (p & 0x1f) * 255 / 31;
++                dst[(size_t)y * d_px + x] = 0xff000000u | (r << 16) | (g << 8) | b;
++            }
++        }
++    }
++    dpy_gfx_update(con, 0, 0, w, h);
++}
++
++static void v2_gfx_invalidate(void *opaque)
++{
++    Voodoo2State *s = opaque;
++    s->scanout_dirty = true;
++}
++
++static const GraphicHwOps voodoo2_hw_ops = {
++    .invalidate = v2_gfx_invalidate,
++    .gfx_update = v2_gfx_update,
++};
++
++static void v2_update_passthrough(Voodoo2State *s)
++{
++    bool active = (s->fbi_init0 & 1u) != 0 && s->width > 0 && s->height > 0;
++
++    if (unlikely(s->trace)) {
++        fprintf(stderr, "voodoo2: update_passthrough active=%d (was %d) fbi0=0x%08x w=%u h=%u con=%p\n",
++                active, s->passthrough_active, s->fbi_init0, s->width, s->height, (void *)s->con);
++    }
++    if (active == s->passthrough_active) {
++        return;
++    }
++    if (!s->con) {
++        s->con = qemu_console_lookup_by_index(0);
++        if (!s->con) {
++            s->own_con = graphic_console_init(DEVICE(s), 0, &voodoo2_hw_ops, s);
++            s->con = s->own_con;
++        }
++    }
++    s->passthrough_active = active;
++    if (s->con != s->own_con) {
++        qemu_console_set_passthrough(s->con, active ? &voodoo2_hw_ops : NULL,
++                                     active ? s : NULL);
++    }
++    if (active) {
++        s->scanout_dirty = true;
++        voodoo2_gl_configure(s->v2gl, s->width, s->height);
++        graphic_hw_update(s->con);
++    } else if (s->con) {
++        graphic_hw_invalidate(s->con);
++        graphic_hw_update(s->con);
++    }
++}
++
++static void v2_update_dimensions(Voodoo2State *s)
++{
++    uint32_t dims = s->regs[R_VIDEO_DIMS / 4];
++    uint16_t w = (dims & 0xfffu);
++    uint16_t h = (dims >> 16) & 0xfffu;
++
++    /* Real SST-2 hardware programs xScreen = width - 1 (e.g. 639 for 640). */
++    if (w & 1u) {
++        w++;
++    }
++
++    if (w >= 64 && w <= 1600 && h >= 64 && h <= 1200) {
++        s->width = w;
++        s->height = h;
++        s->row_stride = (uint32_t)w * 2;
++        uint32_t frame_bytes = (uint32_t)s->row_stride * h;
++        s->buf_offsets[0] = 0;
++        s->buf_offsets[1] = MIN(frame_bytes, VOODOO2_FBI_RAM_SIZE / 2);
++        s->buf_offsets[2] = MIN(frame_bytes * 2, VOODOO2_FBI_RAM_SIZE - frame_bytes);
++        voodoo2_gl_configure(s->v2gl, w, h);
++    }
++}
++
++static void v2_blt_cmd(Voodoo2State *s, uint32_t val)
++{
++    uint32_t col16 = s->regs[R_BLT_COLOR / 4] & 0xffffu;
++    uint32_t dst_base = s->regs[R_BLT_DST_BASE / 4] & 0x3ffffcu;
++    uint32_t dst_xy = s->regs[R_BLT_DST_XY / 4];
++    uint32_t blt_sz = s->regs[R_BLT_SIZE / 4];
++    uint32_t w_px = (blt_sz & 0xfffu) + 1u;
++    uint32_t h_rows = ((blt_sz >> 16) & 0xfffu) + 1u;
++
++    if (unlikely(s->trace)) {
++        fprintf(stderr, "voodoo2: blt col=0x%04x base=0x%06x xy=0x%08x w=%u h=%u val=0x%08x\n",
++                col16, dst_base, dst_xy, w_px, h_rows, val);
++    }
++    if (!(val & 0x80000000u) || (val & 7u) != 3u) {
++        return;
++    }
++
++    if (w_px == 512u) {
++        /* Glide 2D BLT buffer clear: 4 KiB tile-span rows in FBI RAM */
++        uint32_t start_off = dst_base + ((dst_xy >> 16) & 0xfffu) * 4096u;
++        uint32_t len_bytes = h_rows * 4096u;
++        for (uint32_t off = start_off;
++             off + 2u <= start_off + len_bytes && off + 2u <= VOODOO2_FBI_RAM_SIZE;
++             off += 2u) {
++            s->fbi_ram[off] = col16 & 0xffu;
++            s->fbi_ram[off + 1u] = (col16 >> 8) & 0xffu;
++        }
++        if (voodoo2_gl_active(s->v2gl)) {
++            Voodoo2DrawState st = v2_capture_state(s);
++            uint32_t target_fbm = 0;
++            uint32_t rgb = rgb565_to_rgba8888((uint16_t)col16);
++            st.color1 = ((rgb & 0xffu) << 16) | (rgb & 0xff00u) | ((rgb >> 16) & 0xffu);
++            st.za_color = col16;
++            if (s->buf_offsets[2] && start_off >= s->buf_offsets[2]) {
++                st.fbz_mode = (1u << 10); /* aux / depth buffer */
++            } else {
++                uint32_t phys = (s->buf_offsets[1] && start_off >= s->buf_offsets[1]) ? 1u : 0u;
++                target_fbm = (phys == s->front_buf) ? 0u : 1u;
++                st.fbz_mode = (1u << 9) | (target_fbm << 14);
++            }
++            voodoo2_gl_fastfill(s->v2gl, &st);
++        }
++        s->scanout_dirty = true;
++    } else if (s->width && s->height) {
++        uint32_t dx0 = dst_xy & 0xfffu;
++        uint32_t dy0 = (dst_xy >> 16) & 0xfffu;
++        for (uint32_t row = 0; row < h_rows && (dy0 + row) < s->height; row++) {
++            for (uint32_t col = 0; col < w_px && (dx0 + col) < s->width; col++) {
++                uint32_t off = dst_base + (dy0 + row) * s->row_stride + (dx0 + col) * 2u;
++                if (off + 2u <= VOODOO2_FBI_RAM_SIZE) {
++                    s->fbi_ram[off] = col16 & 0xffu;
++                    s->fbi_ram[off + 1u] = (col16 >> 8) & 0xffu;
++                }
++            }
++        }
++        if (s->buf_offsets[1] && dst_base >= s->buf_offsets[1] &&
++            (!s->buf_offsets[2] || dst_base < s->buf_offsets[2])) {
++            s->lfb_dirty[1] = true;
++        } else if (dst_base < s->buf_offsets[1]) {
++            s->lfb_dirty[0] = true;
++        }
++        s->scanout_dirty = true;
++    }
++}
++
++static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
++                         uint32_t chipmask)
++{
++    uint32_t reg = addr & 0x3fc;
++    bool to_fbi = (chipmask == 0) || (chipmask & 1);
++    bool to_tmu0 = (chipmask == 0) || (chipmask & 2);
++    bool to_tmu1 = (chipmask == 0) || (chipmask & 4);
++
++    if (reg >= 0x300) {
++        uint32_t tidx = (reg - 0x300) / 4;
++        if (to_tmu0 && tidx < ARRAY_SIZE(s->tmu[0].regs)) {
++            s->tmu[0].regs[tidx] = val;
++        }
++        if (to_tmu1 && tidx < ARRAY_SIZE(s->tmu[1].regs)) {
++            s->tmu[1].regs[tidx] = val;
++        }
++        if (reg >= R_NCC_TABLE0 && reg < R_NCC_TABLE0 + 0x30) {
++            uint32_t idx = (reg - R_NCC_TABLE0) / 4;
++            if (val & 0x80000000u) {
++                uint32_t pidx = (val >> 23) & 0xffu;
++                uint32_t rgba = 0xff000000u | ((val & 0xffu) << 16) |
++                                (val & 0xff00u) | ((val >> 16) & 0xffu);
++                if (to_tmu0) {
++                    s->tmu[0].palette[pidx] = rgba;
++                    s->tmu[0].tex_gen++;
++                }
++                if (to_tmu1) {
++                    s->tmu[1].palette[pidx] = rgba;
++                    s->tmu[1].tex_gen++;
++                }
++            }
++            if (to_tmu0) {
++                s->tmu[0].ncc_table[0][idx] = val;
++            }
++            if (to_tmu1) {
++                s->tmu[1].ncc_table[0][idx] = val;
++            }
++        } else if (reg >= R_NCC_TABLE1 && reg < R_NCC_TABLE1 + 0x30) {
++            uint32_t idx = (reg - R_NCC_TABLE1) / 4;
++            if (to_tmu0) {
++                s->tmu[0].ncc_table[1][idx] = val;
++            }
++            if (to_tmu1) {
++                s->tmu[1].ncc_table[1][idx] = val;
++            }
++        }
++        return;
++    }
++
++    if (!to_fbi) {
++        return;
++    }
++
++    s->regs[reg / 4] = val;
++
++    if (reg >= R_FOG_TABLE_BASE && reg < R_FOG_TABLE_BASE + 0x80) {
++        uint32_t i = ((reg - R_FOG_TABLE_BASE) / 4) * 2;
++        if (i + 1 < 64) {
++            s->fog_table[i] = val & 0xff;
++            s->fog_table[i + 1] = (val >> 16) & 0xff;
++        }
++        return;
++    }
++
++    switch (reg) {
++    case R_TRIANGLE_CMD:
++        v2_legacy_triangle(s, false);
++        break;
++    case R_FTRIANGLE_CMD:
++        v2_legacy_triangle(s, true);
++        break;
++    case R_NOP_CMD:
++        if (val & 1) {
++            s->pixels_in = s->chroma_fail = s->zfunc_fail = 0;
++            s->afunc_fail = s->pixels_out = 0;
++        }
++        break;
++    case R_FASTFILL_CMD:
++        v2_fastfill(s);
++        break;
++    case R_SWAPBUFFER_CMD:
++        v2_swapbuffer(s);
++        break;
++    case R_FBI_INIT4:
++        s->fbi_init4 = val;
++        break;
++    case R_VIDEO_DIMS:
++        if (unlikely(s->trace)) {
++            fprintf(stderr, "voodoo2: reg VIDEO_DIMS=0x%08x\n", val);
++        }
++        v2_update_dimensions(s);
++        v2_update_passthrough(s);
++        break;
++    case R_FBI_INIT0:
++        if (unlikely(s->trace)) {
++            fprintf(stderr, "voodoo2: reg FBI_INIT0=0x%08x (chip=%u)\n",
++                    val, chipmask);
++        }
++        s->fbi_init0 = val;
++        if (!(val & 1u)) {
++            /* Returning to VGA passthrough marks pre-mode-set calibration ready
++             * for a subsequent Glide application in the same VM session. */
++            s->regs[R_VIDEO_DIMS / 4] = 0;
++        }
++        if (val & 2) {
++            s->pixels_in = s->pixels_out = s->triangles_out = 0;
++        }
++        v2_update_passthrough(s);
++        break;
++    case R_FBI_INIT1:
++        if (unlikely(s->trace)) {
++            fprintf(stderr, "voodoo2: reg FBI_INIT1=0x%08x\n", val);
++        }
++        s->fbi_init1 = val;
++        break;
++    case R_FBI_INIT2:
++        if (unlikely(s->trace)) {
++            fprintf(stderr, "voodoo2: reg FBI_INIT2=0x%08x\n", val);
++        }
++        s->fbi_init2 = val;
++        break;
++    case R_FBI_INIT3:
++        s->fbi_init3 = val;
++        break;
++    case R_DAC_DATA: {
++        uint8_t dreg = (val >> 8) & 7u;
++        if (val & 0x800u) {
++            /* ICS5342 GENDAC readback (latched into dac_read_val for 0x218) */
++            if (dreg == 5) {
++                switch (s->dac_reg[7]) {
++                case 0x0b:
++                    s->dac_read_val = 0x79;
++                    break;
++                case 0x01:
++                    s->dac_read_val = 0x55;
++                    break;
++                case 0x07:
++                    s->dac_read_val = 0x71;
++                    break;
++                default:
++                    s->dac_read_val = s->dac_pll[s->dac_reg[7] & 0x1fu];
++                    break;
++                }
++            } else {
++                s->dac_read_val = s->dac_reg[dreg];
++            }
++        } else {
++            s->dac_reg[dreg] = (uint8_t)(val & 0xffu);
++            if (dreg == 5) {
++                s->dac_pll[s->dac_reg[4] & 0x1fu] = (uint8_t)(val & 0xffu);
++            }
++        }
++        break;
++    }
++    case R_FBI_INIT5:
++        s->fbi_init5 = val;
++        break;
++    case R_FBI_INIT6:
++        s->fbi_init6 = val;
++        break;
++    case R_FBI_INIT7:
++        s->fbi_init7 = val;
++        break;
++    case R_CMDFIFO_BASE:
++        s->cmdfifo_base = val;
++        break;
++    case R_CMDFIFO_BUMP:
++        s->cmdfifo_bump = val;
++        break;
++    case R_CMDFIFO_RD_L:
++        s->cmdfifo_rdptr = val;
++        s->cmdfifo_start = val;
++        break;
++    case R_CMDFIFO_AMIN:
++        s->cmdfifo_amin = val;
++        break;
++    case R_CMDFIFO_AMAX:
++        s->cmdfifo_amax = val;
++        break;
++    case R_CMDFIFO_DEPTH:
++        s->cmdfifo_depth = val;
++        break;
++    case R_CMDFIFO_HOLES:
++        s->cmdfifo_holes = val;
++        break;
++    case R_S_SETUP_MODE:
++        s->setup_mode = val;
++        s->setup_count = 0;
++        break;
++    case R_S_VX:
++        s->setup_cur.x = v2_coord_f(val);
++        break;
++    case R_S_VY:
++        s->setup_cur.y = v2_coord_f(val);
++        break;
++    case R_S_ARGB:
++        s->setup_cur.b = (float)(val & 0xff);
++        s->setup_cur.g = (float)((val >> 8) & 0xff);
++        s->setup_cur.r = (float)((val >> 16) & 0xff);
++        s->setup_cur.a = (float)((val >> 24) & 0xff);
++        break;
++    case R_S_RED:
++        s->setup_cur.r = v2_u32_to_f(val);
++        break;
++    case R_S_GREEN:
++        s->setup_cur.g = v2_u32_to_f(val);
++        break;
++    case R_S_BLUE:
++        s->setup_cur.b = v2_u32_to_f(val);
++        break;
++    case R_S_ALPHA:
++        s->setup_cur.a = v2_u32_to_f(val);
++        break;
++    case R_S_VZ:
++        s->setup_cur.z = v2_u32_to_f(val);
++        break;
++    case R_S_WB:
++        s->setup_cur.w = v2_u32_to_f(val);
++        break;
++    case R_S_WTMU0:
++        s->setup_cur.w0 = v2_u32_to_f(val);
++        break;
++    case R_S_SW0:
++        s->setup_cur.s0 = v2_u32_to_f(val);
++        break;
++    case R_S_TW0:
++        s->setup_cur.t0 = v2_u32_to_f(val);
++        break;
++    case R_S_WTMU1:
++        s->setup_cur.w1 = v2_u32_to_f(val);
++        break;
++    case R_S_SW1:
++        s->setup_cur.s1 = v2_u32_to_f(val);
++        break;
++    case R_S_TW1:
++        s->setup_cur.t1 = v2_u32_to_f(val);
++        break;
++    case R_S_BEGIN_TRI_HW:
++        s->setup_count = 0;
++        s->setup_strip = true;
++        v2_setup_push_vertex(s, false);
++        break;
++    case R_S_DRAW_TRI_HW:
++        s->setup_strip = (val == 0);
++        v2_setup_push_vertex(s, true);
++        break;
++    case R_S_BEGIN_TRI:
++        if (!(s->fbi_init7 & 0x100u)) {
++            s->setup_count = 0;
++            s->setup_strip = true;
++            v2_setup_push_vertex(s, false);
++        }
++        break;
++    case R_S_DRAW_TRI:
++        if (!(s->fbi_init7 & 0x100u)) {
++            s->setup_strip = (val == 0);
++            v2_setup_push_vertex(s, true);
++        }
++        break;
++    case R_BLT_CMD:
++        v2_blt_cmd(s, val);
++        break;
++    default:
++        break;
++    }
++}
++
++static uint32_t v2_reg_read(Voodoo2State *s, hwaddr addr)
++{
++    uint32_t reg = addr & 0x3fc;
++
++    switch (reg) {
++    case R_STATUS: {
++        int64_t elapsed_us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
++                              s->start_ns) / 1000;
++        int64_t frame_us = elapsed_us % 16667;
++        bool vretrace = frame_us < 1500;
++        uint32_t st = 0x000ff03f; /* PCI FIFO + mem FIFO free */
++        if (vretrace) {
++            st |= (1u << 6);
++        }
++        st |= (s->front_buf & 3u) << 10;
++        return st;
++    }
++    case R_VRETRACE: {
++        int64_t elapsed_us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
++                              s->start_ns) / 1000;
++        int64_t frame_us = elapsed_us % 16667;
++        return (uint32_t)((frame_us * 525) / 16667) & 0xfffu;
++    }
++    case R_HV_RETRACE: {
++        int64_t elapsed_us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) -
++                              s->start_ns) / 1000;
++        int64_t frame_us = elapsed_us % 16667;
++        uint32_t vline = (uint32_t)((frame_us * 525) / 16667) & 0xfffu;
++        uint32_t hpos = (uint32_t)((elapsed_us * 800 / 31) % 800) & 0x7ffu;
++        return (vline << 16) | hpos;
++    }
++    case R_FBI_PIXELS_IN:
++        return (uint32_t)s->pixels_in;
++    case R_FBI_CHROMA_FAIL:
++        return (uint32_t)s->chroma_fail;
++    case R_FBI_ZFUNC_FAIL:
++        return (uint32_t)s->zfunc_fail;
++    case R_FBI_AFUNC_FAIL:
++        return (uint32_t)s->afunc_fail;
++    case R_FBI_PIXELS_OUT:
++        return (uint32_t)s->pixels_out;
++    case R_FBI_INIT0:
++        return s->fbi_init0;
++    case R_FBI_INIT1:
++        return s->fbi_init1;
++    case R_FBI_INIT2:
++        if (s->pci_init_enable & 0x04u) {
++            return s->dac_read_val;
++        }
++        return s->fbi_init2;
++    case R_FBI_INIT3:
++        return s->fbi_init3;
++    case R_FBI_INIT4:
++        return s->fbi_init4;
++    case R_FBI_INIT5:
++        return s->fbi_init5;
++    case R_FBI_INIT6:
++        return s->fbi_init6;
++    case R_FBI_INIT7:
++        return s->fbi_init7;
++    case R_FBI_SWAP_HIST:
++        return (uint32_t)s->swaps;
++    case R_FBI_TRIS_OUT:
++        return (uint32_t)s->triangles_out;
++    case R_CMDFIFO_BASE:
++        return s->cmdfifo_base;
++    case R_CMDFIFO_BUMP:
++        return s->cmdfifo_bump;
++    case R_CMDFIFO_RD_L:
++        return s->cmdfifo_rdptr;
++    case R_CMDFIFO_AMIN:
++        return s->cmdfifo_amin;
++    case R_CMDFIFO_AMAX:
++        return s->cmdfifo_amax;
++    case R_CMDFIFO_DEPTH:
++        return s->cmdfifo_depth;
++    case R_CMDFIFO_HOLES:
++        return s->cmdfifo_holes;
++    default:
++        return s->regs[reg / 4];
++    }
++}
++
++static uint64_t v2_mmio_reg_read(void *opaque, hwaddr addr, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    return v2_reg_read(s, addr);
++}
++
++static void v2_mmio_reg_write(void *opaque, hwaddr addr, uint64_t val,
++                              unsigned size)
++{
++    Voodoo2State *s = opaque;
++    uint32_t reg = addr & 0x3fc;
++    uint32_t chipmask = (addr >> 10) & 0xfu;
++
++    /* When CMDFIFO is enabled (fbiInit7 bit 8), direct BAR0 writes to the legacy
++     * 3D/FIFO register window (< 0x1e0) are ignored; Glide2x writes 0x128 both
++     * directly and via PKT1 in CMDFIFO, which otherwise double-swaps every frame. */
++    if ((s->fbi_init7 & 0x100u) && reg >= 0x008u && reg < 0x1e0u) {
++        return;
++    }
++    v2_reg_write(s, addr, (uint32_t)val, chipmask);
++}
++
++static const MemoryRegionOps v2_reg_ops = {
++    .read = v2_mmio_reg_read,
++    .write = v2_mmio_reg_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size);
++static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size);
++
++/* CMDFIFO aperture (0x200000..0x3FFFFF): mirrors regs when CMDFIFO disabled,
++ * or accepts CMDFIFO packets 0..5 when fbiInit7 bit 8 is enabled. */
++static uint64_t v2_cmd_read(void *opaque, hwaddr addr, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    return v2_reg_read(s, addr);
++}
++
++static void v2_exec_pkt3(Voodoo2State *s, uint32_t w0, uint32_t nverts,
++                         uint32_t vmask)
++{
++    uint32_t cmd = (w0 >> 3) & 7u;
++    bool is_fan = (w0 & (1u << 23)) != 0;
++    bool packed_col = (w0 & (1u << 28)) != 0;
++    uint32_t idx = 1;
++
++    for (uint32_t vi = 0; vi < nverts; vi++) {
++        Voodoo2Vertex v = { 0 };
++        v.w = 1.0f;
++        v.a = 255.0f;
++        v.x = v2_coord_f(s->cmdfifo_buf[idx++]);
++        v.y = v2_coord_f(s->cmdfifo_buf[idx++]);
++        if (packed_col) {
++            if (vmask & 0x03u) {
++                uint32_t argb = s->cmdfifo_buf[idx++];
++                v.b = (float)(argb & 0xffu);
++                v.g = (float)((argb >> 8) & 0xffu);
++                v.r = (float)((argb >> 16) & 0xffu);
++                v.a = (float)((argb >> 24) & 0xffu);
++            }
++        } else {
++            if (vmask & 0x01u) {
++                v.r = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++                v.g = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++                v.b = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++            }
++            if (vmask & 0x02u) {
++                v.a = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++            }
++        }
++        if (vmask & 0x04u) {
++            v.z = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++        }
++        if (vmask & 0x08u) {
++            v.w = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++        }
++        if (fabsf(v.w) < 1e-9f) {
++            v.w = 1.0f;
++        }
++        v.w0 = (vmask & 0x10u) ? v2_u32_to_f(s->cmdfifo_buf[idx++]) : v.w;
++        if (fabsf(v.w0) < 1e-9f) {
++            v.w0 = v.w;
++        }
++        if (vmask & 0x20u) {
++            v.s0 = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++            v.t0 = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++        }
++        v.w1 = (vmask & 0x40u) ? v2_u32_to_f(s->cmdfifo_buf[idx++]) : v.w0;
++        if (fabsf(v.w1) < 1e-9f) {
++            v.w1 = v.w0;
++        }
++        if (vmask & 0x80u) {
++            v.s1 = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++            v.t1 = v2_u32_to_f(s->cmdfifo_buf[idx++]);
++        }
++
++        if ((cmd == 0 && (vi % 3) == 0) || (cmd == 1 && vi == 0)) {
++            s->setup_count = 0;
++        }
++        if (s->setup_count < 3) {
++            s->setup_v[s->setup_count++] = v;
++            if (s->setup_count == 3) {
++                v2_submit_tri(s, s->setup_v);
++            }
++        } else {
++            if (is_fan) {
++                s->setup_v[1] = s->setup_v[2];
++                s->setup_v[2] = v;
++            } else {
++                s->setup_v[0] = s->setup_v[1];
++                s->setup_v[1] = s->setup_v[2];
++                s->setup_v[2] = v;
++            }
++            v2_submit_tri(s, s->setup_v);
++        }
++    }
++}
++
++static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    Voodoo2State *s = opaque;
++
++    if (!(s->fbi_init7 & 0x100u)) {
++        v2_reg_write(s, addr, (uint32_t)val, (addr >> 10) & 0xfu);
++        return;
++    }
++
++    if (s->cmdfifo_pkt5_rem > 0) {
++        uint32_t paddr = s->cmdfifo_pkt5_addr;
++        if (s->cmdfifo_pkt5_space == 2u) {
++            /* PKT5 space 2 (0x80000005): LFB writes */
++            v2_lfb_write(s, paddr & 0x3ffffcu, val, 4);
++        } else if (s->cmdfifo_pkt5_space == 3u) {
++            /* PKT5 space 3 (0xc0000005): Texture RAM writes */
++            v2_tex_write(s, paddr & 0x7ffffcu, val, 4);
++        } else if (s->cmdfifo_pkt5_space == 0u) {
++            uint32_t b0 = paddr & 0x1ffffffu;
++            if (b0 >= 0x800000u) {
++                v2_tex_write(s, b0 & 0x7ffffcu, val, 4);
++            } else if (b0 >= 0x400000u) {
++                v2_lfb_write(s, b0 & 0x3ffffcu, val, 4);
++            } else {
++                v2_reg_write(s, b0, (uint32_t)val, (b0 >> 10) & 0xfu);
++            }
++        }
++        s->cmdfifo_pkt5_addr += 4;
++        s->cmdfifo_pkt5_rem--;
++        s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        return;
++    }
++
++    if (s->cmdfifo_wpos < ARRAY_SIZE(s->cmdfifo_buf)) {
++        s->cmdfifo_buf[s->cmdfifo_wpos++] = (uint32_t)val;
++    } else {
++        s->cmdfifo_wpos = 0;
++        return;
++    }
++
++    uint32_t w0 = s->cmdfifo_buf[0];
++    uint32_t ptype = w0 & 7u;
++
++    if (ptype == 0) {
++        /* Packet 0: NOP (0) / JSR (1) / RET (2) / JMP local (3) */
++        uint32_t op = (w0 >> 3) & 7u;
++        if (op == 1 || op == 2 || op == 3) {
++            uint32_t target = (w0 >> 6) << 2;
++            s->cmdfifo_rdptr = MAX(target, s->cmdfifo_start);
++        } else {
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++        s->cmdfifo_wpos = 0;
++    } else if (ptype == 1) {
++        uint32_t words = (w0 >> 16) & 0xffffu;
++        uint32_t reg = ((w0 >> 3) & 0xffu) << 2;
++        uint32_t chip = (w0 >> 11) & 0xfu;
++        bool inc = (w0 & 0x8000u) != 0;
++        if (1u + words > ARRAY_SIZE(s->cmdfifo_buf)) {
++            s->cmdfifo_wpos = 0;
++            return;
++        }
++        if (s->cmdfifo_wpos >= 1u + words) {
++            if (unlikely(s->trace) && reg == R_FBI_INIT0) {
++                fprintf(stderr, "voodoo2: PKT1 w0=0x%08x FBI_INIT0 val=0x%08x\n",
++                        w0, words ? s->cmdfifo_buf[1] : 0);
++            }
++            for (uint32_t i = 0; i < words; i++) {
++                uint32_t target = inc ? (reg + i * 4u) : reg;
++                if (target < 0x400u) {
++                    v2_reg_write(s, target, s->cmdfifo_buf[1 + i], chip);
++                }
++            }
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++    } else if (ptype == 2) {
++        uint32_t mask = (w0 >> 3) & 0x1fffffffu;
++        uint32_t n = ctpop32(mask);
++        if (s->cmdfifo_wpos >= 1u + n) {
++            uint32_t idx = 1;
++            for (int b = 0; b < 29; b++) {
++                if (mask & (1u << b)) {
++                    v2_reg_write(s, 0x100 + b * 4, s->cmdfifo_buf[idx++], 0);
++                }
++            }
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++    } else if (ptype == 3) {
++        uint32_t nverts = (w0 >> 6) & 0xfu;
++        uint32_t vmask = (w0 >> 10) & 0xffu;
++        bool packed_col = (w0 & (1u << 28)) != 0;
++        uint32_t col_words = packed_col
++            ? ((vmask & 0x03u) ? 1u : 0u)
++            : (((vmask & 0x01u) ? 3u : 0u) + ((vmask & 0x02u) ? 1u : 0u));
++        uint32_t vwords = 2u + col_words + ctpop32(vmask & 0x1cu) +
++                          ((vmask & 0x20u) ? 2u : 0u) +
++                          ((vmask & 0x40u) ? 1u : 0u) +
++                          ((vmask & 0x80u) ? 2u : 0u);
++        if (nverts == 0) {
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        } else if (s->cmdfifo_wpos >= 1u + nverts * vwords) {
++            v2_exec_pkt3(s, w0, nverts, vmask);
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++    } else if (ptype == 4) {
++        uint32_t reg = ((w0 >> 3) & 0xffu) << 2;
++        uint32_t chip = (w0 >> 11) & 0xfu;
++        uint32_t mask = (w0 >> 15) & 0x3fffu;
++        uint32_t num_pad = (w0 >> 29) & 7u;
++        uint32_t n = ctpop32(mask);
++        if (1u + n + num_pad > ARRAY_SIZE(s->cmdfifo_buf)) {
++            s->cmdfifo_wpos = 0;
++            return;
++        }
++        if (s->cmdfifo_wpos >= 1u + n + num_pad) {
++            uint32_t idx = 1;
++            for (int b = 0; b < 14; b++) {
++                if (mask & (1u << b)) {
++                    uint32_t rval = s->cmdfifo_buf[idx++];
++                    if (reg + b * 4u < 0x400u) {
++                        v2_reg_write(s, reg + b * 4u, rval, chip);
++                    }
++                }
++            }
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++    } else if (ptype == 5) {
++        uint32_t num_words = (w0 >> 3) & 0x7ffffu;
++        if (s->cmdfifo_wpos >= 2u) {
++            s->cmdfifo_pkt5_space = (uint8_t)((w0 >> 30) & 3u);
++            s->cmdfifo_pkt5_addr = s->cmdfifo_buf[1];
++            s->cmdfifo_pkt5_rem = num_words;
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++        }
++    } else {
++        s->cmdfifo_wpos = 0;
++        s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
++    }
++}
++
++static const MemoryRegionOps v2_cmd_ops = {
++    .read = v2_cmd_read,
++    .write = v2_cmd_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 4, .max_access_size = 4 },
++    .impl = { .min_access_size = 4, .max_access_size = 4 },
++};
++
++/* Linear Frame Buffer (0x400000..0x7FFFFF): 2048-byte hardware stride */
++static inline uint32_t v2_lfb_offset(const Voodoo2State *s, uint32_t buf_idx,
++                                     hwaddr addr)
++{
++    uint32_t y = (uint32_t)addr >> 11;
++    uint32_t x_byte = (uint32_t)addr & 0x7ffu;
++
++    if (y < s->height && x_byte < s->row_stride) {
++        return s->buf_offsets[buf_idx] + y * s->row_stride + x_byte;
++    }
++    return s->buf_offsets[buf_idx] + (uint32_t)addr;
++}
++
++static uint64_t v2_lfb_read(void *opaque, hwaddr addr, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
++    uint32_t rbuf = (lfb_mode >> 6) & 3u;
++    uint32_t off = v2_lfb_offset(s, MIN(rbuf, 2u), addr);
++    uint64_t val = 0;
++
++    for (unsigned i = 0; i < size && off + i < VOODOO2_FBI_RAM_SIZE; i++) {
++        val |= (uint64_t)s->fbi_ram[off + i] << (i * 8);
++    }
++    return val;
++}
++
++static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
++    uint32_t wbuf = (lfb_mode >> 4) & 3u;
++    uint32_t buf_idx = MIN(wbuf, 2u);
++    uint32_t off = v2_lfb_offset(s, buf_idx, addr);
++
++    for (unsigned i = 0; i < size && off + i < VOODOO2_FBI_RAM_SIZE; i++) {
++        s->fbi_ram[off + i] = (val >> (i * 8)) & 0xff;
++    }
++    s->lfb_dirty[buf_idx] = true;
++    s->scanout_dirty = true;
++}
++
++static const MemoryRegionOps v2_lfb_ops = {
++    .read = v2_lfb_read,
++    .write = v2_lfb_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++/* Texture Memory (0x800000..0xFFFFFF) */
++static uint64_t v2_tex_read(void *opaque, hwaddr addr, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    uint32_t tmu_idx = (addr >> 21) & 3u;
++    uint32_t off = (uint32_t)(addr & (VOODOO2_TMU_RAM_SIZE - 1));
++    uint64_t val = 0;
++
++    if (tmu_idx >= VOODOO2_NUM_TMUS) {
++        return 0xffffffffu;
++    }
++    for (unsigned i = 0; i < size && off + i < VOODOO2_TMU_RAM_SIZE; i++) {
++        val |= (uint64_t)s->tmu[tmu_idx].ram[off + i] << (i * 8);
++    }
++    return val;
++}
++
++static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
++{
++    Voodoo2State *s = opaque;
++    uint32_t tmu_idx = (addr >> 21) & 3u;
++    uint32_t lod = (addr >> 17) & 0xfu;
++    uint32_t t = (addr >> 9) & 0xffu;
++    uint32_t s_byte = addr & 0x1ffu;
++    uint16_t tw = 0, th = 0;
++    uint32_t fmt, bpp, base_off, row_bytes, off;
++
++    if (tmu_idx >= VOODOO2_NUM_TMUS) {
++        return;
++    }
++    voodoo2_tex_dims(s->tmu[tmu_idx].regs[1], &tw, &th);
++    fmt = (s->tmu[tmu_idx].regs[0] >> 8) & 0xfu;
++    bpp = (fmt >= 8) ? 2 : 1;
++    base_off = (s->tmu[tmu_idx].regs[3] & 0x7ffffu) << 3;
++    row_bytes = MAX(1u, (uint32_t)(tw >> MIN(lod, 8u)) * bpp);
++    off = base_off + t * row_bytes + s_byte;
++
++    for (unsigned i = 0; i < size; i++) {
++        s->tmu[tmu_idx].ram[(off + i) % VOODOO2_TMU_RAM_SIZE] =
++            (val >> (i * 8)) & 0xff;
++    }
++    s->tmu[tmu_idx].tex_gen++;
++    voodoo2_gl_invalidate_tex(s->v2gl, (int)tmu_idx);
++}
++
++static const MemoryRegionOps v2_tex_ops = {
++    .read = v2_tex_read,
++    .write = v2_tex_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = { .min_access_size = 1, .max_access_size = 4 },
++    .impl = { .min_access_size = 1, .max_access_size = 4 },
++};
++
++static uint32_t v2_pci_read_config(PCIDevice *dev, uint32_t addr, int len)
++{
++    Voodoo2State *s = VOODOO2(dev);
++
++    switch (addr) {
++    case 0x40: return s->pci_init_enable;
++    case 0x44: return s->pci_snoop0;
++    case 0x48: return s->pci_snoop1;
++    case 0x4c: return 0;
++    case 0x50: return 0x00000001;
++    case 0x54: return s->pci_vdo_init;
++    default: return pci_default_read_config(dev, addr, len);
++    }
++}
++
++static void v2_pci_write_config(PCIDevice *dev, uint32_t addr, uint32_t val,
++                                int len)
++{
++    Voodoo2State *s = VOODOO2(dev);
++
++    switch (addr) {
++    case 0x40:
++        /* Preserve read-only fbiRev nibble (bits 15:12 = 4 for SST-2/CVG) */
++        s->pci_init_enable = (val & ~0x0000f000u) | 0x00004000u;
++        break;
++    case 0x44: s->pci_snoop0 = val; break;
++    case 0x48: s->pci_snoop1 = val; break;
++    case 0x54:
++        if (val & 0x3fff0000u) {
++            /* SiProcess monitor completes immediately: counter [27:16]=0, osc [15:0]=0x0d80 */
++            s->pci_vdo_init = (val & 0xf0000000u) | 0x0d80u;
++        } else {
++            s->pci_vdo_init = val;
++        }
++        break;
++    default: pci_default_write_config(dev, addr, val, len); break;
++    }
++}
++
++static char *v2_gl_stats_get(Object *obj, Error **errp)
++{
++    return voodoo2_gl_format_stats(VOODOO2(obj));
++}
++
++static void v2_reset(DeviceState *dev)
++{
++    Voodoo2State *s = VOODOO2(dev);
++
++    memset(s->regs, 0, sizeof(s->regs));
++    s->fbi_init0 = 0x00000000; /* VGA passthrough enabled at boot (bit 0 = 0) */
++    s->fbi_init1 = 0x00201002;
++    s->fbi_init2 = 0x80000040;
++    s->fbi_init3 = 0x00000000;
++    s->fbi_init4 = 0x00000001;
++    s->fbi_init5 = 0x00000000;
++    s->fbi_init6 = 0x00000000;
++    s->fbi_init7 = 0x00000000;
++    s->trex_init0 = 0x00000000;
++    s->trex_init1 = 0x00020000;
++    s->pci_init_enable = 0x00004000u; /* fbiRev = 4 (SST-2 / CVG) */
++    s->pci_vdo_init = 0x00000004;
++    memset(s->dac_reg, 0, sizeof(s->dac_reg));
++    memset(s->dac_pll, 0, sizeof(s->dac_pll));
++    s->dac_read_val = 0;
++    s->width = 640;
++    s->height = 480;
++    s->row_stride = 640 * 2;
++    s->front_buf = 0;
++    s->back_buf = 1;
++    s->aux_buf = 2;
++    s->buf_offsets[0] = 0;
++    s->buf_offsets[1] = 640 * 480 * 2;
++    s->buf_offsets[2] = 640 * 480 * 4;
++    s->setup_count = 0;
++    s->cmdfifo_base = 0;
++    s->cmdfifo_bump = 0;
++    s->cmdfifo_rdptr = 0;
++    s->cmdfifo_start = 0;
++    s->cmdfifo_amin = 0;
++    s->cmdfifo_amax = 0;
++    s->cmdfifo_depth = 0;
++    s->cmdfifo_holes = 0;
++    s->cmdfifo_wpos = 0;
++    s->cmdfifo_pkt5_addr = 0;
++    s->cmdfifo_pkt5_rem = 0;
++    s->cmdfifo_pkt5_space = 0;
++    memset(s->lfb_dirty, 0, sizeof(s->lfb_dirty));
++    memset(s->fog_table, 0, sizeof(s->fog_table));
++    for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
++        memset(s->tmu[t].regs, 0, sizeof(s->tmu[t].regs));
++        s->tmu[t].tex_gen = 1;
++    }
++    voodoo2_gl_reset(s->v2gl);
++    v2_update_passthrough(s);
++}
++
++static void v2_realize(PCIDevice *dev, Error **errp)
++{
++    Voodoo2State *s = VOODOO2(dev);
++
++    pci_config_set_vendor_id(dev->config, VOODOO2_VENDOR_ID);
++    pci_config_set_device_id(dev->config, VOODOO2_DEVICE_ID);
++    pci_config_set_revision(dev->config, 0x02);
++    pci_config_set_class(dev->config, PCI_CLASS_MULTIMEDIA_VIDEO);
++    pci_set_word(dev->config + PCI_SUBSYSTEM_VENDOR_ID, VOODOO2_VENDOR_ID);
++    pci_set_word(dev->config + PCI_SUBSYSTEM_ID, VOODOO2_DEVICE_ID);
++    dev->config[PCI_INTERRUPT_PIN] = 1;
++
++    s->fbi_ram = g_malloc0(VOODOO2_FBI_RAM_SIZE);
++    for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
++        s->tmu[t].ram = g_malloc0(VOODOO2_TMU_RAM_SIZE);
++    }
++
++    memory_region_init(&s->bar0, OBJECT(s), "voodoo2-bar0", VOODOO2_BAR0_SIZE);
++    memory_region_init_io(&s->reg_mr, OBJECT(s), &v2_reg_ops, s,
++                          "voodoo2-regs", 0x200000);
++    memory_region_init_io(&s->cmd_mr, OBJECT(s), &v2_cmd_ops, s,
++                          "voodoo2-cmdfifo", 0x200000);
++    memory_region_init_io(&s->lfb_mr, OBJECT(s), &v2_lfb_ops, s,
++                          "voodoo2-lfb", 0x400000);
++    memory_region_init_io(&s->tex_mr, OBJECT(s), &v2_tex_ops, s,
++                          "voodoo2-tex", 0x800000);
++    memory_region_add_subregion(&s->bar0, 0x000000, &s->reg_mr);
++    memory_region_add_subregion(&s->bar0, 0x200000, &s->cmd_mr);
++    memory_region_add_subregion(&s->bar0, 0x400000, &s->lfb_mr);
++    memory_region_add_subregion(&s->bar0, 0x800000, &s->tex_mr);
++    pci_register_bar(dev, 0,
++                     PCI_BASE_ADDRESS_SPACE_MEMORY |
++                     PCI_BASE_ADDRESS_MEM_PREFETCH,
++                     &s->bar0);
++
++    s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    s->v2gl = voodoo2_gl_create(s);
++}
++
++static void v2_exit(PCIDevice *dev)
++{
++    Voodoo2State *s = VOODOO2(dev);
++
++    if (s->passthrough_active) {
++        s->fbi_init0 &= ~1u;
++        v2_update_passthrough(s);
++    }
++    if (s->own_con) {
++        graphic_console_close(s->own_con);
++        s->own_con = NULL;
++    }
++    voodoo2_gl_destroy(s->v2gl);
++    s->v2gl = NULL;
++    g_free(s->gl_scanout_buf);
++    s->gl_scanout_buf = NULL;
++    g_free(s->fbi_ram);
++    s->fbi_ram = NULL;
++    for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
++        g_free(s->tmu[t].ram);
++        s->tmu[t].ram = NULL;
++    }
++}
++
++static const VMStateDescription vmstate_voodoo2 = {
++    .name = "voodoo2",
++    .unmigratable = 1,
++};
++
++static const Property voodoo2_properties[] = {
++    DEFINE_PROP_ON_OFF_AUTO("gl", Voodoo2State, gl, ON_OFF_AUTO_OFF),
++    DEFINE_PROP_BOOL("trace", Voodoo2State, trace, false),
++    DEFINE_PROP_UINT32("vram-mb", Voodoo2State, vram_mb, 12),
++};
++
++static void voodoo2_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++    PCIDeviceClass *k = PCI_DEVICE_CLASS(klass);
++
++    k->realize = v2_realize;
++    k->exit = v2_exit;
++    k->config_read = v2_pci_read_config;
++    k->config_write = v2_pci_write_config;
++    device_class_set_legacy_reset(dc, v2_reset);
++    device_class_set_props(dc, voodoo2_properties);
++    dc->vmsd = &vmstate_voodoo2;
++    dc->desc = "3dfx Voodoo 2 (SST-2) PCI 3D Accelerator";
++    set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
++    object_class_property_add_str(klass, "gl-stats", v2_gl_stats_get, NULL);
++    object_class_property_add_str(klass, "x-accel-stats", v2_gl_stats_get,
++                                  NULL);
++}
++
++static const TypeInfo voodoo2_info = {
++    .name = TYPE_VOODOO2,
++    .parent = TYPE_PCI_DEVICE,
++    .instance_size = sizeof(Voodoo2State),
++    .class_init = voodoo2_class_init,
++    .interfaces = (const InterfaceInfo[]) {
++        { INTERFACE_CONVENTIONAL_PCI_DEVICE },
++        { },
++    },
++};
++
++static void voodoo2_register_types(void)
++{
++    type_register_static(&voodoo2_info);
++}
++
++type_init(voodoo2_register_types)
+diff --git a/hw/display/voodoo2_gl.c b/hw/display/voodoo2_gl.c
+new file mode 100644
+index 0000000..9044af5
+--- /dev/null
++++ b/hw/display/voodoo2_gl.c
+@@ -0,0 +1,1468 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * RetroBoot 3dfx Voodoo 2 EGL / OpenGL 3.3 Core / GLES 3.0 backend.
++ *
++ * Uses runtime dlopen("libEGL.so.1") and "libOpenGL.so.0" -> "libGLESv2.so.2"
++ * with zero compile-time EGL/GL header or library dependencies.  Hardware DRM
++ * render-node selection honors RETROBOOT_EGL_RENDER_NODE and rejects software
++ * rasterizers under gl=on unless RETROBOOT_ALLOW_SW_GL=1.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/thread.h"
++#include "qemu/atomic.h"
++#include "qemu/error-report.h"
++#include "hw/display/voodoo2.h"
++#include "hw/display/voodoo2_gl.h"
++
++#ifdef __linux__
++#include <ctype.h>
++#include <dlfcn.h>
++
++typedef void *EGLDisplay;
++typedef void *EGLContext;
++typedef void *EGLSurface;
++typedef void *EGLConfig;
++typedef void *EGLDeviceEXT;
++typedef int32_t EGLint;
++typedef unsigned int EGLBoolean;
++typedef unsigned int EGLenum;
++
++typedef unsigned int GLenum;
++typedef unsigned int GLuint;
++typedef int GLint;
++typedef int GLsizei;
++typedef unsigned char GLboolean;
++typedef float GLfloat;
++typedef char GLchar;
++typedef ptrdiff_t GLsizeiptr;
++typedef unsigned int GLbitfield;
++
++#define EGL_NONE                        0x3038
++#define EGL_EXTENSIONS                  0x3055
++#define EGL_OPENGL_ES_API               0x30A0
++#define EGL_OPENGL_API                  0x30A2
++#define EGL_CONTEXT_MAJOR_VERSION       0x3098
++#define EGL_CONTEXT_MINOR_VERSION       0x30FB
++#define EGL_CONTEXT_OPENGL_PROFILE_MASK 0x30FD
++#define EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT 0x00000001
++#define EGL_PLATFORM_DEVICE_EXT         0x313F
++#define EGL_PLATFORM_SURFACELESS_MESA   0x31DD
++#define EGL_DRM_DEVICE_FILE_EXT         0x3233
++#define EGL_DRM_RENDER_NODE_FILE_EXT    0x3377
++
++#define GL_FALSE                        0
++#define GL_TRUE                         1
++#define GL_TRIANGLES                    0x0004
++#define GL_DEPTH_BUFFER_BIT             0x00000100
++#define GL_COLOR_BUFFER_BIT             0x00004000
++#define GL_NEVER                        0x0200
++#define GL_LESS                         0x0201
++#define GL_EQUAL                        0x0202
++#define GL_LEQUAL                       0x0203
++#define GL_GREATER                      0x0204
++#define GL_NOTEQUAL                     0x0205
++#define GL_GEQUAL                       0x0206
++#define GL_ALWAYS                       0x0207
++#define GL_ZERO                         0
++#define GL_ONE                          1
++#define GL_SRC_COLOR                    0x0300
++#define GL_ONE_MINUS_SRC_COLOR          0x0301
++#define GL_SRC_ALPHA                    0x0302
++#define GL_ONE_MINUS_SRC_ALPHA          0x0303
++#define GL_DST_ALPHA                    0x0304
++#define GL_ONE_MINUS_DST_ALPHA          0x0305
++#define GL_DST_COLOR                    0x0306
++#define GL_ONE_MINUS_DST_COLOR          0x0307
++#define GL_SRC_ALPHA_SATURATE           0x0308
++#define GL_FRONT                        0x0404
++#define GL_BACK                         0x0405
++#define GL_DEPTH_TEST                   0x0B71
++#define GL_BLEND                        0x0BE2
++#define GL_SCISSOR_TEST                 0x0C11
++#define GL_UNPACK_ALIGNMENT             0x0CF5
++#define GL_PACK_ALIGNMENT               0x0D05
++#define GL_TEXTURE_2D                   0x0DE1
++#define GL_UNSIGNED_BYTE                0x1401
++#define GL_FLOAT                        0x1406
++#define GL_RGBA                         0x1908
++#define GL_VENDOR                       0x1F00
++#define GL_RENDERER                     0x1F01
++#define GL_VERSION                      0x1F02
++#define GL_NEAREST                      0x2600
++#define GL_LINEAR                       0x2601
++#define GL_TEXTURE_MAG_FILTER           0x2800
++#define GL_TEXTURE_MIN_FILTER           0x2801
++#define GL_TEXTURE_WRAP_S               0x2802
++#define GL_TEXTURE_WRAP_T               0x2803
++#define GL_REPEAT                       0x2901
++#define GL_RGBA8                        0x8058
++#define GL_CLAMP_TO_EDGE                0x812F
++#define GL_DEPTH_COMPONENT24            0x81A6
++#define GL_TEXTURE0                     0x84C0
++#define GL_TEXTURE1                     0x84C1
++#define GL_ARRAY_BUFFER                 0x8892
++#define GL_DYNAMIC_DRAW                 0x88E8
++#define GL_FRAGMENT_SHADER              0x8B30
++#define GL_VERTEX_SHADER                0x8B31
++#define GL_COMPILE_STATUS               0x8B81
++#define GL_LINK_STATUS                  0x8B82
++#define GL_FRAMEBUFFER                  0x8D40
++#define GL_RENDERBUFFER                 0x8D41
++#define GL_COLOR_ATTACHMENT0            0x8CE0
++#define GL_DEPTH_ATTACHMENT             0x8D00
++#define GL_FRAMEBUFFER_COMPLETE         0x8CD5
++
++#define V2GL_FUNCS(X) \
++    X(void, ActiveTexture, (GLenum)) \
++    X(void, AttachShader, (GLuint, GLuint)) \
++    X(void, BindBuffer, (GLenum, GLuint)) \
++    X(void, BindFramebuffer, (GLenum, GLuint)) \
++    X(void, BindRenderbuffer, (GLenum, GLuint)) \
++    X(void, BindTexture, (GLenum, GLuint)) \
++    X(void, BindVertexArray, (GLuint)) \
++    X(void, BlendFuncSeparate, (GLenum, GLenum, GLenum, GLenum)) \
++    X(void, BufferData, (GLenum, GLsizeiptr, const void *, GLenum)) \
++    X(GLenum, CheckFramebufferStatus, (GLenum)) \
++    X(void, Clear, (GLbitfield)) \
++    X(void, ClearColor, (GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, ClearDepthf, (GLfloat)) \
++    X(void, ColorMask, (GLboolean, GLboolean, GLboolean, GLboolean)) \
++    X(void, CompileShader, (GLuint)) \
++    X(GLuint, CreateProgram, (void)) \
++    X(GLuint, CreateShader, (GLenum)) \
++    X(void, DeleteBuffers, (GLsizei, const GLuint *)) \
++    X(void, DeleteFramebuffers, (GLsizei, const GLuint *)) \
++    X(void, DeleteProgram, (GLuint)) \
++    X(void, DeleteRenderbuffers, (GLsizei, const GLuint *)) \
++    X(void, DeleteShader, (GLuint)) \
++    X(void, DeleteTextures, (GLsizei, const GLuint *)) \
++    X(void, DeleteVertexArrays, (GLsizei, const GLuint *)) \
++    X(void, DepthFunc, (GLenum)) \
++    X(void, DepthMask, (GLboolean)) \
++    X(void, Disable, (GLenum)) \
++    X(void, DrawArrays, (GLenum, GLint, GLsizei)) \
++    X(void, Enable, (GLenum)) \
++    X(void, EnableVertexAttribArray, (GLuint)) \
++    X(void, Finish, (void)) \
++    X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
++    X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
++    X(void, GenBuffers, (GLsizei, GLuint *)) \
++    X(void, GenFramebuffers, (GLsizei, GLuint *)) \
++    X(void, GenRenderbuffers, (GLsizei, GLuint *)) \
++    X(void, GenTextures, (GLsizei, GLuint *)) \
++    X(void, GenVertexArrays, (GLsizei, GLuint *)) \
++    X(void, GetProgramInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *)) \
++    X(void, GetProgramiv, (GLuint, GLenum, GLint *)) \
++    X(void, GetShaderInfoLog, (GLuint, GLsizei, GLsizei *, GLchar *)) \
++    X(void, GetShaderiv, (GLuint, GLenum, GLint *)) \
++    X(const uint8_t *, GetString, (GLenum)) \
++    X(GLint, GetUniformLocation, (GLuint, const GLchar *)) \
++    X(void, LinkProgram, (GLuint)) \
++    X(void, PixelStorei, (GLenum, GLint)) \
++    X(void, ReadPixels, (GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void *)) \
++    X(void, RenderbufferStorage, (GLenum, GLenum, GLsizei, GLsizei)) \
++    X(void, Scissor, (GLint, GLint, GLsizei, GLsizei)) \
++    X(void, ShaderSource, (GLuint, GLsizei, const GLchar *const *, const GLint *)) \
++    X(void, TexImage2D, (GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void *)) \
++    X(void, TexParameteri, (GLenum, GLenum, GLint)) \
++    X(void, TexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, const void *)) \
++    X(void, Uniform1f, (GLint, GLfloat)) \
++    X(void, Uniform1fv, (GLint, GLsizei, const GLfloat *)) \
++    X(void, Uniform1i, (GLint, GLint)) \
++    X(void, Uniform2f, (GLint, GLfloat, GLfloat)) \
++    X(void, Uniform4f, (GLint, GLfloat, GLfloat, GLfloat, GLfloat)) \
++    X(void, UseProgram, (GLuint)) \
++    X(void, VertexAttribPointer, (GLuint, GLint, GLenum, GLboolean, GLsizei, const void *)) \
++    X(void, Viewport, (GLint, GLint, GLsizei, GLsizei))
++
++typedef struct V2GLApi {
++#define DECL_FN(ret, name, args) ret (*name) args;
++    V2GL_FUNCS(DECL_FN)
++#undef DECL_FN
++} V2GLApi;
++
++typedef struct V2TexEntry {
++    bool valid;
++    int tmu;
++    uint32_t base;
++    uint32_t fmt;
++    uint32_t tlod;
++    uint32_t gen;
++    uint16_t w, h;
++    GLuint tex;
++    uint64_t lru;
++} V2TexEntry;
++
++enum {
++    V2CMD_CONFIG,
++    V2CMD_DRAW,
++    V2CMD_FASTFILL,
++    V2CMD_SWAP,
++    V2CMD_LFB_UPLOAD,
++    V2CMD_READ_FRONT,
++    V2CMD_INVALIDATE_TEX,
++    V2CMD_RESET,
++    V2CMD_QUIT,
++};
++
++typedef struct V2Cmd {
++    int kind;
++    struct V2Cmd *next;
++    uint16_t w, h;
++    Voodoo2DrawState st;
++    Voodoo2Vertex v[3];
++    int tmu_idx;
++    uint32_t buf_idx;
++    uint32_t *pixels;
++    bool *ok_out;
++    QemuEvent *done;
++    struct {
++        bool valid;
++        uint32_t base;
++        uint32_t fmt;
++        uint32_t tlod;
++        uint32_t gen;
++        uint16_t w, h;
++        uint32_t *rgba;
++    } tex_up[2];
++} V2Cmd;
++
++#define V2_MAX_TEX_CACHE 128
++
++struct Voodoo2GL {
++    Voodoo2State *dev;
++    QemuThread thread;
++    QemuMutex lock;
++    QemuCond cond;
++    QemuEvent ready;
++    V2Cmd *head, *tail;
++    bool ok;
++    bool is_gles;
++    char info[256];
++
++    void *lib_egl;
++    void *lib_gl;
++    EGLDisplay dpy;
++    EGLContext ctx;
++    V2GLApi gl;
++
++    uint16_t fb_w, fb_h;
++    int front_idx, back_idx;
++    GLuint fbo[2];
++    GLuint color_tex[2];
++    GLuint depth_rb;
++    GLuint vao, vbo, prog;
++
++    GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
++    GLint u_color0, u_color1, u_fog_color, u_chroma_key;
++    GLint u_tex_en, u_tex_mode, u_tex0, u_tex1, u_fog_table;
++
++    V2TexEntry texs[V2_MAX_TEX_CACHE];
++    uint32_t cur_tex_gen[2];
++    uint64_t tick;
++    uint32_t *tmp_rgba;
++    size_t tmp_rgba_cap;
++
++    uint64_t draws;
++    uint64_t swaps;
++    uint64_t fastfills;
++    uint64_t tex_uploads;
++    uint64_t readbacks;
++};
++
++static bool v2_ext_has(const char *exts, const char *name)
++{
++    size_t len = strlen(name);
++    const char *p = exts;
++
++    if (!exts) {
++        return false;
++    }
++    while ((p = strstr(p, name)) != NULL) {
++        if ((p == exts || p[-1] == ' ') &&
++            (p[len] == '\0' || p[len] == ' ')) {
++            return true;
++        }
++        p += len;
++    }
++    return false;
++}
++
++static bool v2_strcasestr(const char *hay, const char *needle)
++{
++    size_t nlen;
++
++    if (!hay || !needle) {
++        return false;
++    }
++    nlen = strlen(needle);
++    for (; *hay; hay++) {
++        size_t i;
++        for (i = 0; i < nlen && hay[i]; i++) {
++            if (tolower((unsigned char)hay[i]) !=
++                tolower((unsigned char)needle[i])) {
++                break;
++            }
++        }
++        if (i == nlen) {
++            return true;
++        }
++    }
++    return false;
++}
++
++static bool v2_renderer_is_sw(const char *rend)
++{
++    return v2_strcasestr(rend, "llvmpipe") ||
++           v2_strcasestr(rend, "softpipe") ||
++           v2_strcasestr(rend, "swrast") ||
++           v2_strcasestr(rend, "swiftshader") ||
++           v2_strcasestr(rend, "lavapipe");
++}
++
++static void *v2_gl_sym(void *lib_gl, void *(*get_proc)(const char *),
++                       const char *name)
++{
++    void *p = NULL;
++
++    if (lib_gl) {
++        p = dlsym(lib_gl, name);
++    }
++    if (!p && get_proc) {
++        p = get_proc(name);
++    }
++    return p;
++}
++
++static void v2_egl_close(Voodoo2GL *v)
++{
++    /* Clear GL object bindings before destroying context */
++    if (v->dpy) {
++        void (*egl_mc)(EGLDisplay, EGLSurface, EGLSurface, EGLContext) =
++            dlsym(v->lib_egl, "eglMakeCurrent");
++        void (*egl_dc)(EGLDisplay, EGLContext) =
++            dlsym(v->lib_egl, "eglDestroyContext");
++        void (*egl_term)(EGLDisplay) = dlsym(v->lib_egl, "eglTerminate");
++        if (egl_mc) {
++            egl_mc(v->dpy, NULL, NULL, NULL);
++        }
++        if (v->ctx && egl_dc) {
++            egl_dc(v->dpy, v->ctx);
++        }
++        if (egl_term) {
++            egl_term(v->dpy);
++        }
++    }
++    v->ctx = NULL;
++    v->dpy = NULL;
++    if (v->lib_gl) {
++        dlclose(v->lib_gl);
++        v->lib_gl = NULL;
++    }
++    if (v->lib_egl) {
++        dlclose(v->lib_egl);
++        v->lib_egl = NULL;
++    }
++}
++
++static bool v2_egl_open(Voodoo2GL *v)
++{
++    void *(*eglGetProcAddress)(const char *);
++    EGLDisplay (*eglGetPlatformDisplay)(EGLenum, void *, const EGLint *);
++    EGLBoolean (*eglInitialize)(EGLDisplay, EGLint *, EGLint *);
++    EGLBoolean (*eglBindAPI)(EGLenum);
++    EGLContext (*eglCreateContext)(EGLDisplay, EGLConfig, EGLContext,
++                                   const EGLint *);
++    EGLBoolean (*eglDestroyContext)(EGLDisplay, EGLContext);
++    EGLBoolean (*eglMakeCurrent)(EGLDisplay, EGLSurface, EGLSurface,
++                                 EGLContext);
++    const char *(*eglQueryString)(EGLDisplay, EGLint);
++    EGLint (*eglGetError)(void);
++    EGLBoolean (*eglQueryDevicesEXT)(EGLint, EGLDeviceEXT *, EGLint *);
++    const char *(*eglQueryDeviceStringEXT)(EGLDeviceEXT, EGLint);
++
++    static const EGLint gl_core_attr[] = {
++        EGL_CONTEXT_MAJOR_VERSION, 3,
++        EGL_CONTEXT_MINOR_VERSION, 3,
++        EGL_CONTEXT_OPENGL_PROFILE_MASK, EGL_CONTEXT_OPENGL_CORE_PROFILE_BIT,
++        EGL_NONE
++    };
++    static const EGLint gles_attr[] = {
++        EGL_CONTEXT_MAJOR_VERSION, 3,
++        EGL_CONTEXT_MINOR_VERSION, 0,
++        EGL_NONE
++    };
++
++    const char *ext, *want, *allow_sw, *rend;
++    const char *picked_node = "default";
++    EGLint major = 0, minor = 0;
++    bool sw_ok;
++
++    v->lib_egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
++    if (!v->lib_egl) {
++        snprintf(v->info, sizeof(v->info), "libEGL.so.1 not available");
++        return false;
++    }
++
++    *(void **)&eglGetProcAddress = dlsym(v->lib_egl, "eglGetProcAddress");
++    *(void **)&eglInitialize = dlsym(v->lib_egl, "eglInitialize");
++    *(void **)&eglBindAPI = dlsym(v->lib_egl, "eglBindAPI");
++    *(void **)&eglCreateContext = dlsym(v->lib_egl, "eglCreateContext");
++    *(void **)&eglDestroyContext = dlsym(v->lib_egl, "eglDestroyContext");
++    *(void **)&eglMakeCurrent = dlsym(v->lib_egl, "eglMakeCurrent");
++    *(void **)&eglQueryString = dlsym(v->lib_egl, "eglQueryString");
++    *(void **)&eglGetError = dlsym(v->lib_egl, "eglGetError");
++
++    if (!eglGetProcAddress || !eglInitialize || !eglBindAPI ||
++        !eglCreateContext || !eglMakeCurrent || !eglQueryString) {
++        snprintf(v->info, sizeof(v->info), "libEGL.so.1 lacks core entry points");
++        goto fail;
++    }
++
++    want = getenv("RETROBOOT_EGL_RENDER_NODE");
++    if (want && !*want) {
++        want = NULL;
++    }
++    allow_sw = getenv("RETROBOOT_ALLOW_SW_GL");
++    sw_ok = allow_sw && !strcmp(allow_sw, "1");
++
++    ext = eglQueryString(NULL, EGL_EXTENSIONS);
++    *(void **)&eglGetPlatformDisplay =
++        eglGetProcAddress("eglGetPlatformDisplayEXT");
++
++    if (v2_ext_has(ext, "EGL_EXT_platform_base") &&
++        v2_ext_has(ext, "EGL_EXT_platform_device") &&
++        v2_ext_has(ext, "EGL_EXT_device_enumeration") &&
++        eglGetPlatformDisplay) {
++        EGLDeviceEXT devs[32], picked = NULL, sw_picked = NULL;
++        EGLint ndevs = 0;
++
++        *(void **)&eglQueryDevicesEXT =
++            eglGetProcAddress("eglQueryDevicesEXT");
++        *(void **)&eglQueryDeviceStringEXT =
++            eglGetProcAddress("eglQueryDeviceStringEXT");
++        if (!eglQueryDevicesEXT || !eglQueryDeviceStringEXT ||
++            !eglQueryDevicesEXT(32, devs, &ndevs) || ndevs <= 0) {
++            snprintf(v->info, sizeof(v->info),
++                     "eglQueryDevicesEXT returned no devices");
++            goto fail;
++        }
++        for (EGLint i = 0; i < ndevs; i++) {
++            const char *dext =
++                eglQueryDeviceStringEXT(devs[i], EGL_EXTENSIONS);
++            const char *node = NULL;
++            bool is_sw;
++
++            if (!dext) {
++                continue;
++            }
++            is_sw = v2_ext_has(dext, "EGL_MESA_device_software");
++            if (is_sw && !sw_ok) {
++                continue;
++            }
++            if (v2_ext_has(dext, "EGL_EXT_device_drm_render_node")) {
++                node = eglQueryDeviceStringEXT(devs[i],
++                                               EGL_DRM_RENDER_NODE_FILE_EXT);
++            }
++            if ((!node || !*node) &&
++                v2_ext_has(dext, "EGL_EXT_device_drm")) {
++                node = eglQueryDeviceStringEXT(devs[i],
++                                               EGL_DRM_DEVICE_FILE_EXT);
++            }
++            if (want) {
++                if (!is_sw && node && !strcmp(node, want)) {
++                    picked = devs[i];
++                    picked_node = node;
++                    break;
++                }
++            } else if (is_sw) {
++                if (!sw_picked) {
++                    sw_picked = devs[i];
++                }
++            } else if (node && *node) {
++                picked = devs[i];
++                picked_node = node;
++                break;
++            } else if (!picked) {
++                picked = devs[i];
++            }
++        }
++        if (!picked && !want && sw_ok && sw_picked) {
++            picked = sw_picked;
++            picked_node = "software";
++        }
++        if (!picked) {
++            if (want) {
++                snprintf(v->info, sizeof(v->info),
++                         "EGL render node %.80s not found", want);
++            } else {
++                snprintf(v->info, sizeof(v->info),
++                         "no hardware DRM render node EGL device found");
++            }
++            goto fail;
++        }
++        v->dpy = eglGetPlatformDisplay(EGL_PLATFORM_DEVICE_EXT, picked, NULL);
++    } else if (!want && v2_ext_has(ext, "EGL_MESA_platform_surfaceless") &&
++               eglGetPlatformDisplay) {
++        v->dpy = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA,
++                                       NULL, NULL);
++        picked_node = "surfaceless";
++    } else {
++        snprintf(v->info, sizeof(v->info),
++                 want ? "EGL lacks EGL_EXT_platform_device for %.80s"
++                      : "EGL has no device or surfaceless platform",
++                 want ? want : "");
++        goto fail;
++    }
++
++    if (!v->dpy || !eglInitialize(v->dpy, &major, &minor)) {
++        snprintf(v->info, sizeof(v->info), "eglInitialize failed (0x%x)",
++                 eglGetError ? eglGetError() : 0);
++        goto fail;
++    }
++    ext = eglQueryString(v->dpy, EGL_EXTENSIONS);
++    if (!v2_ext_has(ext, "EGL_KHR_surfaceless_context") ||
++        !v2_ext_has(ext, "EGL_KHR_no_config_context")) {
++        snprintf(v->info, sizeof(v->info),
++                 "EGL lacks surfaceless/no-config contexts");
++        goto fail;
++    }
++
++    /* Try Desktop OpenGL 3.3 Core via libOpenGL.so.0 first, fallback GLES3 */
++    v->lib_gl = dlopen("libOpenGL.so.0", RTLD_NOW | RTLD_LOCAL);
++    if (v->lib_gl && eglBindAPI(EGL_OPENGL_API)) {
++        v->ctx = eglCreateContext(v->dpy, NULL, NULL, gl_core_attr);
++        if (v->ctx) {
++            v->is_gles = false;
++        }
++    }
++    if (!v->ctx) {
++        if (v->lib_gl) {
++            dlclose(v->lib_gl);
++            v->lib_gl = NULL;
++        }
++        v->lib_gl = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
++        if (!v->lib_gl) {
++            snprintf(v->info, sizeof(v->info),
++                     "neither libOpenGL.so.0 nor libGLESv2.so.2 available");
++            goto fail;
++        }
++        if (!eglBindAPI(EGL_OPENGL_ES_API)) {
++            snprintf(v->info, sizeof(v->info), "no OpenGL ES API");
++            goto fail;
++        }
++        v->ctx = eglCreateContext(v->dpy, NULL, NULL, gles_attr);
++        if (!v->ctx) {
++            snprintf(v->info, sizeof(v->info),
++                     "no OpenGL 3.3 / GLES 3.0 context (0x%x)",
++                     eglGetError ? eglGetError() : 0);
++            goto fail;
++        }
++        v->is_gles = true;
++    }
++
++    if (!eglMakeCurrent(v->dpy, NULL, NULL, v->ctx)) {
++        snprintf(v->info, sizeof(v->info), "eglMakeCurrent failed (0x%x)",
++                 eglGetError ? eglGetError() : 0);
++        if (eglDestroyContext) {
++            eglDestroyContext(v->dpy, v->ctx);
++            v->ctx = NULL;
++        }
++        goto fail;
++    }
++
++#define LOAD_GL(ret, name, args) \
++    *(void **)&v->gl.name = v2_gl_sym(v->lib_gl, eglGetProcAddress, "gl" #name); \
++    if (!v->gl.name) { \
++        snprintf(v->info, sizeof(v->info), "missing gl" #name); \
++        goto fail; \
++    }
++    V2GL_FUNCS(LOAD_GL)
++#undef LOAD_GL
++
++    rend = (const char *)v->gl.GetString(GL_RENDERER);
++    if (rend && !sw_ok && v2_renderer_is_sw(rend)) {
++        snprintf(v->info, sizeof(v->info),
++                 "software GL renderer rejected: %.80s", rend);
++        goto fail;
++    }
++    snprintf(v->info, sizeof(v->info), "EGL %d.%d (%s), %s %s; %s",
++             major, minor, picked_node,
++             v->is_gles ? "GLES3" : "GL3.3",
++             (const char *)v->gl.GetString(GL_VERSION),
++             rend ? rend : "?");
++    return true;
++
++fail:
++    v2_egl_close(v);
++    return false;
++}
++
++static const char *v2_vs_src =
++    "layout(location=0) in vec4 a_pos;\n"
++    "layout(location=1) in vec4 a_col;\n"
++    "layout(location=2) in vec4 a_tex0;\n"
++    "layout(location=3) in vec4 a_tex1;\n"
++    "uniform vec2 u_fbsize;\n"
++    "out vec4 v_col;\n"
++    "out vec4 v_tex0;\n"
++    "out vec4 v_tex1;\n"
++    "out float v_oow;\n"
++    "void main() {\n"
++    "    float x_ndc = (a_pos.x / (u_fbsize.x * 0.5)) - 1.0;\n"
++    "    float y_ndc = (a_pos.y / (u_fbsize.y * 0.5)) - 1.0;\n"
++    "    float z_ndc = clamp(a_pos.z / 65535.0, 0.0, 1.0) * 2.0 - 1.0;\n"
++    "    gl_Position = vec4(x_ndc, y_ndc, z_ndc, 1.0);\n"
++    "    v_col = a_col;\n"
++    "    v_tex0 = a_tex0;\n"
++    "    v_tex1 = a_tex1;\n"
++    "    v_oow = a_pos.w;\n"
++    "}\n";
++
++static const char *v2_fs_src =
++    "in vec4 v_col;\n"
++    "in vec4 v_tex0;\n"
++    "in vec4 v_tex1;\n"
++    "in float v_oow;\n"
++    "uniform int u_fbz_cp;\n"
++    "uniform int u_fbz_mode;\n"
++    "uniform int u_alpha_mode;\n"
++    "uniform int u_fog_mode;\n"
++    "uniform vec4 u_color0;\n"
++    "uniform vec4 u_color1;\n"
++    "uniform vec4 u_fog_color;\n"
++    "uniform vec4 u_chroma_key;\n"
++    "uniform int u_tex_en;\n"
++    "uniform int u_tex_mode;\n"
++    "uniform sampler2D u_tex0;\n"
++    "uniform sampler2D u_tex1;\n"
++    "uniform float u_fog_table[64];\n"
++    "out vec4 frag_color;\n"
++    "void main() {\n"
++    "    vec4 tex = vec4(1.0);\n"
++    "    if ((u_tex_en & 1) != 0) {\n"
++    "        vec2 uv0 = v_tex0.xy / max(v_tex0.w, 1e-9);\n"
++    "        tex = texture(u_tex0, uv0 / 256.0);\n"
++    "    }\n"
++    "    if ((u_tex_en & 2) != 0) {\n"
++    "        vec2 uv1 = v_tex1.xy / max(v_tex1.w, 1e-9);\n"
++    "        vec4 t1 = texture(u_tex1, uv1 / 256.0);\n"
++    "        tex = mix(tex, tex * t1, 1.0);\n"
++    "    }\n"
++    "    if ((u_fbz_mode & 2) != 0) {\n"
++    "        vec3 diff = abs(tex.rgb - u_chroma_key.rgb);\n"
++    "        if (all(lessThan(diff, vec3(0.02)))) discard;\n"
++    "    }\n"
++    "    int rgb_sel = u_fbz_cp & 3;\n"
++    "    int a_sel = (u_fbz_cp >> 2) & 3;\n"
++    "    int cc_local = (u_fbz_cp >> 4) & 1;\n"
++    "    int cca_local = (u_fbz_cp >> 5) & 3;\n"
++    "    vec3 c_other = (rgb_sel == 0) ? v_col.rgb : (rgb_sel == 1) ? tex.rgb : u_color1.rgb;\n"
++    "    vec3 c_local = ((u_fbz_cp & (1 << 7)) != 0 && tex.a >= 0.5) ? u_color0.rgb : ((cc_local == 0) ? v_col.rgb : u_color0.rgb);\n"
++    "    float a_other = (a_sel == 0) ? v_col.a : (a_sel == 1) ? tex.a : u_color1.a;\n"
++    "    float a_local = (cca_local == 0) ? v_col.a : u_color0.a;\n"
++    "    vec3 rgb = c_other;\n"
++    "    int m_sel = (u_fbz_cp >> 10) & 7;\n"
++    "    if ((u_fbz_cp & (1 << 8)) != 0) rgb = vec3(0.0);\n"
++    "    if ((u_fbz_cp & (1 << 9)) != 0) rgb -= c_local;\n"
++    "    vec3 fac = (m_sel == 1) ? c_local : (m_sel == 2) ? vec3(a_other) :\n"
++    "               (m_sel == 3) ? vec3(a_local) : (m_sel == 4) ? vec3(tex.a) :\n"
++    "               (m_sel == 5) ? tex.rgb : vec3(0.0);\n"
++    "    if ((u_fbz_cp & (1 << 13)) == 0) fac = vec3(1.0) - fac;\n"
++    "    rgb *= fac;\n"
++    "    if ((u_fbz_cp & (1 << 14)) != 0) rgb += c_local;\n"
++    "    if ((u_fbz_cp & (1 << 15)) != 0) rgb += vec3(a_local);\n"
++    "    if ((u_fbz_cp & (1 << 16)) != 0) rgb = vec3(1.0) - rgb;\n"
++    "    float alpha = a_other;\n"
++    "    int am_sel = (u_fbz_cp >> 19) & 7;\n"
++    "    if ((u_fbz_cp & (1 << 17)) != 0) alpha = 0.0;\n"
++    "    if ((u_fbz_cp & (1 << 18)) != 0) alpha -= a_local;\n"
++    "    float afac = (am_sel == 1 || am_sel == 3) ? a_local : (am_sel == 2) ? a_other :\n"
++    "                 (am_sel == 4) ? tex.a : 0.0;\n"
++    "    if ((u_fbz_cp & (1 << 22)) == 0) afac = 1.0 - afac;\n"
++    "    alpha *= afac;\n"
++    "    if ((u_fbz_cp & (1 << 23)) != 0 || (u_fbz_cp & (1 << 24)) != 0) alpha += a_local;\n"
++    "    if ((u_fbz_cp & (1 << 25)) != 0) alpha = 1.0 - alpha;\n"
++    "    if ((u_alpha_mode & 1) != 0) {\n"
++    "        int af = (u_alpha_mode >> 1) & 7;\n"
++    "        float aref = float((u_alpha_mode >> 24) & 255) / 255.0;\n"
++    "        bool pass = (af == 1) ? (alpha < aref) : (af == 2) ? (alpha == aref) :\n"
++    "                    (af == 3) ? (alpha <= aref) : (af == 4) ? (alpha > aref) :\n"
++    "                    (af == 5) ? (alpha != aref) : (af == 6) ? (alpha >= aref) :\n"
++    "                    (af == 7);\n"
++    "        if (!pass) discard;\n"
++    "    }\n"
++    "    if ((u_fog_mode & 1) != 0) {\n"
++    "        float fog_f = clamp(v_oow * 0.0005, 0.0, 1.0);\n"
++    "        if ((u_fog_mode & 4) != 0) fog_f = 1.0 - v_col.a;\n"
++    "        else if ((u_fog_mode & 2) != 0) fog_f = u_fog_color.a;\n"
++    "        rgb = mix(rgb, u_fog_color.rgb, fog_f);\n"
++    "    }\n"
++    "    frag_color = vec4(clamp(rgb, 0.0, 1.0), clamp(alpha, 0.0, 1.0));\n"
++    "}\n";
++
++static GLuint v2_compile_shader(Voodoo2GL *v, GLenum type, const char *body)
++{
++    const char *hdr = v->is_gles ?
++        "#version 300 es\nprecision highp float;\nprecision highp int;\n" :
++        "#version 330 core\n";
++    const char *srcs[2] = { hdr, body };
++    GLuint sh = v->gl.CreateShader(type);
++    GLint ok = 0;
++
++    v->gl.ShaderSource(sh, 2, srcs, NULL);
++    v->gl.CompileShader(sh);
++    v->gl.GetShaderiv(sh, GL_COMPILE_STATUS, &ok);
++    if (!ok) {
++        char log[512];
++        v->gl.GetShaderInfoLog(sh, sizeof(log), NULL, log);
++        warn_report("voodoo2: shader compile failed: %s", log);
++        v->gl.DeleteShader(sh);
++        return 0;
++    }
++    return sh;
++}
++
++static bool v2_init_resources(Voodoo2GL *v)
++{
++    GLuint vs = v2_compile_shader(v, GL_VERTEX_SHADER, v2_vs_src);
++    GLuint fs = v2_compile_shader(v, GL_FRAGMENT_SHADER, v2_fs_src);
++    GLint ok = 0;
++
++    if (!vs || !fs) {
++        if (vs) {
++            v->gl.DeleteShader(vs);
++        }
++        if (fs) {
++            v->gl.DeleteShader(fs);
++        }
++        return false;
++    }
++    v->prog = v->gl.CreateProgram();
++    v->gl.AttachShader(v->prog, vs);
++    v->gl.AttachShader(v->prog, fs);
++    v->gl.LinkProgram(v->prog);
++    v->gl.DeleteShader(vs);
++    v->gl.DeleteShader(fs);
++    v->gl.GetProgramiv(v->prog, GL_LINK_STATUS, &ok);
++    if (!ok) {
++        char log[512];
++        v->gl.GetProgramInfoLog(v->prog, sizeof(log), NULL, log);
++        warn_report("voodoo2: program link failed: %s", log);
++        return false;
++    }
++
++    v->u_fbsize = v->gl.GetUniformLocation(v->prog, "u_fbsize");
++    v->u_fbz_cp = v->gl.GetUniformLocation(v->prog, "u_fbz_cp");
++    v->u_fbz_mode = v->gl.GetUniformLocation(v->prog, "u_fbz_mode");
++    v->u_alpha_mode = v->gl.GetUniformLocation(v->prog, "u_alpha_mode");
++    v->u_fog_mode = v->gl.GetUniformLocation(v->prog, "u_fog_mode");
++    v->u_color0 = v->gl.GetUniformLocation(v->prog, "u_color0");
++    v->u_color1 = v->gl.GetUniformLocation(v->prog, "u_color1");
++    v->u_fog_color = v->gl.GetUniformLocation(v->prog, "u_fog_color");
++    v->u_chroma_key = v->gl.GetUniformLocation(v->prog, "u_chroma_key");
++    v->u_tex_en = v->gl.GetUniformLocation(v->prog, "u_tex_en");
++    v->u_tex_mode = v->gl.GetUniformLocation(v->prog, "u_tex_mode");
++    v->u_tex0 = v->gl.GetUniformLocation(v->prog, "u_tex0");
++    v->u_tex1 = v->gl.GetUniformLocation(v->prog, "u_tex1");
++    v->u_fog_table = v->gl.GetUniformLocation(v->prog, "u_fog_table");
++
++    v->gl.GenVertexArrays(1, &v->vao);
++    v->gl.GenBuffers(1, &v->vbo);
++    v->gl.BindVertexArray(v->vao);
++    v->gl.BindBuffer(GL_ARRAY_BUFFER, v->vbo);
++    v->gl.EnableVertexAttribArray(0);
++    v->gl.VertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float),
++                              (void *)0);
++    v->gl.EnableVertexAttribArray(1);
++    v->gl.VertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float),
++                              (void *)(4 * sizeof(float)));
++    v->gl.EnableVertexAttribArray(2);
++    v->gl.VertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float),
++                              (void *)(8 * sizeof(float)));
++    v->gl.EnableVertexAttribArray(3);
++    v->gl.VertexAttribPointer(3, 4, GL_FLOAT, GL_FALSE, 16 * sizeof(float),
++                              (void *)(12 * sizeof(float)));
++    v->gl.GenFramebuffers(2, v->fbo);
++    v->gl.GenTextures(2, v->color_tex);
++    v->gl.GenRenderbuffers(1, &v->depth_rb);
++    v->front_idx = 0;
++    v->back_idx = 1;
++    return true;
++}
++
++static void v2_ensure_fb(Voodoo2GL *v, uint16_t w, uint16_t h)
++{
++    if (!w || !h) {
++        return;
++    }
++    if (v->fb_w == w && v->fb_h == h) {
++        return;
++    }
++    v->fb_w = w;
++    v->fb_h = h;
++    v->gl.BindRenderbuffer(GL_RENDERBUFFER, v->depth_rb);
++    v->gl.RenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, w, h);
++    for (int i = 0; i < 2; i++) {
++        v->gl.BindTexture(GL_TEXTURE_2D, v->color_tex[i]);
++        v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
++        v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
++        v->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
++                         GL_UNSIGNED_BYTE, NULL);
++        v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[i]);
++        v->gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++                                   GL_TEXTURE_2D, v->color_tex[i], 0);
++        v->gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
++                                      GL_RENDERBUFFER, v->depth_rb);
++        v->gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
++        v->gl.ClearDepthf(1.0f);
++        v->gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++    }
++}
++
++static GLenum v2_gl_cmp(uint32_t fn)
++{
++    static const GLenum tbl[8] = {
++        GL_NEVER, GL_LESS, GL_EQUAL, GL_LEQUAL,
++        GL_GREATER, GL_NOTEQUAL, GL_GEQUAL, GL_ALWAYS
++    };
++    return tbl[fn & 7];
++}
++
++static GLenum v2_gl_blend(uint32_t fac, bool is_src)
++{
++    switch (fac & 0xf) {
++    case 0: return GL_ZERO;
++    case 1: return is_src ? GL_SRC_ALPHA : GL_DST_ALPHA;
++    case 2: return is_src ? GL_DST_COLOR : GL_SRC_COLOR;
++    case 3: return GL_DST_ALPHA;
++    case 4: return GL_ONE;
++    case 5: return is_src ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE_MINUS_DST_ALPHA;
++    case 6: return is_src ? GL_ONE_MINUS_DST_COLOR : GL_ONE_MINUS_SRC_COLOR;
++    case 7: return GL_ONE_MINUS_DST_ALPHA;
++    case 15: return is_src ? GL_SRC_ALPHA_SATURATE : GL_ONE;
++    default: return is_src ? GL_ONE : GL_ZERO;
++    }
++}
++
++static GLuint v2_bind_tex(Voodoo2GL *v, int tmu_idx, uint32_t base,
++                          uint32_t fmt, uint32_t tlod, uint32_t gen,
++                          uint16_t w, uint16_t h, const uint32_t *rgba)
++{
++    V2TexEntry *slot = NULL;
++    uint64_t best_lru = UINT64_MAX;
++    GLenum filt;
++    GLenum ws, wt;
++
++    for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
++        V2TexEntry *e = &v->texs[i];
++        if (e->valid && e->tmu == tmu_idx && e->base == base &&
++            e->fmt == fmt && e->tlod == tlod && e->gen == gen &&
++            e->w == w && e->h == h) {
++            e->lru = ++v->tick;
++            return e->tex;
++        }
++        if (!e->valid && !slot) {
++            slot = e;
++        } else if (e->lru < best_lru && (!slot || slot->valid)) {
++            best_lru = e->lru;
++            slot = e;
++        }
++    }
++    if (!slot) {
++        slot = &v->texs[0];
++    }
++    if (!slot->tex) {
++        v->gl.GenTextures(1, &slot->tex);
++    }
++    slot->valid = true;
++    slot->tmu = tmu_idx;
++    slot->base = base;
++    slot->fmt = fmt;
++    slot->tlod = tlod;
++    slot->gen = gen;
++    slot->w = w;
++    slot->h = h;
++    slot->lru = ++v->tick;
++
++    v->gl.BindTexture(GL_TEXTURE_2D, slot->tex);
++    filt = (fmt & 0x60) ? GL_LINEAR : GL_NEAREST;
++    ws = (fmt & 0x400) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
++    wt = (fmt & 0x800) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
++    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
++    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
++    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, ws);
++    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wt);
++    v->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
++    v->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
++                     GL_UNSIGNED_BYTE, rgba);
++    v->tex_uploads++;
++    return slot->tex;
++}
++
++static void v2_unpack_rgb565_color(uint32_t c, float out[4])
++{
++    uint8_t r = (c >> 16) & 0xff;
++    uint8_t g = (c >> 8) & 0xff;
++    uint8_t b = c & 0xff;
++    uint8_t a = (c >> 24) & 0xff;
++    out[0] = r / 255.0f;
++    out[1] = g / 255.0f;
++    out[2] = b / 255.0f;
++    out[3] = a / 255.0f;
++}
++
++static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
++{
++    const Voodoo2DrawState *st = &cmd->st;
++    uint32_t target = (st->fbz_mode >> 14) & 3;
++    int fbo_idx = (target == 0) ? v->front_idx : v->back_idx;
++    float vbuf[3 * 16];
++    float c0[4], c1[4], fc[4], ck[4], fogt[64];
++    int tex_en = 0;
++
++    v2_ensure_fb(v, st->width, st->height);
++    if (!v->fb_w || !v->fb_h) {
++        return;
++    }
++    v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[fbo_idx]);
++    v->gl.Viewport(0, 0, v->fb_w, v->fb_h);
++
++    if (st->fbz_mode & 1) {
++        int x0 = (st->clip_lr >> 16) & 0x3ff;
++        int x1 = st->clip_lr & 0x3ff;
++        int y0 = (st->clip_tb >> 16) & 0x3ff;
++        int y1 = st->clip_tb & 0x3ff;
++        v->gl.Enable(GL_SCISSOR_TEST);
++        v->gl.Scissor(x0, y0, MAX(0, x1 - x0), MAX(0, y1 - y0));
++    } else {
++        v->gl.Disable(GL_SCISSOR_TEST);
++    }
++
++    if (st->fbz_mode & (1u << 4)) {
++        v->gl.Enable(GL_DEPTH_TEST);
++        v->gl.DepthFunc(v2_gl_cmp((st->fbz_mode >> 5) & 7));
++    } else {
++        v->gl.Disable(GL_DEPTH_TEST);
++    }
++    v->gl.DepthMask((st->fbz_mode & (1u << 10)) ? GL_TRUE : GL_FALSE);
++    if (st->fbz_mode & (1u << 9)) {
++        v->gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE,
++                        (st->fbz_mode & (1u << 11)) ? GL_TRUE : GL_FALSE);
++    } else {
++        v->gl.ColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
++    }
++
++    if (st->alpha_mode & (1u << 4)) {
++        v->gl.Enable(GL_BLEND);
++        v->gl.BlendFuncSeparate(
++            v2_gl_blend((st->alpha_mode >> 8) & 0xf, true),
++            v2_gl_blend((st->alpha_mode >> 12) & 0xf, false),
++            v2_gl_blend((st->alpha_mode >> 16) & 0xf, true),
++            v2_gl_blend((st->alpha_mode >> 20) & 0xf, false));
++    } else {
++        v->gl.Disable(GL_BLEND);
++    }
++
++    v->gl.UseProgram(v->prog);
++    v->gl.Uniform2f(v->u_fbsize, (float)v->fb_w, (float)v->fb_h);
++    v->gl.Uniform1i(v->u_fbz_cp, (GLint)st->fbz_color_path);
++    v->gl.Uniform1i(v->u_fbz_mode, (GLint)st->fbz_mode);
++    v->gl.Uniform1i(v->u_alpha_mode, (GLint)st->alpha_mode);
++    v->gl.Uniform1i(v->u_fog_mode, (GLint)st->fog_mode);
++
++    v2_unpack_rgb565_color(st->color0, c0);
++    v2_unpack_rgb565_color(st->color1, c1);
++    v2_unpack_rgb565_color(st->fog_color, fc);
++    v2_unpack_rgb565_color(st->chroma_key, ck);
++    v->gl.Uniform4f(v->u_color0, c0[0], c0[1], c0[2], c0[3]);
++    v->gl.Uniform4f(v->u_color1, c1[0], c1[1], c1[2], c1[3]);
++    v->gl.Uniform4f(v->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
++    v->gl.Uniform4f(v->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
++    for (int i = 0; i < 64; i++) {
++        fogt[i] = st->fog_table[i] / 255.0f;
++    }
++    v->gl.Uniform1fv(v->u_fog_table, 64, fogt);
++
++    if (st->fbz_color_path & (1u << 27)) {
++        for (int t = 0; t < 2; t++) {
++            if (cmd->tex_up[t].valid && cmd->tex_up[t].rgba) {
++                GLuint tx = v2_bind_tex(v, t, cmd->tex_up[t].base,
++                                        cmd->tex_up[t].fmt, cmd->tex_up[t].tlod,
++                                        cmd->tex_up[t].gen, cmd->tex_up[t].w,
++                                        cmd->tex_up[t].h, cmd->tex_up[t].rgba);
++                v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
++                v->gl.BindTexture(GL_TEXTURE_2D, tx);
++                v->gl.Uniform1i(t == 0 ? v->u_tex0 : v->u_tex1, t);
++                tex_en |= (1 << t);
++            }
++        }
++    }
++    v->gl.Uniform1i(v->u_tex_en, tex_en);
++    v->gl.Uniform1i(v->u_tex_mode, (GLint)st->tex_mode[0]);
++
++    for (int i = 0; i < 3; i++) {
++        float *o = vbuf + i * 16;
++        const Voodoo2Vertex *vi = &cmd->v[i];
++        o[0] = vi->x;
++        o[1] = (st->fbz_mode & (1u << 17)) ? ((float)v->fb_h - vi->y) : vi->y;
++        o[2] = vi->z;
++        o[3] = vi->w;
++        o[4] = vi->r / 255.0f;
++        o[5] = vi->g / 255.0f;
++        o[6] = vi->b / 255.0f;
++        o[7] = vi->a / 255.0f;
++        o[8] = vi->s0;
++        o[9] = vi->t0;
++        o[10] = 0.0f;
++        o[11] = vi->w0;
++        o[12] = vi->s1;
++        o[13] = vi->t1;
++        o[14] = 0.0f;
++        o[15] = vi->w1;
++    }
++
++    v->gl.BindVertexArray(v->vao);
++    v->gl.BindBuffer(GL_ARRAY_BUFFER, v->vbo);
++    v->gl.BufferData(GL_ARRAY_BUFFER, sizeof(vbuf), vbuf, GL_DYNAMIC_DRAW);
++    v->gl.DrawArrays(GL_TRIANGLES, 0, 3);
++    v->draws++;
++}
++
++static void v2_exec_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
++{
++    uint32_t target = (st->fbz_mode >> 14) & 3;
++    int fbo_idx = (target == 0) ? v->front_idx : v->back_idx;
++    float c1[4];
++    GLbitfield mask = 0;
++
++    v2_ensure_fb(v, st->width, st->height);
++    if (!v->fb_w || !v->fb_h) {
++        return;
++    }
++    v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[fbo_idx]);
++    v->gl.Viewport(0, 0, v->fb_w, v->fb_h);
++    if (st->fbz_mode & 1) {
++        int x0 = (st->clip_lr >> 16) & 0x3ff;
++        int x1 = st->clip_lr & 0x3ff;
++        int y0 = (st->clip_tb >> 16) & 0x3ff;
++        int y1 = st->clip_tb & 0x3ff;
++        v->gl.Enable(GL_SCISSOR_TEST);
++        v->gl.Scissor(x0, y0, MAX(0, x1 - x0), MAX(0, y1 - y0));
++    } else {
++        v->gl.Disable(GL_SCISSOR_TEST);
++    }
++    if (st->fbz_mode & (1u << 9)) {
++        v2_unpack_rgb565_color(st->color1, c1);
++        v->gl.ColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
++        v->gl.ClearColor(c1[0], c1[1], c1[2], 1.0f);
++        mask |= GL_COLOR_BUFFER_BIT;
++    }
++    if (st->fbz_mode & (1u << 10)) {
++        v->gl.DepthMask(GL_TRUE);
++        v->gl.ClearDepthf(CLAMP((float)(st->za_color & 0xffff) / 65535.0f,
++                                0.0f, 1.0f));
++        mask |= GL_DEPTH_BUFFER_BIT;
++    }
++    if (mask) {
++        v->gl.Clear(mask);
++    }
++    v->fastfills++;
++}
++
++static void v2_exec_read_front(Voodoo2GL *v, V2Cmd *cmd)
++{
++    size_t npix = (size_t)cmd->w * cmd->h;
++
++    v2_ensure_fb(v, cmd->w, cmd->h);
++    if (npix > v->tmp_rgba_cap) {
++        g_free(v->tmp_rgba);
++        v->tmp_rgba = g_new(uint32_t, npix);
++        v->tmp_rgba_cap = npix;
++    }
++    v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[v->front_idx]);
++    v->gl.Finish();
++    v->gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
++    v->gl.ReadPixels(0, 0, cmd->w, cmd->h, GL_RGBA, GL_UNSIGNED_BYTE,
++                     v->tmp_rgba);
++    for (size_t i = 0; i < npix; i++) {
++        uint32_t rgba = v->tmp_rgba[i];
++        uint32_t r = rgba & 0xff;
++        uint32_t g = (rgba >> 8) & 0xff;
++        uint32_t b = (rgba >> 16) & 0xff;
++        cmd->pixels[i] = 0xff000000u | (r << 16) | (g << 8) | b;
++    }
++    v->readbacks++;
++    if (cmd->ok_out) {
++        *cmd->ok_out = true;
++    }
++}
++
++static void *v2_gl_thread(void *opaque)
++{
++    Voodoo2GL *v = opaque;
++
++    if (v2_egl_open(v) && v2_init_resources(v)) {
++        v->ok = true;
++    } else {
++        v2_egl_close(v);
++        v->ok = false;
++    }
++    qemu_event_set(&v->ready);
++    if (!v->ok) {
++        return NULL;
++    }
++
++    for (;;) {
++        V2Cmd *cmd;
++
++        qemu_mutex_lock(&v->lock);
++        while (!v->head) {
++            qemu_cond_wait(&v->cond, &v->lock);
++        }
++        cmd = v->head;
++        v->head = cmd->next;
++        if (!v->head) {
++            v->tail = NULL;
++        }
++        qemu_mutex_unlock(&v->lock);
++
++        switch (cmd->kind) {
++        case V2CMD_CONFIG:
++            v2_ensure_fb(v, cmd->w, cmd->h);
++            break;
++        case V2CMD_DRAW:
++            v2_exec_draw(v, cmd);
++            for (int t = 0; t < 2; t++) {
++                g_free(cmd->tex_up[t].rgba);
++            }
++            break;
++        case V2CMD_FASTFILL:
++            v2_exec_fastfill(v, &cmd->st);
++            break;
++        case V2CMD_SWAP:
++            v2_ensure_fb(v, cmd->w, cmd->h);
++            v->front_idx ^= 1;
++            v->back_idx ^= 1;
++            v->swaps++;
++            break;
++        case V2CMD_LFB_UPLOAD: {
++            int idx = (cmd->buf_idx == 0) ? v->front_idx : v->back_idx;
++            v2_ensure_fb(v, cmd->w, cmd->h);
++            v->gl.BindTexture(GL_TEXTURE_2D, v->color_tex[idx]);
++            v->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
++            v->gl.TexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, cmd->w, cmd->h,
++                                GL_RGBA, GL_UNSIGNED_BYTE, cmd->pixels);
++            g_free(cmd->pixels);
++            break;
++        }
++        case V2CMD_READ_FRONT:
++            v2_exec_read_front(v, cmd);
++            break;
++        case V2CMD_INVALIDATE_TEX:
++            for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
++                if (v->texs[i].valid && v->texs[i].tmu == cmd->tmu_idx) {
++                    v->texs[i].valid = false;
++                }
++            }
++            break;
++        case V2CMD_RESET:
++            for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
++                v->texs[i].valid = false;
++            }
++            v->front_idx = 0;
++            v->back_idx = 1;
++            if (v->fb_w && v->fb_h) {
++                for (int i = 0; i < 2; i++) {
++                    v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[i]);
++                    v->gl.ClearColor(0.0f, 0.0f, 0.0f, 1.0f);
++                    v->gl.ClearDepthf(1.0f);
++                    v->gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
++                }
++            }
++            break;
++        case V2CMD_QUIT:
++            for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
++                if (v->texs[i].tex) {
++                    v->gl.DeleteTextures(1, &v->texs[i].tex);
++                }
++            }
++            v->gl.DeleteFramebuffers(2, v->fbo);
++            v->gl.DeleteTextures(2, v->color_tex);
++            v->gl.DeleteRenderbuffers(1, &v->depth_rb);
++            v->gl.DeleteBuffers(1, &v->vbo);
++            v->gl.DeleteVertexArrays(1, &v->vao);
++            v->gl.DeleteProgram(v->prog);
++            g_free(v->tmp_rgba);
++            v2_egl_close(v);
++            if (cmd->done) {
++                qemu_event_set(cmd->done);
++            }
++            g_free(cmd);
++            return NULL;
++        }
++
++        if (cmd->done) {
++            qemu_event_set(cmd->done);
++        }
++        g_free(cmd);
++    }
++}
++
++static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
++{
++    QemuEvent done;
++
++    if (sync) {
++        qemu_event_init(&done, false);
++        cmd->done = &done;
++    }
++    cmd->next = NULL;
++    qemu_mutex_lock(&v->lock);
++    if (v->tail) {
++        v->tail->next = cmd;
++    } else {
++        v->head = cmd;
++    }
++    v->tail = cmd;
++    qemu_cond_signal(&v->cond);
++    qemu_mutex_unlock(&v->lock);
++    if (sync) {
++        qemu_event_wait(&done);
++        qemu_event_destroy(&done);
++    }
++}
++
++Voodoo2GL *voodoo2_gl_create(Voodoo2State *s)
++{
++    Voodoo2GL *v = g_new0(Voodoo2GL, 1);
++
++    v->dev = s;
++    qemu_mutex_init(&v->lock);
++    qemu_cond_init(&v->cond);
++    qemu_event_init(&v->ready, false);
++
++    if (s->gl == ON_OFF_AUTO_OFF) {
++        snprintf(v->info, sizeof(v->info), "disabled (gl=off)");
++        info_report("voodoo2: host GL disabled (gl=off); using software 3D");
++        return v;
++    }
++
++    qemu_thread_create(&v->thread, "voodoo2-gl", v2_gl_thread, v,
++                       QEMU_THREAD_JOINABLE);
++    qemu_event_wait(&v->ready);
++    if (v->ok) {
++        info_report("voodoo2: host GL active: %s", v->info);
++    } else {
++        qemu_thread_join(&v->thread);
++        warn_report("voodoo2: host GL unavailable (%s); using software 3D",
++                    v->info);
++    }
++    return v;
++}
++
++void voodoo2_gl_destroy(Voodoo2GL *v)
++{
++    if (!v) {
++        return;
++    }
++    if (v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_QUIT;
++        v2_enqueue(v, cmd, true);
++        qemu_thread_join(&v->thread);
++        v->ok = false;
++    }
++    qemu_event_destroy(&v->ready);
++    qemu_cond_destroy(&v->cond);
++    qemu_mutex_destroy(&v->lock);
++    g_free(v);
++}
++
++void voodoo2_gl_reset(Voodoo2GL *v)
++{
++    if (v && v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_RESET;
++        v2_enqueue(v, cmd, true);
++    }
++}
++
++bool voodoo2_gl_active(Voodoo2GL *v)
++{
++    return v && v->ok;
++}
++
++void voodoo2_gl_configure(Voodoo2GL *v, uint16_t w, uint16_t h)
++{
++    if (v && v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_CONFIG;
++        cmd->w = w;
++        cmd->h = h;
++        v2_enqueue(v, cmd, false);
++    }
++}
++
++bool voodoo2_gl_draw_tri(Voodoo2GL *v, const Voodoo2DrawState *st,
++                         const Voodoo2Vertex verts[3], const Voodoo2TMU tmu[2])
++{
++    V2Cmd *cmd;
++
++    if (!v || !v->ok) {
++        return false;
++    }
++    cmd = g_new0(V2Cmd, 1);
++    cmd->kind = V2CMD_DRAW;
++    cmd->st = *st;
++    memcpy(cmd->v, verts, sizeof(cmd->v));
++    if (st->fbz_color_path & (1u << 27)) {
++        for (int t = 0; t < 2; t++) {
++            uint16_t tw = 0, th = 0;
++            uint32_t *rgba;
++            if (t == 1 && !(st->tex_mode[0] & (1u << 30))) {
++                continue;
++            }
++            rgba = voodoo2_decode_tex_rgba(&tmu[t], st->tex_mode[t],
++                                           st->t_lod[t], st->tex_base[t],
++                                           &tw, &th);
++            if (rgba) {
++                cmd->tex_up[t].valid = true;
++                cmd->tex_up[t].base = st->tex_base[t];
++                cmd->tex_up[t].fmt = st->tex_mode[t];
++                cmd->tex_up[t].tlod = st->t_lod[t];
++                cmd->tex_up[t].gen = tmu[t].tex_gen;
++                cmd->tex_up[t].w = tw;
++                cmd->tex_up[t].h = th;
++                cmd->tex_up[t].rgba = rgba;
++            }
++        }
++    }
++    v2_enqueue(v, cmd, false);
++    return true;
++}
++
++void voodoo2_gl_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
++{
++    if (v && v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_FASTFILL;
++        cmd->st = *st;
++        v2_enqueue(v, cmd, false);
++    }
++}
++
++void voodoo2_gl_swap(Voodoo2GL *v, uint16_t w, uint16_t h)
++{
++    if (v && v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_SWAP;
++        cmd->w = w;
++        cmd->h = h;
++        v2_enqueue(v, cmd, false);
++    }
++}
++
++void voodoo2_gl_lfb_upload(Voodoo2GL *v, const Voodoo2DrawState *st,
++                           uint32_t buf_idx, const uint32_t *rgba_fb,
++                           uint16_t w, uint16_t h)
++{
++    V2Cmd *cmd;
++    size_t bytes;
++
++    if (!v || !v->ok || !w || !h) {
++        return;
++    }
++    bytes = (size_t)w * h * 4;
++    cmd = g_new0(V2Cmd, 1);
++    cmd->kind = V2CMD_LFB_UPLOAD;
++    cmd->st = *st;
++    cmd->buf_idx = buf_idx;
++    cmd->w = w;
++    cmd->h = h;
++    cmd->pixels = g_memdup2(rgba_fb, bytes);
++    v2_enqueue(v, cmd, false);
++}
++
++bool voodoo2_gl_read_front(Voodoo2GL *v, uint32_t *dst_xrgb,
++                           uint16_t w, uint16_t h)
++{
++    V2Cmd *cmd;
++    bool ok = false;
++
++    if (!v || !v->ok || !w || !h) {
++        return false;
++    }
++    cmd = g_new0(V2Cmd, 1);
++    cmd->kind = V2CMD_READ_FRONT;
++    cmd->w = w;
++    cmd->h = h;
++    cmd->pixels = dst_xrgb;
++    cmd->ok_out = &ok;
++    v2_enqueue(v, cmd, true);
++    return ok;
++}
++
++void voodoo2_gl_invalidate_tex(Voodoo2GL *v, int tmu_idx)
++{
++    if (v && v->ok) {
++        V2Cmd *cmd = g_new0(V2Cmd, 1);
++        cmd->kind = V2CMD_INVALIDATE_TEX;
++        cmd->tmu_idx = tmu_idx;
++        v2_enqueue(v, cmd, false);
++    }
++}
++
++char *voodoo2_gl_format_stats(Voodoo2State *s)
++{
++    Voodoo2GL *v = s->v2gl;
++    uint64_t gl_draws = v ? v->draws : 0;
++    uint64_t total = gl_draws + s->sw_draws;
++    double pct = total ? (100.0 * (double)gl_draws / (double)total) : 0.0;
++
++    return g_strdup_printf(
++        "gl=%s (%s) drawn=%" PRIu64 " fallback=%" PRIu64
++        " (%.2f%% offloaded) swaps=%" PRIu64 " fastfills=%" PRIu64
++        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64,
++        (v && v->ok) ? "on" : "off",
++        (v && v->info[0]) ? v->info : "none",
++        gl_draws, s->sw_draws, pct, s->swaps,
++        v ? v->fastfills : 0, v ? v->tex_uploads : 0,
++        v ? v->readbacks : 0, s->triangles_out);
++}
++
++#else /* !__linux__ */
++
++Voodoo2GL *voodoo2_gl_create(Voodoo2State *s)
++{
++    return NULL;
++}
++
++void voodoo2_gl_destroy(Voodoo2GL *gl) {}
++void voodoo2_gl_reset(Voodoo2GL *gl) {}
++bool voodoo2_gl_active(Voodoo2GL *gl) { return false; }
++void voodoo2_gl_configure(Voodoo2GL *gl, uint16_t w, uint16_t h) {}
++bool voodoo2_gl_draw_tri(Voodoo2GL *gl, const Voodoo2DrawState *st,
++                         const Voodoo2Vertex v[3], const Voodoo2TMU tmu[2])
++{
++    return false;
++}
++void voodoo2_gl_fastfill(Voodoo2GL *gl, const Voodoo2DrawState *st) {}
++void voodoo2_gl_swap(Voodoo2GL *gl, uint16_t w, uint16_t h) {}
++void voodoo2_gl_lfb_upload(Voodoo2GL *gl, const Voodoo2DrawState *st,
++                           uint32_t buf_idx, const uint32_t *rgba_fb,
++                           uint16_t w, uint16_t h) {}
++bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
++                           uint16_t w, uint16_t h) { return false; }
++void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx) {}
++
++char *voodoo2_gl_format_stats(Voodoo2State *s)
++{
++    return g_strdup_printf("gl=off (non-linux) drawn=0 fallback=%" PRIu64
++                           " swaps=%" PRIu64 " tris=%" PRIu64,
++                           s->sw_draws, s->swaps, s->triangles_out);
++}
++#endif
+diff --git a/hw/display/voodoo2_gl.h b/hw/display/voodoo2_gl.h
+new file mode 100644
+index 0000000..ad8a94d
+--- /dev/null
++++ b/hw/display/voodoo2_gl.h
+@@ -0,0 +1,30 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * RetroBoot 3dfx Voodoo 2 EGL / OpenGL 3.3 Core / GLES 3.0 backend interface.
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ */
++#ifndef HW_DISPLAY_VOODOO2_GL_H
++#define HW_DISPLAY_VOODOO2_GL_H
++
++#include "hw/display/voodoo2.h"
++
++Voodoo2GL *voodoo2_gl_create(Voodoo2State *s);
++void voodoo2_gl_destroy(Voodoo2GL *gl);
++void voodoo2_gl_reset(Voodoo2GL *gl);
++bool voodoo2_gl_active(Voodoo2GL *gl);
++
++void voodoo2_gl_configure(Voodoo2GL *gl, uint16_t w, uint16_t h);
++bool voodoo2_gl_draw_tri(Voodoo2GL *gl, const Voodoo2DrawState *st,
++                         const Voodoo2Vertex v[3], const Voodoo2TMU tmu[2]);
++void voodoo2_gl_fastfill(Voodoo2GL *gl, const Voodoo2DrawState *st);
++void voodoo2_gl_swap(Voodoo2GL *gl, uint16_t w, uint16_t h);
++void voodoo2_gl_lfb_upload(Voodoo2GL *gl, const Voodoo2DrawState *st,
++                           uint32_t buf_idx, const uint32_t *rgba_fb,
++                           uint16_t w, uint16_t h);
++bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
++                           uint16_t w, uint16_t h);
++void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx);
++char *voodoo2_gl_format_stats(Voodoo2State *s);
++
++#endif /* HW_DISPLAY_VOODOO2_GL_H */
+diff --git a/include/hw/display/voodoo2.h b/include/hw/display/voodoo2.h
+new file mode 100644
+index 0000000..e980c37
+--- /dev/null
++++ b/include/hw/display/voodoo2.h
+@@ -0,0 +1,173 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/*
++ * RetroBoot 3dfx Voodoo 2 (SST-2 / CVG) PCI device (121a:0002).
++ *
++ * Copyright (c) 2026 RetroBoot contributors
++ */
++#ifndef HW_DISPLAY_VOODOO2_H
++#define HW_DISPLAY_VOODOO2_H
++
++#include "hw/pci/pci_device.h"
++#include "qapi/qapi-types-common.h"
++#include "ui/console.h"
++#include "qom/object.h"
++
++#define TYPE_VOODOO2 "voodoo2"
++OBJECT_DECLARE_SIMPLE_TYPE(Voodoo2State, VOODOO2)
++
++#define VOODOO2_VENDOR_ID       0x121a
++#define VOODOO2_DEVICE_ID       0x0002
++#define VOODOO2_BAR0_SIZE       (16u * 1024u * 1024u)
++#define VOODOO2_FBI_RAM_SIZE    (4u * 1024u * 1024u)
++#define VOODOO2_TMU_RAM_SIZE    (4u * 1024u * 1024u)
++#define VOODOO2_NUM_TMUS        2
++
++typedef struct Voodoo2Vertex {
++    float x, y, z, w;
++    float r, g, b, a;
++    float s0, t0, w0;
++    float s1, t1, w1;
++} Voodoo2Vertex;
++
++typedef struct Voodoo2DrawState {
++    uint32_t fbz_color_path;
++    uint32_t fog_mode;
++    uint32_t alpha_mode;
++    uint32_t fbz_mode;
++    uint32_t lfb_mode;
++    uint32_t clip_lr;
++    uint32_t clip_tb;
++    uint32_t fog_color;
++    uint32_t za_color;
++    uint32_t chroma_key;
++    uint32_t chroma_range;
++    uint32_t stipple;
++    uint32_t color0;
++    uint32_t color1;
++    uint32_t tex_mode[VOODOO2_NUM_TMUS];
++    uint32_t t_lod[VOODOO2_NUM_TMUS];
++    uint32_t t_detail[VOODOO2_NUM_TMUS];
++    uint32_t tex_base[VOODOO2_NUM_TMUS];
++    uint32_t tex_base1[VOODOO2_NUM_TMUS];
++    uint32_t tex_base2[VOODOO2_NUM_TMUS];
++    uint32_t tex_base38[VOODOO2_NUM_TMUS];
++    uint8_t fog_table[64];
++    uint16_t width;
++    uint16_t height;
++    uint32_t stride;
++    uint32_t front_offset;
++    uint32_t back_offset;
++    uint32_t aux_offset;
++} Voodoo2DrawState;
++
++typedef struct Voodoo2GL Voodoo2GL;
++
++typedef struct Voodoo2TMU {
++    uint8_t *ram;
++    uint32_t palette[256];
++    uint32_t ncc_table[2][12];
++    uint32_t tex_gen;
++    uint32_t regs[64];
++} Voodoo2TMU;
++
++typedef struct Voodoo2State {
++    PCIDevice parent_obj;
++
++    MemoryRegion bar0;
++    MemoryRegion reg_mr;
++    MemoryRegion cmd_mr;
++    MemoryRegion lfb_mr;
++    MemoryRegion tex_mr;
++
++    OnOffAuto gl;
++    bool trace;
++    uint32_t vram_mb;
++
++    /* PCI config init registers 0x40..0x54 */
++    uint32_t pci_init_enable;
++    uint32_t pci_snoop0;
++    uint32_t pci_snoop1;
++    uint32_t pci_vdo_init;
++
++    /* FBI & TMU memory */
++    uint8_t *fbi_ram;
++    Voodoo2TMU tmu[VOODOO2_NUM_TMUS];
++
++    /* SST-2 FBI registers (0x000..0x3FC) */
++    uint32_t regs[256];
++    uint32_t fbi_init0;
++    uint32_t fbi_init1;
++    uint32_t fbi_init2;
++    uint32_t fbi_init3;
++    uint32_t fbi_init4;
++    uint32_t fbi_init5;
++    uint32_t fbi_init6;
++    uint32_t fbi_init7;
++    uint32_t trex_init0;
++    uint32_t trex_init1;
++    uint8_t fog_table[64];
++
++    /* Display / passthrough state */
++    uint16_t width;
++    uint16_t height;
++    uint32_t row_stride;
++    uint32_t front_buf;
++    uint32_t back_buf;
++    uint32_t aux_buf;
++    uint32_t buf_offsets[3];
++    bool passthrough_active; /* true = Voodoo2 3D active, false = VGA */
++    bool scanout_dirty;
++    QemuConsole *con;
++    QemuConsole *own_con;
++    int64_t start_ns;
++
++    /* Triangle setup & legacy vertex state */
++    uint32_t setup_mode;
++    Voodoo2Vertex setup_v[3];
++    uint32_t setup_count;
++    bool setup_strip;
++    Voodoo2Vertex setup_cur;
++
++    /* Statistics */
++    uint64_t pixels_in;
++    uint64_t chroma_fail;
++    uint64_t zfunc_fail;
++    uint64_t afunc_fail;
++    uint64_t pixels_out;
++    uint64_t triangles_out;
++    uint64_t swaps;
++    uint64_t sw_draws;
++
++    /* RAMDAC state (ICS5342 / GENDAC read/write via R_DAC_DATA & 0x218) */
++    uint8_t dac_reg[8];
++    uint8_t dac_pll[32];
++    uint8_t dac_read_val;
++
++    /* CMDFIFO state */
++    uint32_t cmdfifo_base;
++    uint32_t cmdfifo_bump;
++    uint32_t cmdfifo_rdptr;
++    uint32_t cmdfifo_start;
++    uint32_t cmdfifo_amin;
++    uint32_t cmdfifo_amax;
++    uint32_t cmdfifo_depth;
++    uint32_t cmdfifo_holes;
++    uint32_t cmdfifo_buf[4096];
++    uint32_t cmdfifo_wpos;
++    uint32_t cmdfifo_pkt5_addr;
++    uint32_t cmdfifo_pkt5_rem;
++    uint8_t cmdfifo_pkt5_space;
++
++    /* Host GL renderer */
++    Voodoo2GL *v2gl;
++    uint32_t *gl_scanout_buf;
++    size_t gl_scanout_cap;
++    bool lfb_dirty[3];
++} Voodoo2State;
++
++void voodoo2_tex_dims(uint32_t tlod, uint16_t *w, uint16_t *h);
++uint32_t *voodoo2_decode_tex_rgba(const Voodoo2TMU *tmu, uint32_t tex_mode,
++                                  uint32_t tlod, uint32_t base,
++                                  uint16_t *out_w, uint16_t *out_h);
++
++#endif /* HW_DISPLAY_VOODOO2_H */
+diff --git a/include/ui/console.h b/include/ui/console.h
+index 0808238..c0604ce 100644
+--- a/include/ui/console.h
++++ b/include/ui/console.h
+@@ -379,6 +379,9 @@ QemuConsole *graphic_console_init(DeviceState *dev, uint32_t head,
+ void graphic_console_set_hwops(QemuConsole *con,
+                                const GraphicHwOps *hw_ops,
+                                void *opaque);
++void qemu_console_set_passthrough(QemuConsole *con,
++                                  const GraphicHwOps *ops,
++                                  void *opaque);
+ void graphic_console_close(QemuConsole *con);
+ 
+ void graphic_hw_update(QemuConsole *con);
+diff --git a/ui/console-priv.h b/ui/console-priv.h
+index 43ceb81..04b4c2d 100644
+--- a/ui/console-priv.h
++++ b/ui/console-priv.h
+@@ -30,6 +30,8 @@ struct QemuConsole {
+     QEMUTimer *ui_timer;
+     const GraphicHwOps *hw_ops;
+     void *hw;
++    const GraphicHwOps *passthrough_ops;
++    void *passthrough_hw;
+     CoQueue dump_queue;
+ 
+     QTAILQ_ENTRY(QemuConsole) next;
+diff --git a/ui/console.c b/ui/console.c
+index f445db1..2bd7ead 100644
+--- a/ui/console.c
++++ b/ui/console.c
+@@ -139,9 +139,11 @@ void graphic_hw_update(QemuConsole *con)
+     if (!con) {
+         return;
+     }
+-    if (con->hw_ops->gfx_update) {
+-        con->hw_ops->gfx_update(con->hw);
+-        async = con->hw_ops->gfx_update_async;
++    const GraphicHwOps *ops = con->passthrough_ops ?: con->hw_ops;
++    void *hw = con->passthrough_ops ? con->passthrough_hw : con->hw;
++    if (ops->gfx_update) {
++        ops->gfx_update(hw);
++        async = ops->gfx_update_async;
+     }
+     if (!async) {
+         graphic_hw_update_done(con);
+@@ -209,11 +211,29 @@ void qemu_console_set_window_id(QemuConsole *con, int window_id)
+ 
+ void graphic_hw_invalidate(QemuConsole *con)
+ {
+-    if (con && con->hw_ops->invalidate) {
++    if (!con) {
++        return;
++    }
++    if (con->passthrough_ops) {
++        if (con->passthrough_ops->invalidate) {
++            con->passthrough_ops->invalidate(con->passthrough_hw);
++        }
++    } else if (con->hw_ops->invalidate) {
+         con->hw_ops->invalidate(con->hw);
+     }
+ }
+ 
++void qemu_console_set_passthrough(QemuConsole *con,
++                                  const GraphicHwOps *ops,
++                                  void *opaque)
++{
++    if (!con) {
++        return;
++    }
++    con->passthrough_ops = ops;
++    con->passthrough_hw = opaque;
++}
++
+ void graphic_hw_text_update(QemuConsole *con, console_ch_t *chardata)
+ {
+     if (con && con->hw_ops->text_update) {
+

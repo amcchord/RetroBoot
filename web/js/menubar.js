@@ -6,6 +6,7 @@
 
 import { h } from './util.js';
 import { pixelIcon } from './icons.js';
+import { led } from './ui.js';
 
 export function menubar(menus, { right = [] } = {}) {
   const bar = h('nav', { class: 'menubar', role: 'menubar', 'aria-label': 'Menu bar' });
@@ -164,5 +165,309 @@ export function menubar(menus, { right = [] } = {}) {
   document.addEventListener('mousedown', onDoc);
   bar.destroy = () => document.removeEventListener('mousedown', onDoc);
   bar.close = close;
+  return bar;
+}
+
+/**
+ * Classic Windows 98 taskbar with Start button, interactive Start Menu,
+ * Quick Launch bar, active window task button, and sunken System Tray.
+ */
+export function win98Taskbar({
+  pages,
+  visibleNavItems,
+  currentPage,
+  getViewItems,
+  getGuestItems,
+  getHostItems,
+  onAbout,
+  onSendCad,
+  canSendCad,
+  onCollectEvidence,
+} = {}) {
+  const startIcon = h('span', { class: 'win98-start-icon', html: pixelIcon('win98_start', 16) });
+  const startBtn = h(
+    'button',
+    {
+      type: 'button',
+      class: 'win98-start-btn',
+      'aria-expanded': 'false',
+      'aria-haspopup': 'menu',
+      'aria-controls': 'win98-start-menu',
+    },
+    startIcon,
+    h('span', {}, 'Start'),
+  );
+
+  const ql = h(
+    'div',
+    { class: 'win98-quicklaunch', role: 'toolbar', 'aria-label': 'Quick Launch' },
+    ...[
+      ['overview', 'overview', 'Overview'],
+      ['screen', 'screen', 'Live Screen'],
+      ['files', 'files', 'Files'],
+      ['storage', 'storage', 'Storage'],
+    ].map(([id, icon, label]) =>
+      h('a', {
+        class: 'win98-ql-btn',
+        href: `#/${id}`,
+        title: label,
+        'aria-label': label,
+        html: pixelIcon(icon, 16),
+      }),
+    ),
+  );
+
+  const taskBtnIcon = h('span', { class: 'win98-taskbtn-icon', html: pixelIcon('overview', 16) });
+  const taskBtnLabel = h('span', {}, 'Overview');
+  const taskBtn = h('a', { class: 'win98-taskbtn is-active', href: '#/overview' }, taskBtnIcon, taskBtnLabel);
+  const taskList = h('div', { class: 'win98-tasklist' }, taskBtn);
+
+  let statusLed = led('off');
+  const statusText = h('span', {}, '…');
+  const trayStatus = h(
+    'a',
+    { class: 'win98-tray-status', href: '#/overview', title: 'Windows status' },
+    statusLed,
+    statusText,
+  );
+  const trayNet = h('a', {
+    class: 'win98-tray-icon',
+    href: '#/network',
+    title: 'Network',
+    'aria-label': 'Network settings',
+    html: pixelIcon('network', 16),
+  });
+  const traySound = h('a', {
+    class: 'win98-tray-icon',
+    href: '#/sound',
+    title: 'Volume & Sound',
+    'aria-label': 'Sound settings',
+    html: pixelIcon('sound', 16),
+  });
+  const trayClock = h('span', { class: 'win98-tray-clock', 'aria-label': 'Current time' }, '');
+  const updateClock = () => {
+    try {
+      trayClock.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch {
+      trayClock.textContent = '';
+    }
+  };
+  updateClock();
+  const clockTimer = setInterval(updateClock, 30000);
+
+  const tray = h('div', { class: 'win98-tray' }, trayStatus, trayNet, traySound, trayClock);
+
+  const startItemsBox = h('div', { class: 'win98-start-items' });
+  const startMenu = h(
+    'div',
+    { id: 'win98-start-menu', class: 'win98-start-menu', role: 'menu', hidden: true },
+    h(
+      'div',
+      { class: 'win98-start-banner', 'aria-hidden': 'true' },
+      h('span', { class: 'win98-start-banner-text' }, 'RetroBoot ', h('span', { class: 'win98-start-banner-ver' }, '7.0')),
+    ),
+    startItemsBox,
+  );
+
+  const bar = h(
+    'nav',
+    { class: 'win98-taskbar', role: 'navigation', 'aria-label': 'Taskbar' },
+    startBtn,
+    h('span', { class: 'win98-taskbar-sep', 'aria-hidden': 'true' }),
+    h('span', { class: 'win98-taskbar-grip', 'aria-hidden': 'true' }),
+    ql,
+    h('span', { class: 'win98-taskbar-sep', 'aria-hidden': 'true' }),
+    h('span', { class: 'win98-taskbar-grip', 'aria-hidden': 'true' }),
+    taskList,
+    tray,
+    startMenu,
+  );
+
+  let isOpen = false;
+  let openSub = null;
+
+  function closeMenu({ focusStart = false } = {}) {
+    if (!isOpen) return;
+    isOpen = false;
+    openSub = null;
+    startMenu.hidden = true;
+    startBtn.setAttribute('aria-expanded', 'false');
+    startItemsBox.replaceChildren();
+    if (focusStart) startBtn.focus();
+  }
+
+  function buildItem(item) {
+    if (item === 'separator') {
+      return h('div', { class: 'win98-start-sep', role: 'separator' });
+    }
+    if (item.children) {
+      const subWrap = h('div', { class: 'win98-start-subwrap' });
+      const trigger = h(
+        'button',
+        {
+          type: 'button',
+          class: 'win98-start-item',
+          role: 'menuitem',
+          'aria-haspopup': 'menu',
+          'aria-expanded': 'false',
+        },
+        item.icon ? h('span', { html: pixelIcon(item.icon, 16) }) : null,
+        h('span', {}, item.label),
+        h('span', { class: 'win98-start-arrow', 'aria-hidden': 'true' }, '▸'),
+      );
+      const subMenu = h(
+        'div',
+        { class: 'win98-start-submenu', role: 'menu' },
+        ...item.children.map((c) => buildItem(c)),
+      );
+      const openThisSub = () => {
+        if (openSub && openSub !== subWrap) {
+          openSub.classList.remove('is-open');
+          openSub.firstElementChild?.setAttribute('aria-expanded', 'false');
+        }
+        openSub = subWrap;
+        subWrap.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+      };
+      subWrap.addEventListener('mouseenter', openThisSub);
+      trigger.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        if (subWrap.classList.contains('is-open')) {
+          subWrap.classList.remove('is-open');
+          trigger.setAttribute('aria-expanded', 'false');
+          openSub = null;
+        } else {
+          openThisSub();
+        }
+      });
+      subWrap.append(trigger, subMenu);
+      return subWrap;
+    }
+
+    const dis = !!item.disabled;
+    const tag = item.href && !dis ? 'a' : 'button';
+    const attrs = {
+      class: 'win98-start-item',
+      role: 'menuitem',
+      'aria-disabled': dis ? 'true' : null,
+    };
+    if (tag === 'a') {
+      attrs.href = item.href;
+    } else {
+      attrs.type = 'button';
+      attrs.disabled = dis;
+    }
+    const check = item.checked !== undefined
+      ? h('span', { class: 'win98-start-check', 'aria-hidden': 'true' }, item.checked ? '✓' : '')
+      : null;
+    const iconEl = item.icon ? h('span', { html: pixelIcon(item.icon, 16) }) : null;
+    const el = h(tag, attrs, check, iconEl, h('span', {}, item.label));
+    el.addEventListener('click', (ev) => {
+      if (dis) {
+        ev.preventDefault();
+        return;
+      }
+      closeMenu();
+      item.onSelect?.();
+    });
+    return el;
+  }
+
+  function populateStartMenu() {
+    const navItems = visibleNavItems ? visibleNavItems() : [];
+    const byId = new Map(navItems.map((it) => [it.id, it]));
+    const pickNav = (ids) => ids
+      .filter((id) => byId.has(id))
+      .map((id) => ({
+        label: byId.get(id).label,
+        icon: pages?.[id]?.meta?.icon || id,
+        href: `#/${id}`,
+      }));
+
+    const programLinks = pickNav(['overview', 'screen', 'storage', 'files']);
+    const settingsLinks = pickNav(['machine', 'display', 'sound', 'network', 'printers', 'devices']);
+    const toolLinks = pickNav(['diagnostics', 'recovery', 'update', 'developer']);
+    const viewChildren = (getViewItems ? getViewItems() : []).map((it) => (
+      it === 'separator' ? 'separator' : { ...it }
+    ));
+
+    const guestItems = getGuestItems ? getGuestItems() : [];
+    const hostItems = getHostItems ? getHostItems() : [];
+
+    const items = [];
+    if (programLinks.length) items.push({ label: 'Programs', icon: 'files', children: programLinks });
+    if (settingsLinks.length) items.push({ label: 'Settings', icon: 'machine', children: settingsLinks });
+    if (toolLinks.length) items.push({ label: 'System Tools', icon: 'diagnostics', children: toolLinks });
+    if (viewChildren.length) items.push({ label: 'View', icon: 'display', children: viewChildren });
+    if (hostItems.length) items.push({ label: 'Host Power', icon: 'power', children: hostItems });
+    items.push('separator');
+    if (onSendCad) items.push({ label: 'Send Ctrl+Alt+Delete…', icon: 'recovery', onSelect: onSendCad, disabled: canSendCad ? !canSendCad() : false });
+    if (onCollectEvidence) items.push({ label: 'Collect Evidence', icon: 'diagnostics', onSelect: onCollectEvidence });
+    if (onAbout) items.push({ label: 'About RetroBoot…', icon: 'winpc', onSelect: onAbout });
+    if (guestItems.length) {
+      items.push('separator');
+      for (const gi of guestItems) items.push(gi);
+    }
+
+    startItemsBox.replaceChildren(...items.map((it) => buildItem(it)));
+  }
+
+  startBtn.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (isOpen) {
+      closeMenu({ focusStart: true });
+      return;
+    }
+    populateStartMenu();
+    isOpen = true;
+    startMenu.hidden = false;
+    startBtn.setAttribute('aria-expanded', 'true');
+  });
+
+  startMenu.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closeMenu({ focusStart: true });
+    }
+  });
+
+  const onDoc = (ev) => {
+    if (isOpen && !bar.contains(ev.target)) closeMenu();
+  };
+  document.addEventListener('mousedown', onDoc);
+
+  bar.setPage = (title, icon) => {
+    const id = (currentPage && currentPage()) || 'overview';
+    taskBtn.href = `#/${id}`;
+    taskBtnIcon.innerHTML = pixelIcon(icon || 'overview', 16);
+    taskBtnLabel.textContent = title || 'Overview';
+    startIcon.innerHTML = pixelIcon('win98_start', 16);
+    trayNet.innerHTML = pixelIcon('network', 16);
+    traySound.innerHTML = pixelIcon('sound', 16);
+  };
+
+  bar.setStatus = ({ word, tone, reachable }) => {
+    const nextLed = led(tone || 'off');
+    statusLed.replaceWith(nextLed);
+    statusLed = nextLed;
+    statusText.textContent = word || '…';
+    trayStatus.setAttribute('aria-label', reachable ? `Windows: ${word}` : 'Not connected to RetroBoot');
+  };
+
+  bar.refreshIcons = () => {
+    for (const btn of ql.querySelectorAll('.win98-ql-btn')) {
+      const id = btn.getAttribute('href')?.replace('#/', '') || 'overview';
+      btn.innerHTML = pixelIcon(id, 16);
+    }
+    startIcon.innerHTML = pixelIcon('win98_start', 16);
+    trayNet.innerHTML = pixelIcon('network', 16);
+    traySound.innerHTML = pixelIcon('sound', 16);
+  };
+
+  bar.close = closeMenu;
+  bar.destroy = () => {
+    document.removeEventListener('mousedown', onDoc);
+    clearInterval(clockTimer);
+  };
   return bar;
 }

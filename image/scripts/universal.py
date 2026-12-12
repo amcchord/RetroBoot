@@ -818,6 +818,12 @@ def check(image, min_fat_mib=512, rpi_config=None, deep=False):
             else:
                 r.expect(elf_machine(m68k) == machine, 'DEEP-root', f'{label} root: qemu-system-m68k is {label}',
                          f'{label} root: qemu-system-m68k machine {elf_machine(m68k)}')
+            x86 = squashfs_cat(image, off, '/usr/lib/retroboot/qemu-x86/bin/qemu-system-i386')
+            if x86 is None:
+                r.note('DEEP', f'{label} root has no x86 emulator (Windows PC guests can\'t start there)')
+            else:
+                r.expect(elf_machine(x86) == machine, 'DEEP-root', f'{label} root: qemu-system-i386 is {label}',
+                         f'{label} root: qemu-system-i386 machine {elf_machine(x86)}')
             mods = squashfs_list(image, off, '/usr/lib/modules') or []
             kvers = sorted({m.split('/modules/', 1)[1].split('/')[0] for m in mods if '/modules/' in m})
             r.expect(kver in kvers, 'DEEP-root', f'{label} root has the modules of its kernel {kver}',

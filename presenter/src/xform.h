@@ -26,7 +26,7 @@
 #include "checker.h"
 #include "region.h"
 
-enum rb_border { RB_BORDER_BLACK = 0, RB_BORDER_CHECKER = 1, RB_BORDER_OSX_GRAY = 2 };
+enum rb_border { RB_BORDER_BLACK = 0, RB_BORDER_CHECKER = 1, RB_BORDER_OSX_GRAY = 2, RB_BORDER_WIN98_TEAL = 3 };
 
 struct rb_xform {
     int rot;          /* 0, 90, 180, 270 (clockwise, content -> scanout) */

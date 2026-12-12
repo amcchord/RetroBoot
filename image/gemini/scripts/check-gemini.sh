@@ -153,7 +153,7 @@ import retroboot.hostd, retroboot.config, retroboot.platform as p
 print(p.detect().family, retroboot.config.__name__)' 2>&1) || fail "hostd import: $smoke"
 ok "hostd imports (retroboot.hostd, config, platform; platform.detect() in the chroot: $(echo "$smoke" | awk '{print $1}'))"
 [ "$(cat "$root/etc/hostname")" = "$(gcfg hostname)" ] || fail "hostname"
-[ -x "$root/usr/lib/retroboot/qemu/bin/qemu-system-ppc" ] && [ -x "$root/usr/lib/retroboot/bin/rb-presenter" ] || fail "emulator or presenter missing"
+[ -x "$root/usr/lib/retroboot/qemu/bin/qemu-system-ppc" ] && [ -x "$root/usr/lib/retroboot/qemu-x86/bin/qemu-system-i386" ] && [ -x "$root/usr/lib/retroboot/bin/rb-presenter" ] || fail "emulator or presenter missing"
 ok "hostname $(gcfg hostname); rb-presenter, qemu-system-ppc ($(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["qemu"].get("path","?").rsplit("/",1)[-1])' "$root/usr/lib/retroboot/components.json")) present"
 if [ -n "$machine_id" ]; then
   m=$root/var/lib/retroboot/machines/$machine_id

@@ -625,22 +625,46 @@ static rb_node *hit_test(rbui *ui, int x, int y)
     return NULL;
 }
 
-static int bar_part(rb_rect bar, int total, int visible, int first, int y)
+static void ui_bar_track(const rbui *ui, rb_rect bar, int *y, int *h)
+{
+    if (ui->theme == RBUI_THEME_WIN98) w98_bar_track(bar, y, h);
+    else pt_bar_track(bar, y, h);
+}
+
+static int ui_bar_arrow(const rbui *ui, rb_rect bar, int y)
+{
+    return ui->theme == RBUI_THEME_WIN98 ? w98_bar_arrow(bar, y) : pt_bar_arrow(bar, y);
+}
+
+static int ui_thumb_h(const rbui *ui, rb_rect bar, int total, int visible)
+{
+    return ui->theme == RBUI_THEME_WIN98 ? w98_thumb_h(bar, total, visible) : PT_THUMB_H;
+}
+
+static int ui_thumb_pos(const rbui *ui, rb_rect bar, int total, int visible, int first)
+{
+    return ui->theme == RBUI_THEME_WIN98 ? w98_thumb_pos(bar, total, visible, first)
+                                         : pt_thumb_pos(bar, total, visible, first);
+}
+
+static int bar_part(const rbui *ui, rb_rect bar, int total, int visible, int first, int y)
 {
     if (total <= visible) return SB_NONE;
-    int arrow = pt_bar_arrow(bar, y);
+    int arrow = ui_bar_arrow(ui, bar, y);
     if (arrow) return arrow;
-    int ty = pt_thumb_pos(bar, total, visible, first);
+    int ty = ui_thumb_pos(ui, bar, total, visible, first);
+    int th = ui_thumb_h(ui, bar, total, visible);
     if (y < ty) return SB_PAGEUP;
-    if (y >= ty + PT_THUMB_H) return SB_PAGEDOWN;
+    if (y >= ty + th) return SB_PAGEDOWN;
     return SB_THUMB;
 }
 
-static int thumb_to_first(rb_rect bar, int total, int visible, int thumb_top)
+static int thumb_to_first(const rbui *ui, rb_rect bar, int total, int visible, int thumb_top)
 {
     int track_y, track_h;
-    pt_bar_track(bar, &track_y, &track_h);
-    int span = track_h - PT_THUMB_H, max_first = total - visible;
+    ui_bar_track(ui, bar, &track_y, &track_h);
+    int th = ui_thumb_h(ui, bar, total, visible);
+    int span = track_h - th, max_first = total - visible;
     if (span <= 0 || max_first <= 0) return 0;
     int v = (int)(((long long)(thumb_top - track_y) * max_first + span / 2) / span);
     if (v < 0) v = 0;
@@ -680,7 +704,7 @@ static void bar_step(rbui *ui)
         case SB_DOWN: list_scroll_by(ui, n, 1); break;
         case SB_PAGEUP:
         case SB_PAGEDOWN:
-            if (bar_part(bar, n->nopts, vis, n->scroll, ui->py) == ui->track_part)
+            if (bar_part(ui, bar, n->nopts, vis, n->scroll, ui->py) == ui->track_part)
                 list_scroll_by(ui, n, ui->track_part == SB_PAGEUP ? -(vis - 1 > 0 ? vis - 1 : 1) : (vis - 1 > 0 ? vis - 1 : 1));
             break;
         default: break;
@@ -692,7 +716,7 @@ static void bar_step(rbui *ui)
         case SB_DOWN: view_scroll_to(ui, ui->scroll + 16); break;
         case SB_PAGEUP:
         case SB_PAGEDOWN:
-            if (bar_part(ui->vbar, ui->content_h, ui->view.h, ui->scroll, ui->py) == ui->track_part)
+            if (bar_part(ui, ui->vbar, ui->content_h, ui->view.h, ui->scroll, ui->py) == ui->track_part)
                 view_scroll_to(ui, ui->scroll + (ui->track_part == SB_PAGEUP ? -page : page));
             break;
         default: break;
@@ -738,7 +762,8 @@ static void menu_hover(rbui *ui, int x, int y)
 static void field_set_caret_from_x(rbui *ui, rb_node *n, int x, int extend)
 {
     rb_rect c = ui_node_screen(ui, n, n->ctl);
-    int off = field_x_to_offset(ui, n, x - (c.x + pt_field_text_dx()) + n->scroll_x);
+    int dx = ui->theme == RBUI_THEME_WIN98 ? w98_field_text_dx() : pt_field_text_dx();
+    int off = field_x_to_offset(ui, n, x - (c.x + dx) + n->scroll_x);
     n->caret = off;
     if (!extend) n->anchor = off;
     field_fix_scroll(ui, n);
@@ -783,12 +808,12 @@ static void press(rbui *ui, int x, int y)
         return;
     }
     if (ui->scrollable && r_has(ui->vbar, x, y)) {
-        int part = bar_part(ui->vbar, ui->content_h, ui->view.h, ui->scroll, y);
+        int part = bar_part(ui, ui->vbar, ui->content_h, ui->view.h, ui->scroll, y);
         if (part == SB_NONE) return;
         ui->track = TR_VBAR;
         ui->track_part = part;
         ui->track_inside = 1;
-        ui->track_grab = y - pt_thumb_pos(ui->vbar, ui->content_h, ui->view.h, ui->scroll);
+        ui->track_grab = y - ui_thumb_pos(ui, ui->vbar, ui->content_h, ui->view.h, ui->scroll);
         ui->tnode = NULL;
         bar_step(ui);
         ui->repeat_at = ui->now + RB_REPEAT_FIRST_MS;
@@ -874,14 +899,14 @@ static void press(rbui *ui, int x, int y)
         rb_rect bar = ui_node_screen(ui, n, list_bar_rect(n));
         if (list_has_bar(n) && r_has(bar, x, y)) {
             int vis = list_visible_rows(n);
-            int part = bar_part(bar, n->nopts, vis, n->scroll, y);
+            int part = bar_part(ui, bar, n->nopts, vis, n->scroll, y);
             if (part == SB_NONE) {
                 ui->tnode = NULL;
                 return;
             }
             ui->track = TR_LISTBAR;
             ui->track_part = part;
-            ui->track_grab = y - pt_thumb_pos(bar, n->nopts, vis, n->scroll);
+            ui->track_grab = y - ui_thumb_pos(ui, bar, n->nopts, vis, n->scroll);
             bar_step(ui);
             ui->repeat_at = ui->now + RB_REPEAT_FIRST_MS;
             ui_damage_node(ui, n);
@@ -945,7 +970,7 @@ static void drag(rbui *ui, int x, int y)
         int vis = list_visible_rows(n);
         rb_rect bar = ui_node_screen(ui, n, list_bar_rect(n));
         if (ui->track_part == SB_THUMB) {
-            int first = thumb_to_first(bar, n->nopts, vis, y - ui->track_grab);
+            int first = thumb_to_first(ui, bar, n->nopts, vis, y - ui->track_grab);
             if (first != n->scroll) {
                 n->scroll = first;
                 ui_damage_node(ui, n);
@@ -953,7 +978,7 @@ static void drag(rbui *ui, int x, int y)
                 ui_damage(ui, bar);
             }
         } else {
-            int part = bar_part(bar, n->nopts, vis, n->scroll, y);
+            int part = bar_part(ui, bar, n->nopts, vis, n->scroll, y);
             int in = r_has(bar, x, y) && (part == ui->track_part ||
                      ((ui->track_part == SB_PAGEUP || ui->track_part == SB_PAGEDOWN) && part != SB_UP && part != SB_DOWN));
             if (in != ui->track_inside) {
@@ -966,15 +991,16 @@ static void drag(rbui *ui, int x, int y)
     case TR_VBAR:
         if (ui->track_part == SB_THUMB) {
             int track_y, track_h;
-            pt_bar_track(ui->vbar, &track_y, &track_h);
-            int span = track_h - PT_THUMB_H, max = ui->content_h - ui->view.h;
+            ui_bar_track(ui, ui->vbar, &track_y, &track_h);
+            int th = ui_thumb_h(ui, ui->vbar, ui->content_h, ui->view.h);
+            int span = track_h - th, max = ui->content_h - ui->view.h;
             if (span > 0 && max > 0) {
                 long long top = y - ui->track_grab - track_y;
                 view_scroll_to(ui, (int)((top * max + span / 2) / span));
             }
             ui_damage(ui, ui->vbar);
         } else {
-            int part = bar_part(ui->vbar, ui->content_h, ui->view.h, ui->scroll, y);
+            int part = bar_part(ui, ui->vbar, ui->content_h, ui->view.h, ui->scroll, y);
             int in = r_has(ui->vbar, x, y) && (part == ui->track_part ||
                      ((ui->track_part == SB_PAGEUP || ui->track_part == SB_PAGEDOWN) && part != SB_UP && part != SB_DOWN));
             if (in != ui->track_inside) {

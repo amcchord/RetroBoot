@@ -1914,6 +1914,123 @@ static void test_400_icons(void)
     rbui_free(ui);
 }
 
+static void test_win98_theme(void)
+{
+    events e = {0};
+    rbui *ui = new_ui(640, 480, &e);
+    CHECK(rbui_get_theme(ui) == RBUI_THEME_PLATINUM, "default theme is platinum");
+
+    /* JSON document "theme" field and unknown theme rejection. */
+    char err[128];
+    CHECK(rbui_set_doc(ui, "{\"id\":\"bad\",\"theme\":\"aero\",\"items\":[]}", 41, err, sizeof(err)) < 0,
+          "unknown theme rejected");
+
+    const char *doc = "{\"id\":\"w98\",\"theme\":\"win98\",\"title\":\"RetroBoot Setup\",\"width\":420,\"items\":["
+                      "{\"type\":\"group\",\"label\":\"Hardware\",\"items\":["
+                      "{\"type\":\"field\",\"id\":\"name\",\"label\":\"Machine\",\"value\":\"Win98 SE\"},"
+                      "{\"type\":\"checkbox\",\"id\":\"chk\",\"label\":\"3Dfx Voodoo2\",\"value\":true},"
+                      "{\"type\":\"radio\",\"id\":\"rad\",\"label\":\"CPU\",\"value\":\"p2\","
+                      "\"options\":[{\"id\":\"486\",\"label\":\"486DX4\"},{\"id\":\"p2\",\"label\":\"Pentium II\"}]},"
+                      "{\"type\":\"popup\",\"id\":\"pop\",\"label\":\"RAM\",\"value\":\"128\","
+                      "\"options\":[{\"id\":\"64\",\"label\":\"64 MB\"},{\"id\":\"128\",\"label\":\"128 MB\"}]}"
+                      "]},"
+                      "{\"type\":\"list\",\"id\":\"lst\",\"rows\":3,\"value\":\"c\","
+                      "\"items\":[{\"id\":\"c\",\"label\":\"Hard Disk C:\",\"icon\":\"disk\"},"
+                      "{\"id\":\"a\",\"label\":\"Floppy A:\",\"icon\":\"floppy\"},"
+                      "{\"id\":\"d\",\"label\":\"CD-ROM D:\",\"icon\":\"cd\"},"
+                      "{\"id\":\"n\",\"label\":\"Network\",\"icon\":\"network\"}]},"
+                      "{\"type\":\"slider\",\"id\":\"vol\",\"label\":\"Volume\",\"min\":0,\"max\":1,\"step\":0.1,\"value\":0.6,"
+                      "\"icons\":[\"speaker_low\",\"speaker_high\"]},"
+                      "{\"type\":\"progress\",\"id\":\"prg\",\"value\":0.5},"
+                      "{\"type\":\"buttons\",\"items\":[{"
+                      "\"id\":\"ok\",\"label\":\"OK\",\"default\":true}]}"
+                      "]}";
+    CHECK(set(ui, doc) == 0, "win98 doc accepted");
+    CHECK(rbui_get_theme(ui) == RBUI_THEME_WIN98, "win98 theme active");
+    char *desc = rbui_describe(ui);
+    CHECK(desc && strstr(desc, "\"theme\":\"win98\"") != NULL, "describe reports win98 theme");
+    free(desc);
+
+    uint32_t *px = calloc(640 * 480, 4);
+    rbui_render(ui, px, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    CHECK(px[0] == W98_DESKTOP, "win98 desktop pixel 0 teal");
+    CHECK(px[20 * 640 + 20] == W98_DESKTOP, "win98 desktop teal");
+    /* RBUI_BG_IMAGE also renders Win98 teal desktop instead of checkerboard */
+    uint32_t *bg = malloc(640 * 480 * 4);
+    for (int i = 0; i < 640 * 480; ++i) bg[i] = 0x112233u;
+    rbui_render(ui, px, 640, RBUI_BG_IMAGE, bg, 640, 0);
+    CHECK(px[0] == W98_DESKTOP, "win98 RBUI_BG_IMAGE renders teal");
+    /* RBUI_BG_IMAGE_DIMMED keeps dimmed guest frame */
+    rbui_render(ui, px, 640, RBUI_BG_IMAGE_DIMMED, bg, 640, 0);
+    CHECK(px[0] == ((0x112233u >> 1) & 0x7F7F7Fu), "win98 dimmed preserves guest");
+    /* RBUI_BG_BLACK stays black */
+    rbui_render(ui, px, 640, RBUI_BG_BLACK, NULL, 0, 0);
+    CHECK(px[0] == 0u, "win98 black stays black");
+    free(bg);
+
+    /* Render cleanly on #008080 and check Win98 window title bar + face pixels */
+    rbui_render(ui, px, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    rb_rect f = ui->frame;
+    CHECK(f.w >= 400 && f.h > 200, "win98 frame laid out");
+    CHECK(px[f.y * 640 + f.x] == W98_LIGHT, "win98 outer bevel TL light");
+    /* Gradient title bar left (#000080) -> right (#1084d0) */
+    uint32_t tl = px[(f.y + 6) * 640 + f.x + 25];
+    uint32_t tr = px[(f.y + 6) * 640 + f.x + f.w - 30];
+    CHECK((tl & 0xFF) >= 0x80 && ((tr >> 8) & 0xFF) > ((tl >> 8) & 0xFF), "titlebar horizontal gradient present");
+
+    /* Popup dropdown & feedback OSD in Win98 theme */
+    rb_node *pop = node_by_id(ui->doc.root, "pop");
+    CHECK(pop != NULL, "popup node found");
+    if (pop) {
+        rb_rect pr = ui_node_screen(ui, pop, pop->ctl);
+        rbui_pointer(ui, pr.x + pr.w / 2, pr.y + pr.h / 2, 1);
+        rbui_pointer(ui, pr.x + pr.w / 2, pr.y + pr.h / 2, 0);
+        CHECK(ui->menu == pop, "popup menu opens in win98 theme");
+        rbui_render(ui, px, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    }
+
+    int ow = 0, oh = 0;
+    rbui_feedback_size(&ow, &oh);
+    uint32_t *osd = calloc((size_t)ow * oh, 4);
+    rbui_draw_feedback_themed(osd, ow, RBUI_FEEDBACK_VOLUME, 0.75, 0, RBUI_THEME_WIN98);
+    CHECK(osd[5 * ow + 4] == W98_NAVY, "win98 OSD titlebar navy");
+    CHECK(osd[28 * ow + 10] == W98_FACE, "win98 OSD body face");
+    free(osd);
+
+    /* Every required Win98 icon slot exists at 16x16 and 32x32 and is non-blank */
+    static const char *const slots[] = {
+        "winpc", "overview", "mac", "disk", "cd", "floppy", "folder", "network", "wifi", "web",
+        "sound", "display", "printer", "machine", "devices", "bluetooth", "wrench", "stop", "caution",
+        "note", "pippin", "powermac_g5", "power", "lock", "clock", "chip", "update", "recovery",
+        "files", "battery", "gamepad", "developer", "box", "usb", "keyboard", "screen"
+    };
+    for (size_t i = 0; i < sizeof(slots) / sizeof(slots[0]); ++i) {
+        for (int s = 16; s <= 32; s += 16) {
+            const rbi_icon *ic = icon_get_themed(slots[i], s, RBUI_THEME_WIN98);
+            CHECK(ic != NULL && ic->size == s, "win98 icon %s %d present", slots[i], s);
+            int opaque = 0;
+            if (ic && ic->pal && ic->px) {
+                for (int p = 0; p < s * s; ++p)
+                    if (ic->px[p] && (ic->pal[ic->px[p]] >> 24)) ++opaque;
+            }
+            CHECK(opaque >= 20, "win98 icon %s %d non-blank (%d)", slots[i], s, opaque);
+        }
+    }
+    /* Shared icon "winpc" also resolves under Platinum for ChooseSystemScreen. */
+    CHECK(icon_get_themed("winpc", 32, RBUI_THEME_PLATINUM) != NULL, "winpc resolves in platinum too");
+    CHECK(icon_get_themed("cursor", 16, RBUI_THEME_WIN98) != NULL, "win98 cursor icon present");
+    CHECK(icon_get_themed("speaker_mute", 16, RBUI_THEME_WIN98) != NULL, "win98 speaker_mute present");
+    CHECK(icon_get_themed("sun_low", 16, RBUI_THEME_WIN98) != NULL, "win98 sun_low present");
+    CHECK(icon_get_themed("sun_high", 16, RBUI_THEME_WIN98) != NULL, "win98 sun_high present");
+
+    /* Switching theme via rbui_set_theme updates layout cleanly */
+    rbui_set_theme(ui, RBUI_THEME_PLATINUM);
+    CHECK(rbui_get_theme(ui) == RBUI_THEME_PLATINUM, "switched back to platinum");
+    free(px);
+    ev_clear(&e);
+    rbui_free(ui);
+}
+
 int main(int argc, char **argv)
 {
     /* Goldens use the original MIT fonts and icons, never a bundle on this machine. */
@@ -1937,7 +2054,7 @@ int main(int argc, char **argv)
         {"about_items", test_about_items},
         {"band_bevels_slider", test_band_bevels_slider}, {"reveal", test_reveal},
         {"controls9", test_controls9}, {"feedback", test_feedback}, {"ui_310", test_ui_310},
-        {"icons_400", test_400_icons},
+        {"icons_400", test_400_icons}, {"win98_theme", test_win98_theme},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         if (only && strcmp(only, tests[i].name) != 0) continue;

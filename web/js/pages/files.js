@@ -9,6 +9,7 @@ import { subscribe, guestRunning } from '../store.js';
 import { fileIcon } from '../fileicons.js';
 import { copyToMac, readPicked, onShareChanged, noteShareState, setSetting, shareState, DEFAULT_VOLUME } from '../filecopy.js';
 import { lifecycle } from '../actions.js';
+import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Files', icon: 'storage' };
 
@@ -105,8 +106,8 @@ export function render() {
   const folderSupported = 'webkitdirectory' in pickFolder;
 
   const btns = {
-    copy: button('Copy to Mac…', { icon: 'plus', className: 'btn-small', onClick: () => pickFiles.click(), title: 'Choose files on this device to copy to Mac OS' }),
-    folder: folderSupported ? button('Copy Folder…', { className: 'btn-small', onClick: () => pickFolder.click(), title: 'Choose a folder on this device to copy to Mac OS' }) : null,
+    copy: button(`Copy to ${isWinTheme() ? 'Windows' : 'Mac'}…`, { icon: 'plus', className: 'btn-small', onClick: () => pickFiles.click(), title: `Choose files on this device to copy to ${osName()}` }),
+    folder: folderSupported ? button('Copy Folder…', { className: 'btn-small', onClick: () => pickFolder.click(), title: `Choose a folder on this device to copy to ${osName()}` }) : null,
     mkdir: button('New Folder', { className: 'btn-small', onClick: () => newFolder() }),
     preview: button('Preview', { className: 'btn-small', onClick: () => previewItem(selectedItem()), title: 'Preview the selected image, PDF, or text file' }),
     download: button('Download', { icon: 'download', className: 'btn-small', onClick: () => download(selectedItem()) }),
@@ -119,8 +120,9 @@ export function render() {
   const hint = h(
     'p',
     { class: 'files-hint small' },
-    'Drag files or folders here to copy them to Mac OS, or drop them on the Mac OS screen on the Overview. Mac files in MacBinary (.bin), BinHex (.hqx) or AppleSingle keep their resource forks; StuffIt archives can be expanded. ',
-    'If this folder’s window is already open in Mac OS, close it and open it again to see new items.',
+    `Drag files or folders here to copy them to ${osName()}, or drop them on the ${osName()} screen on the Overview. `,
+    isWinTheme() ? '' : 'Mac files in MacBinary (.bin), BinHex (.hqx) or AppleSingle keep their resource forks; StuffIt archives can be expanded. ',
+    `If this folder’s window is already open in ${osName()}, close it and open it again to see new items.`,
   );
 
   const el = h('div', { class: 'page page-files', dataset: { shareDrop: '', sharePath: path, shareLabel: volume() } }, header, toolbar, notices, usbEl, listEl, selEl, hint, pickFiles, pickFolder);
@@ -270,8 +272,8 @@ export function render() {
   function row(it) {
     const isSel = it.path === selected;
     const badges = [];
-    if (it.open) badges.push(h('span', { class: 'fl-badge', title: 'Mac OS has this file open' }, 'Open in Mac OS'));
-    if (!it.visible) badges.push(h('span', { class: 'fl-badge', title: "Mac OS can't show this name (longer than 93 bytes)" }, 'Not shown in Mac OS'));
+    if (it.open) badges.push(h('span', { class: 'fl-badge', title: `${osName()} has this file open` }, `Open in ${osName()}`));
+    if (!it.visible) badges.push(h('span', { class: 'fl-badge', title: `${osName()} can't show this name` }, `Not shown in ${osName()}`));
     const isMoveDrag = (e) => !!(e.dataTransfer && [...(e.dataTransfer.types || [])].includes('application/x-retroboot-move'));
     const canDropInto = it.kind === 'folder';
     const r = h(
@@ -420,7 +422,7 @@ export function render() {
         notice({
           level: 'warning',
           title: 'The shared folder is turned off',
-          message: `Mac OS doesn't show ${q(st.volume_name)} while sharing is off. Files you copy here wait until it's turned on.`,
+          message: `${osName()} doesn't show ${q(st.volume_name)} while sharing is off. Files you copy here wait until it's turned on.`,
           actions: [button('Turn On Sharing', { variant: 'default', className: 'btn-small', onClick: turnOn })],
         }),
       );
@@ -428,13 +430,13 @@ export function render() {
       out.push(
         notice({
           level: 'info',
-          title: 'Sharing changes when Mac OS restarts',
-          message: `Mac OS picks up the shared folder setting the next time it starts.`,
-          actions: guestRunning() ? [button('Restart Mac OS…', { className: 'btn-small', onClick: () => lifecycle('restart') })] : null,
+          title: `Sharing changes when ${osName()} restarts`,
+          message: `${osName()} picks up the shared folder setting the next time it starts.`,
+          actions: guestRunning() ? [button(`Restart ${osName()}…`, { className: 'btn-small', onClick: () => lifecycle('restart') })] : null,
         }),
       );
     } else if (st && !st.guest_running) {
-      out.push(h('p', { class: 'files-note small' }, `Mac OS is shut down. Items copied now appear in ${q(st.volume_name)} when it starts.`));
+      out.push(h('p', { class: 'files-note small' }, `${osName()} is shut down. Items copied now appear in ${q(st.volume_name)} when it starts.`));
     }
     notices.replaceChildren(...out);
   }
@@ -448,7 +450,7 @@ export function render() {
     btns.move.disabled = !it || busyOpen;
     btns.rename.disabled = !it || busyOpen;
     btns.del.disabled = !it || busyOpen;
-    for (const b of [btns.move, btns.rename, btns.del]) b.title = busyOpen ? `${it.mac_name} is open in Mac OS. Close it there first.` : '';
+    for (const b of [btns.move, btns.rename, btns.del]) b.title = busyOpen ? `${it.mac_name} is open in ${osName()}. Close it there first.` : '';
     // The label stays the same: a wider button would re-wrap the toolbar and move the list
     // under the pointer between the two clicks of a double-click.  The line below the list
     // says when a file downloads as MacBinary.
@@ -471,7 +473,7 @@ export function render() {
       parts.push('.');
       if (pvKind) parts.push(' ', h('button', { type: 'button', class: 'btn btn-small', onclick: () => previewItem(it) }, 'Preview'), '.');
       if (it.download === 'macbinary') parts.push(' It downloads as MacBinary (.bin) so the resource fork survives; ', h('a', { href: downloadUrl(it, 'data'), download: it.mac_name }, 'download the data fork only'), '.');
-      if (it.open) parts.push(' Mac OS has it open.');
+      if (it.open) parts.push(` ${osName()} has it open.`);
     }
     selEl.replaceChildren(...parts);
   }
@@ -709,7 +711,7 @@ export function render() {
           return false;
         }
         if (name.includes(':')) {
-          f.show("Names can't contain a colon (:) in Mac OS.");
+          f.show(`Names can't contain a colon (:) in ${osName()}.`);
           return false;
         }
         // The server checks the exact rules (Mac OS Roman, 31 bytes); run it, then close.
@@ -747,7 +749,7 @@ export function render() {
   async function remove(it) {
     if (!it) return;
     if (it.open) {
-      toast(`${q(it.mac_name)} is open in Mac OS. Close it there first.`, { level: 'warning' });
+      toast(`${q(it.mac_name)} is open in ${osName()}. Close it there first.`, { level: 'warning' });
       return;
     }
     const unknownOpen = it.open == null && data && !data.open_detection && guestRunning();
@@ -757,7 +759,7 @@ export function render() {
       message: [
         folder ? `${q(it.mac_name)} and everything in it are removed from ${q(volume())} right away.` : `${q(it.mac_name)} is removed from ${q(volume())} right away.`,
         "This can't be undone; it doesn't go to the Trash.",
-        unknownOpen ? 'If Mac OS is using it, close it there first.' : null,
+        unknownOpen ? `If ${osName()} is using it, close it there first.` : null,
       ].filter(Boolean),
       confirmLabel: 'Delete',
       danger: true,
@@ -778,19 +780,19 @@ export function render() {
       const v = await dialog({
         title: 'Turn on the shared folder?',
         icon: 'note',
-        message: [`Mac OS shows ${q(volume())} after it restarts.`, 'Restart now, or let it appear the next time Mac OS starts.'],
+        message: [`${osName()} shows ${q(volume())} after it restarts.`, `Restart now, or let it appear the next time ${osName()} starts.`],
         buttons: [
           { label: 'Cancel', value: 'cancel' },
           { label: 'Later', value: 'later' },
-          { label: 'Restart Mac OS', value: 'restart', variant: 'default', autofocus: true },
+          { label: `Restart ${osName()}`, value: 'restart', variant: 'default', autofocus: true },
         ],
       });
       if (!v || v === 'cancel') return;
       restart = v === 'restart';
     }
     try {
-      await setSetting('share.enabled', true, { restart, label: restart ? 'Turning on sharing and restarting Mac OS' : 'Turning on sharing' });
-      toast(restart ? `${q(volume())} is on.` : `Sharing is on. ${q(volume())} appears in Mac OS the next time it starts.`, { level: 'ok', timeout: 7000 });
+      await setSetting('share.enabled', true, { restart, label: restart ? `Turning on sharing and restarting ${osName()}` : 'Turning on sharing' });
+      toast(restart ? `${q(volume())} is on.` : `Sharing is on. ${q(volume())} appears in ${osName()} the next time it starts.`, { level: 'ok', timeout: 7000 });
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
     }

@@ -32,6 +32,9 @@
 #define RB_CONTENT_CHANGED_PCT 1         /* a settled frame differs in at most 1 % of samples */
 #define RB_CONTENT_GRAY_SETTLE_MS 48     /* three 16 ms refreshes */
 #define RB_CONTENT_NONBLACK_SETTLE_MS 500
+#define RB_WINPC_NONBLACK_PCT 25
+#define RB_WINPC_CHANGED_PCT 10          /* Windows boot logo bottom progress bar animates ~5% */
+#define RB_WINPC_SETTLE_MS 80            /* quiet SeaBIOS / sparse DOS text stays unrevealed */
 
 enum rb_content_rule { RB_CONTENT_NONE = 0, RB_CONTENT_GRAY = 1, RB_CONTENT_NONBLACK = 2 };
 
@@ -64,3 +67,7 @@ int rb_content_sample(const uint32_t *px, int w, int h, int stride_px, uint32_t 
 /* True once an OS X guest frame has left the uniform #bfbfbf/#c0c0c0 BootX stage
  * and rendered the LoginWindow/Finder desktop (menu bar or non-boot-gray body). */
 bool rb_content_is_osx_desktop(const uint32_t *px, int w, int h, int stride_px);
+/* Windows PC reveal rule: cuts from the BIOS POST splash once a genuine
+ * Windows boot logo or desktop (>= 25% nonblack, <= 10% changing) settles for
+ * >= 80 ms, while keeping black SeaBIOS frames and sparse DOS boot text hidden. */
+int rb_content_winpc_inspect(rb_content *c, const uint32_t *px, int w, int h, int stride_px, uint64_t now_ms);

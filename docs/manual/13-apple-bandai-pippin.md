@@ -1,4 +1,4 @@
-[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)
+[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](14-windows-311-95-98.md)
 
 # Chapter 13: Apple / Bandai Pippin Console Mode
 
@@ -188,4 +188,4 @@ Every Pippin setting and library tool is available from a paired phone or deskto
 
 ---
 
-[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](MAINTENANCE.md)
+[← Previous](12-settings-reference.md) · [Table of Contents](README.md) · [Next →](14-windows-311-95-98.md)

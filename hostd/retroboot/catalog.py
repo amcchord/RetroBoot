@@ -36,8 +36,8 @@ from urllib.parse import urlsplit
 from . import sparsetar
 from .machines import (ALL_OSX_PROFILES, COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_PROFILES,
                        OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC, POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE,
-                       TEMPLATE_FAMILIES, MachineError, MachineRegistry, direct_framebuffer, family_fields,
-                       family_of_template, guest_os_of_template, unique_machine_id, validate_meta)
+                       TEMPLATE_FAMILIES, WINPC, WIN_OS_CHOICES, MachineError, MachineRegistry, direct_framebuffer,
+                       family_fields, family_of_template, guest_os_of_template, unique_machine_id, validate_meta)
 from .util import TransferMeter, atomic_write_json, format_transfer_progress, run as run_cmd, wall
 
 log = logging.getLogger("retroboot.catalog")
@@ -696,7 +696,8 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
         else:
             mid = registry.unique_id(display_name or template.get("name") or "mac-os")
         meta = {"schema_version": 1, "id": mid, "name": (display_name or template.get("name") or "Mac OS")[:100],
-                "os_version": os_version, "disk": "disk.img", "created": wall(), "source": source,
+                "os_version": os_version or (WIN_OS_CHOICES.get(profile) if family == WINPC else None),
+                "disk": "disk.img", "created": wall(), "source": source,
                 "template": template, "files": info["files"], **family_fields(template)}
         if profile in ALL_OSX_PROFILES and os_build is not None:
             meta["os_build"] = os_build
@@ -722,7 +723,8 @@ UNRUNNABLE = {QUADRA800: "This is a 68k Mac, and this RetroBoot doesn't have the
               OLDWORLD_PPC: "This Old World PowerPC Mac needs an updated PowerPC emulator. Install the latest RetroBoot update first.",
               OSX_CATALOG_FAMILY: "This Mac needs Mac OS X support. Install the latest RetroBoot update first.",
               POWERMAC_G5: "This Power Mac G5 requires an x86_64 RetroBoot with the Power Mac G5 emulator.",
-              PIPPIN: "This Apple Pippin requires an updated PowerPC emulator."}
+              PIPPIN: "This Apple Pippin requires an updated PowerPC emulator.",
+              WINPC: "This Windows PC needs the RetroBoot x86 emulator package. Install the latest RetroBoot update first."}
 
 
 def _check_family_files(staging: Path, template: dict, files: dict) -> None:
@@ -744,7 +746,7 @@ def _check_family_files(staging: Path, template: dict, files: dict) -> None:
         os.chmod(staging / "nvram.img", 0o660)
     for fname in (FLOPPY_FILE, FLOPPY2_FILE):
         if fname in files:
-            if fam != COMPACT_68K:
+            if fam not in (COMPACT_68K, WINPC):
                 raise ImportError_("The archive contains unexpected floppy files.", "unsafe_archive")
             if not (0 < files[fname]["bytes"] <= 2 * MiB):
                 raise ImportError_(f"The archive's {fname} has an invalid size.", "unsafe_archive")

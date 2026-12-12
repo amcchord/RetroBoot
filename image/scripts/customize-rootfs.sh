@@ -184,6 +184,26 @@ if [ -d "$comp/platinum/rbplatinum" ]; then
 else
   note_component platinum '{"name":"platinum","kind":"absent"}'
 fi
+if [ -d "$comp/win98-theme/icons" ] && [ -f "$comp/win98-theme/manifest.json" ]; then
+  install -d "$root/usr/lib/retroboot/win98-theme"
+  cp -a "$comp/win98-theme/." "$root/usr/lib/retroboot/win98-theme/"
+  rm -f "$root/usr/lib/retroboot/win98-theme/component.json"
+  find "$root/usr/lib/retroboot/win98-theme" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
+  chmod -R a+rX "$root/usr/lib/retroboot/win98-theme"
+  note_component win98-theme "$(cat "$comp/win98-theme/component.json")"
+  log "win98-theme: installed staged bundle"
+elif [ -n "${RB_WIN98_BUNDLE:-}" ]; then
+  [ -d "$RB_WIN98_BUNDLE" ] && [ -f "$RB_WIN98_BUNDLE/manifest.json" ] && [ -d "$RB_WIN98_BUNDLE/icons" ] ||
+    die "RB_WIN98_BUNDLE is not a valid Windows 98 bundle: $RB_WIN98_BUNDLE"
+  install -d "$root/usr/lib/retroboot/win98-theme"
+  cp -a "$RB_WIN98_BUNDLE/." "$root/usr/lib/retroboot/win98-theme/"
+  find "$root/usr/lib/retroboot/win98-theme" \( -name __pycache__ -o -name .DS_Store \) -prune -exec rm -rf {} +
+  chmod -R a+rX "$root/usr/lib/retroboot/win98-theme"
+  note_component win98-theme '{"name":"win98-theme","kind":"bundle","install":"/usr/lib/retroboot/win98-theme"}'
+  log "win98-theme: embedded pre-built bundle from $RB_WIN98_BUNDLE"
+else
+  note_component win98-theme '{"name":"win98-theme","kind":"absent"}'
+fi
 if [ -d "$comp/web/web" ]; then
   install -d "$root/usr/lib/retroboot/web"; cp -a "$comp/web/web/." "$root/usr/lib/retroboot/web/"
   note_component web "$(cat "$comp/web/component.json")"
@@ -226,6 +246,15 @@ if [ -f "$comp/qemu-m68k/bin/qemu-system-m68k" ]; then
   note_component qemu-m68k "$(cat "$comp/qemu-m68k/component.json")"
 else
   note_component qemu-m68k '{"name":"qemu-m68k","kind":"absent"}'
+fi
+if [ -f "$comp/qemu-x86/bin/qemu-system-i386" ]; then
+  log "qemu-x86: installing the Classic Windows PC emulator package"
+  install -d "$root/usr/lib/retroboot/qemu-x86"
+  cp -a "$comp/qemu-x86/." "$root/usr/lib/retroboot/qemu-x86/"
+  rm -f "$root/usr/lib/retroboot/qemu-x86/component.json"
+  note_component qemu-x86 "$(cat "$comp/qemu-x86/component.json")"
+else
+  note_component qemu-x86 '{"name":"qemu-x86","kind":"absent"}'
 fi
 if [ -f "$comp/qemu-ndrv/qemu_vga.ndrv" ]; then
   log "qemu-ndrv: installing the video driver variant beside the package"
@@ -388,7 +417,7 @@ else
 fi
 rm -f "$root"/etc/ssh/ssh_host_*
 
-tools="fsck.hfsplus mkfs.hfsplus fsck.hfs losetup sgdisk mkfs.xfs mkfs.vfat mkfs.ext4 efibootmgr growpart unar lsar"
+tools="fsck.hfsplus mkfs.hfsplus fsck.hfs fsck.fat losetup sgdisk mkfs.xfs mkfs.vfat mkfs.ext4 efibootmgr growpart unar lsar"
 [ "$board" != x86 ] && tools=${tools/efibootmgr /}
 for tool in $tools; do
   in_root sh -c "command -v $tool" >/dev/null || die "required tool $tool missing from rootfs"

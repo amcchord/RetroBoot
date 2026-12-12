@@ -45,6 +45,7 @@
 #include "remote.h"
 #include "rotation.h"
 #include "badge.h"
+#include "bios_splash.h"
 #include "osd.h"
 #include "scale.h"
 #include "splash.h"
@@ -328,6 +329,9 @@ struct presenter {
      * take effect when the checkerboard is next entered (never mid-wait). */
     bool ind_cfg, ind_on;
     int startup_style;  /* selected Mac's preboot; not a global appearance setting */
+    struct rb_bios_config bios;
+    int ui_theme;
+    int bios_fill_shown;
     char art_path[256];
     bool art_pending;
     struct rb_icon_art art;
@@ -667,6 +671,8 @@ static int effective_startup_style(const struct presenter *p)
 {
     if (p->guest_family == RB_FAMILY_PIPPIN && p->startup_style != RB_STARTUP_OSX)
         return RB_STARTUP_PIPPIN;
+    if (p->guest_family == RB_FAMILY_WINPC && p->startup_style != RB_STARTUP_OSX)
+        return RB_STARTUP_WINPC;
     return p->startup_style;
 }
 
@@ -674,6 +680,11 @@ static bool ind_visible(struct presenter *p)
 {
     return effective_startup_style(p) == RB_STARTUP_CLASSIC && p->view == VIEW_CHECKER && p->ind_on &&
            p->ind_cur.valid && p->shadow;
+}
+
+static bool bios_prog_visible(const struct presenter *p)
+{
+    return effective_startup_style(p) == RB_STARTUP_WINPC && p->view == VIEW_CHECKER && p->ind_on && p->shadow;
 }
 
 static double ind_value(struct presenter *p, uint64_t now_boot)
@@ -693,6 +704,29 @@ static double ind_value(struct presenter *p, uint64_t now_boot)
  * rectangle is redrawn. */
 static void ind_tick(struct presenter *p)
 {
+    if (bios_prog_visible(p)) {
+        uint64_t now = rb_boot_ms();
+        double val = ind_value(p, now);
+        int fill = rb_startup_fill(val);
+        int bfill = rb_bios_fill(val);
+        if (fill > p->fill_shown)
+            p->fill_shown = fill;
+        if (bfill != p->bios_fill_shown) {
+            p->bios_fill_shown = bfill;
+            mark_dirty(p, rb_bios_cell_rect(p->W, p->H, 0, 0, RB_BIOS_ROWS, RB_BIOS_COLS));
+        }
+        if (p->landing) {
+            rb_timer_arm(p->ind_timer, 0);
+            return;
+        }
+        uint64_t next = now + 5000;
+        if (p->prog.timed && p->bios_fill_shown < RB_BIOS_STEPS) {
+            uint64_t n = rb_progress_next_step(&p->prog, now, RB_BIOS_STEPS, 5000);
+            next = n < next ? n : next;
+        }
+        rb_timer_arm(p->ind_timer, next > now + 20 ? next - now : 20);
+        return;
+    }
     if (!ind_visible(p)) {
         rb_timer_arm(p->ind_timer, 0);
         return;
@@ -799,6 +833,7 @@ static void ind_latch(struct presenter *p, int old_view)
     if (old_view == VIEW_GUEST || old_view == VIEW_HOLD) {
         rb_progress_reset(&p->prog, rb_boot_ms(), 0);
         p->fill_shown = 0;
+        p->bios_fill_shown = 0;
         p->blink_t0 = rb_boot_ms();
         p->lit_shown = true;
         snprintf(p->ind_phase, sizeof p->ind_phase, "relaunch");
@@ -840,16 +875,22 @@ static void send_refresh_rate(struct presenter *p)
     }
 }
 
-/* Mirrors continue the selected Mac's neutral backdrop. */
+/* Mirrors continue the selected guest's neutral backdrop. */
 static void update_borders(struct presenter *p)
 {
-    bool checker = p->view == VIEW_CHECKER || p->view == VIEW_NONE ||
-                   (p->view == VIEW_PANEL && p->panel_bg == RB_PANEL_BG_CHECKERBOARD);
-    bool osx_gray = p->startup_style == RB_STARTUP_OSX &&
-                    (checker || ((p->view == VIEW_GUEST || p->view == VIEW_HOLD) && (!p->osx_desktop || p->osx_fading)));
+    int style = effective_startup_style(p);
+    bool panel_teal = p->view == VIEW_PANEL && p->ui_theme == RBUI_THEME_WIN98 && p->panel_bg == RB_PANEL_BG_CHECKERBOARD;
+    bool checker = (style == RB_STARTUP_CLASSIC || style == RB_STARTUP_PIPPIN) &&
+                   (p->view == VIEW_CHECKER || p->view == VIEW_NONE ||
+                    (p->view == VIEW_PANEL && p->panel_bg == RB_PANEL_BG_CHECKERBOARD && !panel_teal));
+    bool osx_gray = style == RB_STARTUP_OSX &&
+                    (p->view == VIEW_CHECKER || p->view == VIEW_NONE ||
+                     (p->view == VIEW_PANEL && p->panel_bg == RB_PANEL_BG_CHECKERBOARD && !panel_teal) ||
+                     ((p->view == VIEW_GUEST || p->view == VIEW_HOLD) && (!p->osx_desktop || p->osx_fading)));
+    int mode = panel_teal ? RB_BORDER_WIN98_TEAL
+             : (osx_gray ? RB_BORDER_OSX_GRAY : (checker ? RB_BORDER_CHECKER : RB_BORDER_BLACK));
     for (int i = 0; i < p->nheads; i++)
-        rb_output_set_border(&p->heads[i], osx_gray ? RB_BORDER_OSX_GRAY : (checker ? RB_BORDER_CHECKER : RB_BORDER_BLACK),
-                             p->cs, rb_checker_anchor);
+        rb_output_set_border(&p->heads[i], mode, p->cs, rb_checker_anchor);
 }
 
 static void osd_hide(struct presenter *p, bool restore);
@@ -1066,8 +1107,13 @@ static void compose_rect(struct presenter *p, rb_rect r)
     case VIEW_CHECKER:
     default:
         /* The startup scene, as the splash and GRUB's background draw it. */
-        rb_startup_scene_style(p->shadow, p->W, p->W, p->H, r, p->cs, &p->ind_cur, &p->art, ind_visible(p), p->fill_shown,
-                               p->lit_shown, effective_startup_style(p));
+        if (effective_startup_style(p) == RB_STARTUP_WINPC) {
+            double v = p->ind_on ? ind_value(p, rb_boot_ms()) : 1.0;
+            rb_bios_render(p->shadow, p->W, p->W, p->H, r, &p->bios, v);
+        } else {
+            rb_startup_scene_style(p->shadow, p->W, p->W, p->H, r, p->cs, &p->ind_cur, &p->art, ind_visible(p),
+                                   p->fill_shown, p->lit_shown, effective_startup_style(p));
+        }
         rb_isplash_run_scene(&p->isplash, p->shadow, p->W, p->W, p->H, r, p->s, p->pixel_req, p->guest_w_cfg,
                              p->guest_h_cfg);
         break;
@@ -1226,7 +1272,8 @@ static void diag_prepare(struct presenter *p)
 
 static bool diag_hint_shown(const struct presenter *p)
 {
-    return p->diag.hint && !p->diag.visible && p->view == VIEW_CHECKER && !p->landing && !p->fading;
+    return p->diag.hint && !p->diag.visible && p->view == VIEW_CHECKER && !p->landing && !p->fading &&
+           effective_startup_style(p) != RB_STARTUP_WINPC;
 }
 
 static void compose(struct presenter *p)
@@ -2870,7 +2917,18 @@ static void land_tick(struct presenter *p)
         return;
     }
     uint64_t now = rb_mono_ms(), t = now - p->land_start;
-    ind_tick(p); /* the bar completes */
+    ind_tick(p); /* the bar or BIOS memory counter completes */
+    bool winpc = effective_startup_style(p) == RB_STARTUP_WINPC;
+    if (winpc) {
+        if ((t >= LAND_RAMP_MS + LAND_FULL_MS && p->bios_fill_shown >= RB_BIOS_STEPS) || t >= LAND_ICON_WAIT_MS) {
+            land_end(p, "revealed");
+            p->revealed = true;
+            update_view(p);
+            return;
+        }
+        rb_timer_arm(p->land_timer, LAND_POLL_MS);
+        return;
+    }
     if (p->land_steps > 0 && t >= LAND_RAMP_MS + LAND_FULL_MS) {
         int idx = (int)((t - LAND_RAMP_MS - LAND_FULL_MS) / (uint64_t)p->land_step_ms) + 1;
         int q = idx >= p->land_steps ? p->land.k : p->land_q_from - idx * p->land.k;
@@ -2936,6 +2994,20 @@ static void land_start(struct presenter *p, int rule)
     p->land_p0 = rb_progress_at(&p->prog, rb_boot_ms());
     if ((double)p->fill_shown / RB_BAR_STEPS > p->land_p0)
         p->land_p0 = (double)p->fill_shown / RB_BAR_STEPS;
+    if (effective_startup_style(p) == RB_STARTUP_WINPC) {
+        double frac = (double)p->bios_fill_shown / RB_BIOS_STEPS;
+        if (frac > p->land_p0)
+            p->land_p0 = frac;
+        p->land_icon_seen = true;
+        p->land_sum = 0;
+        p->land = p->ind_geom;
+        p->land_q_from = p->ind_cur.q;
+        p->land_steps = 0;
+        p->land_step_ms = LAND_STEP_MS;
+        tl_add(p, "landing", "start: bios %d/%d (%.3f)", p->bios_fill_shown, RB_BIOS_STEPS, p->land_p0);
+        land_tick(p);
+        return;
+    }
     p->land_icon_seen = false;
     p->land_sum = 0;
     /* Where Mac OS's icon is for the surface it actually has. */
@@ -3021,7 +3093,7 @@ static void content_found(struct presenter *p, int rule)
     add_times(ev);
     emit(p, ev);
     if (p->scene == RB_SCENE_GUEST && p->reveal == RB_REVEAL_FIRST_CONTENT) {
-        if (ind_visible(p) && guest_visible_ok(p) && !p->landing) {
+        if ((ind_visible(p) || bios_prog_visible(p)) && guest_visible_ok(p) && !p->landing) {
             land_start(p, rule);
             schedule_resize_check(p);
             return;
@@ -3049,6 +3121,13 @@ static void inspect_content(struct presenter *p)
             p->content.last_nonblack_pct = p->pippin_reveal.last_nonblack_pct;
             content_found(p, RB_CONTENT_NONBLACK);
         }
+        return;
+    }
+    if (p->guest_family == RB_FAMILY_WINPC || effective_startup_style(p) == RB_STARTUP_WINPC) {
+        int rule = rb_content_winpc_inspect(&p->content, p->guest.px, p->guest.width, p->guest.height,
+                                            p->guest.stride_px, rb_mono_ms());
+        if (rule)
+            content_found(p, rule);
         return;
     }
     int rule = rb_content_inspect(&p->content, p->guest.px, p->guest.width, p->guest.height, p->guest.stride_px,
@@ -3707,11 +3786,12 @@ static void diag_publish(struct presenter *p)
     char buf[512];
     snprintf(buf, sizeof buf,
              "pid=%d\ninput=%d\ndisplay=%d\ndriver=%s\ndevice=%s\nmode=%dx%d@%d\nscene=%s\nview=%s\nhostd=%d\n"
-             "visible=%d\nstart_ms=%llu\nview_ms=%llu\ninput_ms=%llu\n",
+             "visible=%d\nwinpc=%d\nstart_ms=%llu\nview_ms=%llu\ninput_ms=%llu\n",
              (int)getpid(), p->input != NULL, p->have_out && p->out.on_screen, p->have_out ? p->out.driver : "",
              p->have_out ? p->out.devnode : "", p->have_out ? p->out.w : 0, p->have_out ? p->out.h : 0,
              p->have_out ? p->out.refresh : 0, rb_scene_name(p->scene), view_name(p->view), rb_ctl_connected(&p->ctl),
-             p->diag.visible, (unsigned long long)p->diag_start_ms, (unsigned long long)p->diag_view_ms,
+             p->diag.visible, effective_startup_style(p) == RB_STARTUP_WINPC || p->ui_theme == RBUI_THEME_WIN98,
+             (unsigned long long)p->diag_start_ms, (unsigned long long)p->diag_view_ms,
              (unsigned long long)p->diag_input_ms);
     if (strcmp(buf, p->diag_pub) && rb_diag_write_atomic(RB_DIAG_PRESENTER, buf, strlen(buf)) == 0)
         snprintf(p->diag_pub, sizeof p->diag_pub, "%s", buf);
@@ -3992,8 +4072,7 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
     int q = rb_evdev_to_qcode(code);
     if (!q)
         return;
-    if (p->swap)
-        q = rb_qcode_swap_command_option(q);
+    q = rb_qcode_for_guest(q, p->swap, p->guest_family == RB_FAMILY_WINPC);
     if (down) {
         if (!bit_get(p->fwd, code)) {
             bit_set(p->fwd, code, true);
@@ -5082,7 +5161,10 @@ static cJSON *startup_json(struct presenter *p)
     cJSON *o = cJSON_CreateObject();
     uint64_t now = rb_boot_ms();
     cJSON_AddBoolToObject(o, "enabled", p->ind_cfg);
-    cJSON_AddStringToObject(o, "style", p->startup_style == RB_STARTUP_OSX ? "macosx" : "classic");
+    const char *sname = p->startup_style == RB_STARTUP_OSX ? "macosx"
+                      : (p->startup_style == RB_STARTUP_WINPC ? "winpc" : "classic");
+    cJSON_AddStringToObject(o, "style", sname);
+    cJSON_AddStringToObject(o, "theme", p->ui_theme == RBUI_THEME_WIN98 ? "win98" : "platinum");
     cJSON_AddBoolToObject(o, "on", p->ind_on);
     cJSON_AddBoolToObject(o, "visible", ind_visible(p));
     cJSON_AddStringToObject(o, "art", rb_icon_source_name(p->art.source));
@@ -5476,6 +5558,15 @@ static void on_request(void *data, const cJSON *req)
             return;
         }
         p->fallback = false;
+        if (p->ui) {
+            int new_theme = rbui_get_theme(p->ui);
+            if (new_theme != p->ui_theme) {
+                p->ui_theme = new_theme;
+                update_borders(p);
+                p->panel_force = true;
+                mark_all(p);
+            }
+        }
         const cJSON *did = cJSON_GetObjectItemCaseSensitive(doc, "id");
         tl_add(p, "ui_show", "%s", cJSON_IsString(did) ? did->valuestring : "?");
         if (!p->panel_doc) {
@@ -5605,7 +5696,8 @@ static void on_request(void *data, const cJSON *req)
         if (shown) {
             if (p->osd.active)
                 mark_dirty(p, p->osd_fr);
-            if (rb_osd_show(&p->osd, (enum rb_osd_kind)o.kind, o.level, o.muted, rb_mono_ms()) < 0) {
+            if (rb_osd_show_themed(&p->osd, (enum rb_osd_kind)o.kind, o.level, o.muted, rb_mono_ms(), p->ui_theme) <
+                0) {
                 reply_error(p, id, "out of memory");
                 return;
             }
@@ -5628,9 +5720,21 @@ static void on_request(void *data, const cJSON *req)
         const cJSON *cap = cJSON_GetObjectItemCaseSensitive(req, "capture");
         const cJSON *hm = cJSON_GetObjectItemCaseSensitive(req, "happy_mac");
         const cJSON *style = cJSON_GetObjectItemCaseSensitive(req, "style");
+        const cJSON *theme = cJSON_GetObjectItemCaseSensitive(req, "theme");
+        const cJSON *bios = cJSON_GetObjectItemCaseSensitive(req, "bios");
         if (style && !(cJSON_IsString(style) &&
-                      (!strcmp(style->valuestring, "classic") || !strcmp(style->valuestring, "macosx")))) {
-            reply_error(p, id, "style must be classic or macosx");
+                      (!strcmp(style->valuestring, "classic") || !strcmp(style->valuestring, "macosx") ||
+                       !strcmp(style->valuestring, "winpc")))) {
+            reply_error(p, id, "style must be classic, macosx, or winpc");
+            return;
+        }
+        if (theme && !(cJSON_IsString(theme) &&
+                       (!strcmp(theme->valuestring, "platinum") || !strcmp(theme->valuestring, "win98")))) {
+            reply_error(p, id, "theme must be platinum or win98");
+            return;
+        }
+        if (bios && !cJSON_IsObject(bios)) {
+            reply_error(p, id, "bios must be an object");
             return;
         }
         if ((en && !cJSON_IsBool(en)) || (art && !cJSON_IsString(art) && !cJSON_IsNull(art)) ||
@@ -5661,12 +5765,18 @@ static void on_request(void *data, const cJSON *req)
             snprintf(p->capture_path, sizeof p->capture_path, "%s", cJSON_IsString(cap) ? cap->valuestring : "");
         bool changed = false;
         if (style) {
-            int next = !strcmp(style->valuestring, "macosx") ? RB_STARTUP_OSX : RB_STARTUP_CLASSIC;
+            int next = !strcmp(style->valuestring, "macosx") ? RB_STARTUP_OSX
+                     : (!strcmp(style->valuestring, "winpc") ? RB_STARTUP_WINPC : RB_STARTUP_CLASSIC);
             if (next != p->startup_style) {
                 p->startup_style = next;
                 p->osx_desktop = false;
                 p->osx_fading = false;
                 rb_timer_arm(p->osx_fade_timer, 0);
+                if (!theme) {
+                    p->ui_theme = (next == RB_STARTUP_WINPC) ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
+                    if (p->ui)
+                        rbui_set_theme(p->ui, p->ui_theme);
+                }
                 rb_startup_panel_background(p->panel_chk, p->lw, p->lw, p->lh, p->cm, p->s,
                                             effective_startup_style(p));
                 if (p->panel_bg == RB_PANEL_BG_GUEST_DIMMED)
@@ -5677,6 +5787,39 @@ static void on_request(void *data, const cJSON *req)
                 update_borders(p);
                 tl_add(p, "startup_style", "%s", style->valuestring);
             }
+        }
+        if (theme) {
+            int next_theme = !strcmp(theme->valuestring, "win98") ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
+            if (next_theme != p->ui_theme || (p->ui && rbui_get_theme(p->ui) != next_theme)) {
+                p->ui_theme = next_theme;
+                if (p->ui)
+                    rbui_set_theme(p->ui, next_theme);
+                p->panel_force = true;
+                changed = true;
+                mark_all(p);
+                update_borders(p);
+                tl_add(p, "ui_theme", "%s", theme->valuestring);
+            }
+        }
+        if (bios) {
+            const cJSON *cpu = cJSON_GetObjectItemCaseSensitive(bios, "cpu");
+            const cJSON *ram = cJSON_GetObjectItemCaseSensitive(bios, "ram_kb");
+            const cJSON *disk = cJSON_GetObjectItemCaseSensitive(bios, "disk_mb");
+            const cJSON *os = cJSON_GetObjectItemCaseSensitive(bios, "os_label");
+            const cJSON *has3d = cJSON_GetObjectItemCaseSensitive(bios, "has_3d");
+            if (cJSON_IsString(cpu) && cpu->valuestring[0])
+                snprintf(p->bios.cpu, sizeof p->bios.cpu, "%s", cpu->valuestring);
+            if (cJSON_IsNumber(ram) && ram->valuedouble > 0)
+                p->bios.ram_kb = (int)ram->valuedouble;
+            if (cJSON_IsNumber(disk) && disk->valuedouble > 0)
+                p->bios.disk_mb = (int)disk->valuedouble;
+            if (cJSON_IsString(os) && os->valuestring[0])
+                snprintf(p->bios.os_label, sizeof p->bios.os_label, "%s", os->valuestring);
+            if (cJSON_IsBool(has3d))
+                p->bios.has_3d = cJSON_IsTrue(has3d);
+            if (p->view == VIEW_CHECKER && effective_startup_style(p) == RB_STARTUP_WINPC)
+                mark_all(p);
+            changed = true;
         }
         if (en && p->ind_cfg != cJSON_IsTrue(en)) {
             p->ind_cfg = cJSON_IsTrue(en);
@@ -5882,6 +6025,8 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->guest_h_cfg = p->boot.guest_h;
     p->ind_cfg = p->boot.progress == 1;
     p->startup_style = p->boot.style;
+    p->bios = p->boot.bios;
+    p->ui_theme = (p->startup_style == RB_STARTUP_WINPC) ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
     rb_icon_art_builtin(&p->art);
     snprintf(p->ind_phase, sizeof p->ind_phase, "boot");
     p->guest_input = true;
@@ -5951,8 +6096,10 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->remote.fd = p->remote.listen_fd = p->remote.memfd = -1;
 
     p->ui = rbui_new();
-    if (p->ui)
+    if (p->ui) {
         rbui_set_emitter(p->ui, ui_emit, p);
+        rbui_set_theme(p->ui, p->ui_theme);
+    }
     /* Startup Details: the view may already be up (the splash or the
      * firmware framebuffer showed it); the first frame shows it too. */
     if (rb_diag_watch_init(&p->diag) >= 0) {
@@ -5987,6 +6134,11 @@ int rb_presenter_main(const struct rb_opts *opts)
         if (rb_splash_handoff_startup(&p->handoff, &st) == 0) {
             p->ind_cfg = st.indicator;
             p->startup_style = st.style;
+            if (p->startup_style == RB_STARTUP_WINPC) {
+                p->ui_theme = RBUI_THEME_WIN98;
+                if (p->ui)
+                    rbui_set_theme(p->ui, p->ui_theme);
+            }
             p->prog.timed = st.timed;
             p->prog.t0 = st.t0;
             p->prog.p0 = st.p0;
@@ -6010,7 +6162,7 @@ int rb_presenter_main(const struct rb_opts *opts)
     /* No splash (a presenter restart, or rb-splash off): the art GRUB used,
      * Mac OS's captured Happy Mac, else the Platinum bundle's (hostd's
      * startup_config confirms it). */
-    if (!p->handoff_used && p->ind_cfg &&
+    if (!p->handoff_used && p->ind_cfg && p->startup_style != RB_STARTUP_WINPC &&
         rb_icon_art_load(&p->art, "/var/lib/retroboot/state/startup-icon.rbi") != RB_ICON_MACOS &&
         rb_icon_art_load(&p->art, "/var/lib/retroboot/assets/platinum/icons/overview-32.rbi") != RB_ICON_MACOS)
         rb_icon_art_load(&p->art, "/usr/lib/retroboot/platinum-theme/icons/overview-32.rbi");

@@ -42,7 +42,7 @@ ui_src_inc = include_directories('ui/src')
 # Splash/display core: libdrm + libudev only (also linked into rb-splash).
 core_lib = static_library('rbcore',
   'src/log.c', 'src/loop.c', 'src/region.c', 'src/checker.c', 'src/scale.c', 'src/xform.c', 'src/drm.c', 'src/vt.c',
-  'src/startup.c', 'src/installer_splash.c', 'src/splash.c', 'src/rotation.c', 'src/framelog.c', 'src/diagview.c',
+  'src/bios_splash.c', 'src/startup.c', 'src/installer_splash.c', 'src/splash.c', 'src/rotation.c', 'src/framelog.c', 'src/diagview.c',
   include_directories : ui_src_inc,
   dependencies : [libdrm, libudev, libm])
 core_dep = declare_dependency(link_with : core_lib, include_directories : src_inc,

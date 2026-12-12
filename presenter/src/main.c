@@ -28,6 +28,7 @@ static int write_background(int argc, char **argv)
 {
     struct rb_boot_background b;
     memset(&b, 0, sizeof b);
+    rb_bios_config_default(&b.bios);
     b.w = atoi(argv[0]);
     b.h = atoi(argv[1]);
     b.s = atoi(argv[2]);
@@ -42,11 +43,32 @@ static int write_background(int argc, char **argv)
         if (!strcmp(o, "--pixel-scale")) {
             b.pixel_req = strcmp(v, "auto") ? atoi(v) : 0;
         } else if (!strcmp(o, "--style")) {
-            if (strcmp(v, "classic") && strcmp(v, "macosx")) {
+            if (!strcmp(v, "classic"))
+                b.style = RB_STARTUP_CLASSIC;
+            else if (!strcmp(v, "macosx"))
+                b.style = RB_STARTUP_OSX;
+            else if (!strcmp(v, "pippin"))
+                b.style = RB_STARTUP_PIPPIN;
+            else if (!strcmp(v, "winpc"))
+                b.style = RB_STARTUP_WINPC;
+            else {
                 fprintf(stderr, "rb-presenter: bad startup style %s\n", v);
                 return 2;
             }
-            b.style = !strcmp(v, "macosx") ? RB_STARTUP_OSX : RB_STARTUP_CLASSIC;
+        } else if (!strcmp(o, "--bios-cpu")) {
+            rb_bios_cpu_from_slug(v, b.bios.cpu, sizeof b.bios.cpu);
+        } else if (!strcmp(o, "--bios-ram-kb")) {
+            int r = atoi(v);
+            if (r >= 1024)
+                b.bios.ram_kb = r;
+        } else if (!strcmp(o, "--bios-disk-mb")) {
+            int d = atoi(v);
+            if (d >= 1)
+                b.bios.disk_mb = d;
+        } else if (!strcmp(o, "--bios-os")) {
+            snprintf(b.bios.os_label, sizeof b.bios.os_label, "%s", v);
+        } else if (!strcmp(o, "--bios-3d")) {
+            b.bios.has_3d = !strcmp(v, "on") || !strcmp(v, "1") || !strcmp(v, "true");
         } else if (!strcmp(o, "--checker")) {
             b.checker = strcmp(v, "auto") ? atoi(v) : 0;
         } else if (!strcmp(o, "--mm")) {
@@ -131,7 +153,8 @@ static void usage(FILE *f)
             "           (GRUB's background; S=0: the 4.5 scale) background options:\n"
             "           --pixel-scale auto|N  configured pixel scale (guest layout)\n"
             "           --checker N|auto      pattern scale (auto: DPI-aware from --mm)\n"
-            "           --style classic|macosx  preboot presentation for the selected Mac\n"
+            "           --style classic|macosx|pippin|winpc  preboot presentation for the selected guest\n"
+            "           --bios-cpu STR --bios-ram-kb N --bios-disk-mb N --bios-os STR --bios-3d on|off\n"
             "           --mm WxH              physical size of the display\n"
             "           --rotation 0|90|180|270  panel content rotation (W H are the scanout)\n"
             "           --progress on|off     draw the startup indicator (default off)\n"

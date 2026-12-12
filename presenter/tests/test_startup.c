@@ -9,7 +9,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "bios_splash.h"
 #include "checker.h"
+#include "png.h"
 #include "png.h"
 #include "rbtest.h"
 #include "scale.h"
@@ -708,11 +710,72 @@ static void test_pippin_reveal(void)
     for (int y = 90; y < 150; y++)
         for (int x = 120; x < 200; x++)
             fr[y * w + x] = 0x00e0e0e0u;
-    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 400));
-    CHECK(!rb_startup_pippin_inspect(&pr, fr, w, h, w, 430));
-    CHECK(rb_startup_pippin_inspect(&pr, fr, w, h, w, 448));
+    CHECK_EQ(rb_startup_pippin_inspect(&pr, fr, w, h, w, 400), false);
+    CHECK_EQ(rb_startup_pippin_inspect(&pr, fr, w, h, w, 430), false);
+    CHECK_EQ(rb_startup_pippin_inspect(&pr, fr, w, h, w, 448), true);
     CHECK(pr.detected);
     free(fr);
+}
+
+static void test_bios_winpc(void)
+{
+    struct rb_boot_startup o;
+    rb_cmdline_startup("retroboot.startup_style=winpc retroboot.bios_cpu=pentium2-350 "
+                       "retroboot.bios_ram_kb=131072 retroboot.bios_disk_mb=4096 retroboot.progress=on",
+                       &o);
+    CHECK_EQ(o.style, RB_STARTUP_WINPC);
+    CHECK_EQ(o.progress, 1);
+    CHECK(!strcmp(o.bios.cpu, "Pentium(R) II 350MHz"));
+    CHECK_EQ(o.bios.ram_kb, 131072);
+    CHECK_EQ(o.bios.disk_mb, 4096);
+
+    char cpu[64];
+    rb_bios_cpu_from_slug("486dx4-100", cpu, sizeof cpu);
+    CHECK(!strcmp(cpu, "486DX4-100MHz"));
+    rb_bios_cpu_from_slug("pentium-200", cpu, sizeof cpu);
+    CHECK(!strcmp(cpu, "Pentium 200MHz MMX"));
+
+    /* Bit-identical handoff between rb_boot_background_render and rb_bios_render */
+    struct {
+        int W, H, s, k;
+    } dims[] = {{1280, 720, 1, 1}, {1920, 1080, 1, 2}, {3840, 2160, 2, 5}, {720, 1280, 1, 1}};
+    for (size_t i = 0; i < sizeof dims / sizeof dims[0]; i++) {
+        int ox = 0, oy = 0, dw = 0, dh = 0, k = 0;
+        rb_bios_geometry(dims[i].W, dims[i].H, &ox, &oy, &dw, &dh, &k);
+        CHECK_EQ(k, dims[i].k);
+        CHECK(dw == RB_BIOS_W * k && dh == RB_BIOS_H * k);
+        CHECK(ox >= 0 && oy >= 0 && ox + dw <= dims[i].W && oy + dh <= dims[i].H);
+    }
+
+    const int W = 1280, H = 720;
+    size_t n = (size_t)W * H;
+    uint32_t *grub = malloc(n * 4), *p20 = malloc(n * 4), *p60 = malloc(n * 4), *p100 = malloc(n * 4);
+    struct rb_boot_background b = {.w = W, .h = H, .s = 1, .style = RB_STARTUP_WINPC, .indicator = true, .value = 0.0};
+    b.bios = o.bios;
+    CHECK_EQ(rb_boot_background_render(&b, grub), 0);
+    rb_bios_render(p20, W, W, H, (rb_rect){0, 0, W, H}, &o.bios, 0.20);
+    rb_bios_render(p60, W, W, H, (rb_rect){0, 0, W, H}, &o.bios, 0.60);
+    rb_bios_render(p100, W, W, H, (rb_rect){0, 0, W, H}, &o.bios, 1.00);
+    CHECK_EQ(grub[0], 0x00000000u);
+    CHECK(memcmp(p20, p60, n * 4) != 0);
+    CHECK(memcmp(p60, p100, n * 4) != 0);
+
+    uint32_t *bios0 = malloc(n * 4);
+    rb_bios_render(bios0, W, W, H, (rb_rect){0, 0, W, H}, &o.bios, 0.0);
+    CHECK_EQ(memcmp(grub, bios0, n * 4), 0);
+
+    /* Non-black header/badge pixels present inside the VGA area */
+    int lit = 0;
+    for (size_t idx = 0; idx < n; idx++)
+        if (p100[idx] != 0)
+            lit++;
+    CHECK(lit > 5000);
+
+    free(grub);
+    free(p20);
+    free(p60);
+    free(p100);
+    free(bios0);
 }
 
 int main(void)
@@ -729,5 +792,6 @@ int main(void)
     test_cmdline();
     test_osx_scene();
     test_pippin_reveal();
+    test_bios_winpc();
     TEST_DONE();
 }

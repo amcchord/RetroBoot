@@ -146,5 +146,9 @@ int main(void)
     CHECK(!strcmp(u, "."));
     CHECK_EQ(rb_evdev_to_rbui_fallback(KEY_KPENTER, false, u), RBUI_KEY_KP_ENTER);
     CHECK(!strcmp(u, ""));
+    CHECK_EQ(rb_qcode_for_guest(RB_Q_META_L, true, false), RB_Q_ALT);
+    CHECK_EQ(rb_qcode_for_guest(RB_Q_META_L, true, true), RB_Q_META_L);
+    CHECK_EQ(rb_qcode_for_guest(RB_Q_META_R, true, true), RB_Q_META_R);
+    CHECK_EQ(rb_qcode_for_guest(RB_Q_ALT, true, true), RB_Q_ALT);
     TEST_DONE();
 }

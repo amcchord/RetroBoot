@@ -3,6 +3,8 @@
 // RetroBoot's original pixel art in the same palette (see icons.js).
 
 import { bundleIcon, onPlatinum } from './platinum.js';
+import { isWinTheme, win98BundleIcon, onWin98Bundle } from './theme.js';
+import { win98PixelIcon } from './icons_win98.js';
 
 const PALETTE = { '#': 'ink', g: 'mid', l: 'light', w: 'white', b: 'blue', d: 'navy', y: 'yellow', r: 'red', G: 'green' };
 
@@ -221,9 +223,14 @@ function pixelSvg(rows, size) {
   return `${out}</svg>`;
 }
 
-/** Markup for a list-view icon (16 px): the user's Mac OS icon when the bundle has it. */
+/** Markup for a list-view icon (16 px): Win98 icon when active, else Platinum bundle / pixel art. */
 export function fileIcon(name, size = 16) {
   const kind = PIXELS[name] ? name : 'document';
+  if (isWinTheme()) {
+    const b = win98BundleIcon(kind, size);
+    if (b) return `<img class="win98-icon pt-icon" src="${b.src}" width="${b.px}" height="${b.px}" alt="" draggable="false">`;
+    return win98PixelIcon(kind, size).replace('<svg ', `<svg data-win98-file="${encodeURIComponent(kind)}" `);
+  }
   const b = BUNDLE[kind] ? bundleIcon(BUNDLE[kind], size) : null;
   if (b) return `<img class="pt-icon" src="${b.src}" width="16" height="16" alt="" draggable="false">`;
   const key = `${kind}:${size}`;
@@ -233,7 +240,17 @@ export function fileIcon(name, size = 16) {
   return cache.get(key);
 }
 
+onWin98Bundle(() => {
+  if (!isWinTheme()) return;
+  for (const svg of document.querySelectorAll('svg[data-win98-file]')) {
+    const kind = decodeURIComponent(svg.dataset.win98File);
+    const b = win98BundleIcon(kind, Number(svg.getAttribute('width')) || 16);
+    if (b) svg.outerHTML = `<img class="win98-icon pt-icon" src="${b.src}" width="${b.px}" height="${b.px}" alt="" draggable="false">`;
+  }
+});
+
 onPlatinum(() => {
+  if (isWinTheme()) return;
   for (const svg of document.querySelectorAll('svg[data-platinum-file]')) {
     const kind = decodeURIComponent(svg.dataset.platinumFile);
     const b = BUNDLE[kind] ? bundleIcon(BUNDLE[kind], Number(svg.getAttribute('width')) || 16) : null;

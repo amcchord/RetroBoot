@@ -58,9 +58,16 @@ def family_of(machine_id: str | None) -> tuple[str | None, int | None]:
 
 def os_label(version: str | None) -> str | None:
     """A catalog's bare "9.2.2" reads "Mac OS 9.2.2", "6.0.8" / "7.5.5" reads "System ...";
-    "Copland D11E4" stays."""
+    "Copland D11E4" and Windows labels stay recognizable."""
     if not version:
         return None
+    low = version.strip().lower()
+    if low in ("win98", "98", "98 se", "windows 98", "windows 98 se"):
+        return "Windows 98 SE"
+    if low in ("win95", "95", "95 osr2", "windows 95"):
+        return "Windows 95"
+    if low in ("win311", "3.11", "wfw 3.11", "windows 3.11"):
+        return "Windows for Workgroups 3.11"
     if re.fullmatch(r"10\.[2345](?:\.\d+)*", version):
         return f"Mac OS X {version}"
     if version[:1].isdigit():
@@ -129,10 +136,13 @@ def entry_family(entry: dict) -> str:
     """The capability-filtered catalog kind; OS X is separate so an older emulator
     never downloads a Mac that would receive classic disk preparation."""
     from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_TEMPLATE_FAMILY,
-                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES)
+                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, TEMPLATE_FAMILIES, WINPC,
+                           WIN_PROFILES, WIN_TEMPLATE_FAMILY)
     fam = entry.get("machineFamily") or entry.get("machine_family") or entry.get("family")
     if fam in (OSX_TEMPLATE_FAMILY, OSX_CATALOG_FAMILY):
         return OSX_CATALOG_FAMILY
+    if fam in (WIN_TEMPLATE_FAMILY, WINPC, *WIN_PROFILES):
+        return WINPC
     if fam in (POWERMAC, QUADRA800, COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN):
         return fam
     return TEMPLATE_FAMILIES.get(fam, POWERMAC)
@@ -146,6 +156,9 @@ OS_GROUPS = (
     ("early", "Early Macs (System 1–5)", "Original 1984–1987 black-and-white Macs"),
     ("osx", "Mac OS X", "Aqua desktop & Power Mac G5 3D (PC only)"),
     ("pippin", "Apple / Bandai Pippin", "Classic game console · Archive.org & USB games"),
+    ("win98", "Windows 98 SE", "Classic 1998 desktop & 3dfx Voodoo2 3D gaming"),
+    ("win95", "Windows 95", "Classic 1995 PC desktop · Runs on all boards"),
+    ("win311", "Windows for Workgroups 3.11", "16-bit classic desktop · Super fast on Pi Zero 2 W"),
 )
 OS_GROUP_BY_ID = {gid: (title, subtitle) for gid, title, subtitle in OS_GROUPS}
 OS_GROUP_SHORT_LABELS = {
@@ -156,29 +169,43 @@ OS_GROUP_SHORT_LABELS = {
     "early": "Early Macs (1–5)",
     "osx": "Mac OS X",
     "pippin": "Pippin",
+    "win98": "Windows 98",
+    "win95": "Windows 95",
+    "win311": "Windows 3.11",
 }
 
 
 def friendly_family_label(family: str | None) -> str | None:
     """Plain-English hardware label for non-expert UI cards and lists."""
-    from .machines import COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC_G5, QUADRA800
+    from .machines import COMPACT_68K, OLDWORLD_PPC, PIPPIN, POWERMAC_G5, QUADRA800, WINPC
     return {
         QUADRA800: "Color 68k",
         COMPACT_68K: "Compact Mac",
         OLDWORLD_PPC: "Power Mac",
         POWERMAC_G5: "Power Mac G5",
         PIPPIN: "Apple Pippin",
+        WINPC: "Windows PC",
     }.get(family)
 
 
 def os_group(entry) -> str:
     """Classify a catalog entry, Listed item, or Choice into its shared OS group id."""
-    from .machines import COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, PIPPIN, POWERMAC_G5, QUADRA800
+    from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, PIPPIN, POWERMAC_G5,
+                           QUADRA800, WINPC, WIN_PROFILES)
     e = _item_entry(entry)
     if not isinstance(e, dict):
         e = entry if isinstance(entry, dict) else {}
     fam = entry_family(e)
     guest_os = str(e.get("guest_os") or e.get("guestOS") or "").lower()
+    if fam == WINPC or guest_os in WIN_PROFILES:
+        if guest_os in WIN_PROFILES:
+            return guest_os
+        wtext = f"{e.get('osVersion') or ''} {e.get('name') or ''} {e.get('id') or ''}".lower()
+        if "3.11" in wtext or "win311" in wtext or "311" in wtext or "workgroups" in wtext:
+            return "win311"
+        if "95" in wtext or "win95" in wtext:
+            return "win95"
+        return "win98"
     if fam == PIPPIN or guest_os == "pippin":
         return "pippin"
     if fam in (OSX_CATALOG_FAMILY, POWERMAC_G5) or guest_os.startswith("macosx-"):
@@ -370,11 +397,11 @@ def recommended(items):
 
 
 def runnable_families(paths, platform=None) -> set[str]:
-    """The kinds of Mac this computer can start: Power Macs always, 68k Macs with the 68k
-    emulator package, Compact 68k, Old World PPC, OS X, Power Mac G5, and Apple Pippin when capable."""
-    from . import compact68k, g5, oldworld, pippin
+    """The kinds of Mac/PC this computer can start: Power Macs always, 68k Macs with the 68k
+    emulator package, Compact 68k, Old World PPC, OS X, Power Mac G5, Apple Pippin, and Windows PC when capable."""
+    from . import compact68k, g5, oldworld, pippin, winpc
     from .machines import (COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY,
-                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800)
+                           PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800, WINPC)
     from .osx import package_capable as osx_capable
     from .quadra import package_present
     families = {POWERMAC, QUADRA800} if package_present(paths) else {POWERMAC}
@@ -382,6 +409,7 @@ def runnable_families(paths, platform=None) -> set[str]:
     g5_pkg = getattr(paths, "qemu_g5_package", None)
     ppc_pkg = getattr(paths, "qemu_package", None)
     m68k_pkg = getattr(paths, "qemu_m68k_package", None)
+    x86_pkg = getattr(paths, "qemu_x86_package", None)
     if m68k_pkg is not None and compact68k.package_capable(m68k_pkg):
         families.add(COMPACT_68K)
     if ppc_pkg is not None and oldworld.package_capable(ppc_pkg):
@@ -392,6 +420,8 @@ def runnable_families(paths, platform=None) -> set[str]:
         families.add(POWERMAC_G5)
     if ppc_pkg is not None and pippin.package_capable(ppc_pkg):
         families.add(PIPPIN)
+    if x86_pkg is not None and winpc.package_capable(x86_pkg):
+        families.add(WINPC)
     if platform is None:
         return families
     # The catalog separates OS X by package capability; the board policy names
@@ -400,11 +430,22 @@ def runnable_families(paths, platform=None) -> set[str]:
             if (POWERMAC if kind == OSX_CATALOG_FAMILY else kind) in platform.machine_families}
 
 
-def runnable(results: list[tuple[str, list[dict]]], families: set[str] | None) -> list[tuple[str, list[dict]]]:
-    """``results`` without the entries for a kind of Mac this computer can't start."""
-    if families is None:
-        return results
-    return [(sid, [e for e in entries or [] if entry_family(e) in families]) for sid, entries in results]
+def runnable(results: list[tuple[str, list[dict]]], families: set[str] | None, platform=None) -> list[tuple[str, list[dict]]]:
+    """``results`` without entries this computer can't start (including Zero 2 W win98 filter)."""
+    from .machines import WINPC
+    win_profiles = set(getattr(platform, "winpc_profiles", ("win311", "win95", "win98"))) if platform is not None else None
+    out = []
+    for sid, entries in results:
+        kept = []
+        for e in entries or []:
+            fam = entry_family(e)
+            if families is not None and fam not in families:
+                continue
+            if fam == WINPC and win_profiles is not None and os_group(e) not in win_profiles:
+                continue
+            kept.append(e)
+        out.append((sid, kept))
+    return out
 
 
 class Catalogs:
@@ -498,7 +539,8 @@ class Catalogs:
         return results, errors
 
     def listing(self, results: list[tuple[str, list[dict]]]) -> list[Listed]:
-        return arrange(runnable(results, runnable_families(self.app.paths, self.app.platform)), *self.known())
+        return arrange(runnable(results, runnable_families(self.app.paths, self.app.platform), self.app.platform),
+                       *self.known())
 
     async def find(self, entry_id: str, source: str | None = None) -> tuple[str, CatalogClient, dict] | None:
         """The catalog entry ``entry_id`` (in ``source``, else the Internet catalog first, as

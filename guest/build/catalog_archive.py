@@ -109,6 +109,7 @@ def main() -> int:
     family = cfg.get('machineFamily') if isinstance(cfg, dict) else None
     compact_families = {'compact68k', 'mac128k', 'mac512k', 'macplus', 'macse', 'macclassic'}
     oldworld_families = {'oldworldPpc', 'pmac7500'}
+    winpc_families = {'windowsPC', 'winpc', 'win311', 'win95', 'win98'}
     names = ['config.json']
     if family in compact_families:
         has_disk = (a.machine_dir / 'disk.img').is_file()
@@ -125,6 +126,8 @@ def main() -> int:
             names += [n for n in ('Quadra800.rom', 'pram.img') if (a.machine_dir / n).is_file()]
         elif family in oldworld_families:
             names += [n for n in ('nvram.img', 'pram.img') if (a.machine_dir / n).is_file()]
+        elif family in winpc_families:
+            names += [n for n in ('floppy.img', 'floppy2.img') if (a.machine_dir / n).is_file()]
     if a.preview:
         names.append('preview.png')
     files = []

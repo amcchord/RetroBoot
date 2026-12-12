@@ -381,6 +381,9 @@ static const char *const kIconNames[] = {
     "monitor_page", "sound_page", "keyboard",          /* Display & Sound's bevel buttons */
     "speaker_low", "speaker_high",                     /* its volume slider (feedback art) */
     "pippin", "powermac_g5",                           /* Apple/Bandai Pippin & Power Mac G5 */
+    "winpc", "overview", "floppy", "machine", "devices",
+    "recovery", "battery", "files", "screen", "box", "gamepad", "developer",
+    "speaker_mute", "sun_low", "sun_high", "win98_start",
     NULL
 };
 
@@ -410,7 +413,35 @@ const rbi_icon *icon_get(const char *name, int size)
         if (ic->size == size) return ic;
         if (!best || ic->size > best->size) best = ic;
     }
+    if (best) return best;
+    /* Slots shared with Win98/BIOS screens (e.g. "winpc", "floppy") fall back cleanly even in Platinum. */
+    for (int i = 0; i < rbui_win98_icon_count; ++i) {
+        const rbi_icon *ic = &rbui_win98_icons[i];
+        if (strcmp(ic->name, name) != 0) continue;
+        if (ic->size == size) return ic;
+        if (!best || ic->size > best->size) best = ic;
+    }
+    if (!best && strcmp(name, "winpc") == 0) return icon_get("overview", size);
     return best;
+}
+
+const rbi_icon *icon_get_themed(const char *name, int size, int theme)
+{
+    if (!name) return NULL;
+    if (theme == RBUI_THEME_WIN98) {
+        const rbi_icon *wown = assets_win98_icon(name, size);
+        if (!wown && size > 32) wown = assets_win98_icon(name, 32);
+        if (wown) return wown;
+        const rbi_icon *best = NULL;
+        for (int i = 0; i < rbui_win98_icon_count; ++i) {
+            const rbi_icon *ic = &rbui_win98_icons[i];
+            if (strcmp(ic->name, name) != 0) continue;
+            if (ic->size == size) return ic;
+            if (!best || ic->size > best->size) best = ic;
+        }
+        if (best) return best;
+    }
+    return icon_get(name, size);
 }
 
 static void blit_icon(rb_gfx *g, const rbi_icon *ic, int x, int y, int size, int dim)
@@ -450,11 +481,11 @@ static void blit_icon(rb_gfx *g, const rbi_icon *ic, int x, int y, int size, int
         }
 }
 
-void icon_draw(rb_gfx *g, int index, int size, int x, int y, int dim)
+void icon_draw_themed(rb_gfx *g, int index, int size, int x, int y, int dim, int theme)
 {
     const char *name = icon_name(index);
     if (!name) return;
-    const rbi_icon *ic = icon_get(name, size);
+    const rbi_icon *ic = icon_get_themed(name, size, theme);
     if (ic && size > 32 && ic->size < size) {
         /* No art at 40 or 64 px (bevel buttons, Monitors' display): the 32 px icon centred. */
         int d = (size - ic->size) / 2;
@@ -464,10 +495,20 @@ void icon_draw(rb_gfx *g, int index, int size, int x, int y, int dim)
     if (ic) blit_icon(g, ic, x, y, size, dim);
 }
 
+void icon_draw(rb_gfx *g, int index, int size, int x, int y, int dim)
+{
+    icon_draw_themed(g, index, size, x, y, dim, RBUI_THEME_PLATINUM);
+}
+
+void icon_draw_named_themed(rb_gfx *g, const char *name, int size, int x, int y, int dim, int theme)
+{
+    const rbi_icon *ic = name ? icon_get_themed(name, size, theme) : NULL;
+    if (ic) blit_icon(g, ic, x, y, size, dim);
+}
+
 void icon_draw_named(rb_gfx *g, const char *name, int size, int x, int y, int dim)
 {
-    const rbi_icon *ic = name ? icon_get(name, size) : NULL;
-    if (ic) blit_icon(g, ic, x, y, size, dim);
+    icon_draw_named_themed(g, name, size, x, y, dim, RBUI_THEME_PLATINUM);
 }
 
 /* Fallback arrow if the icon tables lack a "cursor" entry (original art). */
@@ -490,18 +531,31 @@ static const char *const kArrow[16] = {
     "......KK....",
 };
 
-rb_rect cursor_bounds(int x, int y)
+rb_rect cursor_bounds_themed(int x, int y, int theme)
 {
-    const rbi_icon *ic = icon_get("cursor", 16);
+    const rbi_icon *ic = icon_get_themed("cursor", 16, theme);
     if (ic) return rr(x - ic->hot_x, y - ic->hot_y, ic->size, ic->size);
     return rr(x, y, 12, 16);
 }
 
-void cursor_draw(rb_gfx *g, int x, int y, rb_rect *bounds)
+rb_rect cursor_bounds(int x, int y)
 {
-    const rbi_icon *ic = icon_get("cursor", 16);
+    return cursor_bounds_themed(x, y, RBUI_THEME_PLATINUM);
+}
+
+void cursor_draw_themed(rb_gfx *g, int x, int y, rb_rect *bounds, int theme)
+{
+    const rbi_icon *ic = icon_get_themed("cursor", 16, theme);
     if (ic) {
         blit_icon(g, ic, x - ic->hot_x, y - ic->hot_y, ic->size, 0);
+    } else if (theme == RBUI_THEME_WIN98) {
+        /* Win98 classic arrow: crisp white body with 1-px black outline. */
+        for (int r = 0; r < 16; ++r)
+            for (int c = 0; kArrow[r][c]; ++c) {
+                char ch = kArrow[r][c];
+                if (ch == 'K') g_pixel(g, x + c, y + r, C_BLACK);
+                else if (ch == 'W') g_pixel(g, x + c, y + r, C_WHITE);
+            }
     } else {
         /* The fallback art uses K for the outline and W for the fill; invert
          * it so the arrow is black with a white outline. */
@@ -512,5 +566,10 @@ void cursor_draw(rb_gfx *g, int x, int y, rb_rect *bounds)
                 else if (ch == 'W') g_pixel(g, x + c, y + r, C_BLACK);
             }
     }
-    if (bounds) *bounds = cursor_bounds(x, y);
+    if (bounds) *bounds = cursor_bounds_themed(x, y, theme);
+}
+
+void cursor_draw(rb_gfx *g, int x, int y, rb_rect *bounds)
+{
+    cursor_draw_themed(g, x, y, bounds, RBUI_THEME_PLATINUM);
 }

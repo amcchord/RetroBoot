@@ -203,7 +203,7 @@ def configured_family(path=SETTINGS, machines=MACHINES):
 
 
 def configured_style(path=SETTINGS, machines=MACHINES):
-    """The selected Mac owns its preboot style; absent/invalid profiles stay classic."""
+    """The selected guest owns its preboot style; absent/invalid profiles stay classic."""
     try:
         with open(path) as f:
             data = json.load(f)
@@ -213,6 +213,8 @@ def configured_style(path=SETTINGS, machines=MACHINES):
             return 'classic'
         with open(os.path.join(machines, mid, 'machine.json')) as f:
             meta = json.load(f)
+        if meta.get('family') == 'winpc':
+            return 'winpc'
         profile = (meta.get('template') or {}).get('guestOS')
         if meta.get('schema_version') == 3 and meta.get('family', 'powermac') == 'powermac' and \
                 (meta.get('template') or {}).get('machineFamily') == 'powerMacOSX' and \
@@ -221,6 +223,38 @@ def configured_style(path=SETTINGS, machines=MACHINES):
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     return 'classic'
+
+
+def configured_bios(path=SETTINGS, machines=MACHINES):
+    """Return (cpu_slug, ram_kb, disk_mb) for winpc machines, or None otherwise."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        values = data.get('desired') or data.get('applied') or data.get('settings') or {}
+        mid = values.get('machine.active')
+        if not isinstance(mid, str) or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,99}', mid):
+            return None
+        with open(os.path.join(machines, mid, 'machine.json')) as f:
+            meta = json.load(f)
+        if meta.get('family') != 'winpc':
+            return None
+        tmpl = meta.get('template') or {}
+        raw_cpu = meta.get('cpu') or tmpl.get('cpu') or 'pentium2-350'
+        cpu = re.sub(r'[^a-zA-Z0-9._-]', '-', str(raw_cpu)).strip('-') or 'pentium2-350'
+        ram_kb = meta.get('ram_kb')
+        if not isinstance(ram_kb, int) or ram_kb <= 0:
+            ram_mb = meta.get('ram_mb') or tmpl.get('ram_mb') or 128
+            ram_kb = int(ram_mb) * 1024 if isinstance(ram_mb, (int, float)) and ram_mb > 0 else 131072
+        disk_mb = meta.get('disk_mb') or meta.get('disk_size_mb') or tmpl.get('disk_mb')
+        if (not isinstance(disk_mb, (int, float)) or disk_mb <= 0) and isinstance(meta.get('disks'), list):
+            for d in meta['disks']:
+                if isinstance(d, dict) and isinstance(d.get('size_mb'), (int, float)) and d['size_mb'] > 0:
+                    disk_mb = int(d['size_mb'])
+                    break
+        disk_mb = int(disk_mb) if isinstance(disk_mb, (int, float)) and disk_mb > 0 else 4096
+        return (cpu, ram_kb, disk_mb)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return ('pentium2-350', 131072, 4096)
 
 
 def startup_card_size(path=GRAPHICS, settings=SETTINGS):
@@ -390,8 +424,10 @@ def main(argv):
         print(f'rb-bootdisplay: invalid pixel scale {pixel_scale!r}', file=sys.stderr)
         return 2
     progress, guest_size = configured_startup(settings)
-    style = configured_style(settings, option(argv, '--machines', MACHINES))
-    family = configured_family(settings, option(argv, '--machines', MACHINES))
+    machines = option(argv, '--machines', MACHINES)
+    style = configured_style(settings, machines)
+    family = configured_family(settings, machines)
+    bios = configured_bios(settings, machines) if style == 'winpc' else None
     if style == 'macosx':
         progress = False
     if '--initial' in argv:
@@ -435,13 +471,17 @@ def main(argv):
              '--progress', 'on' if progress else 'off', '--guest-size', guest_size]
     if style != 'classic':
         extra += ['--style', style]
+    if bios:
+        extra += ['--bios-cpu', bios[0], '--bios-ram-kb', str(bios[1]), '--bios-disk-mb', str(bios[2])]
     if mm:
         extra += ['--mm', f'{mm[0]}x{mm[1]}']
-    if art and progress:
+    if art and progress and style != 'winpc':
         extra += ['--art', art]
     # What the background depends on is part of display.cfg, so any change rewrites it.
-    inputs = {'mm': mm, 'rotation': rot, 'art': art_hash if progress else None, 'pattern': PATTERN_VERSION,
-              'style': style}
+    inputs = {'mm': mm, 'rotation': rot, 'art': art_hash if (progress and style != 'winpc') else None,
+              'pattern': PATTERN_VERSION, 'style': style}
+    if bios:
+        inputs['bios'] = {'cpu': bios[0], 'ram_kb': bios[1], 'disk_mb': bios[2]}
 
     def config_text(checker_scale, indicator, initrd):
         lines = ['# Written by rb-bootdisplay from the boot framebuffer; do not edit.',
@@ -455,6 +495,10 @@ def main(argv):
                  f'set rb_startup_ms={startup_ms or 0}',
                  f'set rb_rotation={user_rot}',
                  f'# inputs {json.dumps(inputs, sort_keys=True)}']
+        if bios:
+            lines.append(f'set rb_bios_cpu={bios[0]}')
+            lines.append(f'set rb_bios_ram_kb={bios[1]}')
+            lines.append(f'set rb_bios_disk_mb={bios[2]}')
         if initrd:
             lines.append(f'set rb_startup_initrd=/grub/retroboot/{initrd}')
         if fb['type'] == 'vesa':

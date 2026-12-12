@@ -647,7 +647,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
 
     async def test_first_boot_hero_13_mac_library_and_paused_resume(self):
         entries = validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))
-        self.assertEqual(len(entries), 29)
+        self.assertEqual(len(entries), 35)
 
         # Installer ChooseMacs hero + full 13-Mac library + active Add/Remove (#9, #47).
         app = _FakeApp(self.root)

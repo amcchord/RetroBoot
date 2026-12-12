@@ -39,6 +39,8 @@ import importlib
 import inspect
 import logging
 import os
+import shutil
+import struct
 import sys
 import time
 from pathlib import Path
@@ -142,11 +144,54 @@ class GuestPrep:
         return {"result": "applied", "report": report, "seconds": round(time.monotonic() - t0, 3)}
 
     def for_family(self, family: str) -> dict:
-        """The preparation calls for a Mac of ``family`` (machines.FAMILIES)."""
+        """The preparation calls for a machine of ``family`` (machines.FAMILIES)."""
+        if family == "winpc":
+            return {"apply": self.apply_winpc, "repair": self.repair_winpc, "version": self.version_winpc}
         if family == "quadra800":
             return {"apply": self.apply_68k, "repair": self.repair_68k, "version": self.version_68k,
                     "idle_available": self.idle_available_68k}
         return {"apply": self.apply, "repair": self.repair, "version": self.version}
+
+    @staticmethod
+    def version_winpc() -> int | None:
+        return None
+
+    async def apply_winpc(self, image: Path) -> dict:
+        return {"result": UNAVAILABLE, "reason": "Windows PC manages its own filesystem"}
+
+    async def repair_winpc(self, image: Path) -> dict:
+        """Repair a stopped Windows PC FAT16/FAT32 disk with ``fsck.fat -a`` (never HFS+)."""
+        t0 = time.monotonic()
+        fsck_bin = shutil.which("fsck.fat")
+        if not fsck_bin:
+            return {"result": UNAVAILABLE, "reason": "fsck.fat not available"}
+        part = await asyncio.to_thread(_fat_partition_range, Path(image))
+        if part is None:
+            return {"result": UNAVAILABLE, "reason": "no FAT16/FAT32 partition found"}
+        offset, sizelimit = part
+        if offset == 0:
+            rc, out, err = await run_cmd([fsck_bin, "-a", str(image)], timeout=60.0)
+            lines = ((out or "") + "\n" + (err or "")).strip().splitlines()
+            return {"result": "ok" if rc in (0, 1) else "failed", "seconds": round(time.monotonic() - t0, 3),
+                    "output": lines[-6:]}
+        losetup_bin = shutil.which("losetup")
+        if not losetup_bin:
+            return {"result": UNAVAILABLE, "reason": "losetup not available"}
+        rc_lo, out_lo, err_lo = await run_cmd([
+            losetup_bin, "--find", "--show",
+            "-o", str(offset), "--sizelimit", str(sizelimit), str(image),
+        ], timeout=15.0)
+        loop_dev = (out_lo or "").strip().splitlines()[-1].strip() if rc_lo == 0 and out_lo else ""
+        if rc_lo != 0 or not loop_dev.startswith("/dev/"):
+            return {"result": "failed", "error": (err_lo or out_lo or "losetup failed").strip()[:300],
+                    "seconds": round(time.monotonic() - t0, 3)}
+        try:
+            rc, out, err = await run_cmd([fsck_bin, "-a", loop_dev], timeout=60.0)
+            lines = ((out or "") + "\n" + (err or "")).strip().splitlines()
+            return {"result": "ok" if rc in (0, 1) else "failed", "seconds": round(time.monotonic() - t0, 3),
+                    "output": lines[-6:]}
+        finally:
+            await run_cmd([losetup_bin, "-d", loop_dev], timeout=10.0)
 
     async def repair(self, image: Path) -> dict:
         ok, why = self.available()
@@ -230,7 +275,9 @@ class GuestPrep:
         except FileNotFoundError:
             pass
         t0 = time.monotonic()
-        rc, _, err = await run_cmd(["cp", "--reflink=auto", "--sparse=always", str(image), str(copy)], timeout=3600)
+        cp_cmd = ["cp", str(image), str(copy)] if sys.platform == "darwin" else [
+            "cp", "--reflink=auto", "--sparse=always", str(image), str(copy)]
+        rc, _, err = await run_cmd(cp_cmd, timeout=3600)
         if rc != 0:
             copy.unlink(missing_ok=True)
             return None, {"result": "failed", "error": f"copy failed: {err.strip()[:200]}"}
@@ -390,3 +437,28 @@ class GuestPrep:
         if isinstance(res, dict):
             return {**res, "seconds": round(time.monotonic() - t0, 3)}
         return {"result": str(res), "seconds": round(time.monotonic() - t0, 3)}
+
+
+FAT_PARTITION_TYPES = frozenset({0x01, 0x04, 0x06, 0x0B, 0x0C, 0x0E})
+
+
+def _fat_partition_range(image: Path) -> tuple[int, int] | None:
+    """Return ``(offset_bytes, size_bytes)`` for the first FAT16/FAT32 partition, or ``(0, len)``."""
+    try:
+        st_size = image.stat().st_size
+        with open(image, "rb") as f:
+            head = f.read(512)
+    except OSError:
+        return None
+    if len(head) < 512 or head[510:512] != b"\x55\xaa":
+        return None
+    if b"FAT" in head[54:62] or b"FAT32" in head[82:90]:
+        return 0, st_size
+    for i in range(4):
+        ent = head[446 + i * 16:462 + i * 16]
+        ptype = ent[4]
+        if ptype in FAT_PARTITION_TYPES:
+            lba_start, sectors = struct.unpack_from("<II", ent, 8)
+            if lba_start > 0 and sectors > 0:
+                return lba_start * 512, sectors * 512
+    return None

@@ -374,7 +374,7 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             lst = next((x for x in items if x.get("type") == "list" and x.get("id") == "system"), None)
             self.assertIsNotNone(lst)
             vals = [opt["id"] for opt in lst["items"]]
-            self.assertEqual(vals, ["mac", "pippin"])
+            self.assertEqual(vals, ["mac", "winpc", "pippin"])
 
             # Non-OOBE empty setup still opens SetupWelcome directly (preserves FirstTimeSetup/bluetooth/wifi tests)
             app.first_boot = False
@@ -402,7 +402,7 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             self.assertIn("x86_64", all_text)
             lst = next(x for x in _flatten_items(doc) if x.get("type") == "list" and x.get("id") == "system")
             vals = [o["id"] for o in lst["items"]]
-            self.assertEqual(vals, ["mac", "pippin"])
+            self.assertEqual(vals, ["mac", "winpc", "pippin"])
         finally:
             app_pi4._td.cleanup()
 
@@ -758,7 +758,7 @@ class TestPanelIconsValid(unittest.TestCase):
             "mac", "disk", "cd", "folder", "network", "wifi", "web", "wrench", "stop",
             "caution", "note", "display", "sound", "power", "usb", "lock", "bluetooth",
             "startup", "update", "clock", "profiler", "printer", "chip", "monitor_page",
-            "sound_page", "keyboard", "speaker_low", "speaker_high", "pippin", "powermac_g5",
+            "sound_page", "keyboard", "speaker_low", "speaker_high", "pippin", "powermac_g5", "winpc",
         }
         if gfx_c.exists():
             src = gfx_c.read_text()

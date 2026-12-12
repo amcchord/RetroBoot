@@ -357,6 +357,11 @@ void rb_startup_scene_style(uint32_t *px, int stride_px, int W, int H, rb_rect c
                 px[(size_t)y * stride_px + x] = RB_OSX_BOOT_GRAY;
         return;
     }
+    if (style == RB_STARTUP_WINPC) {
+        double p = fill > 0 ? (double)fill / (double)RB_BAR_STEPS : 0.0;
+        rb_bios_render(px, stride_px, W, H, r, NULL, p);
+        return;
+    }
     rb_checker_fill_at(px, stride_px, r.x, r.y, r.w, r.h, cs, rb_startup_anchor(g));
     if (indicator && g->valid && style == RB_STARTUP_CLASSIC)
         rb_startup_draw(px, stride_px, W, H, r, g, a, fill, lit);
@@ -413,6 +418,10 @@ void rb_startup_panel_background(uint32_t *px, int stride_px, int W, int H, int 
         for (int y = 0; y < H; y++)
             for (int x = 0; x < W; x++)
                 px[(size_t)y * stride_px + x] = RB_OSX_BOOT_GRAY;
+    } else if (style == RB_STARTUP_WINPC) {
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                px[(size_t)y * stride_px + x] = RB_WIN98_DESKTOP_TEAL;
     } else {
         rb_checker_fill_units(px, stride_px, 0, 0, W, H, cm, scale);
     }
@@ -748,10 +757,17 @@ void rb_cmdline_startup(const char *cmdline, struct rb_boot_startup *o)
 {
     memset(o, 0, sizeof *o);
     o->progress = -1;
+    rb_bios_config_default(&o->bios);
     size_t n;
     const char *v;
-    if ((v = cmdline_value(cmdline, "retroboot.startup_style=", &n)) && n == 6 && !strncmp(v, "macosx", 6))
-        o->style = RB_STARTUP_OSX;
+    if ((v = cmdline_value(cmdline, "retroboot.startup_style=", &n))) {
+        if (n == 6 && !strncmp(v, "macosx", 6))
+            o->style = RB_STARTUP_OSX;
+        else if (n == 6 && !strncmp(v, "pippin", 6))
+            o->style = RB_STARTUP_PIPPIN;
+        else if (n == 5 && !strncmp(v, "winpc", 5))
+            o->style = RB_STARTUP_WINPC;
+    }
     if ((v = cmdline_value(cmdline, "retroboot.progress=", &n))) {
         if ((n == 2 && !strncmp(v, "on", 2)) || (n == 1 && v[0] == '1'))
             o->progress = 1;
@@ -777,6 +793,17 @@ void rb_cmdline_startup(const char *cmdline, struct rb_boot_startup *o)
         o->checker_scale = (int)x;
     if ((v = cmdline_value(cmdline, "retroboot.startup_ms=", &n)) && parse_uint(v, n, 3600000ull, &x) && x >= 1)
         o->startup_ms = x;
+    if ((v = cmdline_value(cmdline, "retroboot.bios_ram_kb=", &n)) && parse_uint(v, n, 4194304ull, &x) && x >= 1024)
+        o->bios.ram_kb = (int)x;
+    if ((v = cmdline_value(cmdline, "retroboot.bios_disk_mb=", &n)) && parse_uint(v, n, 2097152ull, &x) && x >= 1)
+        o->bios.disk_mb = (int)x;
+    if ((v = cmdline_value(cmdline, "retroboot.bios_cpu=", &n)) && n > 0) {
+        char slug[64];
+        size_t copy = n < sizeof slug - 1 ? n : sizeof slug - 1;
+        memcpy(slug, v, copy);
+        slug[copy] = 0;
+        rb_bios_cpu_from_slug(slug, o->bios.cpu, sizeof o->bios.cpu);
+    }
 }
 
 void rb_boot_startup(const char *path, struct rb_boot_startup *o)

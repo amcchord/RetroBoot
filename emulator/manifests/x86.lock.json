@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "flavor": "x86",
+  "package": "linux-x86",
+  "package_revision": "r1",
+  "target_list": "i386-softmmu",
+  "binary": "qemu-system-i386",
+  "note": "x86 PC (i440FX/PIIX4 & Q35) emulator package for Windows 3.11/95/98 SE. Uses pinned QEMU 11.0.2 and ClassicMac pins with RetroBoot display backend, TCG hot-data/notdirty fast paths, 3dfx Voodoo 2 PCI (121a:0002, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux), rb-wifi-pci (ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873), rb-battery (0x5300 I/O + power.sock), quiet SeaBIOS (APM 1.2), and ACPI SSDT.",
+  "classicmac": {
+    "url": "https://github.com/amcchord/ClassicMac.git",
+    "commit": "3e245943fba0d18af875a8a3a50a148a6d865535"
+  },
+  "qemu": {
+    "url": "https://gitlab.com/qemu-project/qemu.git",
+    "tag": "v11.0.2",
+    "commit": "e545d8bb9d63e9dd61542b88463183314cff9482"
+  },
+  "seabios": {
+    "url": "https://gitlab.com/qemu-project/seabios.git/",
+    "commit": "b52ca86e094d19b58e2304417787e96b940e39c6",
+    "config": "roms/config.seabios-256k",
+    "patch": "emulator/x86/seabios-retroboot-quiet-apm.patch",
+    "patch_sha256": "470d37ed683f20b8e986e2adecbbb71f34a7ffbaea31631522248a06e3e41eb8"
+  },
+  "acpi": {
+    "asl": "emulator/x86/acpi-rb-battery.asl",
+    "asl_sha256": "a3e80a8b3d8e3cf0b510a565667a1e6d4227c128a784320fdd681b284c0fc884",
+    "output": "acpi-rb-battery.aml"
+  },
+  "classicmac_patches": [
+    {
+      "path": "powermac/tcg-graphics-fast-path.patch",
+      "sha256": "1ccfd107eae5b41ae4faa0d1bb95a889ba5f9f893cb8b45649f768679b5c96ae",
+      "purpose": "target-generic TCG code_coverage per-page store summary (shared with PPC and m68k locks)",
+      "files": [
+        "accel/tcg/cputlb.c",
+        "accel/tcg/tb-maint.c"
+      ]
+    }
+  ],
+  "retroboot_patches": [
+    {
+      "path": "emulator/patches/retroboot-display.patch",
+      "sha256": "7f20297d94b8b29ce1218f1391fc9561ea5a9049702fe9e401c11a0a071b29bb",
+      "shared_with_ppc": true,
+      "purpose": "QEMU UI backend -display retroboot,socket=PATH",
+      "files": [
+        "meson.build",
+        "qapi/ui.json",
+        "ui/meson.build",
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-display-idle-refresh.patch",
+      "sha256": "caf2b3c89f1e50141aa8c51d6ce81f5d7326083c20ac515f508b89d053c24a3b",
+      "shared_with_ppc": true,
+      "purpose": "-display retroboot,idle-refresh=MS",
+      "files": [
+        "qapi/ui.json",
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/qemu-char-socket-reconnect-yank.patch",
+      "sha256": "b9a1b261da6a51ee6cc5b84024ea8a445a5eda3c7b9d968759cf3c33a26163e1",
+      "shared_with_ppc": true,
+      "purpose": "upstream backport ddf5738503e2: failed reconnect of socket chardev does not abort QEMU",
+      "files": [
+        "chardev/char-socket.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-relative-pointer.patch",
+      "sha256": "14fc877980b0c4a7ad3757ed579670f3623e5da9dbe8002184c9f8ac897a2ba1",
+      "shared_with_ppc": true,
+      "purpose": "display message 22 (relative pointer deltas) and pointer-mode events",
+      "files": [
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-tcg-notdirty-fast.patch",
+      "sha256": "5e05b4a32c527a35e29cabfed149d80df52e55a749be574e066d1eb33fcd4afb",
+      "shared_with_ppc": false,
+      "purpose": "target-generic TCG fast path for stores into pages holding translated code",
+      "files": [
+        "accel/tcg/cputlb.c",
+        "include/system/physmem.h",
+        "system/physmem.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-tcg-hot-data-pages.patch",
+      "sha256": "4be2c60cbb8e12c4910e329992a7817c89c0a31c1ac73ed2da274ba8c7527b32",
+      "shared_with_ppc": true,
+      "purpose": "TCG hot data pages (-accel tcg,x-hot-data-writes=64)",
+      "files": [
+        "accel/tcg/internal-common.h",
+        "accel/tcg/tb-context.h",
+        "accel/tcg/tb-maint.c",
+        "accel/tcg/tcg-all.c",
+        "accel/tcg/tcg-stats.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-battery.patch",
+      "sha256": "96e5625f0232ce44a68ad4bb2b95af480fed565dba6b809bb73aba673f65167c",
+      "shared_with_ppc": false,
+      "purpose": "RetroBoot x86 Battery ISA device (rb-battery, ioport 0x5300..0x530F, power.sock bridge, ACPI GPE SCI)",
+      "files": [
+        "hw/misc/meson.build",
+        "hw/misc/rb_battery.c",
+        "include/hw/misc/rb_battery.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-wifi-pci.patch",
+      "sha256": "c3c841377fbe673e1595b83aee9d02d6ddad6b4b7511db95a839683cde428173",
+      "shared_with_ppc": false,
+      "purpose": "RetroBoot x86 Wi-Fi PCI card (rb-wifi-pci: ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873, airport.sock JSON bridge + netdev)",
+      "files": [
+        "hw/net/meson.build",
+        "hw/net/rb_wifi_pci.c",
+        "include/hw/net/rb_wifi_pci.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-voodoo2.patch",
+      "sha256": "1945d0b27d6c72712207ec129c15f6d977d068d4bc3b3d4b9e340cf0ae6c9bca",
+      "shared_with_ppc": false,
+      "purpose": "3dfx Voodoo 2 (SST-2) PCI device (voodoo2, 121a:0002, gl=on|off, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux)",
+      "files": [
+        "hw/display/meson.build",
+        "hw/display/voodoo2.c",
+        "hw/display/voodoo2_gl.c",
+        "hw/display/voodoo2_gl.h",
+        "include/hw/display/voodoo2.h",
+        "include/ui/console.h",
+        "ui/console-priv.h",
+        "ui/console.c"
+      ]
+    }
+  ],
+  "firmware": {
+    "vgabios-stdvga.bin": {
+      "source_path": "pc-bios/vgabios-stdvga.bin",
+      "sha256": "e8fc9e55790dbe3cb31f019a3deb57206ba6c54f5e581adb2ab2677a9d391472",
+      "bytes": 39424,
+      "source": "QEMU 11.0.2 pc-bios/vgabios-stdvga.bin",
+      "binary_private_input": true
+    },
+    "vgabios-cirrus.bin": {
+      "source_path": "pc-bios/vgabios-cirrus.bin",
+      "sha256": "10ecbac600620eb589f0c6d98f3f32a073d745c8a7f390b1704155d46a6b59d7",
+      "bytes": 39424,
+      "source": "QEMU 11.0.2 pc-bios/vgabios-cirrus.bin",
+      "binary_private_input": true
+    },
+    "kvmvapic.bin": {
+      "source_path": "pc-bios/kvmvapic.bin",
+      "sha256": "cdf057a71b07e3b52b19cbe210bdefa59250d01a9810b960f7fe1f98eed95a27",
+      "bytes": 9216,
+      "source": "QEMU 11.0.2 pc-bios/kvmvapic.bin",
+      "binary_private_input": true
+    },
+    "efi-pcnet.rom": {
+      "source_path": "pc-bios/efi-pcnet.rom",
+      "sha256": "71c494fde94efa9871cf43868d7e3c8f4190e406d47a5102a2a21b36ded8a162",
+      "bytes": 157696,
+      "source": "QEMU 11.0.2 pc-bios/efi-pcnet.rom",
+      "binary_private_input": true
+    },
+    "efi-e1000.rom": {
+      "source_path": "pc-bios/efi-e1000.rom",
+      "sha256": "f37222fcdf0481bfbaf7a16d9aaf740aeb41d3d24c187801eb6e9a628cec0fc8",
+      "bytes": 159232,
+      "source": "QEMU 11.0.2 pc-bios/efi-e1000.rom",
+      "binary_private_input": true
+    },
+    "bios-256k.bin": {
+      "source": "SeaBIOS b52ca86 + emulator/x86/seabios-retroboot-quiet-apm.patch",
+      "bytes": 262144,
+      "binary_private_input": false
+    },
+    "acpi-rb-battery.aml": {
+      "source": "emulator/x86/acpi-rb-battery.asl (iasl)",
+      "sha256": "b81408b3e3a469f2087d907ca983e7ba28eb218139906c9eac226f7aad41843c",
+      "bytes": 627,
+      "binary_private_input": false
+    }
+  },
+  "features": [
+    "display-retroboot",
+    "display-idle-refresh",
+    "display-relative-pointer",
+    "char-socket-reconnect",
+    "tcg-code-coverage",
+    "tcg-notdirty-fast",
+    "tcg-hot-data-pages",
+    "x86-voodoo2-1",
+    "x86-voodoo2-egl-1",
+    "x86-wifi-pci-1",
+    "x86-battery-1",
+    "x86-seabios-quiet-apm-1",
+    "x86-acpi-battery-1"
+  ]
+}

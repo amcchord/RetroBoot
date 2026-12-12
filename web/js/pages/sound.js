@@ -4,6 +4,7 @@ import { pageHeader, notice, button, toast } from '../ui.js';
 import { store, subscribe } from '../store.js';
 import { settingsPanels, currentValue } from '../settings.js';
 import { hw } from '../words.js';
+import { osName } from '../theme.js';
 
 export const meta = { title: 'Sound', icon: 'sound' };
 
@@ -66,7 +67,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page page-narrow' },
-    pageHeader('sound', 'Sound', `Mac OS sound plays through ${hw().sound}.`),
+    pageHeader('sound', 'Sound', `${osName()} sound plays through ${hw().sound}.`),
     capEl,
     panels.el,
   );

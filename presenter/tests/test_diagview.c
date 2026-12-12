@@ -27,8 +27,10 @@ static void cfg_tests(void)
     CHECK(!c.enabled);
     rb_diag_cmdline("retroboot.diag=1 retroboot.diag=0", &c); /* the last one wins */
     CHECK(!c.enabled);
+    rb_diag_cmdline("retroboot.startup_style=winpc retroboot.diag=1", &c);
+    CHECK(c.enabled && c.winpc);
     rb_diag_cmdline("", &c);
-    CHECK(!c.enabled);
+    CHECK(!c.enabled && !c.winpc);
 }
 
 static void escape_tests(void)

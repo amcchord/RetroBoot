@@ -12,7 +12,7 @@ void rb_osd_free(struct rb_osd *o)
     memset(o, 0, sizeof *o);
 }
 
-int rb_osd_show(struct rb_osd *o, enum rb_osd_kind kind, double level, bool muted, uint64_t now_ms)
+int rb_osd_show_themed(struct rb_osd *o, enum rb_osd_kind kind, double level, bool muted, uint64_t now_ms, int theme)
 {
     int w, h;
     rbui_feedback_size(&w, &h);
@@ -31,7 +31,7 @@ int rb_osd_show(struct rb_osd *o, enum rb_osd_kind kind, double level, bool mute
         level = 1.0;
     int rk = kind == RB_OSD_BRIGHTNESS ? RBUI_FEEDBACK_BRIGHTNESS
            : kind == RB_OSD_MUTE ? RBUI_FEEDBACK_MUTE : RBUI_FEEDBACK_VOLUME;
-    rbui_draw_feedback(o->img, w, rk, level, muted);
+    rbui_draw_feedback_themed(o->img, w, rk, level, muted, theme);
     o->kind = kind;
     o->level = level;
     o->muted = muted;
@@ -39,6 +39,11 @@ int rb_osd_show(struct rb_osd *o, enum rb_osd_kind kind, double level, bool mute
     o->active = true;
     o->alpha = 255;
     return 0;
+}
+
+int rb_osd_show(struct rb_osd *o, enum rb_osd_kind kind, double level, bool muted, uint64_t now_ms)
+{
+    return rb_osd_show_themed(o, kind, level, muted, now_ms, RBUI_THEME_PLATINUM);
 }
 
 int rb_osd_alpha(const struct rb_osd *o, uint64_t now_ms)

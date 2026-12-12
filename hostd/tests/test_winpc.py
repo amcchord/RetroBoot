@@ -1,0 +1,820 @@
+"""Tests for Classic Windows PC support (winpc, power_winpc, win_share, win_oobe, theme, BIOS, API)."""
+import asyncio
+import hashlib
+import importlib.util
+import json
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+import helpers  # noqa: F401
+from retroboot import catalogs, guestnet, guestprep, machines, platform, pointer, power_winpc, schema, startup, winpc
+from retroboot.config import Config, Paths
+from retroboot.hostd import Hostd
+from retroboot.machines import WINPC, WIN_SCHEMA, LaunchOptions, Machine, MachineError, MachineRegistry, build_argv, launch_spec
+from retroboot.panel.controller import MacOptions, NewBlankDisk, Panel, RetroBootWindow, StartupDisk
+from retroboot.panel.oobe import ChooseSystemScreen
+from retroboot.panel.win_oobe import WinEditionPickerScreen, WinInstallProgressScreen, WinWelcomeScreen, WinWizardState
+from retroboot.win_share import (
+    CMD_CHECK_DIRECTORY,
+    CMD_CLOSE,
+    CMD_CREATE_DIRECTORY,
+    CMD_DELETE,
+    CMD_DELETE_DIRECTORY,
+    CMD_NEGOTIATE,
+    CMD_NT_CREATE_ANDX,
+    CMD_OPEN_ANDX,
+    CMD_READ_ANDX,
+    CMD_RENAME,
+    CMD_SEARCH,
+    CMD_SESSION_SETUP_ANDX,
+    CMD_TRANSACTION,
+    CMD_TRANSACTION2,
+    CMD_TREE_CONNECT_ANDX,
+    CMD_WRITE_ANDX,
+    DOS_ERR_NO_FILES,
+    SMB_MAGIC,
+    STATUS_ACCESS_DENIED,
+    STATUS_BAD_NETWORK_NAME,
+    STATUS_NO_MORE_FILES,
+    STATUS_OBJECT_NAME_INVALID,
+    STATUS_SUCCESS,
+    WinShareServer,
+)
+
+
+def _make_x86_pkg(root: Path, *, features: list[str] | None = None) -> Path:
+    pkg = root / "usr/lib/retroboot/qemu-x86"
+    (pkg / "bin").mkdir(parents=True, exist_ok=True)
+    (pkg / "share/qemu").mkdir(parents=True, exist_ok=True)
+    files = {}
+    for rel, data in (
+        (winpc.PACKAGE_BIN, b"fake-qemu-i386"),
+        (winpc.BIOS_FILE, b"seabios-256k"),
+        (winpc.VGABIOS_STD, b"vgabios-std"),
+        (winpc.VGABIOS_CIRRUS, b"vgabios-cirrus"),
+        (winpc.ACPI_BATTERY_AML, b"acpi-battery-aml"),
+    ):
+        p = pkg / rel
+        p.write_bytes(data)
+        files[rel] = {"sha256": hashlib.sha256(data).hexdigest()}
+    manifest = {"qemu": "9.2.0", "features": list(features if features is not None else ["voodoo2", "tcg-tb-evict"]),
+                "files": files}
+    (pkg / "manifest.json").write_text(json.dumps(manifest))
+    return pkg
+
+
+def _make_win_machine(root: Path, mid: str = "win98se", profile: str = "win98", *,
+                      bootable: bool = True, size_mb: int = 512, settings: dict | None = None) -> Machine:
+    d = root / "var/lib/retroboot/machines" / mid
+    d.mkdir(parents=True, exist_ok=True)
+    disk = d / "disk.img"
+    with open(disk, "wb") as f:
+        f.truncate(size_mb * 1024 * 1024)
+        if bootable:
+            mbr = bytearray(512)
+            # Active FAT32 LBA partition at sector 63
+            mbr[446] = 0x80
+            mbr[446 + 4] = 0x0C
+            struct.pack_into("<II", mbr, 446 + 8, 63, 204800)
+            mbr[510:512] = b"\x55\xaa"
+            f.seek(0)
+            f.write(mbr)
+    meta = {
+        "schema_version": WIN_SCHEMA,
+        "id": mid,
+        "name": f"Test {profile}",
+        "os_version": machines.WIN_OS_CHOICES[profile],
+        "disk": "disk.img",
+        "created": "2026-12-11T00:00:00Z",
+        "source": {"type": "catalog", "template_id": f"{profile}-v1"},
+        "family": WINPC,
+        "guest_os": profile,
+        "template": {"machineFamily": "windowsPC", "guestOS": profile},
+        "settings": settings or {"winpc_ram_mb": "auto", "winpc_3d": "auto"},
+    }
+    (d / "machine.json").write_text(json.dumps(meta))
+    (d / "state.json").write_text(json.dumps({"clean": True, "last_exit": None}))
+    return Machine(mid, d, meta)
+
+
+def _flatten(doc: dict) -> list[dict]:
+    out = []
+
+    def walk(nodes):
+        for n in nodes or []:
+            if isinstance(n, dict):
+                out.append(n)
+                for k in ("items", "options", "children", "columns"):
+                    if isinstance(n.get(k), list):
+                        walk(n[k])
+
+    walk(doc.get("items"))
+    return out
+
+
+def _buttons(doc: dict) -> list[dict]:
+    out = []
+    for n in _flatten(doc):
+        if n.get("type") == "buttons":
+            out.extend(b for b in (n.get("items") or []) if isinstance(b, dict))
+    return out
+
+
+class FakeQmp:
+    def __init__(self):
+        self.connected = True
+        self.calls: list[tuple] = []
+
+    async def execute(self, cmd: str, args=None, timeout=15.0):
+        self.calls.append(("execute", cmd, args))
+        return {}
+
+    async def send_key(self, *qcodes: str, hold_ms: int = 100):
+        self.calls.append(("send_key", tuple(qcodes)))
+
+    async def tap_key(self, qcode: str, hold_s: float = 0.1):
+        self.calls.append(("tap_key", qcode))
+
+
+class WinpcBackendTests(unittest.TestCase):
+    def test_winpc_profiles_ram_3d_bios_and_qemu_argv(self):
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root)
+            paths = Paths(root)
+            paths.ensure()
+            paths.serial_log.parent.mkdir(parents=True, exist_ok=True)
+            paths.serial_log.touch()
+
+            for prof, exp_ram, exp_cpu, exp_vga, exp_3d in (
+                ("win311", "16", "486", "cirrus", False),
+                ("win95", "64", "pentium", "std", True),
+                ("win98", "128", "pentium2", "std", True),
+            ):
+                m = _make_win_machine(root, f"m-{prof}", prof, size_mb=256)
+                opts = LaunchOptions(
+                    display_backend="retroboot",
+                    win_share_port=44455,
+                    winpc_gl=(prof == "win98"),
+                    airport_socket=paths.run / "airport.sock",
+                    power_socket=paths.run / "power.sock",
+                )
+                settings = schema.defaults({"network.guest": "nat", "network.guest_adapter": "airport"})
+                argv = build_argv(m, settings, paths, None, opts)
+                self.assertEqual(Path(argv[0]).name, "qemu-system-i386")
+                self.assertEqual(argv[argv.index("-m") + 1], exp_ram)
+                self.assertEqual(argv[argv.index("-cpu") + 1], exp_cpu)
+                self.assertEqual(argv[argv.index("-vga") + 1], exp_vga)
+                if exp_3d:
+                    want_gl = "on" if prof == "win98" else "off"
+                    self.assertIn(f"voodoo2,gl={want_gl}", argv)
+                else:
+                    self.assertFalse(any("voodoo2" in a for a in argv))
+                if prof == "win98":
+                    self.assertIn("pc,acpi=on,vmport=off", argv)
+                    self.assertIn("usb-tablet", argv)
+                    self.assertIn("ES1370,audiodev=snd0", argv)
+                    self.assertIn("rb-battery,chardev=power0", argv)
+                    self.assertTrue(any("acpi-rb-battery.aml" in a for a in argv))
+                else:
+                    self.assertIn("pc,acpi=off", argv)
+                    self.assertNotIn("vmmouse", argv)
+                    self.assertIn("sb16,audiodev=snd0", argv)
+                    self.assertIn("rb-battery,chardev=power0", argv)
+                    self.assertFalse(any("acpi-rb-battery.aml" in a for a in argv))
+                self.assertIn("rb-wifi-pci,netdev=wifi0,chardev=airport0", argv)
+                self.assertTrue(any("guestfwd=tcp:10.0.2.4:445-tcp:127.0.0.1:44455" in a for a in argv))
+                spec = launch_spec(m, argv, paths, "sess-1", settings, "rbguest", "retroboot")
+                self.assertEqual(spec["family"], WINPC)
+                self.assertEqual(spec["guest_os"], prof)
+                self.assertEqual(Path(spec["package"]["root"]), paths.qemu_x86_package)
+
+                bios = winpc.bios_info(m, settings, paths, gl_available=True)
+                self.assertEqual(bios["ram_kb"], int(exp_ram) * 1024)
+                self.assertEqual(bios["disk_mb"], 256)
+                self.assertEqual(bios["has_3d"], exp_3d)
+                self.assertIn("Windows", bios["os_label"])
+
+    def test_pointer_flags_and_usb_overdrive_disabled(self):
+        td, root = helpers.scratch()
+        with td:
+            m98 = _make_win_machine(root, "w98", "win98")
+            m311 = _make_win_machine(root, "w311", "win311")
+            self.assertFalse(pointer.supports_usb_overdrive(m98))
+            self.assertEqual(pointer.scene_input_flags(m98),
+                             {"absolute_pointer": True, "scroll_supported": True, "ctrl_right_click": False})
+            self.assertEqual(pointer.scene_input_flags(m311),
+                             {"absolute_pointer": True, "scroll_supported": False, "ctrl_right_click": False})
+
+    def test_schema_and_zero2w_filtering_and_ram_cap(self):
+        self.assertIn(WIN_SCHEMA, machines.SCHEMA_VERSIONS)
+        ctx = schema.ValidationContext(
+            machines={"w98", "mac1"},
+            machine_families={"w98": WINPC, "mac1": "powermac"},
+            machine_guest_os={"w98": "win98", "mac1": "classic"},
+            winpc_ram_max_mb=128,
+        )
+        ram_field = schema.BY_KEY["machine.winpc_ram_mb"].describe(ctx)
+        self.assertEqual([c["value"] for c in ram_field["choices"]], ["auto", 16, 32, 64, 128])
+        with self.assertRaises(schema.ValidationError):
+            schema.validate_changes(schema.defaults(), {"machine.winpc_ram_mb": 256}, ctx)
+        ok = schema.validate_changes(schema.defaults(), {"machine.winpc_ram_mb": 128, "display.winpc_3d": "off"}, ctx)
+        self.assertEqual(ok["machine.winpc_ram_mb"], 128)
+        self.assertEqual(ok["display.winpc_3d"], "off")
+
+        zero = platform.Platform(family="raspberrypi", board="zero2w", machine="aarch64", ram_mb=512)
+        self.assertEqual(zero.winpc_profiles, ("win311", "win95"))
+        self.assertEqual(zero.winpc_ram_max_mb, 128)
+        self.assertIsNotNone(zero.winpc_profile_unavailable("win98"))
+        self.assertIsNone(zero.winpc_profile_unavailable("win95"))
+
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root)
+            paths = Paths(root)
+            fams = catalogs.runnable_families(paths, zero)
+            self.assertIn(WINPC, fams)
+            entries = [
+                {"id": "win98-v1", "name": "Windows 98 SE", "machineFamily": "windowsPC", "guestOS": "win98"},
+                {"id": "win95-v1", "name": "Windows 95", "machineFamily": "windowsPC", "guestOS": "win95"},
+                {"id": "win311-v1", "name": "Windows 3.11", "machineFamily": "windowsPC", "guestOS": "win311"},
+            ]
+            kept = catalogs.runnable([("internet", entries)], fams, zero)[0][1]
+            self.assertEqual([e["id"] for e in kept], ["win95-v1", "win311-v1"])
+
+    def test_power_winpc_profiles_and_send_cad(self):
+        async def run():
+            qmp = FakeQmp()
+            r98 = await power_winpc.request_shutdown(qmp, "win98")
+            self.assertEqual(r98["method"], "acpi_powerdown")
+            self.assertIn(("execute", "system_powerdown", None), qmp.calls)
+
+            qmp.calls.clear()
+            with mock.patch("retroboot.power_winpc.KEY_DELAY_S", 0.0):
+                r95 = await power_winpc.request_shutdown(qmp, "win95")
+            self.assertEqual(r95["method"], "start_menu_apm")
+            self.assertIn(("send_key", ("ctrl", "esc")), qmp.calls)
+            self.assertIn(("tap_key", "u"), qmp.calls)
+
+            qmp.calls.clear()
+            with mock.patch("retroboot.power_winpc.KEY_DELAY_S", 0.0):
+                r311 = await power_winpc.request_shutdown(qmp, "win311")
+            self.assertEqual(r311["method"], "progman_alt_f4")
+            self.assertIn(("send_key", ("alt", "f4")), qmp.calls)
+
+            qmp.calls.clear()
+            cad = await power_winpc.send_ctrl_alt_del(qmp)
+            self.assertTrue(cad["ok"])
+            self.assertEqual(qmp.calls, [("send_key", ("ctrl", "alt", "delete"))])
+
+        asyncio.run(run())
+
+    def test_guestprep_fat_only_for_winpc_and_guestnet_smb_rule(self):
+        td, root = helpers.scratch()
+        with td:
+            m98 = _make_win_machine(root, "w98fat", "win98", bootable=True, size_mb=16)
+            gp = guestprep.GuestPrep(root / "usr/lib/retroboot/guestprep")
+            calls = gp.for_family(WINPC)
+            res_apply = asyncio.run(calls["apply"](m98.disk))
+            self.assertEqual(res_apply["result"], guestprep.UNAVAILABLE)
+            self.assertIn("Windows PC", res_apply["reason"])
+
+            with mock.patch("retroboot.guestprep.shutil.which", side_effect=lambda b: f"/sbin/{b}"), \
+                 mock.patch("retroboot.guestprep.run_cmd", new=mock.AsyncMock(side_effect=[(0, "/dev/loop7\n", ""), (0, "clean", ""), (0, "", "")])) as run_mock:
+                res_repair = asyncio.run(calls["repair"](m98.disk))
+            self.assertEqual(res_repair["result"], "ok")
+            cmds = [c.args[0] for c in run_mock.call_args_list]
+            self.assertTrue(any("fsck.fat" in c[0] and "-a" in c for c in cmds))
+            self.assertFalse(any("hfsplus" in " ".join(c) for c in cmds))
+
+        rules = guestnet.ruleset(1000, smb_ports=(44123,))
+        self.assertIn("ip daddr 127.0.0.1 tcp dport { 44123 } accept", rules)
+        self.assertIn("reject with tcp reset", rules)
+
+    def test_win_share_loopback_smb1_and_isolation(self):
+        with self.assertRaises(ValueError):
+            WinShareServer("/tmp", bind_host="0.0.0.0")
+        with self.assertRaises(ValueError):
+            WinShareServer("/tmp", bind_host="192.168.1.50")
+
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                share_dir = root / "share"
+                share_dir.mkdir(parents=True)
+                outside = root / "secret.txt"
+                outside.write_text("TOP_SECRET")
+                (share_dir / "escape").symlink_to(outside)
+
+                srv = WinShareServer(share_dir, share_name="RETROBOOT", bind_host="127.0.0.1", port=0)
+                port = await srv.start()
+                self.assertEqual(srv.bind_host, "127.0.0.1")
+                try:
+                    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+
+                    async def rpc(cmd: int, words: bytes = b"", data: bytes = b"", *,
+                                  tid: int = 0, uid: int = 0, flags2: int = 0x4001):
+                        hdr = struct.pack("<4sBIBHH8sHHHHH", SMB_MAGIC, cmd, 0, 0x08, flags2,
+                                          0, b"\x00" * 8, 0, tid, 1234, uid, 1)
+                        pkt = hdr + struct.pack("<B", len(words) // 2) + words + struct.pack("<H", len(data)) + data
+                        writer.write(struct.pack(">I", len(pkt)) + pkt)
+                        await writer.drain()
+                        rhdr = await asyncio.wait_for(reader.readexactly(4), timeout=5.0)
+                        rlen = (rhdr[1] << 16) | (rhdr[2] << 8) | rhdr[3]
+                        resp = await asyncio.wait_for(reader.readexactly(rlen), timeout=5.0)
+                        _, _, status, _, _, _, _, _, rtid, _, ruid, _ = struct.unpack("<4sBIBHH8sHHHHH", resp[:32])
+                        rwc = resp[32]
+                        rwords = resp[33:33 + rwc * 2]
+                        rbc = struct.unpack_from("<H", resp, 33 + rwc * 2)[0]
+                        rdata = resp[35 + rwc * 2:35 + rwc * 2 + rbc]
+                        return status, rtid, ruid, rwords, rdata
+
+                    # NetBIOS Session Request (0x81) -> Positive Session Response (0x82)
+                    writer.write(b"\x81\x00\x00\x04TEST")
+                    await writer.drain()
+                    self.assertEqual(await reader.readexactly(4), b"\x82\x00\x00\x00")
+
+                    # Negotiate NT LM 0.12 (MaxRawSize=0 and CAP_RAW_MODE=0 so Win95 never sends READ_RAW)
+                    st, _, _, rw, _ = await rpc(CMD_NEGOTIATE, data=b"\x02PC NETWORK PROGRAM 1.0\x00\x02NT LM 0.12\x00")
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertEqual(struct.unpack_from("<H", rw, 0)[0], 1)
+                    self.assertEqual(struct.unpack_from("<I", rw, 11)[0], 0)
+                    self.assertEqual(struct.unpack_from("<I", rw, 19)[0] & 0x00000001, 0)
+
+                    # Session setup
+                    st, _, uid, _, _ = await rpc(CMD_SESSION_SETUP_ANDX, struct.pack("<BBHH", 0xFF, 0, 0, 0) + b"\x00" * 18)
+                    self.assertEqual(st, STATUS_SUCCESS)
+
+                    # Tree connect IPC$ and check NetShareEnum
+                    st, ipc_tid, _, _, _ = await rpc(CMD_TREE_CONNECT_ANDX, struct.pack("<BBHHH", 0xFF, 0, 0, 0, 1),
+                                                     b"\x00\\\\10.0.2.4\\IPC$\x00IPC\x00", uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    # Transaction request: WordCount=15 (30 bytes), body_start=65, \\PIPE\\LANMAN\x00 is 13 bytes -> poff=78
+                    tparams = struct.pack("<HHHHHHHHHHHHHHBB", 2, 0, 8, 1024, 0, 0, 0, 0, 0, 0, 78, 0, 80, 0, 0, 0)
+                    st, _, _, _, rdata = await rpc(CMD_TRANSACTION, tparams, b"\\PIPE\\LANMAN\x00\x00\x00",
+                                                   tid=ipc_tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertIn(b"RETROBOOT", rdata)
+
+                    # Bad share rejected
+                    st, _, _, _, _ = await rpc(CMD_TREE_CONNECT_ANDX, struct.pack("<BBHHH", 0xFF, 0, 0, 0, 1),
+                                               b"\x00\\\\10.0.2.4\\OTHER\x00?????\x00", uid=uid)
+                    self.assertEqual(st, STATUS_BAD_NETWORK_NAME)
+
+                    # Tree connect RETROBOOT
+                    st, tid, _, _, _ = await rpc(CMD_TREE_CONNECT_ANDX, struct.pack("<BBHHH", 0xFF, 0, 0, 0, 1),
+                                                 b"\x00\\\\10.0.2.4\\RETROBOOT\x00?????\x00", uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+
+                    # Mkdir, Create file, Write, Read, Search, Rename, Delete, Traversal/Symlink reject
+                    st, _, _, _, _ = await rpc(CMD_CREATE_DIRECTORY, b"", b"\x04\\SUBDIR\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+
+                    fname = b"\\SUBDIR\\HELLO.TXT\x00"
+                    ntw = bytearray(48)
+                    struct.pack_into("<BBHH", ntw, 0, 0xFF, 0, 0, 0)
+                    struct.pack_into("<H", ntw, 5, len(fname) - 1)
+                    struct.pack_into("<I", ntw, 36, 3)  # FILE_OPEN_IF
+                    st, _, _, rw, _ = await rpc(CMD_NT_CREATE_ANDX, bytes(ntw), fname, tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    fid = struct.unpack_from("<H", rw, 5)[0]
+
+                    payload = b"Hello Windows 98!"
+                    ww = struct.pack("<BBHIHHHHHHHHI", 0xFF, 0, 0, fid, 0, 0, 0, 0, 0, 0, len(payload), 63, 0)
+                    st, _, _, rw, _ = await rpc(CMD_WRITE_ANDX, ww, payload, tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertEqual((share_dir / "SUBDIR/HELLO.TXT").read_bytes(), payload)
+
+                    rdw = struct.pack("<BBHIHHHHHI", 0xFF, 0, 0, fid, 0, 64, 64, 0, 0, 0)
+                    st, _, _, _, rdata = await rpc(CMD_READ_ANDX, rdw, tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertIn(payload, rdata)
+
+                    st, _, _, _, _ = await rpc(CMD_CLOSE, struct.pack("<HI", fid, 0), tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+
+                    # CMD_OPEN_ANDX with Unicode (odd WordCount=15 + 0x00 pad byte) opens exact file, no mojibake
+                    oaw = bytearray(30)
+                    struct.pack_into("<BBH", oaw, 0, 0xFF, 0, 0)
+                    struct.pack_into("<H", oaw, 8, 0x0011)  # Open existing or create
+                    st, _, _, oarw, _ = await rpc(
+                        CMD_OPEN_ANDX, bytes(oaw),
+                        b"\x00" + "\\SUBDIR\\HELLO.TXT\x00".encode("utf-16-le"),
+                        tid=tid, uid=uid, flags2=0xC001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    oa_fid = struct.unpack_from("<H", oarw, 4)[0]
+                    rd_oa = struct.pack("<BBHIHHHHHI", 0xFF, 0, 0, oa_fid, 0, 64, 64, 0, 0, 0)
+                    st, _, _, _, rdata_oa = await rpc(CMD_READ_ANDX, rd_oa, tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertIn(payload, rdata_oa)
+                    await rpc(CMD_CLOSE, struct.pack("<HI", oa_fid, 0), tid=tid, uid=uid)
+                    self.assertEqual([p.name for p in (share_dir / "SUBDIR").iterdir()], ["HELLO.TXT"])
+
+                    # CMD_OPEN_ANDX with ASCII (no leading pad byte)
+                    st, _, _, oarw_a, _ = await rpc(
+                        CMD_OPEN_ANDX, bytes(oaw), b"\\SUBDIR\\HELLO.TXT\x00",
+                        tid=tid, uid=uid, flags2=0x4001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    oa_fid_a = struct.unpack_from("<H", oarw_a, 4)[0]
+                    await rpc(CMD_CLOSE, struct.pack("<HI", oa_fid_a, 0), tid=tid, uid=uid)
+
+                    # Security: block traversal & symlink escape
+                    st, _, _, _, _ = await rpc(CMD_CHECK_DIRECTORY, b"", b"\x04\\..\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_OBJECT_NAME_INVALID)
+                    ntw2 = bytearray(48)
+                    struct.pack_into("<H", ntw2, 5, 7)
+                    struct.pack_into("<I", ntw2, 36, 1)
+                    st, _, _, _, _ = await rpc(CMD_NT_CREATE_ANDX, bytes(ntw2), b"\\escape\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_ACCESS_DENIED)
+
+                    # Search (ASCII Win3.11 + UTF-16LE Win98, ResumeKey pagination, EOF, vol-label, MS-CIFS wildcards)
+                    (share_dir / "SUBDIR/README_Z.TXT").write_bytes(b"Z")
+                    (share_dir / "SUBDIR/A1.TXT").write_bytes(b"A")
+
+                    # ASCII Win3.11 CMD_SEARCH (!(flags2 & 0x8000))
+                    st, _, _, rw, rdata = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 16, 0x16),
+                        b"\x04\\SUBDIR\\*.*\x00\x05\x00\x00",
+                        tid=tid, uid=uid, flags2=0x0001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertIn(b"HELLO.TXT", rdata)
+                    self.assertEqual(struct.unpack_from("<H", rw, 0)[0], 3)
+
+                    # UTF-16LE Win98 CMD_SEARCH pagination (flags2=0x8001, max_cnt=2 across 3 files -> ResumeKey -> ERRDOS/ERRnofiles)
+                    st, _, _, rw1, rd1 = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 2, 0x16),
+                        b"\x04" + "\\SUBDIR\\????????.???\x00".encode("utf-16-le") + b"\x05\x00\x00",
+                        tid=tid, uid=uid, flags2=0x8001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertEqual(struct.unpack_from("<H", rw1, 0)[0], 2)
+                    rk1 = rd1[3 + 43:3 + 43 + 21]  # second entry's 21-byte ResumeKey
+
+                    st, _, _, rw2, rd2 = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 2, 0x16),
+                        b"\x04" + "\\SUBDIR\\????????.???\x00".encode("utf-16-le") + struct.pack("<BH", 0x05, 21) + rk1,
+                        tid=tid, uid=uid, flags2=0x8001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertEqual(struct.unpack_from("<H", rw2, 0)[0], 1)
+                    rk2 = rd2[3:3 + 21]
+
+                    # Exhausted search returns ERRDOS/ERRnofiles (0x00120001) when !(flags2 & 0x4000) and STATUS_NO_MORE_FILES with 0x4000
+                    st, _, _, _, _ = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 2, 0x16),
+                        b"\x04" + "\\SUBDIR\\????????.???\x00".encode("utf-16-le") + struct.pack("<BH", 0x05, 21) + rk2,
+                        tid=tid, uid=uid, flags2=0x8001,
+                    )
+                    self.assertEqual(st, DOS_ERR_NO_FILES)
+                    st, _, _, _, _ = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 2, 0x16),
+                        b"\x04" + "\\SUBDIR\\????????.???\x00".encode("utf-16-le") + struct.pack("<BH", 0x05, 21) + rk2,
+                        tid=tid, uid=uid, flags2=0xC001,
+                    )
+                    self.assertEqual(st, STATUS_NO_MORE_FILES)
+
+                    # Volume-label search (sattr == 0x0008) -> EOF
+                    st, _, _, _, _ = await rpc(
+                        CMD_SEARCH, struct.pack("<HH", 1, 0x0008),
+                        b"\x04" + "\\*\x00".encode("utf-16-le") + b"\x05\x00\x00",
+                        tid=tid, uid=uid, flags2=0x8001,
+                    )
+                    self.assertEqual(st, DOS_ERR_NO_FILES)
+
+                    # MS-CIFS wildcards ('>' -> '?', '<' -> '*', '"' -> '.')
+                    for pat, exp in (("\\SUBDIR\\README_Z\"TXT", b"README_Z.TXT"), ("\\SUBDIR\\A>\"TXT", b"A1.TXT"), ("\\SUBDIR\\READ<", b"README_Z.TXT")):
+                        st, _, _, rww, rdw = await rpc(
+                            CMD_SEARCH, struct.pack("<HH", 8, 0x16),
+                            b"\x04" + (pat + "\x00").encode("utf-16-le") + b"\x05\x00\x00",
+                            tid=tid, uid=uid, flags2=0x8001,
+                        )
+                        self.assertEqual(st, STATUS_SUCCESS, pat)
+                        self.assertIn(exp, rdw, pat)
+
+                    (share_dir / "SUBDIR/README_Z.TXT").unlink()
+                    (share_dir / "SUBDIR/A1.TXT").unlink()
+                    st, _, _, _, _ = await rpc(CMD_RENAME, struct.pack("<H", 0), b"\x04\\SUBDIR\\HELLO.TXT\x00\x04\\SUBDIR\\HI.TXT\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    self.assertTrue((share_dir / "SUBDIR/HI.TXT").is_file())
+                    st, _, _, _, _ = await rpc(CMD_DELETE, struct.pack("<H", 0), b"\x04\\SUBDIR\\HI.TXT\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    st, _, _, _, _ = await rpc(CMD_DELETE_DIRECTORY, b"", b"\x04\\SUBDIR\x00", tid=tid, uid=uid)
+                    self.assertEqual(st, STATUS_SUCCESS)
+
+                    writer.close()
+                    await writer.wait_closed()
+                finally:
+                    await srv.stop()
+
+        asyncio.run(run())
+
+    def test_dynamic_theme_oobe_bios_and_copyright_gating(self):
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root)
+                paths = Paths(root)
+                paths.ensure()
+                cfg = Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False)
+                app = Hostd(cfg)
+                app.store.load()
+                app.presenter.connected.set()
+                app.presenter.try_request = mock.AsyncMock(return_value={})
+                app.archives.list = mock.AsyncMock(return_value=[])
+                app.network.primary_address = mock.AsyncMock(return_value=None)
+                app.cups.list_printers = mock.AsyncMock(return_value=[])
+                catalog_entries = [
+                    {"id": "win98-deluxe-v1", "name": "Windows 98 SE Deluxe", "summary": "98",
+                     "osVersion": "98 SE", "archiveURL": "https://example.invalid/w98.tar.gz",
+                     "archiveBytes": 1000, "installedBytes": 1000, "sha256": "a" * 64,
+                     "machineFamily": "windowsPC", "guestOS": "win98"},
+                    {"id": "win95-base-v1", "name": "Windows 95 Base", "summary": "95",
+                     "osVersion": "95", "archiveURL": "https://example.invalid/w95.tar.gz",
+                     "archiveBytes": 1000, "installedBytes": 1000, "sha256": "b" * 64,
+                     "machineFamily": "windowsPC", "guestOS": "win95"},
+                    {"id": "win311-base-v1", "name": "Windows 3.11", "summary": "3.11",
+                     "osVersion": "3.11", "archiveURL": "https://example.invalid/w311.tar.gz",
+                     "archiveBytes": 1000, "installedBytes": 1000, "sha256": "c" * 64,
+                     "machineFamily": "windowsPC", "guestOS": "win311"},
+                ]
+                app.catalogs.fetch_all = mock.AsyncMock(return_value=([("internet", catalog_entries)], {}))
+                app.loop = asyncio.get_running_loop()
+
+                # Fresh OOBE: ChooseSystemScreen has 3 choices and starts in platinum theme
+                self.assertEqual(app.active_ui_theme(), "platinum")
+                choose = ChooseSystemScreen(app.panel)
+                await app.panel.show(choose)
+                self.assertEqual(app.panel.last_doc["theme"], "platinum")
+                lst = next(n for n in _flatten(app.panel.last_doc) if n.get("id") == "system")
+                self.assertEqual([i["id"] for i in lst["items"]], ["mac", "winpc", "pippin"])
+
+                # Picking Classic Windows PC switches dynamically to win98 theme
+                await choose.action("continue", {"system": "winpc"})
+                self.assertIsInstance(app.panel.screen, WinWelcomeScreen)
+                self.assertEqual(app.active_ui_theme(), "win98")
+                self.assertEqual(app.panel.last_doc["theme"], "win98")
+
+                # Copyright gating blocks Continue until checkbox checked
+                cont_btn = next(b for b in _buttons(app.panel.last_doc) if b["id"] == "continue")
+                self.assertTrue(cont_btn["disabled"])
+                await app.panel.screen.action("continue", {})
+                self.assertIsInstance(app.panel.screen, WinWelcomeScreen)
+
+                # Back reverts cleanly to platinum
+                await app.panel.screen.action("cancel", {})
+                self.assertIsInstance(app.panel.screen, ChooseSystemScreen)
+                self.assertEqual(app.active_ui_theme(), "platinum")
+                self.assertEqual(app.panel.last_doc["theme"], "platinum")
+
+                # Accept copyright -> Edition Picker with Base/Deluxe 98/95/3.11 + USB + Blank PC Disk
+                await choose.action("continue", {"system": "winpc"})
+                await app.panel.screen.change("copyright_accepted", True)
+                self.assertFalse(next(b for b in _buttons(app.panel.last_doc) if b["id"] == "continue").get("disabled"))
+                await app.panel.screen.action("continue", {"copyright_accepted": True})
+                self.assertIsInstance(app.panel.screen, WinEditionPickerScreen)
+                self.assertEqual(app.panel.last_doc["theme"], "win98")
+
+                # Also verify Zero 2 W filters win98 out of Edition Picker cleanly
+                orig_plat = app.platform
+                app.platform = platform.Platform(family="raspberrypi", board="zero2w", machine="aarch64", ram_mb=512)
+                await app.panel.screen._load()
+                ed_list = next(n for n in _flatten(app.panel.last_doc) if n.get("id") == "edition")
+                ed_ids = [r["id"] for r in ed_list["items"]]
+                self.assertFalse(any("win98" in k for k in ed_ids))
+                self.assertTrue(any("win95" in k for k in ed_ids))
+                self.assertTrue(any("win311" in k for k in ed_ids))
+                self.assertIn(WinEditionPickerScreen.BLANK_KEY, ed_ids)
+
+                # Create Blank PC Disk in Windows OOBE
+                app.platform = orig_plat
+                with mock.patch("retroboot.hostd.shutil.disk_usage", return_value=SimpleNamespace(free=100 * 1024 ** 3)):
+                    await app.panel.screen.change("edition", WinEditionPickerScreen.BLANK_KEY)
+                    await app.panel.screen.action("install", {"edition": WinEditionPickerScreen.BLANK_KEY,
+                                                              "blank_name": "My Win98 PC",
+                                                              "blank_profile": "win98",
+                                                              "blank_size_gb": "4"})
+                created = app.machines.list()[0]
+                self.assertEqual(created.family, WINPC)
+                self.assertEqual(created.guest_os, "win98")
+                self.assertEqual(app.active_ui_theme(), "win98")
+
+                # Startup BIOS config & Hostd status / Web endpoints
+                sc = app.startup.config()
+                self.assertEqual(sc["style"], "winpc")
+                self.assertEqual(sc["theme"], "win98")
+                self.assertEqual(sc["bios"]["ram_kb"], 128 * 1024)
+                self.assertEqual(sc["bios"]["disk_mb"], 4096)
+                self.assertEqual(sc["bios"]["os_label"], "Windows 98 SE")
+                self.assertIn("has_3d", sc["bios"])
+
+                st = await app.status()
+                self.assertEqual(st["ui_theme"], "win98")
+                self.assertEqual(st["startup_style"], "winpc")
+                self.assertEqual(st["guest"]["family"], WINPC)
+                self.assertEqual(st["graphics"]["family"], WINPC)
+                self.assertIn("renderer", st["graphics"])
+
+                # Per-machine settings update via MacOptions (Windows PC Options)
+                sd = StartupDisk(app.panel, back=app.panel.show_recovery, selected=created.id)
+                opts_scr = MacOptions(app.panel, created.id, sd)
+                await app.panel.show(opts_scr)
+                self.assertEqual(app.panel.last_doc["title"], "Windows PC Options")
+                await opts_scr.action("save", {"winpc_ram_mb": "256", "winpc_3d": "on"})
+                self.assertEqual(app.machine_settings(created.id)["winpc_ram_mb"], 256)
+                self.assertEqual(app.machine_settings(created.id)["winpc_3d"], "on")
+                self.assertEqual(app.startup.config()["bios"]["ram_kb"], 256 * 1024)
+
+                # RetroBootWindow uses Windows labels when winpc is active
+                win_scr = RetroBootWindow(app.panel)
+                await app.panel.show(win_scr)
+                await asyncio.sleep(0)
+                self.assertIn("Start Windows", json.dumps(app.panel.last_doc))
+                self.assertIn("Install Windows", json.dumps(app.panel.last_doc))
+                app.panel.forget()
+                await asyncio.sleep(0)
+
+        asyncio.run(run())
+
+    def test_web_api_send_cad_win98_assets_and_copyright(self):
+        from aiohttp.test_utils import TestClient, TestServer
+        from retroboot.web.server import WebServer
+
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root)
+                w98_theme = root / "usr/lib/retroboot/win98-theme"
+                (w98_theme / "icons").mkdir(parents=True)
+                (w98_theme / "manifest.json").write_text('{"build":"7.0.0"}')
+                (w98_theme / "icons/win98_start-16.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+
+                cfg = Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False)
+                app = Hostd(cfg)
+                app.paths.ensure()
+                app.store.load()
+                m = _make_win_machine(root, "pc98", "win98")
+                app.loop = asyncio.get_running_loop()
+                app.settings.set_desired_and_applied({"machine.active": m.id}, app.validation_context())
+
+                ws = app.web
+                ws.tls()
+                client = TestClient(TestServer(ws.web_app, host="127.0.0.1"))
+                await client.start_server()
+                try:
+                    # Pair a test device
+                    code, _ = app.pairing.current_code()
+                    res = await client.post("/api/v1/pair", json={"code": code, "device_name": "TestBrowser"})
+                    self.assertEqual(res.status, 200)
+                    sc = res.headers.getall("Set-Cookie")[0]
+                    cookie = sc.split("rb_session=", 1)[1].split(";", 1)[0]
+                    csrf = (await res.json())["csrf"]
+                    hdrs = {"Cookie": f"rb_session={cookie}", "X-RetroBoot-CSRF": csrf}
+
+                    # /api/v1/session carries ui_theme
+                    sres = await client.get("/api/v1/session")
+                    sdata = await sres.json()
+                    self.assertEqual(sdata["ui_theme"], "win98")
+
+                    # /assets/win98/* served & path traversal blocked
+                    mres = await client.get("/assets/win98/manifest.json")
+                    self.assertEqual(mres.status, 200)
+                    self.assertEqual((await mres.json())["build"], "7.0.0")
+                    bad = await client.get("/assets/win98/../../etc/passwd")
+                    self.assertEqual(bad.status, 404)
+
+                    # send-cad returns 409 when guest not running, 200 {"ok": true} when running winpc
+                    cad_off = await client.post("/api/v1/guest/send-cad", headers=hdrs, json={})
+                    self.assertEqual(cad_off.status, 409)
+
+                    app.supervisor.state = "running"
+                    app.supervisor.machine = m
+                    app.supervisor.qmp = FakeQmp()
+                    app.supervisor.qmp_ok = True
+                    cad_on = await client.post("/api/v1/guest/send-cad", headers=hdrs, json={})
+                    self.assertEqual(cad_on.status, 200)
+                    self.assertEqual(await cad_on.json(), {"ok": True, "action": "send-cad"})
+                    self.assertEqual(app.supervisor.qmp.calls, [("send_key", ("ctrl", "alt", "delete"))])
+
+                    # copyright_accepted validation on /api/v1/machines/import
+                    bad_imp = await client.post("/api/v1/machines/import", headers=hdrs,
+                                                json={"source": "catalog", "id": "w98", "copyright_accepted": "yes"})
+                    self.assertEqual(bad_imp.status, 422)
+
+                    # ram_mb alias works on PATCH /api/v1/machines/{id}/settings
+                    pres = await client.patch(f"/api/v1/machines/{m.id}/settings", headers=hdrs, json={"ram_mb": 256})
+                    self.assertEqual(pres.status, 200)
+                    self.assertEqual((await pres.json())["settings"]["winpc_ram_mb"], 256)
+
+                    # blank_kinds includes winpc
+                    mres = await client.get("/api/v1/machines", headers=hdrs)
+                    kinds = {k["family"]: k for k in (await mres.json())["blank_kinds"]}
+                    self.assertIn(WINPC, kinds)
+                    self.assertEqual({c["value"] for c in kinds[WINPC]["guest_os_choices"]},
+                                     {"win98", "win95", "win311"})
+                finally:
+                    await client.close()
+
+        asyncio.run(run())
+
+    def test_catalog_archive_supports_windowspc(self):
+        ca_path = Path(__file__).resolve().parents[2] / "guest/build/catalog_archive.py"
+        spec = importlib.util.spec_from_file_location("catalog_archive", ca_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        td, root = helpers.scratch()
+        with td:
+            mdir = root / "win98-src"
+            mdir.mkdir()
+            (mdir / "config.json").write_text(json.dumps({
+                "name": "Windows 98 SE",
+                "machineFamily": "windowsPC",
+                "guestOS": "win98",
+                "ramMB": 128,
+            }))
+            (mdir / "disk.img").write_bytes(b"\xeb\x3c\x90" + b"\x00" * 1021)
+            out_tar = root / "win98-test.tar.gz"
+            with mock.patch.object(sys, "argv", ["catalog_archive.py", str(mdir), str(out_tar)]):
+                rc = mod.main()
+            self.assertEqual(rc, 0)
+            self.assertTrue(out_tar.is_file())
+            self.assertTrue(out_tar.with_name(out_tar.name + ".sha256").is_file())
+
+    def test_winpc_ui_and_supervisor_labels_no_mac_leaks(self):
+        from retroboot.panel.controller import (
+            ConfirmForce, ConfirmRestore, ForceRebootAlert, JobScreen, NeedsCD,
+            StartFromCD, StartInstaller, StartupDisk, Unresponsive,
+        )
+        from retroboot.supervisor import needs_cd_parts, needs_cd_text
+
+        lead, detail = needs_cd_parts("Blank PC", blank=True, winpc=True)
+        self.assertIn("Windows", lead)
+        self.assertIn("Windows", detail)
+        self.assertNotIn("Mac OS", lead + detail)
+        self.assertNotIn("Mac OS", needs_cd_text("Blank PC", blank=False, winpc=True))
+
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root)
+                paths = Paths(root)
+                paths.ensure()
+                m = _make_win_machine(root, "w98", "win98", bootable=False, size_mb=16)
+                _make_win_machine(root, "w95", "win95", bootable=True, size_mb=16)
+                cfg = Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False)
+                app = Hostd(cfg)
+                app.store.load()
+                app.presenter.connected.set()
+                app.presenter.try_request = mock.AsyncMock(return_value={})
+                app.archives.list = mock.AsyncMock(return_value=[])
+                app.network.primary_address = mock.AsyncMock(return_value=None)
+                app.cups.list_printers = mock.AsyncMock(return_value=[])
+                app.catalogs.fetch_all = mock.AsyncMock(return_value=([], {}))
+                app.loop = asyncio.get_running_loop()
+                app.settings.set_desired_and_applied({"machine.active": "w98"}, app.validation_context())
+
+                app.supervisor.machine = m
+                app.supervisor.state = "running"
+
+                disk_scr = StartupDisk(app.panel, back=app.panel.show_recovery)
+                disk_scr.selected = "w98"
+                disk_txt = json.dumps(disk_scr.doc())
+                self.assertIn("Use This PC", disk_txt)
+                self.assertNotIn("Use This Mac", disk_txt)
+
+                cd_scr = StartFromCD(app.panel, "w98", disk_scr)
+                cd_scr.drives = [{"device": "/dev/sr0"}]
+                cd_txt = json.dumps(cd_scr.doc())
+                self.assertIn("Windows", cd_txt)
+                self.assertNotIn("Mac OS", cd_txt)
+
+                for scr in (
+                    ForceRebootAlert(app.panel),
+                    Unresponsive(app.panel, "Guest stopped answering."),
+                    ConfirmForce(app.panel, "restart", back=None),
+                    NeedsCD(app.panel, "Blank PC", blank=True),
+                    ConfirmRestore(app.panel, "w98", "cp1", back=None),
+                    StartInstaller(app.panel),
+                    JobScreen(app.panel, mock.MagicMock(progress=0.5, message="Working", cancellable=False,
+                                                      done=asyncio.Event()), "Starting Windows", None, True),
+                ):
+                    doc_txt = json.dumps(scr.doc())
+                    self.assertNotIn("Mac OS", doc_txt, type(scr).__name__)
+
+                fail = app.supervisor._clean_failure("host-poweroff", "not-ready")
+                self.assertIn("Windows", fail.message)
+                self.assertNotIn("Mac OS", fail.message)
+
+        asyncio.run(run())
+
+
+if __name__ == "__main__":
+    unittest.main()

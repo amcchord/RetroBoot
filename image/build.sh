@@ -106,6 +106,7 @@ if [ "$universal" = 1 ]; then
   log "arm64 live root (image/rpi/build.sh --root-only)"
   RB_WORK_ROOT=$RB_WORK_ROOT RB_BUILD_ID=$build_id CACHE=${RB_ARM64_CACHE:-$RB_WORK_ROOT/cache-arm64} \
     RB_ARTIFACTS=${RB_ARTIFACTS_ARM64:-$RB_WORK_ROOT/artifacts-arm64} RB_QEMU_PACKAGE=${RB_QEMU_PACKAGE_ARM64:-} \
+    RB_QEMU_M68K_PACKAGE=${RB_QEMU_M68K_PACKAGE_ARM64:-} RB_QEMU_X86_PACKAGE=${RB_QEMU_X86_PACKAGE_ARM64:-} \
     "$here/rpi/build.sh" --flavor "$flavor" --root-only
   arm_work=$RB_WORK_ROOT/work/rpi-$flavor
   [ "$(cat "$arm_work/build-id")" = "$build_id" ] || die "arm64 root is not build $build_id"

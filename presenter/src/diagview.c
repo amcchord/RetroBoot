@@ -60,6 +60,8 @@ void rb_diag_cmdline(const char *cmdline, struct rb_diag_cfg *c)
         c->show = false;
     v = NULL;
     c->fb = !(cmdline_has(cmdline, "retroboot.diag_fb=", 18, true, &v) && value_is(v, "0"));
+    v = NULL;
+    c->winpc = cmdline_has(cmdline, "retroboot.startup_style=", 24, true, &v) && value_is(v, "winpc");
 }
 
 void rb_diag_boot_cfg(struct rb_diag_cfg *c)

@@ -84,6 +84,13 @@ int rb_qcode_swap_command_option(int q)
     }
 }
 
+int rb_qcode_for_guest(int q, bool swap_command_option, bool is_winpc)
+{
+    if (swap_command_option && !is_winpc)
+        return rb_qcode_swap_command_option(q);
+    return q;
+}
+
 const char *rb_qcode_name(int q)
 {
     if (q < 0 || q >= RB_Q_COUNT)

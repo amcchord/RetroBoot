@@ -40,7 +40,7 @@ from .jobs import Job, JobFailed, JobManager
 from .laptop import Laptop
 from .lifecycle import LifecycleLog
 from .machines import (COMPACT_68K, FAMILIES, FAMILY_CHOICES, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800,
-                       QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, MachineError, MachineRegistry, PackageCache,
+                       QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, WINPC, MachineError, MachineRegistry, PackageCache,
                        blank_sizes_gb, default_machine_settings, validate_machine_settings)
 from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms
 from .display import M68K_FAMILIES
@@ -187,6 +187,8 @@ class Hostd:
         self.webproxy = WebHelper(self)
         # --- AirPort hook (retroboot/airport) -------------------------------------
         self.airport = AirPort(self)
+        self.win_share = None
+        self._win_share_port: int | None = None
         from .graphics import Graphics
         self.graphics = Graphics(self)
         self.guestprep.options_provider = lambda: airport_prep_options(self.settings.applied,
@@ -341,7 +343,8 @@ class Hostd:
                 await self.airport.wifi_appeared()
                 return
 
-    async def ensure_guest_isolation(self, force: bool = False) -> bool | None:
+    async def ensure_guest_isolation(self, force: bool = False, *,
+                                     smb_ports: tuple[int, ...] | None = None) -> bool | None:
         """Load the guest isolation table (retroboot/guestnet.py): always with ``force`` (hostd
         start, so a changed port or guest user takes effect), else only when it is missing.
         None when disabled (development) or nft is unavailable; never blocks a launch."""
@@ -349,18 +352,47 @@ class Hostd:
             self.guest_isolation = {"loaded": None, "detail": "not managed here"}
             return None
         from . import guestnet
+        active_smb = ((self._win_share_port,) if self._win_share_port else ()) if smb_ports is None else smb_ports
         try:
             loaded = False if force else await asyncio.to_thread(guestnet.present)
             detail = "loaded"
             if loaded is False:
                 ok, detail = await asyncio.to_thread(guestnet.apply, str(self.paths.hostd_json), "nft",
-                                                     str(self.paths.hostd_local_json))
+                                                     str(self.paths.hostd_local_json),
+                                                     smb_ports=active_smb)
                 loaded = ok
                 self.lifecycle.event("guest_isolation_applied", ok=ok, detail=detail[:200])
         except Exception as exc:                       # never let this stop Mac OS from starting
             loaded, detail = None, f"{type(exc).__name__}: {exc}"[:200]
         self.guest_isolation = {"loaded": loaded, "detail": detail}
         return loaded
+
+    async def ensure_win_share(self, settings: dict | None = None) -> int | None:
+        """Start the guest-isolated SMB1 share server strictly on loopback when needed."""
+        from .win_share import WinShareServer
+        s = settings or self.settings.applied
+        share_name = s.get("share.volume_name") or "RETROBOOT"
+        if self.win_share is not None and self.win_share.running and self.win_share.share_name == share_name:
+            return self.win_share.port
+        await self.stop_win_share()
+        srv = WinShareServer(self.paths.share, share_name=share_name, bind_host="127.0.0.1", port=0)
+        port = await srv.start()
+        self.win_share = srv
+        self._win_share_port = port
+        await self.ensure_guest_isolation(force=True, smb_ports=(port,))
+        return port
+
+    async def stop_win_share(self) -> None:
+        if self.win_share is not None:
+            await self.win_share.stop()
+            self.win_share = None
+        if self._win_share_port is not None:
+            self._win_share_port = None
+            await self.ensure_guest_isolation(force=True, smb_ports=())
+
+    def active_ui_theme(self) -> str:
+        from .startup import active_ui_theme
+        return active_ui_theme(self)
 
     def _new_pairing_code(self, code: str) -> None:
         self.redactor.add(code)
@@ -724,6 +756,9 @@ class Hostd:
                 "emulator_68k": quadra.package_present(self.paths),
                 "emulator_g5": g5.package_capable(self.paths.qemu_g5_package),
                 "emulator_pippin": pippin.package_capable(self.paths.qemu_package),
+                "emulator_x86": (self.paths.qemu_x86_package / "bin/qemu-system-i386").is_file(),
+                "winpc_profiles": list(getattr(self.platform, "winpc_profiles", ("win311", "win95", "win98"))),
+                "winpc_ram_max_mb": getattr(self.platform, "winpc_ram_max_mb", 512),
                 "web": True, "checkpoints": True, "airport": self.airport.capable(),
                 "ati_radeon": self.graphics.capable(),
                 "battery": self.battery.capable(),
@@ -754,6 +789,7 @@ class Hostd:
                                         machine_names={m.id: m.name for m in machines},
                                         machine_families={m.id: m.family for m in machines},
                                         quadra_ram_max_mb=128 if self.platform.is_zero2w else None,
+                                        winpc_ram_max_mb=getattr(self.platform, "winpc_ram_max_mb", 512),
                                         machine_guest_os={m.id: m.guest_os for m in machines},
                                         host_modes=self.host_modes() if self.presenter.display else None,
                                         capabilities=self.capabilities(),
@@ -785,26 +821,29 @@ class Hostd:
                         "message": f"{sup.failure.get('message')} Evidence {sup.failure.get('evidence')}."})
         m = sup.active_machine()
         prep = (m.meta.get("prep") or {}) if m else {}
+        m_act = sup.machine or sup.active_machine()
+        noun = "Windows" if getattr(m_act, "winpc", False) else "Mac OS"
+        unit = "PC" if noun == "Windows" else "Mac"
         if prep.get("result") == "failed":
             out.append({"id": "guest-prep-failed", "level": "warning",
-                        "message": "RetroBoot could not prepare this Mac's disk, so Mac OS may check its disk "
+                        "message": f"RetroBoot could not prepare this {unit}'s disk, so {noun} may check its disk "
                                    "after an unexpected stop."})
         if self.guest_isolation.get("loaded") is False:
             out.append({"id": "guest-isolation-missing", "level": "warning",
-                        "message": "Mac OS can reach this computer's own services, because RetroBoot could not "
+                        "message": f"{noun} can reach this computer's own services, because RetroBoot could not "
                                    "load its network rules. Restart RetroBoot; if this stays, capture diagnostics."})
         if sup.responsive is False and sup.state in ("running", "stopping"):
             if sup.unresponsive_reason == "display":
-                msg = ("Mac OS is not responding: the screen has not changed and the pointer does not move. "
+                msg = (f"{noun} is not responding: the screen has not changed and the pointer does not move. "
                        "Use Force Restart if it stays frozen.")
             else:
-                msg = "The emulator is not responding. Use Force Restart if Mac OS stays frozen."
+                msg = f"The emulator is not responding. Use Force Restart if {noun} stays frozen."
             out.append({"id": "guest-unresponsive", "level": "warning", "message": msg,
                         "evidence": sup.unresponsive_evidence})
         rec = getattr(self.supervisor, "corrupt_disk_recovery", None) or self.corrupt_disk_recovery
         if rec:
             out.append({"id": "corrupt-disk-recovery", "level": "error",
-                        "message": "Mac OS's disk could not be repaired automatically. Restore a checkpoint "
+                        "message": f"{noun}'s disk could not be repaired automatically. Restore a checkpoint "
                                    "or reset to Fresh Install before starting.",
                         "recovery": rec})
         out += self.graphics.notices()
@@ -960,6 +999,8 @@ class Hostd:
         return {
             "guest": guest,
             "boot": boot,
+            "ui_theme": self.active_ui_theme(),
+            "startup_style": self.startup.style(),
             "startup": self.startup.public(),
             "host": {"name": "RetroBoot", "hostname": hn, "mdns": mdns, "version": __version__, "mode": self.mode,
                      "dev": self.cfg.dev, "uptime_s": int(mono() - self.started_mono), "boot_id": self.lifecycle.boot_id,
@@ -1083,7 +1124,10 @@ class Hostd:
             rev = self.settings.patch(self.settings.revision, {"machine.active": machine_id}, self.validation_context())
             res = await self.apply_engine.apply(rev, False, job, origin)
             if res["pending_restart"]:
-                job.message = "The new Mac starts the next time Mac OS restarts."
+                m_sel = self.machines.get(machine_id)
+                job.message = ("The new PC starts the next time the system restarts."
+                               if (m_sel is not None and getattr(m_sel, "winpc", False))
+                               else "The new Mac starts the next time Mac OS restarts.")
             return res
         return self.jobs.start("machines.select", body, resources=("settings",))
 
@@ -1091,10 +1135,10 @@ class Hostd:
         """New Blank Disk's kinds of Mac (panel and web): each with its disk sizes and whether
         it can be made here (a 68k Mac needs the 68k emulator and its ROM)."""
         out = []
-        from . import compact68k, oldworld
+        from . import compact68k, oldworld, winpc as winpc_mod
         from .machines import (COMPACT_68K, COMPACT_BLANK_DEFAULT_GB, COMPACT_BLANK_NOTE,
                                OLDWORLD_BLANK_DEFAULT_GB, OLDWORLD_BLANK_NOTE, OLDWORLD_PPC,
-                               G5_OS_CHOICES, GUEST_OS_CHOICES)
+                               G5_OS_CHOICES, GUEST_OS_CHOICES, WINPC, WIN_OS_CHOICES)
         from .osx import package_capable as osx_capable
         for family in FAMILIES:
             if family == PIPPIN:
@@ -1104,6 +1148,8 @@ class Hostd:
             if family == OLDWORLD_PPC and not oldworld.package_capable(self.paths.qemu_package):
                 continue
             if family == POWERMAC_G5 and not g5.package_capable(self.paths.qemu_g5_package):
+                continue
+            if family == WINPC and not winpc_mod.package_present(self.paths):
                 continue
             board_why = self.platform.machine_unavailable(family)
             why = board_why
@@ -1127,16 +1173,18 @@ class Hostd:
                 QUADRA_BLANK_DEFAULT_GB if family == QUADRA800
                 else COMPACT_BLANK_DEFAULT_GB if family == COMPACT_68K
                 else OLDWORLD_BLANK_DEFAULT_GB if family == OLDWORLD_PPC
+                else 4 if family == WINPC
                 else (16 if family == POWERMAC_G5 else 8)
             )
             note = (
                 QUADRA_BLANK_NOTE if family == QUADRA800
                 else COMPACT_BLANK_NOTE if family == COMPACT_68K
                 else OLDWORLD_BLANK_NOTE if family == OLDWORLD_PPC
-                else None
+                else ("Windows 98 SE is not supported on Raspberry Pi Zero 2 W (512 MB RAM); "
+                      "Windows 95 and Windows 3.11 are supported." if family == WINPC and self.platform.is_zero2w else None)
             )
             entry = {
-                "family": family, "label": FAMILY_CHOICES[family], "available": why is None, "reason": why,
+                "id": family, "family": family, "label": FAMILY_CHOICES[family], "available": why is None, "reason": why,
                 "supported": board_why is None,
                 "sizes_gb": sizes, "default_gb": default_gb, "note": note,
             }
@@ -1154,6 +1202,11 @@ class Hostd:
             elif family == OLDWORLD_PPC:
                 entry["rom_kind"] = roms.PMAC_7500_KIND
                 entry["rom_available"] = bool(self.roms.available(roms.PMAC_7500_KIND))
+            elif family == WINPC:
+                entry["label"] = "Blank Windows PC Disk"
+                allowed_prof = set(getattr(self.platform, "winpc_profiles", ("win311", "win95", "win98")))
+                entry["guest_os_choices"] = [{"value": k, "label": v}
+                                             for k, v in WIN_OS_CHOICES.items() if k in allowed_prof]
             out.append(entry)
             if family == POWERMAC and osx_capable(self.paths.qemu_osx_package):
                 out[-1]["label"] = "PowerPC Mac"
@@ -1201,6 +1254,21 @@ class Hostd:
             profile = guest_os
             if not g5.package_capable(self.paths.qemu_g5_package):
                 raise MachineError(g5.NO_PACKAGE)
+            rom = None
+        elif family == WINPC:
+            from . import winpc as winpc_mod
+            from .machines import WIN_PROFILES
+            if guest_os == CLASSIC:
+                guest_os = "win95" if self.platform.is_zero2w else "win98"
+            if guest_os not in WIN_PROFILES:
+                raise MachineError("Windows PC requires Windows 3.11, 95, or 98 SE.")
+            prof_why = (self.platform.winpc_profile_unavailable(guest_os)
+                        if callable(getattr(self.platform, "winpc_profile_unavailable", None)) else None)
+            if prof_why:
+                raise MachineError(prof_why)
+            profile = guest_os
+            if not winpc_mod.package_present(self.paths):
+                raise MachineError(winpc_mod.NO_PACKAGE)
             rom = None
         else:
             tag = OSX_TEMPLATE_FAMILY if isinstance(guest_os, str) and guest_os in OSX_PROFILES else \
@@ -1521,7 +1589,11 @@ class Hostd:
             sup = self.supervisor
             drives = await asyncio.to_thread(self.optical.list, True)
             cd = sup.resolve_cd(source or "drive:", drives)
+            is_win = getattr(m, "winpc", False)
             if cd is None:
+                if is_win:
+                    raise JobFailed("There's no disc to start up from. Put a Windows CD in this computer's "
+                                    "CD-ROM drive, or add a disc image.", None, "no_cd")
                 raise JobFailed("There's no CD to start up from. Put a Mac OS CD in this computer's CD-ROM drive, "
                                 "or add a CD image.", None, "no_cd")
             if await asyncio.to_thread(m.needs_cd):
@@ -1534,7 +1606,7 @@ class Hostd:
             self.lifecycle.event("cd_start_request", machine=machine_id, cd=cd["id"], kind=cd["kind"],
                                  origin=origin, job=job.id)
             if sup.active:
-                job.update(0.1, "Restarting Mac OS from the CD…")
+                job.update(0.1, "Restarting Windows from the disc…" if is_win else "Restarting Mac OS from the CD…")
                 res = await sup.job_clean(job, "restart", poweroff=False)
             else:
                 res = await sup.job_start(job)
@@ -1554,12 +1626,21 @@ class Hostd:
                         raise JobFailed("That machine is no longer in the catalog.", None, "not_found")
                     which, client, entry = found
                     from .catalog import UNRUNNABLE
-                    from .catalogs import entry_family, runnable_families
+                    from .catalogs import entry_family, os_group, runnable_families
+                    from .machines import WINPC
                     family = entry_family(entry)
                     if family not in runnable_families(self.paths, self.platform):
                         # Only listed where it can start; a direct API request is refused the same way.
                         raise JobFailed(UNRUNNABLE.get(family, "This kind of Mac can't start on this RetroBoot."),
                                         None, "unsupported")
+                    if family == WINPC:
+                        prof_why = (self.platform.winpc_profile_unavailable(os_group(entry))
+                                    if callable(getattr(self.platform, "winpc_profile_unavailable", None)) else None)
+                        if prof_why:
+                            raise JobFailed(prof_why, None, "unsupported")
+                        if origin == "web" and not spec.get("copyright_accepted"):
+                            raise JobFailed("Accept the Windows copyright and license notice before installing.",
+                                            None, "copyright_required")
                     job.update(0.0, "Downloading…")
                     self._check_import_room(client, entry)
                     job.cancellable = True       # a stopped download resumes from its .part file
@@ -1613,10 +1694,10 @@ class Hostd:
                                             expected_guest_os=entry.get("guestOS") if spec["source"] == "catalog" else None,
                                             os_build=entry.get("osBuild") if spec["source"] == "catalog" else None,
                                             family_override=spec.get("family"))
-                job.update(0.96, "Preparing Mac OS…")
                 m = self.machines.get(mid)
                 if m is None:
-                    raise JobFailed("The imported Mac's settings could not be read.", None, "invalid_machine")
+                    raise JobFailed("The imported machine's settings could not be read.", None, "invalid_machine")
+                job.update(0.96, "Preparing Windows…" if getattr(m, "winpc", False) else "Preparing Mac OS…")
                 if m.quadra:
                     # Its ROM goes to the ROM store (for New Blank Disk); one without a ROM gets the store's.
                     rom = await asyncio.to_thread(self.adopt_rom, m)
@@ -1722,8 +1803,9 @@ class Hostd:
                 result = {"machine": mid, "prep": res.get("result")}
                 if res.get("result") == "failed":
                     result["prep_error"] = res.get("error")
+                    noun = "Windows" if getattr(m, "winpc", False) else "Mac OS"
                     job.message = (f"{m.name} is installed, but RetroBoot could not prepare its disk. "
-                                   "Mac OS may check its disk after an unexpected stop.")
+                                   f"{noun} may check its disk after an unexpected stop.")
                 return result
             except ImportError_ as e:
                 raise JobFailed(e.message, None, e.code)
@@ -1777,17 +1859,19 @@ class Hostd:
         Mac OS that runs or starts, the startup Mac (applied, or chosen for the next
         start) and the only Mac stay."""
         sup = self.supervisor
+        noun = "Windows" if getattr(machine, "winpc", False) else "Mac OS"
+        unit = "PC" if getattr(machine, "winpc", False) else "Mac"
         if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == machine.id:
-            return ("guest-running", "Mac OS is running from this Mac. Shut down Mac OS and choose another "
-                                     "startup Mac before you remove it.")
+            return ("guest-running", f"{noun} is running from this {unit}. Shut down {noun} and choose another "
+                                     f"startup {unit} before you remove it.")
         if machine.id == self.settings.applied.get("machine.active"):
-            return ("machine-active", "This is the startup Mac. Choose another startup Mac in Machine & Startup "
+            return ("machine-active", f"This is the startup {unit}. Choose another startup {unit} in Machine & Startup "
                                       "before you remove it.")
         if machine.id == self.settings.desired.get("machine.active"):
-            return ("machine-active", "This Mac is chosen to start next. Choose another startup Mac before you "
+            return ("machine-active", f"This {unit} is chosen to start next. Choose another startup {unit} before you "
                                       "remove it.")
         if len(self.machines.list()) <= 1:
-            return ("last-machine", "This is the only Mac on this RetroBoot. Install another before you remove it.")
+            return ("last-machine", f"This is the only {unit} on this RetroBoot. Install another before you remove it.")
         return None
 
     def remove_machine_job(self, machine_id: str, origin: str = "web") -> Job:
@@ -1861,7 +1945,8 @@ class Hostd:
             sup = self.supervisor
             was_running = sup.active and sup.machine is not None and sup.machine.id == machine_id
             if was_running:
-                job.update(0.1, "Shutting down Mac OS…")
+                noun = "Windows" if getattr(m, "winpc", False) else "Mac OS"
+                job.update(0.1, f"Shutting down {noun}…")
                 await sup.ensure_stopped_clean(job)
             elif sup.active:
                 pass  # a different machine is running; this disk is not in use
@@ -1874,7 +1959,8 @@ class Hostd:
             self.lifecycle.event("checkpoint_created", machine=machine_id, checkpoint=info["id"],
                                  method=info["method"], origin=origin)
             if was_running:
-                job.update(0.8, "Starting Mac OS again…")
+                noun = "Windows" if getattr(m, "winpc", False) else "Mac OS"
+                job.update(0.8, f"Starting {noun} again…")
                 await sup.start_guest("user")
                 await sup.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
             return info
@@ -1926,11 +2012,16 @@ class Hostd:
         base = default_machine_settings(
             m, host_ram_mb=self.platform.ram_mb, gl_available=gl_avail,
             g5_gl_available=gl_avail,
-            quadra_max_mb=128 if self.platform.is_zero2w else None)
+            quadra_max_mb=getattr(self.platform, "winpc_ram_max_mb", 512) if m.winpc else (128 if self.platform.is_zero2w else None))
         merged = {**base, **m.settings()}
         if self.settings.desired.get("machine.active") == m.id and not m.settings():
             a = self.settings.desired
-            if m.pippin:
+            if m.winpc:
+                if a.get("machine.winpc_ram_mb") is not None:
+                    merged["winpc_ram_mb"] = a["machine.winpc_ram_mb"]
+                if a.get("display.winpc_3d") in ("auto", "on", "off"):
+                    merged["winpc_3d"] = a["display.winpc_3d"]
+            elif m.pippin:
                 if a.get("pippin.video_out") in ("ntsc", "pal", "vga"):
                     merged["video_out"] = a["pippin.video_out"]
                 if isinstance(a.get("pippin.ram_mb"), int):
@@ -1976,14 +2067,21 @@ class Hostd:
         gl_avail = g5_graphics.hardware_ready() if m.g5 else self.graphics.capable()
         updated = validate_machine_settings(
             m, changes, host_ram_mb=self.platform.ram_mb,
-            quadra_max_mb=128 if self.platform.is_zero2w else None,
+            quadra_max_mb=getattr(self.platform, "winpc_ram_max_mb", 512) if m.winpc else (128 if self.platform.is_zero2w else None),
             gl_available=gl_avail,
             g5_gl_available=gl_avail)
         m.update_meta(settings=updated)
         self.lifecycle.event("machine_settings_updated", machine=machine_id, settings=updated, origin=origin)
         if self.settings.desired.get("machine.active") == m.id:
             sync: dict = {}
-            if m.pippin:
+            if m.winpc:
+                if "winpc_ram_mb" in changes or "ram_mb" in changes:
+                    sync["machine.winpc_ram_mb"] = updated["winpc_ram_mb"]
+                if "winpc_3d" in changes:
+                    sync["display.winpc_3d"] = updated["winpc_3d"]
+                if "guest_adapter" in changes:
+                    sync["network.guest_adapter"] = updated["guest_adapter"]
+            elif m.pippin:
                 if "video_out" in changes:
                     sync["pippin.video_out"] = updated["video_out"]
                 if "ram_mb" in changes:
@@ -2373,6 +2471,7 @@ class Hostd:
         if self._health_task is not None and not self._health_task.done():
             self._health_task.cancel()
         await self.airport.stop()           # AirPort hook
+        await self.stop_win_share()
         await self.battery.stop()
         if self._bluetooth_task is not None and not self._bluetooth_task.done():
             self._bluetooth_task.cancel()

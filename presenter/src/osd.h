@@ -37,6 +37,7 @@ void rb_osd_free(struct rb_osd *o);
 /* Render kind/level/muted (rbui) and make the indicator active from now_ms.
  * Returns -1 on allocation failure. */
 int rb_osd_show(struct rb_osd *o, enum rb_osd_kind kind, double level, bool muted, uint64_t now_ms);
+int rb_osd_show_themed(struct rb_osd *o, enum rb_osd_kind kind, double level, bool muted, uint64_t now_ms, int theme);
 /* Opacity at now_ms: 255 during the hold, then linear to 0 over the fade. */
 int rb_osd_alpha(const struct rb_osd *o, uint64_t now_ms);
 /* Where it is drawn (frame pixels): centred on `area` (the Mac OS picture or

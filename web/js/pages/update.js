@@ -10,6 +10,7 @@ import { track, activeJobs, jobOutcome } from '../jobs.js';
 import { trackUntilGone } from '../actions.js';
 import { settingsPanels } from '../settings.js';
 import { hw } from '../words.js';
+import { isWinTheme, osName, osMenuPhrase } from '../theme.js';
 
 export const meta = { title: 'Software Update', icon: 'update' };
 
@@ -38,16 +39,16 @@ async function restartToUpdate(clean = false) {
       title: `Clean Update to RetroBoot ${st.version}?`,
       icon: 'caution',
       danger: true,
-      acknowledge: 'I understand all Macs, disk images, shared files, and settings (except Wi-Fi) will be erased.',
+      acknowledge: `I understand all ${isWinTheme() ? 'machines' : 'Macs'}, disk images, shared files, and settings (except Wi-Fi) will be erased.`,
       message: [
-        `Mac OS shuts down first, the same as choosing Shut Down from the Special menu. ${onSave()}`,
-        `Then ${hw().the} restarts with a fresh RetroBoot ${st.version} setup. Your saved Wi-Fi networks are kept; all Macs, disk images, and settings are erased.`,
+        `${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`,
+        `Then ${hw().the} restarts with a fresh RetroBoot ${st.version} setup. Your saved Wi-Fi networks are kept; all ${isWinTheme() ? 'machines' : 'Macs'}, disk images, and settings are erased.`,
       ],
       confirmLabel: 'Erase and Update',
     });
     if (!ok) return;
     await powerJob('/api/v1/update/restart', `Clean Update to RetroBoot ${st.version}`, [
-      `Mac OS has shut down and ${hw().the} is restarting into a fresh RetroBoot ${st.version}.`,
+      `${osName()} has shut down and ${hw().the} is restarting into a fresh RetroBoot ${st.version}.`,
       'Your saved Wi-Fi networks are kept. Once RetroBoot starts up, pair this browser again from the RetroBoot Setup screen.',
     ], { clean: true });
     return;
@@ -55,22 +56,22 @@ async function restartToUpdate(clean = false) {
   const ok = await confirm({
     title: `Restart to Install RetroBoot ${st.version}?`,
     icon: 'note',
-    message: [`Mac OS shuts down first, the same as choosing Shut Down from the Special menu. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${st.version}. Your Mac, documents and settings are kept. This page reconnects by itself.`],
+    message: [`${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${st.version}. Your ${isWinTheme() ? 'machines' : 'Mac'}, documents and settings are kept. This page reconnects by itself.`],
     confirmLabel: 'Restart to Update',
   });
   if (!ok) return;
-  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`Mac OS has shut down and ${hw().the} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false });
+  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false });
 }
 
 async function goBack() {
   const prev = (u() || {}).previous;
   if (!prev) return;
   const word = prev.newer ? 'Switch to' : 'Go Back to';
-  const message = [`Mac OS shuts down first, the same as choosing Shut Down from the Special menu. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${prev.label}. Your Mac, documents and settings are kept.`];
+  const message = [`${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${prev.label}. Your ${isWinTheme() ? 'machines' : 'Mac'}, documents and settings are kept.`];
   if (prev.update_capable === false) message.push(`RetroBoot ${prev.version} can’t install updates itself. To update again later, use the RetroBoot installer USB disk.`);
   const ok = await confirm({ title: `${word} RetroBoot ${prev.version}?`, icon: 'caution', message, confirmLabel: `${word} ${prev.version}` });
   if (!ok) return;
-  await powerJob('/api/v1/update/rollback', `Switching to RetroBoot ${prev.version}`, [`Mac OS has shut down and ${hw().the} is restarting with RetroBoot ${prev.version}.`, 'This page reconnects by itself when RetroBoot is back.']);
+  await powerJob('/api/v1/update/rollback', `Switching to RetroBoot ${prev.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${prev.version}.`, 'This page reconnects by itself when RetroBoot is back.']);
 }
 
 async function powerJob(path, heading, text, body = {}) {
@@ -130,7 +131,7 @@ function versionBlock(info) {
     const level = last.result === 'failed' ? 'warning' : 'info';
     out.push(notice({ level, title: { failed: 'The last update didn’t finish', installed: 'Updated', 'rolled-back': 'Went back' }[last.result] || 'Software Update', message: `${last.message}${last.at ? ` (${fmtDateTime(last.at)})` : ''}` }));
   }
-  if (info.boot && info.boot.kind === 'trial' && !info.boot.committed) out.push(notice({ level: 'info', title: 'Checking the new version', message: 'RetroBoot confirms this version as soon as Mac OS starts. If it can’t, it goes back to the previous version by itself.' }));
+  if (info.boot && info.boot.kind === 'trial' && !info.boot.committed) out.push(notice({ level: 'info', title: 'Checking the new version', message: `RetroBoot confirms this version as soon as ${osName()} starts. If it can’t, it goes back to the previous version by itself.` }));
   return out;
 }
 
@@ -138,7 +139,7 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
   const st = info.staged;
   const job = updateJob();
   if (job && job.kind === 'update.install') {
-    return [h('p', { class: 'state-line' }, h('strong', null, job.message || 'Installing…')), progressBar(job.progress, 'Installing the update'), h('p', { class: 'muted small' }, 'Mac OS keeps running while the update is written. RetroBoot asks you to restart when it’s ready.')];
+    return [h('p', { class: 'state-line' }, h('strong', null, job.message || 'Installing…')), progressBar(job.progress, 'Installing the update'), h('p', { class: 'muted small' }, `${osName()} keeps running while the update is written. RetroBoot asks you to restart when it’s ready.`)];
   }
   if (!st) return null;
   if (st.status === 'writing') return [h('p', null, `RetroBoot ${st.label} is being written…`)];
@@ -149,7 +150,7 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
     st.notes ? h('p', { class: 'muted' }, st.notes) : null,
     isClean
       ? notice({ level: 'warning', title: 'Clean Update selected', message: 'Restarting will erase all Macs, disk images, shared files, checkpoints, and settings (Wi-Fi networks are kept) and start fresh.' })
-      : h('p', { class: 'muted small' }, 'Installing restarts RetroBoot once. Mac OS shuts down cleanly first.'),
+      : h('p', { class: 'muted small' }, `Installing restarts RetroBoot once. ${osName()} shuts down cleanly first.`),
     h(
       'label',
       { class: 'check' },
@@ -265,11 +266,11 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('update', 'Software Update', 'Install a newer RetroBoot, or go back to the version you had before. Mac OS keeps running while an update installs; RetroBoot restarts once at the end.'),
+    pageHeader('update', 'Software Update', `Install a newer RetroBoot, or go back to the version you had before. ${osName()} keeps running while an update installs; RetroBoot restarts once at the end.`),
     h(
       'div',
       { class: 'two-col' },
-      h('div', { class: 'col' }, win({ title: 'This RetroBoot', icon: 'mac' }, verEl), stagedWin, win({ title: 'Install an Update File', icon: 'box' }, uploadEl, fileInput), win({ title: 'USB Disk', icon: 'storage' }, usbEl)),
+      h('div', { class: 'col' }, win({ title: 'This RetroBoot', icon: isWinTheme() ? 'winpc' : 'mac' }, verEl), stagedWin, win({ title: 'Install an Update File', icon: 'box' }, uploadEl, fileInput), win({ title: 'USB Disk', icon: 'storage' }, usbEl)),
       h('div', { class: 'col' }, win({ title: 'Update Server', icon: 'network' }, serverEl, panels.el), win({ title: 'Previous Version', icon: 'recovery' }, prevEl), win({ title: 'History', icon: 'diagnostics' }, historyEl)),
     ),
   );

@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 73 Keys)
+## Settings Schema Reference (All 75 Keys)
 
-Both the local Platinum panel and the Web UI read and validate the exact same 73 settings keys (`69` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 75 settings keys (`71` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -22,6 +22,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 73
 | `machine.ram_mb` | Memory | `512` | `256`, `384`, `512`, `768`, `896` MB | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; capped at `768` MB when `machine.cpu` is `g3`. |
 | `machine.osx_ram_mb` | Memory | `"auto"` | `"auto"`, `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` MB | Mac OS Restart | PowerPC Mac OS X (`powermac`, `macosx-*`) only; `128` MB is disallowed on Tiger (`macosx-10.4`, min `256` MB). |
 | `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W, and defaults to `64` MB on Zero 2 W and hosts/VMs with `<= 1 GB` RAM. |
+| `machine.winpc_ram_mb` | Memory | `"auto"` | `"auto"`, `16`, `32`, `64`, `128`, `256`, `512` MB | Guest Restart | Windows PC (`winpc`) only; `"auto"` picks `16` MB (`win311`), `64` MB (`win95`), or `128` MB (`win98`). Capped at `128` MB on Raspberry Pi Zero 2 W (`win311`/`win95` only). |
 | `machine.g5_cpus` | G5 processors | `2` | `1` to `16` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Mac OS X 10.3 is capped at `2`. |
 | `machine.g5_ram_mb` | G5 memory | `2048` | `512`, `1024`, `1536`, `2048`, `3072`, `4096`, `6144`, `8192`, `12288`, `16384` MB | Mac OS Restart | Power Mac G5 (`powermac-g5`) only (`1`–`16 GB`). |
 | `machine.cpu` | Processor | `"7400"` | `"7400"` (PowerPC G4), `"g3"` (PowerPC G3) | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always uses `7400`. |
@@ -45,6 +46,7 @@ Both the local Platinum panel and the Web UI read and validate the exact same 73
 | `display.graphics` | Graphics card | `"standard"` | `"standard"`, `"ati-radeon"` (3D acceleration) | Mac OS Restart | PowerPC (`powermac`) only; requires capable emulator package, host OpenGL render node, and guest ATI software (Classic) or qualified Tiger (`8S165`). |
 | `display.g5_graphics` | G5 graphics card | `"ati-radeon9800"` | `"ati-radeon9800"`, `"ati-radeon7000"`, `"standard"` | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; Radeon cards require a verified 128 KB Mac FCode ROM. |
 | `display.g5_gl_mode` | G5 3D acceleration | `"on"` | `"on"` (Full GL, Recommended), `"fast"` (Fast), `"off"` (Software) | Mac OS Restart | Power Mac G5 (`powermac-g5`) only; controls host OpenGL acceleration for ATI Radeon 9800 (OpenGL 3.3 Core) and ATI Radeon 7000 (`gl=on` via EGL/GLES 3.0 when supported). |
+| `display.winpc_3d` | 3dfx Voodoo2 3D | `"auto"` | `"auto"`, `"on"`, `"off"` | Guest Restart | Windows PC (`winpc`) only; controls emulated 3dfx Voodoo2 (`121a:0002`) 3D acceleration (`gl=on` EGL / `gl=off` software) for Windows 95 and Windows 98. |
 | `display.host_mode` | Display resolution | `"auto"` | `"auto"` or `WxH@R` from detected display modes (e.g., `1920x1080@60`) | **Timed 15s** | Requires `display_modes` capability; reverts after 15 seconds unless confirmed. |
 
 ### Apple / Bandai Pippin (`pippin`)
@@ -174,7 +176,7 @@ These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` an
 
 ### Remote Screen (Web Browser)
 
-- **Key bar buttons:** Sends browser-reserved shortcuts directly to Mac OS: `⌘Q`, `⌘W`, `⌘Tab`, `⌘.`, `Esc`, **Force Quit…** (`⌘⌥Esc`), **Shut Down…** (ADB power key), **RetroBoot Window…** (`Ctrl+Alt+Delete`), **Audio** (PCM stream), and sticky modifier toggles (`Shift`, `Control`, `Option`, `⌘`).
+- **Key bar buttons:** Sends browser-reserved shortcuts directly to Mac OS or Windows: `⌘Q`, `⌘W`, `⌘Tab`, `⌘.`, `Esc`, **Force Quit…** (`⌘⌥Esc`), **Shut Down…** (ADB power key / Windows ACPI power), **RetroBoot Window…** (`Ctrl+Alt+Delete`), **Send Ctrl+Alt+Delete to Windows** (`POST /api/v1/guest/send-cad` when `winpc` is running), **Audio** (PCM stream), and sticky modifier toggles (`Shift`, `Control`, `Option`, `⌘`).
 - **Full Screen mode:** Captures keys such as `⌘W` in Chromium-based browsers so they reach Mac OS instead of closing the browser tab.
 - **Paste Text…:** Types up to 8,000 Mac OS Roman characters into the frontmost Mac app.
 - **Mobile browser Trackpad mode:** Relative cursor movement; two-finger tap sends right-click.
@@ -227,8 +229,10 @@ These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` an
 | `/usr/lib/retroboot/qemu-osx/` | Pinned PowerPC G4 Mac OS X emulator runtime (`openbios-ppc-osx`, `macosx-flash-seed.img`) |
 | `/usr/lib/retroboot/qemu-g5/` | Pinned Power Mac G5 (`PowerMac7,3`) emulator runtime (`qemu-system-ppc64`, `openbios-ppc64-g5`, Radeon 9800 GL 3.3 Core) |
 | `/usr/lib/retroboot/qemu-m68k/` | Optional 68k Quadra 800 emulator (`qemu-system-m68k`, `mac_qfb.rom`, `classicvirtio-68k.rom`, `q800-pram-seed.img`) |
+| `/usr/lib/retroboot/qemu-x86/` | Pinned x86 Windows PC emulator runtime (`qemu-system-i386`, `bios-256k.bin`, `acpi-rb-battery.aml`) |
 | `/usr/lib/retroboot/qemu-ndrv/` | RetroBoot video driver overlay (`qemu_vga.ndrv`, `manifest.json`) |
 | `/usr/lib/retroboot/qemu-classicvirtio/` | RetroBoot `classicvirtio` shared-folder loader overlay (`ndrvloader`, `manifest.json`) |
+| `/usr/lib/retroboot/win98-theme/` | Local Windows 98 panel theme assets (`RBUI_THEME_WIN98` when `startup_style` is `"winpc"`) |
 | `/usr/lib/retroboot/web/` | Static Web Management client |
 | `/usr/lib/retroboot/webproxy/rbwebproxy` | Modern Web Helper translating proxy service |
 | `/usr/lib/retroboot/apps/rbapps/` | Classic Mac media archive/volume inspection tools |
@@ -244,8 +248,8 @@ These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` an
 | `/run/retroboot/display.sock` | `AF_UNIX` `SOCK_SEQPACKET` shared-memory display & input socket (QEMU ⇄ `rb-presenter`) |
 | `/run/retroboot/presenter.sock` | `AF_UNIX` `SOCK_STREAM` JSON control socket (`hostd` ⇄ `rb-presenter`) |
 | `/run/retroboot/remote.sock` | Frame tap and remote input socket for Web Screen (`rb-presenter` ⇄ `hostd`) |
-| `/run/retroboot/airport.sock` | AirPort bridge socket (`hostd` ⇄ QEMU Hermes-I card) |
-| `/run/retroboot/power.sock` | Battery, lid, and sleep bridge socket (`hostd` ⇄ QEMU PMU) |
+| `/run/retroboot/airport.sock` | AirPort / Wi-Fi bridge socket (`hostd` ⇄ QEMU Hermes-I AirPort card or Windows ORiNOCO `11C1:AB20` card) |
+| `/run/retroboot/power.sock` | Battery, lid, and sleep bridge socket (`hostd` ⇄ QEMU PMU or Windows `rb-battery`) |
 | `/run/retroboot/qmp-control.sock` / `qmp-events.sock` | QEMU QMP sockets for `hostd` and `guest-launcher` |
 | `/run/retroboot/guest/argv.json` & `status.json` | Structured QEMU argv and `guest-launcher` session state |
 | `/run/retroboot/webproxy.json` | Generated Modern Web Helper configuration (consumed by `retroboot-webproxy.service`) |
@@ -265,6 +269,7 @@ These **4 hidden settings** (`hidden=True`, excluded from `schema.describe()` an
 | **515 / TCP** | LPD (RFC 1179) | Host loopback / guest NAT (`10.0.2.2`) | RetroBoot virtual printer queue (`retroboot`) for Mac OS 9 *LaserWriter 8* / LPR Desktop Printer (`Print to PDF` or CUPS forwarding). |
 | **631 / TCP** | IPP (RFC 8010/8011) | Host loopback / guest NAT (`10.0.2.2`) | RetroBoot virtual IPP printer for Mac OS X / LPR IPP clients; host CUPS daemon itself communicates strictly over Unix socket `/run/cups/cups.sock`. |
 | **9100 / TCP** | AppSocket / JetDirect | Host loopback / guest NAT (`10.0.2.2`) | Raw PostScript / PDF print stream listener for RetroBoot virtual printer. |
+| **445, 139 / TCP** | SMB1 (`win_share.py`) | Loopback-only (`10.0.2.4` via SLIRP `guestfwd`) | Maps `\\10.0.2.4\RETROBOOT` (`Z:` inside Windows 3.11/95/98 guests) directly to `/var/lib/retroboot/share/`. |
 | **5353 / UDP** | mDNS / DNS-SD (Avahi) | LAN multicast | Publishes `<hostname>.local` (auto-disambiguates to `retroboot-<4hex>.local` on conflict) and browses network printers (`_ipp._tcp`, `_ipps._tcp`, `_pdl-datastream._tcp`, `_printer._tcp`). |
 | **22 / TCP** | OpenSSH (`retroboot-dev-ssh.service`) | `0.0.0.0` (only when unlocked & enabled) | Disabled and stopped by default on Product builds (`ssh.service` remains masked). When enabled in hidden **Developer Tools** (`#/developer`) with a valid public key, accepts key-only authentication (`PasswordAuthentication no`, `AuthenticationMethods publickey`). |
 | **QEMU NAT `10.0.2.0/24`** | User-mode NAT (`slirp`) | Guest `rbguest` UID | Default guest network (`network.guest = nat`). Permanent `nftables` table `inet retroboot_guest` permits `rbguest` access **only** to DNS (`53`, `8053`), Modern Web Helper (`8080`), and virtual printer ports (`515`, `631`, `9100`) on local host addresses—blocking `443`, `80`, SSH, and loopback services with TCP RST / ICMP admin-prohibited. |

@@ -171,19 +171,46 @@ class Platform:
 
     @property
     def machine_families(self) -> frozenset[str]:
-        """512 MB Zero images run only the 68040 Mac; ARM64 Pi 4/5/Gemini run PowerPC/68k/OldWorld/Pippin;
-        x86_64 PCs additionally support Power Mac G5."""
+        """512 MB Zero images run 68040 Macs plus Windows 3.11/95; ARM64 Pi 4/5/Gemini run
+        PowerPC/68k/OldWorld/Pippin and Windows 3.11/95/98; x86_64 PCs also support Power Mac G5."""
         if self.is_zero2w:
-            return frozenset(("quadra800",))
+            return frozenset(("quadra800", "winpc"))
         if self.is_raspberry_pi or self.is_gemini or self.machine in ("aarch64", "arm64"):
-            return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "pippin"))
-        return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "powermac-g5", "pippin"))
+            return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "pippin", "winpc"))
+        return frozenset(("powermac", "quadra800", "compact68k", "oldworld-ppc", "powermac-g5", "pippin", "winpc"))
+
+    @property
+    def winpc_profiles(self) -> tuple[str, ...]:
+        """Supported Classic Windows PC guest profiles on this board."""
+        if self.is_zero2w:
+            return ("win311", "win95")
+        return ("win311", "win95", "win98")
+
+    @property
+    def winpc_ram_max_mb(self) -> int:
+        """Maximum Windows PC guest RAM in MiB on this board."""
+        if self.is_zero2w:
+            return 128
+        if self.small_memory:
+            return 256
+        return 512
+
+    def winpc_profile_unavailable(self, profile: str | None) -> str | None:
+        prof = str(profile or "").strip().lower()
+        if not prof:
+            return None
+        if prof not in ("win311", "win95", "win98"):
+            return f"{profile} is not a supported Windows PC profile."
+        if prof not in self.winpc_profiles:
+            return ("Windows 98 SE is not supported on Raspberry Pi Zero 2 W (512 MB RAM); "
+                    "use Windows 95 or Windows for Workgroups 3.11.")
+        return None
 
     def machine_unavailable(self, family: str) -> str | None:
         if family not in self.machine_families:
             if self.is_zero2w:
-                return ("The Raspberry Pi Zero 2 W image runs 68040 Macs (Mac OS 7.5.5 and 8.1). "
-                        "Use the Pi 4/5 image for PowerPC Macs and Apple Pippin.")
+                return ("The Raspberry Pi Zero 2 W image runs 68040 Macs (Mac OS 7.5.5 and 8.1) and "
+                        "Windows 3.11 / 95. Use the Pi 4/5 image for PowerPC Macs and Apple Pippin.")
             if family == "powermac-g5":
                 return "Power Mac G5 emulation requires an x86_64 PC RetroBoot system."
             return f"{family} is not supported on this hardware."
@@ -279,6 +306,8 @@ class Platform:
             out["image_model"] = self.image_model
         if self.is_zero2w:
             out["machine_families"] = sorted(self.machine_families)
+            out["winpc_profiles"] = list(self.winpc_profiles)
+            out["winpc_ram_max_mb"] = self.winpc_ram_max_mb
             out["tcg_tb_size_mb"] = self.tcg_tb_size_mb
         return out
 

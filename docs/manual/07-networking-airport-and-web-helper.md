@@ -83,7 +83,7 @@ All other connections from Mac OS to the host receive an immediate TCP reset or 
 
 ## 7.3 Native Apple AirPort 2.0.4
 
-When **Mac OS network adapter** is set to **AirPort** (Power Mac guests only), QEMU replaces the default `sungem` Ethernet controller with an emulated Lucent/Apple Hermes wireless card (`retroboot-airport`) attached to `hostd` over `/run/retroboot/airport.sock` (`AF_UNIX` `SOCK_STREAM`, newline-delimited JSON).
+When **Mac OS network adapter** is set to **AirPort** (Power Mac guests; or when running Windows PC with `-device rb-wifi-pci`), QEMU replaces the default wired controller with an emulated Lucent/Apple Hermes (`retroboot-airport`) or ORiNOCO PCI (`11C1:AB20`) wireless card attached to `hostd` over `/run/retroboot/airport.sock` (`AF_UNIX` `SOCK_STREAM`, newline-delimited JSON).
 
 Inside Mac OS 9, Apple's original **AirPort 2.0.4** software (AirPort application, Control Strip module, and Admin Utility—preinstalled in RetroBoot's Mac OS 9 systems) sees and drives the card natively:
 
@@ -104,7 +104,7 @@ Classic AirPort 2.0.4 only understands open networks and legacy 40/128-bit WEP k
 
 | Aspect | Ethernet (`sungem`, Default) | AirPort (`retroboot-airport`) |
 | --- | --- | --- |
-| **Supported guests** | Mac OS 9, Mac OS X, and 68k (Quadra 800) | Power Mac Mac OS 9 with AirPort 2.0.4 installed (OS X and guests lacking AirPort software automatically stay on Ethernet) |
+| **Supported guests** | Mac OS 9, Mac OS X, 68k (Quadra 800), and Windows (`pcnet` NAT) | Power Mac Mac OS 9 (`AirPort 2.0.4`) and **Windows 3.11 / 95 / 98** (`-device rb-wifi-pci` ORiNOCO `11C1:AB20` PCI adapter using `RBWFCAD.SYS`+`WVLAN42`, `WLLUC41`, and `WLLUC48`) |
 | **Setup** | Zero configuration; DHCP on `en0` | Requires switching `Mac OS network adapter` to **AirPort** and restarting Mac OS |
 | **AirPort AP (Software Base Station)** | Automatically disabled (`Extensions:AirPort AP` moved to `Extensions (Disabled)` by `rbguestprep`), saving ~0.8–1.6 vCPU seconds at startup in lab measurements | Automatically restored to `Extensions` so the AirPort 2.0.4 installation remains complete |
 | **Qualification** | Default adapter across all platforms | Verified in Proxmox lab VMs (AIR-01/AIR-02) and on Intel AX200, Intel 7265, and Realtek RTL8821CE hardware (AIR-03); WPA3-only and AP roaming remain unverified on physical hardware |

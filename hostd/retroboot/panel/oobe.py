@@ -37,6 +37,19 @@ def pippin_supported(app) -> tuple[bool, str | None]:
     return True, None
 
 
+def winpc_supported(app) -> tuple[bool, str | None]:
+    """Return ``(supported, reason)`` for Classic Windows PC on this host."""
+    plat = getattr(app, "platform", None)
+    if plat is not None:
+        fams = getattr(plat, "machine_families", None)
+        if fams is not None and "winpc" not in fams and not getattr(plat, "is_zero2w", False):
+            return False, "Classic Windows PC is not supported on this hardware."
+    caps = app.capabilities() if callable(getattr(app, "capabilities", None)) else {}
+    if isinstance(caps, dict) and caps.get("emulator_x86") is False and not getattr(getattr(app, "cfg", None), "dev", False):
+        return False, "This RetroBoot build does not include the x86 PC emulator."
+    return True, None
+
+
 def g5_supported(app) -> tuple[bool, str | None]:
     """Return ``(supported, reason)`` for Power Mac G5 on this host."""
     plat = getattr(app, "platform", None)
@@ -186,26 +199,44 @@ class OobeWelcome(Screen):
 
 
 class ChooseSystemScreen(Screen):
-    """Unified RetroBoot 4.0 system picker: Classic Mac vs Apple / Bandai Pippin."""
+    """Unified RetroBoot system picker: Classic Mac, Classic Windows PC, or Apple / Bandai Pippin."""
 
     doc_id = "oobe-choose-system"
+    ui_theme = "platinum"
     guest_background_ok = False
 
     def __init__(self, panel, back: Callable[[], Awaitable[None]] | None = None, selected: str = "mac"):
         super().__init__(panel)
         self.back = back
+        self.panel.win_oobe_active = False
         pip_ok, _ = pippin_supported(self.app)
-        self.selected = selected if (selected == "mac" or pip_ok) else "mac"
+        win_ok, _ = winpc_supported(self.app)
+        if selected == "pippin" and not pip_ok:
+            selected = "mac"
+        elif selected == "winpc" and not win_ok:
+            selected = "mac"
+        elif selected not in ("mac", "winpc", "pippin"):
+            selected = "mac"
+        self.selected = selected
 
     def doc(self) -> dict:
         pip_ok, pip_reason = pippin_supported(self.app)
+        win_ok, win_reason = winpc_supported(self.app)
         g5_ok, g5_reason = g5_supported(self.app)
+        is_zero = bool(getattr(getattr(self.app, "platform", None), "is_zero2w", False))
         mac_detail = (
             "System 1–9 & Mac OS X 10.2–10.4"
             if g5_ok
             else "Color 68k Mac (System 7.5.5–8.1)"
-            if getattr(getattr(self.app, "platform", None), "is_zero2w", False)
+            if is_zero
             else "System 1–9 & Mac OS X 10.2–10.4 (No G5)"
+        )
+        win_detail = (
+            "Windows 3.11 & Windows 95 (Zero 2 W)"
+            if (win_ok and is_zero)
+            else "Windows 3.11, 95 & 98 SE · 3dfx Voodoo2"
+            if win_ok
+            else (win_reason or "Requires x86 emulator package")
         )
         pip_detail = (
             "Pippin @WORLD / Atmark CD games"
@@ -215,6 +246,14 @@ class ChooseSystemScreen(Screen):
         rows = [
             ui.row("mac", "Classic Mac & Mac OS X", mac_detail, "mac", checked=(self.selected == "mac")),
             ui.row(
+                "winpc",
+                "Classic Windows PC",
+                win_detail,
+                "winpc",
+                checked=(self.selected == "winpc"),
+                disabled=not win_ok,
+            ),
+            ui.row(
                 "pippin",
                 "Apple / Bandai Pippin",
                 pip_detail,
@@ -223,21 +262,32 @@ class ChooseSystemScreen(Screen):
                 disabled=not pip_ok,
             ),
         ]
+        icon_name = "winpc" if self.selected == "winpc" else ("pippin" if self.selected == "pippin" else "mac")
         items = [
             ui.columns(
-                ui.icon("pippin" if self.selected == "pippin" else "mac", 32),
+                ui.icon(icon_name, 32),
                 ui.stack(
                     ui.text("Choose what to set up", "emphasis"),
-                    ui.text("You can add more Classic Macs or a Pippin console anytime in Startup Disk.", "small"),
+                    ui.text("You can add more Classic Macs, Windows PCs, or a Pippin console anytime in Startup Disk.", "small"),
                 ),
             ),
-            ui.lst("system", rows, self.selected, rows=2, scrollbar=False),
+            ui.lst("system", rows, self.selected, rows=3, scrollbar=False),
         ]
         if not g5_ok and g5_reason:
             items.append(ui.text(g5_reason, "small"))
         if not pip_ok and pip_reason:
             items.append(ui.text(pip_reason, "small"))
-        if self.selected == "pippin" and pip_ok:
+        if self.selected == "winpc" and win_ok:
+            items.append(
+                ui.text(
+                    ("Guided Windows setup covers Windows 3.11 and Windows 95 (Base/Deluxe, USB archives, or blank disk) "
+                     "with isolated Shared Folder access.") if is_zero else
+                    ("Guided Windows setup switches to Windows 98 Classic chrome and installs Windows 3.11, 95, or 98 SE "
+                     "(Base/Deluxe, USB archives, or blank disk) with optional 3dfx Voodoo2 3D."),
+                    "small",
+                )
+            )
+        elif self.selected == "pippin" and pip_ok:
             items.append(
                 ui.text(
                     "Guided setup downloads the Pippin startup ROM, helps pair Bluetooth or USB game controllers, "
@@ -260,11 +310,13 @@ class ChooseSystemScreen(Screen):
                 ui.btn("continue", "Continue", default=True),
             )
         )
-        return ui.window(self.doc_id, "Set Up Mac or Pippin", items, width=540)
+        return ui.window(self.doc_id, "Set Up Mac, PC or Pippin", items, width=540)
 
     async def change(self, id: str, value) -> None:
-        if id == "system" and value in ("mac", "pippin"):
+        if id == "system" and value in ("mac", "winpc", "pippin"):
             if value == "pippin" and not pippin_supported(self.app)[0]:
+                return
+            if value == "winpc" and not winpc_supported(self.app)[0]:
                 return
             self.selected = value
             await self.panel.refresh()
@@ -283,6 +335,14 @@ class ChooseSystemScreen(Screen):
             return
         if id in ("continue", "system"):
             choice = values.get("system") or self.selected
+            if choice == "winpc":
+                if not winpc_supported(self.app)[0]:
+                    await p.refresh()
+                    return
+                from .win_oobe import WinWelcomeScreen
+
+                await p.show(WinWelcomeScreen(p, back=me))
+                return
             if choice == "pippin":
                 if not pippin_supported(self.app)[0]:
                     await p.refresh()

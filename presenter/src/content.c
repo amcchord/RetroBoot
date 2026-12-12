@@ -189,3 +189,55 @@ bool rb_content_is_osx_desktop(const uint32_t *px, int w, int h, int stride_px)
         }
     return bar_total > 0 && bar_bright * 100 >= bar_total * 40 && bar_boot_gray * 100 < bar_total * 60;
 }
+
+int rb_content_winpc_inspect(rb_content *c, const uint32_t *px, int w, int h, int stride_px, uint64_t now_ms)
+{
+    if (c->detected || !px || w <= 0 || h <= 0)
+        return RB_CONTENT_NONE;
+    int gx = w < RB_CONTENT_GRID_X ? w : RB_CONTENT_GRID_X;
+    int gy = h < RB_CONTENT_GRID_Y ? h : RB_CONTENT_GRID_Y;
+    int nonblack = 0, total = 0, changed = 0, moved = 0;
+    bool same_grid = c->have_ref && c->samples == gx * gy;
+    uint32_t cur[RB_CONTENT_SAMPLES];
+    for (int j = 0; j < gy; j++) {
+        for (int i = 0; i < gx; i++) {
+            int x, y;
+            sample_point(i, j, w, h, gx, gy, &x, &y);
+            uint32_t p = px[(size_t)y * stride_px + x] & 0x00ffffffu;
+            if (same_grid && c->ref[total] != p)
+                changed++;
+            if (same_grid && c->prev[total] != p)
+                moved++;
+            cur[total++] = p;
+            uint32_t m = block_mean(px, w, h, stride_px, x, y);
+            int r = (m >> 16) & 0xff, g = (m >> 8) & 0xff, b = m & 0xff;
+            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            if (mx > RB_CONTENT_NONBLACK_MAX)
+                nonblack++;
+        }
+    }
+    bool enough = total > 0 && nonblack * 100 >= total * RB_WINPC_NONBLACK_PCT;
+    if (!same_grid || moved)
+        c->static_since_ms = now_ms;
+    if (!same_grid || !enough || changed * 100 > total * RB_WINPC_CHANGED_PCT) {
+        memcpy(c->ref, cur, (size_t)total * sizeof cur[0]);
+        c->settled_since_ms = now_ms;
+    }
+    memcpy(c->prev, cur, (size_t)total * sizeof cur[0]);
+    c->have_ref = true;
+    c->inspections++;
+    c->samples = total;
+    c->last_gray_pct = 0;
+    c->last_gray_level = 0;
+    c->last_nonblack_pct = total ? nonblack * 100 / total : 0;
+    c->last_changed_pct = same_grid && total ? changed * 100 / total : 100;
+    uint64_t settled = now_ms - c->settled_since_ms, still = now_ms - c->static_since_ms;
+    c->last_settled_ms = settled > 1000000 ? 1000000 : (int)settled;
+    c->last_static_ms = still > 1000000 ? 1000000 : (int)still;
+    if (enough && settled >= RB_WINPC_SETTLE_MS) {
+        c->detected = true;
+        c->rule = RB_CONTENT_NONBLACK;
+        return RB_CONTENT_NONBLACK;
+    }
+    return RB_CONTENT_NONE;
+}
