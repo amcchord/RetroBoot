@@ -221,16 +221,29 @@ typedef struct V2Cmd {
     QemuEvent *done;
     struct {
         bool valid;
+        bool reused;
         uint32_t base;
         uint32_t fmt;
         uint32_t tlod;
         uint32_t gen;
         uint16_t w, h;
+        float s_max, t_max;
         uint32_t *rgba;
     } tex_up[2];
 } V2Cmd;
 
-#define V2_MAX_TEX_CACHE 128
+#define V2_MAX_TEX_CACHE 256
+
+typedef struct V2CpuTexSlot {
+    bool valid;
+    int tmu;
+    uint32_t base;
+    uint32_t fmt;
+    uint32_t tlod;
+    uint32_t gen;
+    uint16_t w, h;
+    uint64_t lru;
+} V2CpuTexSlot;
 
 struct Voodoo2GL {
     Voodoo2State *dev;
@@ -257,11 +270,13 @@ struct Voodoo2GL {
     GLuint vao, vbo, prog;
 
     GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
-    GLint u_color0, u_color1, u_fog_color, u_chroma_key;
-    GLint u_tex_en, u_tex_mode, u_tex0, u_tex1, u_fog_table;
+    GLint u_color0, u_color1, u_fog_color, u_chroma_key, u_za_color;
+    GLint u_tex_en, u_tex_mode0, u_tex_mode1, u_tex_scale0, u_tex_scale1;
+    GLint u_tex0, u_tex1, u_fog_table, u_fog_delta;
 
     V2TexEntry texs[V2_MAX_TEX_CACHE];
-    uint32_t cur_tex_gen[2];
+    V2CpuTexSlot cpu_texs[V2_MAX_TEX_CACHE];
+    uint64_t cpu_tick;
     uint64_t tick;
     uint32_t *tmp_rgba;
     size_t tmp_rgba_cap;
@@ -610,6 +625,7 @@ static const char *v2_vs_src =
     "out vec4 v_col;\n"
     "out vec4 v_tex0;\n"
     "out vec4 v_tex1;\n"
+    "out float v_z;\n"
     "out float v_oow;\n"
     "void main() {\n"
     "    float x_ndc = (a_pos.x / (u_fbsize.x * 0.5)) - 1.0;\n"
@@ -619,6 +635,7 @@ static const char *v2_vs_src =
     "    v_col = a_col;\n"
     "    v_tex0 = a_tex0;\n"
     "    v_tex1 = a_tex1;\n"
+    "    v_z = a_pos.z;\n"
     "    v_oow = a_pos.w;\n"
     "}\n";
 
@@ -626,6 +643,7 @@ static const char *v2_fs_src =
     "in vec4 v_col;\n"
     "in vec4 v_tex0;\n"
     "in vec4 v_tex1;\n"
+    "in float v_z;\n"
     "in float v_oow;\n"
     "uniform int u_fbz_cp;\n"
     "uniform int u_fbz_mode;\n"
@@ -635,26 +653,58 @@ static const char *v2_fs_src =
     "uniform vec4 u_color1;\n"
     "uniform vec4 u_fog_color;\n"
     "uniform vec4 u_chroma_key;\n"
+    "uniform int u_za_color;\n"
     "uniform int u_tex_en;\n"
-    "uniform int u_tex_mode;\n"
+    "uniform int u_tex_mode0;\n"
+    "uniform int u_tex_mode1;\n"
+    "uniform vec2 u_tex_scale0;\n"
+    "uniform vec2 u_tex_scale1;\n"
     "uniform sampler2D u_tex0;\n"
     "uniform sampler2D u_tex1;\n"
     "uniform float u_fog_table[64];\n"
+    "uniform float u_fog_delta[64];\n"
     "out vec4 frag_color;\n"
+    "\n"
+    "vec4 v2_tmu_combine(int mode, vec4 tlocal, vec4 tother) {\n"
+    "    vec3 co = ((mode & (1 << 12)) != 0) ? vec3(0.0) : tother.rgb;\n"
+    "    if ((mode & (1 << 13)) != 0) co -= tlocal.rgb;\n"
+    "    int ms = (mode >> 14) & 7;\n"
+    "    vec3 fac = (ms == 1) ? tlocal.rgb : (ms == 2) ? vec3(tother.a) :\n"
+    "               (ms == 3) ? vec3(tlocal.a) : (ms == 5) ? vec3(0.0) : vec3(0.0);\n"
+    "    if ((mode & (1 << 17)) == 0) fac = vec3(1.0) - fac;\n"
+    "    vec3 crgb = co * fac;\n"
+    "    if ((mode & (1 << 18)) != 0) crgb += tlocal.rgb;\n"
+    "    if ((mode & (1 << 19)) != 0) crgb += vec3(tlocal.a);\n"
+    "    crgb = clamp(crgb, 0.0, 1.0);\n"
+    "    if ((mode & (1 << 20)) != 0) crgb = vec3(1.0) - crgb;\n"
+    "\n"
+    "    float ao = ((mode & (1 << 21)) != 0) ? 0.0 : tother.a;\n"
+    "    if ((mode & (1 << 22)) != 0) ao -= tlocal.a;\n"
+    "    int ams = (mode >> 23) & 7;\n"
+    "    float afac = (ams == 1 || ams == 3) ? tlocal.a : (ams == 2) ? tother.a : 0.0;\n"
+    "    if ((mode & (1 << 26)) == 0) afac = 1.0 - afac;\n"
+    "    float ca = ao * afac;\n"
+    "    if ((mode & (1 << 27)) != 0 || (mode & (1 << 28)) != 0) ca += tlocal.a;\n"
+    "    ca = clamp(ca, 0.0, 1.0);\n"
+    "    if ((mode & (1 << 29)) != 0) ca = 1.0 - ca;\n"
+    "    return vec4(crgb, ca);\n"
+    "}\n"
+    "\n"
     "void main() {\n"
     "    vec4 tex = vec4(1.0);\n"
-    "    if ((u_tex_en & 1) != 0) {\n"
-    "        vec2 uv0 = v_tex0.xy / max(v_tex0.w, 1e-9);\n"
-    "        tex = texture(u_tex0, uv0 / 256.0);\n"
-    "    }\n"
-    "    if ((u_tex_en & 2) != 0) {\n"
-    "        vec2 uv1 = v_tex1.xy / max(v_tex1.w, 1e-9);\n"
-    "        vec4 t1 = texture(u_tex1, uv1 / 256.0);\n"
-    "        tex = mix(tex, tex * t1, 1.0);\n"
-    "    }\n"
-    "    if ((u_fbz_mode & 2) != 0) {\n"
-    "        vec3 diff = abs(tex.rgb - u_chroma_key.rgb);\n"
-    "        if (all(lessThan(diff, vec3(0.02)))) discard;\n"
+    "    if ((u_fbz_cp & (1 << 27)) != 0) {\n"
+    "        vec4 t1 = vec4(0.0);\n"
+    "        if ((u_tex_en & 2) != 0) {\n"
+    "            vec2 uv1 = ((u_tex_mode1 & 1) != 0) ? (v_tex1.xy / max(v_tex1.w, 1e-9)) : v_tex1.xy;\n"
+    "            t1 = v2_tmu_combine(u_tex_mode1, texture(u_tex1, uv1 / max(u_tex_scale1, vec2(1.0))), vec4(0.0));\n"
+    "        }\n"
+    "        if ((u_tex_en & 1) != 0) {\n"
+    "            vec2 uv0 = ((u_tex_mode0 & 1) != 0) ? (v_tex0.xy / max(v_tex0.w, 1e-9)) : v_tex0.xy;\n"
+    "            vec4 t0 = texture(u_tex0, uv0 / max(u_tex_scale0, vec2(1.0)));\n"
+    "            tex = v2_tmu_combine(u_tex_mode0, t0, t1);\n"
+    "        } else if ((u_tex_en & 2) != 0) {\n"
+    "            tex = t1;\n"
+    "        }\n"
     "    }\n"
     "    int rgb_sel = u_fbz_cp & 3;\n"
     "    int a_sel = (u_fbz_cp >> 2) & 3;\n"
@@ -663,7 +713,7 @@ static const char *v2_fs_src =
     "    vec3 c_other = (rgb_sel == 0) ? v_col.rgb : (rgb_sel == 1) ? tex.rgb : u_color1.rgb;\n"
     "    vec3 c_local = ((u_fbz_cp & (1 << 7)) != 0 && tex.a >= 0.5) ? u_color0.rgb : ((cc_local == 0) ? v_col.rgb : u_color0.rgb);\n"
     "    float a_other = (a_sel == 0) ? v_col.a : (a_sel == 1) ? tex.a : u_color1.a;\n"
-    "    float a_local = (cca_local == 0) ? v_col.a : u_color0.a;\n"
+    "    float a_local = (cca_local == 0) ? v_col.a : (cca_local == 1) ? u_color0.a : clamp(v_z / 65535.0, 0.0, 1.0);\n"
     "    vec3 rgb = c_other;\n"
     "    int m_sel = (u_fbz_cp >> 10) & 7;\n"
     "    if ((u_fbz_cp & (1 << 8)) != 0) rgb = vec3(0.0);\n"
@@ -675,7 +725,12 @@ static const char *v2_fs_src =
     "    rgb *= fac;\n"
     "    if ((u_fbz_cp & (1 << 14)) != 0) rgb += c_local;\n"
     "    if ((u_fbz_cp & (1 << 15)) != 0) rgb += vec3(a_local);\n"
+    "    rgb = clamp(rgb, 0.0, 1.0);\n"
     "    if ((u_fbz_cp & (1 << 16)) != 0) rgb = vec3(1.0) - rgb;\n"
+    "    if ((u_fbz_mode & 2) != 0) {\n"
+    "        vec3 diff = abs(rgb - u_chroma_key.rgb);\n"
+    "        if (all(lessThan(diff, vec3(0.04)))) discard;\n"
+    "    }\n"
     "    float alpha = a_other;\n"
     "    int am_sel = (u_fbz_cp >> 19) & 7;\n"
     "    if ((u_fbz_cp & (1 << 17)) != 0) alpha = 0.0;\n"
@@ -685,6 +740,7 @@ static const char *v2_fs_src =
     "    if ((u_fbz_cp & (1 << 22)) == 0) afac = 1.0 - afac;\n"
     "    alpha *= afac;\n"
     "    if ((u_fbz_cp & (1 << 23)) != 0 || (u_fbz_cp & (1 << 24)) != 0) alpha += a_local;\n"
+    "    alpha = clamp(alpha, 0.0, 1.0);\n"
     "    if ((u_fbz_cp & (1 << 25)) != 0) alpha = 1.0 - alpha;\n"
     "    if ((u_alpha_mode & 1) != 0) {\n"
     "        int af = (u_alpha_mode >> 1) & 7;\n"
@@ -695,11 +751,32 @@ static const char *v2_fs_src =
     "                    (af == 7);\n"
     "        if (!pass) discard;\n"
     "    }\n"
+    "    float w_eye = clamp(1.0 / max(v_oow, 1e-6), 1.0, 65535.99);\n"
+    "    float exp4 = floor(log2(w_eye));\n"
+    "    float w16_01 = clamp((exp4 + ((w_eye * exp2(-exp4)) - 1.0)) / 16.0, 0.0, 1.0);\n"
+    "    float depth = ((u_fbz_mode & (1 << 3)) != 0) ? w16_01 : clamp(v_z / 65535.0, 0.0, 1.0);\n"
+    "    if ((u_fbz_mode & (1 << 16)) != 0) {\n"
+    "        int zb = u_za_color & 0xffff;\n"
+    "        if (zb >= 32768) zb -= 65536;\n"
+    "        depth = clamp(depth + float(zb) / 65535.0, 0.0, 1.0);\n"
+    "    }\n"
+    "    gl_FragDepth = depth;\n"
     "    if ((u_fog_mode & 1) != 0) {\n"
-    "        float fog_f = clamp(v_oow * 0.0005, 0.0, 1.0);\n"
-    "        if ((u_fog_mode & 4) != 0) fog_f = 1.0 - v_col.a;\n"
-    "        else if ((u_fog_mode & 2) != 0) fog_f = u_fog_color.a;\n"
-    "        rgb = mix(rgb, u_fog_color.rgb, fog_f);\n"
+    "        float fog_f = 0.0;\n"
+    "        if ((u_fog_mode & 32) != 0) {\n"
+    "            fog_f = 1.0;\n"
+    "        } else if ((u_fog_mode & 8) != 0) {\n"
+    "            fog_f = 1.0 - clamp(v_col.a, 0.0, 1.0);\n"
+    "        } else if ((u_fog_mode & 16) != 0) {\n"
+    "            fog_f = clamp(v_z / 65535.0, 0.0, 1.0);\n"
+    "        } else {\n"
+    "            float fpos = w16_01 * 64.0;\n"
+    "            int fi = int(clamp(floor(fpos), 0.0, 63.0));\n"
+    "            float ff = clamp(fpos - float(fi), 0.0, 1.0);\n"
+    "            fog_f = clamp(u_fog_table[fi] + u_fog_delta[fi] * ff, 0.0, 1.0);\n"
+    "        }\n"
+    "        vec3 fsrc = ((u_fog_mode & 4) != 0) ? (rgb * (1.0 - fog_f)) : rgb;\n"
+    "        rgb = ((u_fog_mode & 2) != 0) ? (fsrc + u_fog_color.rgb) : mix(fsrc, u_fog_color.rgb, fog_f);\n"
     "    }\n"
     "    frag_color = vec4(clamp(rgb, 0.0, 1.0), clamp(alpha, 0.0, 1.0));\n"
     "}\n";
@@ -764,11 +841,16 @@ static bool v2_init_resources(Voodoo2GL *v)
     v->u_color1 = v->gl.GetUniformLocation(v->prog, "u_color1");
     v->u_fog_color = v->gl.GetUniformLocation(v->prog, "u_fog_color");
     v->u_chroma_key = v->gl.GetUniformLocation(v->prog, "u_chroma_key");
+    v->u_za_color = v->gl.GetUniformLocation(v->prog, "u_za_color");
     v->u_tex_en = v->gl.GetUniformLocation(v->prog, "u_tex_en");
-    v->u_tex_mode = v->gl.GetUniformLocation(v->prog, "u_tex_mode");
+    v->u_tex_mode0 = v->gl.GetUniformLocation(v->prog, "u_tex_mode0");
+    v->u_tex_mode1 = v->gl.GetUniformLocation(v->prog, "u_tex_mode1");
+    v->u_tex_scale0 = v->gl.GetUniformLocation(v->prog, "u_tex_scale0");
+    v->u_tex_scale1 = v->gl.GetUniformLocation(v->prog, "u_tex_scale1");
     v->u_tex0 = v->gl.GetUniformLocation(v->prog, "u_tex0");
     v->u_tex1 = v->gl.GetUniformLocation(v->prog, "u_tex1");
     v->u_fog_table = v->gl.GetUniformLocation(v->prog, "u_fog_table");
+    v->u_fog_delta = v->gl.GetUniformLocation(v->prog, "u_fog_delta");
 
     v->gl.GenVertexArrays(1, &v->vao);
     v->gl.GenBuffers(1, &v->vbo);
@@ -836,11 +918,11 @@ static GLenum v2_gl_blend(uint32_t fac, bool is_src)
 {
     switch (fac & 0xf) {
     case 0: return GL_ZERO;
-    case 1: return is_src ? GL_SRC_ALPHA : GL_DST_ALPHA;
+    case 1: return GL_SRC_ALPHA;
     case 2: return is_src ? GL_DST_COLOR : GL_SRC_COLOR;
     case 3: return GL_DST_ALPHA;
     case 4: return GL_ONE;
-    case 5: return is_src ? GL_ONE_MINUS_SRC_ALPHA : GL_ONE_MINUS_DST_ALPHA;
+    case 5: return GL_ONE_MINUS_SRC_ALPHA;
     case 6: return is_src ? GL_ONE_MINUS_DST_COLOR : GL_ONE_MINUS_SRC_COLOR;
     case 7: return GL_ONE_MINUS_DST_ALPHA;
     case 15: return is_src ? GL_SRC_ALPHA_SATURATE : GL_ONE;
@@ -854,7 +936,7 @@ static GLuint v2_bind_tex(Voodoo2GL *v, int tmu_idx, uint32_t base,
 {
     V2TexEntry *slot = NULL;
     uint64_t best_lru = UINT64_MAX;
-    GLenum filt;
+    GLenum min_f, mag_f;
     GLenum ws, wt;
 
     for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
@@ -878,6 +960,9 @@ static GLuint v2_bind_tex(Voodoo2GL *v, int tmu_idx, uint32_t base,
     if (!slot->tex) {
         v->gl.GenTextures(1, &slot->tex);
     }
+    if (!rgba) {
+        return slot->tex;
+    }
     slot->valid = true;
     slot->tmu = tmu_idx;
     slot->base = base;
@@ -889,11 +974,12 @@ static GLuint v2_bind_tex(Voodoo2GL *v, int tmu_idx, uint32_t base,
     slot->lru = ++v->tick;
 
     v->gl.BindTexture(GL_TEXTURE_2D, slot->tex);
-    filt = (fmt & 0x60) ? GL_LINEAR : GL_NEAREST;
-    ws = (fmt & 0x400) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
-    wt = (fmt & 0x800) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
-    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filt);
-    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filt);
+    min_f = (fmt & 0x02u) ? GL_LINEAR : GL_NEAREST;
+    mag_f = (fmt & 0x04u) ? GL_LINEAR : GL_NEAREST;
+    ws = (fmt & 0x40u) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    wt = (fmt & 0x80u) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
+    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min_f);
+    v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, mag_f);
     v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, ws);
     v->gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wt);
     v->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -921,7 +1007,7 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     uint32_t target = (st->fbz_mode >> 14) & 3;
     int fbo_idx = (target == 0) ? v->front_idx : v->back_idx;
     float vbuf[3 * 16];
-    float c0[4], c1[4], fc[4], ck[4], fogt[64];
+    float c0[4], c1[4], fc[4], ck[4], fogt[64], fogd[64];
     int tex_en = 0;
 
     v2_ensure_fb(v, st->width, st->height);
@@ -936,6 +1022,12 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
         int x1 = st->clip_lr & 0x3ff;
         int y0 = (st->clip_tb >> 16) & 0x3ff;
         int y1 = st->clip_tb & 0x3ff;
+        if (st->fbz_mode & (1u << 17)) {
+            int ny0 = (int)v->fb_h - y1;
+            int ny1 = (int)v->fb_h - y0;
+            y0 = ny0;
+            y1 = ny1;
+        }
         v->gl.Enable(GL_SCISSOR_TEST);
         v->gl.Scissor(x0, y0, MAX(0, x1 - x0), MAX(0, y1 - y0));
     } else {
@@ -945,6 +1037,9 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     if (st->fbz_mode & (1u << 4)) {
         v->gl.Enable(GL_DEPTH_TEST);
         v->gl.DepthFunc(v2_gl_cmp((st->fbz_mode >> 5) & 7));
+    } else if (st->fbz_mode & (1u << 10)) {
+        v->gl.Enable(GL_DEPTH_TEST);
+        v->gl.DepthFunc(GL_ALWAYS);
     } else {
         v->gl.Disable(GL_DEPTH_TEST);
     }
@@ -982,14 +1077,17 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     v->gl.Uniform4f(v->u_color1, c1[0], c1[1], c1[2], c1[3]);
     v->gl.Uniform4f(v->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
     v->gl.Uniform4f(v->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
+    v->gl.Uniform1i(v->u_za_color, (GLint)st->za_color);
     for (int i = 0; i < 64; i++) {
         fogt[i] = st->fog_table[i] / 255.0f;
+        fogd[i] = st->fog_delta[i] / 255.0f;
     }
     v->gl.Uniform1fv(v->u_fog_table, 64, fogt);
+    v->gl.Uniform1fv(v->u_fog_delta, 64, fogd);
 
     if (st->fbz_color_path & (1u << 27)) {
         for (int t = 0; t < 2; t++) {
-            if (cmd->tex_up[t].valid && cmd->tex_up[t].rgba) {
+            if (cmd->tex_up[t].valid && (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
                 GLuint tx = v2_bind_tex(v, t, cmd->tex_up[t].base,
                                         cmd->tex_up[t].fmt, cmd->tex_up[t].tlod,
                                         cmd->tex_up[t].gen, cmd->tex_up[t].w,
@@ -1002,7 +1100,10 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
         }
     }
     v->gl.Uniform1i(v->u_tex_en, tex_en);
-    v->gl.Uniform1i(v->u_tex_mode, (GLint)st->tex_mode[0]);
+    v->gl.Uniform1i(v->u_tex_mode0, (GLint)st->tex_mode[0]);
+    v->gl.Uniform1i(v->u_tex_mode1, (GLint)st->tex_mode[1]);
+    v->gl.Uniform2f(v->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
+    v->gl.Uniform2f(v->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
 
     for (int i = 0; i < 3; i++) {
         float *o = vbuf + i * 16;
@@ -1050,6 +1151,12 @@ static void v2_exec_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
         int x1 = st->clip_lr & 0x3ff;
         int y0 = (st->clip_tb >> 16) & 0x3ff;
         int y1 = st->clip_tb & 0x3ff;
+        if (st->fbz_mode & (1u << 17)) {
+            int ny0 = (int)v->fb_h - y1;
+            int ny1 = (int)v->fb_h - y0;
+            y0 = ny0;
+            y1 = ny1;
+        }
         v->gl.Enable(GL_SCISSOR_TEST);
         v->gl.Scissor(x0, y0, MAX(0, x1 - x0), MAX(0, y1 - y0));
     } else {
@@ -1284,6 +1391,10 @@ void voodoo2_gl_destroy(Voodoo2GL *v)
 
 void voodoo2_gl_reset(Voodoo2GL *v)
 {
+    if (v) {
+        memset(v->cpu_texs, 0, sizeof(v->cpu_texs));
+        v->cpu_tick = 0;
+    }
     if (v && v->ok) {
         V2Cmd *cmd = g_new0(V2Cmd, 1);
         cmd->kind = V2CMD_RESET;
@@ -1307,6 +1418,43 @@ void voodoo2_gl_configure(Voodoo2GL *v, uint16_t w, uint16_t h)
     }
 }
 
+static bool v2_cpu_tex_hit(Voodoo2GL *v, int tmu_idx, uint32_t base,
+                           uint32_t fmt, uint32_t tlod, uint32_t gen,
+                           uint16_t w, uint16_t h)
+{
+    V2CpuTexSlot *slot = NULL;
+    uint64_t best_lru = UINT64_MAX;
+
+    for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
+        V2CpuTexSlot *e = &v->cpu_texs[i];
+        if (e->valid && e->tmu == tmu_idx && e->base == base &&
+            e->fmt == fmt && e->tlod == tlod && e->gen == gen &&
+            e->w == w && e->h == h) {
+            e->lru = ++v->cpu_tick;
+            return true;
+        }
+        if (!e->valid && !slot) {
+            slot = e;
+        } else if (e->lru < best_lru && (!slot || slot->valid)) {
+            best_lru = e->lru;
+            slot = e;
+        }
+    }
+    if (!slot) {
+        slot = &v->cpu_texs[0];
+    }
+    slot->valid = true;
+    slot->tmu = tmu_idx;
+    slot->base = base;
+    slot->fmt = fmt;
+    slot->tlod = tlod;
+    slot->gen = gen;
+    slot->w = w;
+    slot->h = h;
+    slot->lru = ++v->cpu_tick;
+    return false;
+}
+
 bool voodoo2_gl_draw_tri(Voodoo2GL *v, const Voodoo2DrawState *st,
                          const Voodoo2Vertex verts[3], const Voodoo2TMU tmu[2])
 {
@@ -1320,24 +1468,50 @@ bool voodoo2_gl_draw_tri(Voodoo2GL *v, const Voodoo2DrawState *st,
     cmd->st = *st;
     memcpy(cmd->v, verts, sizeof(cmd->v));
     if (st->fbz_color_path & (1u << 27)) {
+        bool need_tmu1 = ((st->tex_mode[0] & (1u << 12)) == 0) ||
+                         ((st->tex_mode[0] & (1u << 21)) == 0) ||
+                         ((st->tex_mode[0] & (1u << 30)) != 0);
         for (int t = 0; t < 2; t++) {
             uint16_t tw = 0, th = 0;
-            uint32_t *rgba;
-            if (t == 1 && !(st->tex_mode[0] & (1u << 30))) {
+            float smax = 256.0f, tmax = 256.0f;
+            uint32_t lodmin, mip_base, fmt_key, tlod_key;
+            if (t == 1 && !need_tmu1) {
                 continue;
             }
-            rgba = voodoo2_decode_tex_rgba(&tmu[t], st->tex_mode[t],
-                                           st->t_lod[t], st->tex_base[t],
-                                           &tw, &th);
-            if (rgba) {
+            lodmin = MIN((st->t_lod[t] >> 2) & 0xfu, 8u);
+            mip_base = voodoo2_mip_offset(&tmu[t], st->t_lod[t],
+                                          st->tex_mode[t], lodmin);
+            fmt_key = st->tex_mode[t] & 0x00000fe6u;
+            tlod_key = st->t_lod[t] & 0x007c003cu;
+            voodoo2_tex_dims(st->t_lod[t], &tw, &th);
+            voodoo2_uv_bounds(st->t_lod[t], &smax, &tmax);
+            cmd->tex_up[t].s_max = smax;
+            cmd->tex_up[t].t_max = tmax;
+            if (v2_cpu_tex_hit(v, t, mip_base, fmt_key, tlod_key,
+                               tmu[t].tex_gen, tw, th)) {
                 cmd->tex_up[t].valid = true;
-                cmd->tex_up[t].base = st->tex_base[t];
-                cmd->tex_up[t].fmt = st->tex_mode[t];
-                cmd->tex_up[t].tlod = st->t_lod[t];
+                cmd->tex_up[t].reused = true;
+                cmd->tex_up[t].base = mip_base;
+                cmd->tex_up[t].fmt = fmt_key;
+                cmd->tex_up[t].tlod = tlod_key;
                 cmd->tex_up[t].gen = tmu[t].tex_gen;
                 cmd->tex_up[t].w = tw;
                 cmd->tex_up[t].h = th;
-                cmd->tex_up[t].rgba = rgba;
+            } else {
+                uint32_t *rgba = voodoo2_decode_tex_rgba(&tmu[t], st->tex_mode[t],
+                                                         st->t_lod[t], st->tex_base[t],
+                                                         &tw, &th);
+                if (rgba) {
+                    cmd->tex_up[t].valid = true;
+                    cmd->tex_up[t].reused = false;
+                    cmd->tex_up[t].base = mip_base;
+                    cmd->tex_up[t].fmt = fmt_key;
+                    cmd->tex_up[t].tlod = tlod_key;
+                    cmd->tex_up[t].gen = tmu[t].tex_gen;
+                    cmd->tex_up[t].w = tw;
+                    cmd->tex_up[t].h = th;
+                    cmd->tex_up[t].rgba = rgba;
+                }
             }
         }
     }

@@ -170,24 +170,92 @@
 #define R_NCC_TABLE0      0x320
 #define R_NCC_TABLE1      0x350
 
-void voodoo2_tex_dims(uint32_t tlod, uint16_t *w, uint16_t *h)
+void voodoo2_tex_dims_for_lod(uint32_t tlod, uint32_t lod,
+                                uint16_t *w, uint16_t *h)
 {
-    uint32_t lodmin = MIN(tlod & 0xfu, 8u);
+    uint32_t clod = MIN(lod, 8u);
     uint32_t aspect = (tlod >> 21) & 3u;
-    bool t_wider = (tlod & (1u << 23)) != 0;
-    uint32_t base = 256u >> lodmin;
+    bool s_wider = (tlod & (1u << 20)) != 0;
+    uint32_t base = 256u >> clod;
     uint32_t tw = base;
     uint32_t th = base;
 
     if (aspect) {
-        if (t_wider) {
-            tw = MAX(1u, base >> aspect);
-        } else {
+        if (s_wider) {
             th = MAX(1u, base >> aspect);
+        } else {
+            tw = MAX(1u, base >> aspect);
         }
     }
     *w = (uint16_t)MAX(1u, tw);
     *h = (uint16_t)MAX(1u, th);
+}
+
+void voodoo2_tex_dims(uint32_t tlod, uint16_t *w, uint16_t *h)
+{
+    uint32_t lodmin = MIN((tlod >> 2) & 0xfu, 8u);
+    voodoo2_tex_dims_for_lod(tlod, lodmin, w, h);
+}
+
+void voodoo2_uv_bounds(uint32_t tlod, float *s_max, float *t_max)
+{
+    uint32_t aspect = (tlod >> 21) & 3u;
+    bool s_wider = (tlod & (1u << 20)) != 0;
+
+    if (!aspect) {
+        *s_max = 256.0f;
+        *t_max = 256.0f;
+    } else if (s_wider) {
+        *s_max = 256.0f;
+        *t_max = (float)MAX(1u, 256u >> aspect);
+    } else {
+        *s_max = (float)MAX(1u, 256u >> aspect);
+        *t_max = 256.0f;
+    }
+}
+
+uint32_t voodoo2_mip_offset(const Voodoo2TMU *tmu, uint32_t tlod,
+                            uint32_t tex_mode, uint32_t target_lod)
+{
+    uint32_t fmt = (tex_mode >> 8) & 0xfu;
+    uint32_t bpp = (fmt >= 8) ? 2u : 1u;
+    bool multibase = ((tlod & (1u << 24)) != 0) && ((tlod & 0xf0000000u) == 0);
+    bool tsplit = (tlod & (1u << 19)) != 0;
+    bool lod_odd = (tlod & (1u << 18)) != 0;
+    uint32_t clod = MIN(target_lod, 8u);
+    uint32_t base, off = 0;
+
+    if (multibase) {
+        if (clod == 0) {
+            uint32_t r = (tsplit && lod_odd) ? tmu->regs[4] : tmu->regs[3];
+            return ((r & 0x7ffffu) << 3) & (VOODOO2_TMU_RAM_SIZE - 1u);
+        }
+        if (clod == 1) {
+            return ((tmu->regs[4] & 0x7ffffu) << 3) & (VOODOO2_TMU_RAM_SIZE - 1u);
+        }
+        if (clod == 2) {
+            return ((tmu->regs[5] & 0x7ffffu) << 3) & (VOODOO2_TMU_RAM_SIZE - 1u);
+        }
+        base = (tmu->regs[6] & 0x7ffffu) << 3;
+        for (uint32_t l = 3; l < clod; l++) {
+            if (!tsplit || ((l & 1u) == (lod_odd ? 1u : 0u))) {
+                uint16_t lw = 0, lh = 0;
+                voodoo2_tex_dims_for_lod(tlod, l, &lw, &lh);
+                off += (uint32_t)lw * lh * bpp;
+            }
+        }
+        return (base + off) & (VOODOO2_TMU_RAM_SIZE - 1u);
+    }
+
+    base = (tmu->regs[3] & 0x7ffffu) << 3;
+    for (uint32_t l = 0; l < clod; l++) {
+        if (!tsplit || ((l & 1u) == (lod_odd ? 1u : 0u))) {
+            uint16_t lw = 0, lh = 0;
+            voodoo2_tex_dims_for_lod(tlod, l, &lw, &lh);
+            off += (uint32_t)lw * lh * bpp;
+        }
+    }
+    return (base + off) & (VOODOO2_TMU_RAM_SIZE - 1u);
 }
 
 static inline uint32_t rgb565_to_rgba8888(uint16_t p)
@@ -203,8 +271,33 @@ static inline uint16_t rgba_to_rgb565(uint8_t r, uint8_t g, uint8_t b)
     return (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
 }
 
-static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t fmt, uint32_t off)
+static inline int32_t v2_sext9(uint32_t v)
 {
+    return (int32_t)(v << 23) >> 23;
+}
+
+static uint32_t decode_ncc_yiq(const Voodoo2TMU *tmu, uint32_t tbl_idx,
+                               uint8_t val, uint8_t alpha)
+{
+    uint32_t y_idx = (val >> 4) & 0xfu;
+    uint32_t i_idx = (val >> 2) & 0x3u;
+    uint32_t q_idx = val & 0x3u;
+    const uint32_t *tbl = tmu->ncc_table[tbl_idx & 1u];
+    int32_t y = (int32_t)((tbl[y_idx >> 2] >> ((y_idx & 3u) * 8u)) & 0xffu);
+    uint32_t iw = tbl[4u + i_idx];
+    uint32_t qw = tbl[8u + q_idx];
+    int32_t r = CLAMP(y + v2_sext9(iw >> 18) + v2_sext9(qw >> 18), 0, 255);
+    int32_t g = CLAMP(y + v2_sext9(iw >> 9) + v2_sext9(qw >> 9), 0, 255);
+    int32_t b = CLAMP(y + v2_sext9(iw) + v2_sext9(qw), 0, 255);
+    return ((uint32_t)alpha << 24) | ((uint32_t)b << 16) |
+           ((uint32_t)g << 8) | (uint32_t)r;
+}
+
+static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t tex_mode,
+                             uint32_t off)
+{
+    uint32_t fmt = (tex_mode >> 8) & 0xfu;
+    uint32_t tbl_idx = (tex_mode >> 5) & 1u;
     if (fmt < 8) {
         uint8_t v = tmu->ram[off % VOODOO2_TMU_RAM_SIZE];
         switch (fmt) {
@@ -214,8 +307,11 @@ static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t fmt, uint32_t off)
             uint8_t b = (v & 3) * 255 / 3;
             return 0xff000000u | (b << 16) | (g << 8) | r;
         }
+        case 1: /* YIQ422 */
+            return decode_ncc_yiq(tmu, tbl_idx, v, 255);
         case 2: /* A8 */
-            return ((uint32_t)v << 24) | 0x00ffffffu;
+            return ((uint32_t)v << 24) | ((uint32_t)v << 16) |
+                   ((uint32_t)v << 8) | v;
         case 3: /* I8 */
             return 0xff000000u | (v << 16) | (v << 8) | v;
         case 4: { /* AI44 */
@@ -239,6 +335,9 @@ static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t fmt, uint32_t off)
             uint8_t b = (v & 3) * 255 / 3;
             return ((uint32_t)al << 24) | (b << 16) | (g << 8) | r;
         }
+        case 9: /* AYIQ8422 */
+            return decode_ncc_yiq(tmu, tbl_idx, (uint8_t)(v & 0xffu),
+                                  (uint8_t)(v >> 8));
         case 10: /* RGB565 */
             return rgb565_to_rgba8888(v);
         case 11: { /* ARGB1555 */
@@ -260,6 +359,11 @@ static uint32_t decode_texel(const Voodoo2TMU *tmu, uint32_t fmt, uint32_t off)
             uint8_t i = v & 0xff;
             return ((uint32_t)al << 24) | (i << 16) | (i << 8) | i;
         }
+        case 14: { /* AP88 */
+            uint8_t al = v >> 8;
+            uint8_t pi = v & 0xff;
+            return ((uint32_t)al << 24) | (tmu->palette[pi] & 0x00ffffffu);
+        }
         default:
             return rgb565_to_rgba8888(v);
         }
@@ -272,16 +376,18 @@ uint32_t *voodoo2_decode_tex_rgba(const Voodoo2TMU *tmu, uint32_t tex_mode,
 {
     uint32_t fmt = (tex_mode >> 8) & 0xfu;
     uint32_t bpp = (fmt >= 8) ? 2 : 1;
-    uint32_t base_off = (base & 0x7ffffu) << 3;
+    uint32_t lodmin = MIN((tlod >> 2) & 0xfu, 8u);
+    uint32_t base_off = voodoo2_mip_offset(tmu, tlod, tex_mode, lodmin);
     uint16_t w = 0, h = 0;
     uint32_t *rgba;
 
-    voodoo2_tex_dims(tlod, &w, &h);
+    (void)base;
+    voodoo2_tex_dims_for_lod(tlod, lodmin, &w, &h);
     rgba = g_new(uint32_t, (size_t)w * h);
     for (uint16_t y = 0; y < h; y++) {
         for (uint16_t x = 0; x < w; x++) {
             uint32_t off = base_off + ((uint32_t)y * w + x) * bpp;
-            rgba[(size_t)y * w + x] = decode_texel(tmu, fmt, off);
+            rgba[(size_t)y * w + x] = decode_texel(tmu, tex_mode, off);
         }
     }
     *out_w = w;
@@ -324,8 +430,8 @@ static inline float v2_u32_to_f(uint32_t v)
 static inline float v2_coord_f(uint32_t v)
 {
     float f = v2_u32_to_f(v);
-    /* Unwrap Glide's (3 << 18) = 786432.0f 12.4 vertex snap bias */
-    if (f >= 782336.0f && f <= 790528.0f) {
+    /* Unwrap Glide's (3 << 18) = 786432.0f snap bias in [524288, 1048576) */
+    if (f >= 524288.0f && f < 1048576.0f) {
         f -= 786432.0f;
     }
     return f;
@@ -366,6 +472,7 @@ static Voodoo2DrawState v2_capture_state(const Voodoo2State *s)
         st.tex_base38[t] = s->tmu[t].regs[6];
     }
     memcpy(st.fog_table, s->fog_table, sizeof(st.fog_table));
+    memcpy(st.fog_delta, s->fog_delta, sizeof(st.fog_delta));
     return st;
 }
 
@@ -391,7 +498,7 @@ static void v2_blend_factor(uint32_t fac, bool is_src, uint8_t sr, uint8_t sg,
 {
     switch (fac & 0xf) {
     case 0: *fr = *fg = *fb = *fa = 0; break;
-    case 1: *fr = *fg = *fb = *fa = is_src ? sa : da; break;
+    case 1: *fr = *fg = *fb = *fa = sa; break;
     case 2:
         *fr = is_src ? dr : sr;
         *fg = is_src ? dg : sg;
@@ -400,7 +507,7 @@ static void v2_blend_factor(uint32_t fac, bool is_src, uint8_t sr, uint8_t sg,
         break;
     case 3: *fr = *fg = *fb = *fa = da; break;
     case 4: *fr = *fg = *fb = *fa = 255; break;
-    case 5: *fr = *fg = *fb = *fa = 255 - (is_src ? sa : da); break;
+    case 5: *fr = *fg = *fb = *fa = 255 - sa; break;
     case 6:
         *fr = 255 - (is_src ? dr : sr);
         *fg = 255 - (is_src ? dg : sg);
@@ -426,23 +533,127 @@ static uint32_t v2_sample_tex(const Voodoo2TMU *tmu, uint32_t tex_mode,
     uint16_t tw = 0, th = 0;
     uint32_t fmt = (tex_mode >> 8) & 0xfu;
     uint32_t bpp = (fmt >= 8) ? 2 : 1;
-    uint32_t base_off = (base & 0x7ffffu) << 3;
+    uint32_t lodmin = MIN((tlod >> 2) & 0xfu, 8u);
+    uint32_t base_off = voodoo2_mip_offset(tmu, tlod, tex_mode, lodmin);
+    float s_max = 256.0f, t_max = 256.0f;
     int ix, iy;
 
-    voodoo2_tex_dims(tlod, &tw, &th);
-    ix = (int)floorf(s * ((float)tw / 256.0f));
-    iy = (int)floorf(t * ((float)th / 256.0f));
-    if (tex_mode & (1u << 10)) {
+    (void)base;
+    voodoo2_tex_dims_for_lod(tlod, lodmin, &tw, &th);
+    voodoo2_uv_bounds(tlod, &s_max, &t_max);
+    ix = (int)floorf(s * ((float)tw / MAX(1.0f, s_max)));
+    iy = (int)floorf(t * ((float)th / MAX(1.0f, t_max)));
+    if (tex_mode & (1u << 6)) {
         ix = CLAMP(ix, 0, (int)tw - 1);
     } else {
         ix = ((ix % tw) + tw) % tw;
     }
-    if (tex_mode & (1u << 11)) {
+    if (tex_mode & (1u << 7)) {
         iy = CLAMP(iy, 0, (int)th - 1);
     } else {
         iy = ((iy % th) + th) % th;
     }
-    return decode_texel(tmu, fmt, base_off + ((uint32_t)iy * tw + ix) * bpp);
+    return decode_texel(tmu, tex_mode,
+                        base_off + ((uint32_t)iy * tw + ix) * bpp);
+}
+
+static void v2_sw_tmu_combine(uint32_t mode, int lr, int lg, int lb, int la,
+                              int or_, int og, int ob, int oa,
+                              int *rr, int *rg, int *rb, int *ra)
+{
+    int cr = (mode & (1u << 12)) ? 0 : or_;
+    int cg = (mode & (1u << 12)) ? 0 : og;
+    int cb = (mode & (1u << 12)) ? 0 : ob;
+    uint32_t ms = (mode >> 14) & 7u;
+    int fr = 0, fg = 0, fb = 0;
+    int ca, afac = 0;
+
+    if (mode & (1u << 13)) {
+        cr -= lr;
+        cg -= lg;
+        cb -= lb;
+    }
+    switch (ms) {
+    case 1: fr = lr; fg = lg; fb = lb; break;
+    case 2: fr = fg = fb = oa; break;
+    case 3: fr = fg = fb = la; break;
+    default: fr = fg = fb = 0; break;
+    }
+    if (!(mode & (1u << 17))) {
+        fr = 255 - fr;
+        fg = 255 - fg;
+        fb = 255 - fb;
+    }
+    cr = (cr * fr) / 255;
+    cg = (cg * fg) / 255;
+    cb = (cb * fb) / 255;
+    if (mode & (1u << 18)) {
+        cr += lr;
+        cg += lg;
+        cb += lb;
+    }
+    if (mode & (1u << 19)) {
+        cr += la;
+        cg += la;
+        cb += la;
+    }
+    cr = CLAMP(cr, 0, 255);
+    cg = CLAMP(cg, 0, 255);
+    cb = CLAMP(cb, 0, 255);
+    if (mode & (1u << 20)) {
+        cr = 255 - cr;
+        cg = 255 - cg;
+        cb = 255 - cb;
+    }
+
+    ca = (mode & (1u << 21)) ? 0 : oa;
+    if (mode & (1u << 22)) {
+        ca -= la;
+    }
+    switch ((mode >> 23) & 7u) {
+    case 1:
+    case 3: afac = la; break;
+    case 2: afac = oa; break;
+    default: afac = 0; break;
+    }
+    if (!(mode & (1u << 26))) {
+        afac = 255 - afac;
+    }
+    ca = (ca * afac) / 255;
+    if (mode & ((1u << 27) | (1u << 28))) {
+        ca += la;
+    }
+    ca = CLAMP(ca, 0, 255);
+    if (mode & (1u << 29)) {
+        ca = 255 - ca;
+    }
+    *rr = cr;
+    *rg = cg;
+    *rb = cb;
+    *ra = ca;
+}
+
+static uint16_t v2_float_to_w16(float oow)
+{
+    float w_eye = 1.0f / MAX(oow, 1e-6f);
+    uint32_t bits;
+    uint32_t exp;
+    uint32_t exp4, mant12;
+
+    if (w_eye <= 1.0f) {
+        return 0;
+    }
+    if (w_eye >= 65535.99f) {
+        return 0xffff;
+    }
+    memcpy(&bits, &w_eye, sizeof(bits));
+    exp = (bits >> 23) & 0xffu;
+    if (exp < 127u) {
+        return 0;
+    }
+    exp4 = MIN(exp - 127u, 15u);
+    mant12 = (bits >> 11) & 0xfffu;
+    return (uint16_t)((exp4 << 12) | mant12);
 }
 
 static const uint8_t v2_dither_4x4[4][4] = {
@@ -524,7 +735,17 @@ static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
             }
 
             zf = w0 * v[0].z + w1 * v[1].z + w2 * v[2].z;
-            zval = CLAMP((int)(zf + 0.5f), 0, 65535);
+            oow = w0 * v[0].w + w1 * v[1].w + w2 * v[2].w;
+            wcorr = (fabsf(oow) > 1e-9f) ? (1.0f / oow) : 1.0f;
+            {
+                uint16_t w16 = v2_float_to_w16(oow);
+                int32_t dval = (st->fbz_mode & (1u << 3)) ? (int32_t)w16
+                                                          : CLAMP((int)(zf + 0.5f), 0, 65535);
+                if (st->fbz_mode & (1u << 16)) {
+                    dval += (int16_t)(st->za_color & 0xffffu);
+                }
+                zval = CLAMP(dval, 0, 65535);
+            }
             if (st->fbz_mode & (1u << 4)) {
                 if ((uint64_t)(z_off + idx * 2 + 2) <= VOODOO2_FBI_RAM_SIZE &&
                     !v2_cmp_func((st->fbz_mode >> 5) & 7, zval, zbuf[idx])) {
@@ -532,9 +753,6 @@ static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
                     continue;
                 }
             }
-
-            oow = w0 * v[0].w + w1 * v[1].w + w2 * v[2].w;
-            wcorr = (fabsf(oow) > 1e-9f) ? (1.0f / oow) : 1.0f;
 
             ir = (uint8_t)CLAMP((int)(w0 * v[0].r + w1 * v[1].r + w2 * v[2].r), 0, 255);
             ig = (uint8_t)CLAMP((int)(w0 * v[0].g + w1 * v[1].g + w2 * v[2].g), 0, 255);
@@ -551,25 +769,38 @@ static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
                     tb = cfg & 0xff;
                     ta = 255;
                 } else {
-                    int active_tmu = (st->tex_mode[0] == 0 &&
-                                      ((st->tex_mode[1] >> 8) & 0xfu) != 0) ? 1 : 0;
-                    float s0 = (w0 * v[0].s0 + w1 * v[1].s0 + w2 * v[2].s0) * wcorr;
-                    float t0 = (w0 * v[0].t0 + w1 * v[1].t0 + w2 * v[2].t0) * wcorr;
-                    uint32_t tex0 = v2_sample_tex(&s->tmu[active_tmu],
-                                                  st->tex_mode[active_tmu],
-                                                  st->t_lod[active_tmu],
-                                                  st->tex_base[active_tmu],
-                                                  s0, t0);
-                    tr = tex0 & 0xff;
-                    tg = (tex0 >> 8) & 0xff;
-                    tb = (tex0 >> 16) & 0xff;
-                    ta = (tex0 >> 24) & 0xff;
-                    if ((st->fbz_mode & 2) &&
-                        abs((int)tr - (int)((st->chroma_key >> 16) & 0xff)) < 4 &&
-                        abs((int)tg - (int)((st->chroma_key >> 8) & 0xff)) < 4 &&
-                        abs((int)tb - (int)(st->chroma_key & 0xff)) < 4) {
-                        s->chroma_fail++;
-                        continue;
+                    bool need_tmu1 = ((st->tex_mode[0] & (1u << 12)) == 0) ||
+                                     ((st->tex_mode[0] & (1u << 21)) == 0) ||
+                                     ((st->tex_mode[0] & (1u << 30)) != 0);
+                    int r1 = 0, g1 = 0, b1 = 0, a1 = 0;
+                    if (need_tmu1) {
+                        float cw1 = (st->tex_mode[1] & 1u) ? wcorr : 1.0f;
+                        float s1 = (w0 * v[0].s1 + w1 * v[1].s1 + w2 * v[2].s1) * cw1;
+                        float t1 = (w0 * v[0].t1 + w1 * v[1].t1 + w2 * v[2].t1) * cw1;
+                        uint32_t tx1 = v2_sample_tex(&s->tmu[1], st->tex_mode[1],
+                                                     st->t_lod[1], st->tex_base[1],
+                                                     s1, t1);
+                        v2_sw_tmu_combine(st->tex_mode[1],
+                                          tx1 & 0xff, (tx1 >> 8) & 0xff,
+                                          (tx1 >> 16) & 0xff, (tx1 >> 24) & 0xff,
+                                          0, 0, 0, 0, &r1, &g1, &b1, &a1);
+                    }
+                    {
+                        float cw0 = (st->tex_mode[0] & 1u) ? wcorr : 1.0f;
+                        float s0 = (w0 * v[0].s0 + w1 * v[1].s0 + w2 * v[2].s0) * cw0;
+                        float t0 = (w0 * v[0].t0 + w1 * v[1].t0 + w2 * v[2].t0) * cw0;
+                        uint32_t tx0 = v2_sample_tex(&s->tmu[0], st->tex_mode[0],
+                                                     st->t_lod[0], st->tex_base[0],
+                                                     s0, t0);
+                        int r0 = 0, g0 = 0, b0 = 0, a0 = 0;
+                        v2_sw_tmu_combine(st->tex_mode[0],
+                                          tx0 & 0xff, (tx0 >> 8) & 0xff,
+                                          (tx0 >> 16) & 0xff, (tx0 >> 24) & 0xff,
+                                          r1, g1, b1, a1, &r0, &g0, &b0, &a0);
+                        tr = (uint8_t)r0;
+                        tg = (uint8_t)g0;
+                        tb = (uint8_t)b0;
+                        ta = (uint8_t)a0;
                     }
                 }
             }
@@ -634,8 +865,18 @@ static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
                 if (cp & (1u << 15)) {
                     cr += la; cg += la; cb += la;
                 }
+                cr = CLAMP(cr, 0, 255);
+                cg = CLAMP(cg, 0, 255);
+                cb = CLAMP(cb, 0, 255);
                 if (cp & (1u << 16)) {
                     cr = 255 - cr; cg = 255 - cg; cb = 255 - cb;
+                }
+                if ((st->fbz_mode & 2) &&
+                    abs(cr - (int)((st->chroma_key >> 16) & 0xffu)) <= 10 &&
+                    abs(cg - (int)((st->chroma_key >> 8) & 0xffu)) <= 10 &&
+                    abs(cb - (int)(st->chroma_key & 0xffu)) <= 10) {
+                    s->chroma_fail++;
+                    continue;
                 }
                 if (cp & (1u << 17)) {
                     ca = 0;
@@ -675,6 +916,39 @@ static void v2_sw_draw_tri(Voodoo2State *s, const Voodoo2DrawState *st,
                 if (!v2_cmp_func((st->alpha_mode >> 1) & 7, out_a, aref)) {
                     s->afunc_fail++;
                     continue;
+                }
+            }
+
+            if (st->fog_mode & 1u) {
+                int fog_f = 0;
+                if (st->fog_mode & 32u) {
+                    fog_f = 255;
+                } else if (st->fog_mode & 8u) {
+                    fog_f = 255 - ia;
+                } else if (st->fog_mode & 16u) {
+                    fog_f = zval >> 8;
+                } else {
+                    uint16_t fw16 = v2_float_to_w16(oow);
+                    uint32_t fi = (fw16 >> 10) & 63u;
+                    uint32_t ff = (fw16 >> 2) & 0xffu;
+                    fog_f = CLAMP((int)st->fog_table[fi] +
+                                  (((int)st->fog_delta[fi] * (int)ff) >> 8),
+                                  0, 255);
+                }
+                int fr_c = (int)((st->fog_color >> 16) & 0xffu);
+                int fg_c = (int)((st->fog_color >> 8) & 0xffu);
+                int fb_c = (int)(st->fog_color & 0xffu);
+                int sr_m = (st->fog_mode & 4u) ? ((out_r * (255 - fog_f)) / 255) : out_r;
+                int sg_m = (st->fog_mode & 4u) ? ((out_g * (255 - fog_f)) / 255) : out_g;
+                int sb_m = (st->fog_mode & 4u) ? ((out_b * (255 - fog_f)) / 255) : out_b;
+                if (st->fog_mode & 2u) {
+                    out_r = (uint8_t)MIN(255, sr_m + fr_c);
+                    out_g = (uint8_t)MIN(255, sg_m + fg_c);
+                    out_b = (uint8_t)MIN(255, sb_m + fb_c);
+                } else {
+                    out_r = (uint8_t)CLAMP((sr_m * (255 - fog_f) + fr_c * fog_f) / 255, 0, 255);
+                    out_g = (uint8_t)CLAMP((sg_m * (255 - fog_f) + fg_c * fog_f) / 255, 0, 255);
+                    out_b = (uint8_t)CLAMP((sb_m * (255 - fog_f) + fb_c * fog_f) / 255, 0, 255);
                 }
             }
 
@@ -750,6 +1024,12 @@ static void v2_flush_lfb_gl(Voodoo2State *s, uint32_t buf_idx)
 
 static void v2_submit_tri(Voodoo2State *s, const Voodoo2Vertex v[3])
 {
+    for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
+        if (s->tmu[t].tex_dirty) {
+            s->tmu[t].tex_gen++;
+            s->tmu[t].tex_dirty = false;
+        }
+    }
     Voodoo2DrawState st = v2_capture_state(s);
     uint32_t target = (st.fbz_mode >> 14) & 3u;
     uint32_t buf_idx = (target == 0) ? s->front_buf : s->back_buf;
@@ -759,6 +1039,18 @@ static void v2_submit_tri(Voodoo2State *s, const Voodoo2Vertex v[3])
 
     v2_flush_lfb_gl(s, buf_idx);
     s->triangles_out++;
+    if (unlikely(s->trace_regs) && s->trace_regs_budget > 0 && !is_init_probe &&
+        (s->triangles_out <= 15 || (s->triangles_out % 2500) == 0)) {
+        s->trace_regs_budget--;
+        fprintf(stderr,
+                "v2reg tri=#%" PRIu64 " fbz=0x%08x cp=0x%08x alpha=0x%08x fog=0x%08x "
+                "lfb=0x%08x tmode=(0x%08x,0x%08x) tlod=(0x%08x,0x%08x) "
+                "tbase=(0x%06x,0x%06x) setup=0x%08x\n",
+                s->triangles_out, st.fbz_mode, st.fbz_color_path, st.alpha_mode,
+                st.fog_mode, st.lfb_mode, st.tex_mode[0], st.tex_mode[1],
+                st.t_lod[0], st.t_lod[1], st.tex_base[0], st.tex_base[1],
+                s->setup_mode);
+    }
     if (unlikely(s->trace) && (s->triangles_out <= 8 || s->swaps >= 100)) {
         fprintf(stderr, "voodoo2: tri #%" PRIu64 " target=%u buf=%u fbz=0x%08x cp=0x%08x clr=(%08x,%08x) xy=(%.1f,%.1f)-(%.1f,%.1f)-(%.1f,%.1f) rgb0=(%.0f,%.0f,%.0f)\n",
                 s->triangles_out, target, buf_idx, st.fbz_mode, st.fbz_color_path,
@@ -898,10 +1190,10 @@ static void v2_setup_push_vertex(Voodoo2State *s, bool draw)
     if (s->setup_strip) {
         /* Triangle fan / strip depending on sSetupMode bit 16 */
         if (s->setup_mode & (1u << 16)) {
-            s->setup_v[0] = s->setup_v[1];
             s->setup_v[1] = s->setup_v[2];
             s->setup_v[2] = cur;
         } else {
+            s->setup_v[0] = s->setup_v[1];
             s->setup_v[1] = s->setup_v[2];
             s->setup_v[2] = cur;
         }
@@ -1199,32 +1491,37 @@ static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
         }
         if (reg >= R_NCC_TABLE0 && reg < R_NCC_TABLE0 + 0x30) {
             uint32_t idx = (reg - R_NCC_TABLE0) / 4;
-            if (val & 0x80000000u) {
-                uint32_t pidx = (val >> 23) & 0xffu;
+            if (idx >= 4u && (val & 0x80000000u)) {
+                uint32_t pidx = ((val >> 23) & 0xfeu) | (idx & 1u);
                 uint32_t rgba = 0xff000000u | ((val & 0xffu) << 16) |
                                 (val & 0xff00u) | ((val >> 16) & 0xffu);
                 if (to_tmu0) {
                     s->tmu[0].palette[pidx] = rgba;
-                    s->tmu[0].tex_gen++;
+                    s->tmu[0].tex_dirty = true;
                 }
                 if (to_tmu1) {
                     s->tmu[1].palette[pidx] = rgba;
-                    s->tmu[1].tex_gen++;
+                    s->tmu[1].tex_dirty = true;
                 }
-            }
-            if (to_tmu0) {
-                s->tmu[0].ncc_table[0][idx] = val;
-            }
-            if (to_tmu1) {
-                s->tmu[1].ncc_table[0][idx] = val;
+            } else {
+                if (to_tmu0) {
+                    s->tmu[0].ncc_table[0][idx] = val;
+                    s->tmu[0].tex_dirty = true;
+                }
+                if (to_tmu1) {
+                    s->tmu[1].ncc_table[0][idx] = val;
+                    s->tmu[1].tex_dirty = true;
+                }
             }
         } else if (reg >= R_NCC_TABLE1 && reg < R_NCC_TABLE1 + 0x30) {
             uint32_t idx = (reg - R_NCC_TABLE1) / 4;
             if (to_tmu0) {
                 s->tmu[0].ncc_table[1][idx] = val;
+                s->tmu[0].tex_dirty = true;
             }
             if (to_tmu1) {
                 s->tmu[1].ncc_table[1][idx] = val;
+                s->tmu[1].tex_dirty = true;
             }
         }
         return;
@@ -1239,8 +1536,14 @@ static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
     if (reg >= R_FOG_TABLE_BASE && reg < R_FOG_TABLE_BASE + 0x80) {
         uint32_t i = ((reg - R_FOG_TABLE_BASE) / 4) * 2;
         if (i + 1 < 64) {
-            s->fog_table[i] = val & 0xff;
-            s->fog_table[i + 1] = (val >> 16) & 0xff;
+            s->fog_delta[i] = val & 0xffu;
+            s->fog_table[i] = (val >> 8) & 0xffu;
+            s->fog_delta[i + 1] = (val >> 16) & 0xffu;
+            s->fog_table[i + 1] = (val >> 24) & 0xffu;
+            if (unlikely(s->trace_regs) && s->trace_regs_budget > 0 && i < 8) {
+                s->trace_regs_budget--;
+                fprintf(stderr, "v2reg fogTable[%u]=0x%08x\n", i, val);
+            }
         }
         return;
     }
@@ -1576,9 +1879,17 @@ static void v2_exec_pkt3(Voodoo2State *s, uint32_t w0, uint32_t nverts,
                          uint32_t vmask)
 {
     uint32_t cmd = (w0 >> 3) & 7u;
-    bool is_fan = (w0 & (1u << 23)) != 0;
+    bool is_fan = (w0 & (1u << 26)) != 0;
     bool packed_col = (w0 & (1u << 28)) != 0;
     uint32_t idx = 1;
+
+    s->setup_mode = (w0 >> 10) & 0x3ffffu;
+    if (unlikely(s->trace_regs) && s->trace_regs_budget > 0 && nverts > 0) {
+        s->trace_regs_budget--;
+        fprintf(stderr,
+                "v2reg pkt3 w0=0x%08x cmd=%u nverts=%u vmask=0x%02x pad=%u fan=%d\n",
+                w0, cmd, nverts, vmask, (w0 >> 29) & 7u, is_fan);
+    }
 
     for (uint32_t vi = 0; vi < nverts; vi++) {
         Voodoo2Vertex v = { 0 };
@@ -1744,6 +2055,7 @@ static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     } else if (ptype == 3) {
         uint32_t nverts = (w0 >> 6) & 0xfu;
         uint32_t vmask = (w0 >> 10) & 0xffu;
+        uint32_t num_pad = (w0 >> 29) & 7u;
         bool packed_col = (w0 & (1u << 28)) != 0;
         uint32_t col_words = packed_col
             ? ((vmask & 0x03u) ? 1u : 0u)
@@ -1752,10 +2064,15 @@ static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
                           ((vmask & 0x20u) ? 2u : 0u) +
                           ((vmask & 0x40u) ? 1u : 0u) +
                           ((vmask & 0x80u) ? 2u : 0u);
-        if (nverts == 0) {
+        uint32_t total_words = 1u + nverts * vwords + num_pad;
+        if (total_words > ARRAY_SIZE(s->cmdfifo_buf)) {
+            s->cmdfifo_wpos = 0;
+            return;
+        }
+        if (nverts == 0 && s->cmdfifo_wpos >= 1u + num_pad) {
             s->cmdfifo_wpos = 0;
             s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
-        } else if (s->cmdfifo_wpos >= 1u + nverts * vwords) {
+        } else if (nverts > 0 && s->cmdfifo_wpos >= total_words) {
             v2_exec_pkt3(s, w0, nverts, vmask);
             s->cmdfifo_wpos = 0;
             s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
@@ -1819,12 +2136,22 @@ static inline uint32_t v2_lfb_offset(const Voodoo2State *s, uint32_t buf_idx,
     return s->buf_offsets[buf_idx] + (uint32_t)addr;
 }
 
+static inline uint32_t v2_lfb_phys_buf(const Voodoo2State *s, uint32_t lbuf)
+{
+    switch (lbuf & 3u) {
+    case 0: return s->front_buf;
+    case 1: return s->back_buf;
+    case 2: return s->aux_buf;
+    default: return s->back_buf;
+    }
+}
+
 static uint64_t v2_lfb_read(void *opaque, hwaddr addr, unsigned size)
 {
     Voodoo2State *s = opaque;
     uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
-    uint32_t rbuf = (lfb_mode >> 6) & 3u;
-    uint32_t off = v2_lfb_offset(s, MIN(rbuf, 2u), addr);
+    uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 6) & 3u);
+    uint32_t off = v2_lfb_offset(s, buf_idx, addr);
     uint64_t val = 0;
 
     for (unsigned i = 0; i < size && off + i < VOODOO2_FBI_RAM_SIZE; i++) {
@@ -1837,8 +2164,7 @@ static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
     uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
-    uint32_t wbuf = (lfb_mode >> 4) & 3u;
-    uint32_t buf_idx = MIN(wbuf, 2u);
+    uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 4) & 3u);
     uint32_t off = v2_lfb_offset(s, buf_idx, addr);
 
     for (unsigned i = 0; i < size && off + i < VOODOO2_FBI_RAM_SIZE; i++) {
@@ -1877,28 +2203,64 @@ static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
     uint32_t tmu_idx = (addr >> 21) & 3u;
-    uint32_t lod = (addr >> 17) & 0xfu;
-    uint32_t t = (addr >> 9) & 0xffu;
-    uint32_t s_byte = addr & 0x1ffu;
+    uint32_t tlod, tex_mode, lod, t, s_byte, fmt, bpp, mip_off, row_bytes, off;
     uint16_t tw = 0, th = 0;
-    uint32_t fmt, bpp, base_off, row_bytes, off;
+    uint32_t dval = (uint32_t)val;
 
     if (tmu_idx >= VOODOO2_NUM_TMUS) {
         return;
     }
-    voodoo2_tex_dims(s->tmu[tmu_idx].regs[1], &tw, &th);
-    fmt = (s->tmu[tmu_idx].regs[0] >> 8) & 0xfu;
-    bpp = (fmt >= 8) ? 2 : 1;
-    base_off = (s->tmu[tmu_idx].regs[3] & 0x7ffffu) << 3;
-    row_bytes = MAX(1u, (uint32_t)(tw >> MIN(lod, 8u)) * bpp);
-    off = base_off + t * row_bytes + s_byte;
+    tex_mode = s->tmu[tmu_idx].regs[0];
+    tlod = s->tmu[tmu_idx].regs[1];
+    fmt = (tex_mode >> 8) & 0xfu;
+    bpp = (fmt >= 8) ? 2u : 1u;
 
-    for (unsigned i = 0; i < size; i++) {
-        s->tmu[tmu_idx].ram[(off + i) % VOODOO2_TMU_RAM_SIZE] =
-            (val >> (i * 8)) & 0xff;
+    if (tlod & (1u << 25)) {
+        dval = (dval >> 16) | (dval << 16);
     }
-    s->tmu[tmu_idx].tex_gen++;
-    voodoo2_gl_invalidate_tex(s->v2gl, (int)tmu_idx);
+    if (tlod & (1u << 26)) {
+        dval = ((dval & 0xff00ff00u) >> 8) | ((dval & 0x00ff00ffu) << 8);
+    }
+
+    uint32_t nbytes = size;
+    if (tlod & (1u << 27)) {
+        off = (((s->tmu[tmu_idx].regs[3] & 0x7ffffu) << 3) +
+               (uint32_t)(addr & 0x1fffffu)) & (VOODOO2_TMU_RAM_SIZE - 1u);
+    } else {
+        lod = (addr >> 17) & 0xfu;
+        if (lod > 8u) {
+            return;
+        }
+        t = (addr >> 9) & 0xffu;
+        if (fmt >= 8u) {
+            s_byte = (uint32_t)(addr & 0x1ffu);
+        } else if (tex_mode & (1u << 31)) {
+            s_byte = (uint32_t)(addr & 0xffu);
+        } else {
+            s_byte = (uint32_t)((addr >> 1) & 0xffu);
+        }
+        voodoo2_tex_dims_for_lod(tlod, lod, &tw, &th);
+        row_bytes = (uint32_t)tw * bpp;
+        if (t >= th || s_byte >= row_bytes) {
+            return;
+        }
+        nbytes = MIN(size, row_bytes - s_byte);
+        mip_off = voodoo2_mip_offset(&s->tmu[tmu_idx], tlod, tex_mode, lod);
+        off = mip_off + t * row_bytes + s_byte;
+        if (unlikely(s->trace_regs) && s->trace_regs_budget > 0 && t < 2 && s_byte < 8) {
+            s->trace_regs_budget--;
+            fprintf(stderr,
+                    "v2reg tex_wr tmu=%u addr=0x%06x sz=%u lod=%u t=%u s=%u tmode=0x%08x tlod=0x%08x mip=0x%06x->0x%06x\n",
+                    tmu_idx, (uint32_t)addr, nbytes, lod, t, s_byte,
+                    tex_mode, tlod, mip_off, off);
+        }
+    }
+
+    for (unsigned i = 0; i < nbytes; i++) {
+        s->tmu[tmu_idx].ram[(off + i) % VOODOO2_TMU_RAM_SIZE] =
+            (dval >> (i * 8)) & 0xff;
+    }
+    s->tmu[tmu_idx].tex_dirty = true;
 }
 
 static const MemoryRegionOps v2_tex_ops = {
@@ -1997,9 +2359,11 @@ static void v2_reset(DeviceState *dev)
     s->cmdfifo_pkt5_space = 0;
     memset(s->lfb_dirty, 0, sizeof(s->lfb_dirty));
     memset(s->fog_table, 0, sizeof(s->fog_table));
+    memset(s->fog_delta, 0, sizeof(s->fog_delta));
     for (int t = 0; t < VOODOO2_NUM_TMUS; t++) {
         memset(s->tmu[t].regs, 0, sizeof(s->tmu[t].regs));
         s->tmu[t].tex_gen = 1;
+        s->tmu[t].tex_dirty = false;
     }
     voodoo2_gl_reset(s->v2gl);
     v2_update_passthrough(s);
@@ -2041,6 +2405,8 @@ static void v2_realize(PCIDevice *dev, Error **errp)
                      &s->bar0);
 
     s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    s->trace_regs = getenv("VOODOO2_TRACE_REGS") != NULL;
+    s->trace_regs_budget = s->trace_regs ? 160u : 0u;
     s->v2gl = voodoo2_gl_create(s);
 }
 

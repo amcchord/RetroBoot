@@ -52,6 +52,9 @@ typedef struct Voodoo2DrawState {
     uint32_t tex_base2[VOODOO2_NUM_TMUS];
     uint32_t tex_base38[VOODOO2_NUM_TMUS];
     uint8_t fog_table[64];
+    uint8_t fog_delta[64];
+    bool trace_regs;
+    uint32_t trace_regs_budget;
     uint16_t width;
     uint16_t height;
     uint32_t stride;
@@ -67,6 +70,7 @@ typedef struct Voodoo2TMU {
     uint32_t palette[256];
     uint32_t ncc_table[2][12];
     uint32_t tex_gen;
+    bool tex_dirty;
     uint32_t regs[64];
 } Voodoo2TMU;
 
@@ -106,6 +110,9 @@ typedef struct Voodoo2State {
     uint32_t trex_init0;
     uint32_t trex_init1;
     uint8_t fog_table[64];
+    uint8_t fog_delta[64];
+    bool trace_regs;
+    uint32_t trace_regs_budget;
 
     /* Display / passthrough state */
     uint16_t width;
@@ -165,7 +172,11 @@ typedef struct Voodoo2State {
     bool lfb_dirty[3];
 } Voodoo2State;
 
+void voodoo2_tex_dims_for_lod(uint32_t tlod, uint32_t lod, uint16_t *w, uint16_t *h);
 void voodoo2_tex_dims(uint32_t tlod, uint16_t *w, uint16_t *h);
+void voodoo2_uv_bounds(uint32_t tlod, float *s_max, float *t_max);
+uint32_t voodoo2_mip_offset(const Voodoo2TMU *tmu, uint32_t tlod,
+                            uint32_t tex_mode, uint32_t target_lod);
 uint32_t *voodoo2_decode_tex_rgba(const Voodoo2TMU *tmu, uint32_t tex_mode,
                                   uint32_t tlod, uint32_t base,
                                   uint16_t *out_w, uint16_t *out_h);

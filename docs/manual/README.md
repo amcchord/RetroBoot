@@ -1,6 +1,6 @@
-# RetroBoot 7.0.0 User Manual
+# RetroBoot 7.0.1 User Manual
 
-Welcome to the complete **RetroBoot 7.0.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.0.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -58,9 +58,9 @@ flowchart LR
 
 ---
 
-## What's New in RetroBoot 7.0.0
+## What's New in RetroBoot 7.0.1
 
-RetroBoot 7.0.0 adds full **Windows 3.11 for Workgroups**, **Windows 95 OSR2.5**, and **Windows 98 SE** PC emulation (`winpc` family) alongside Classic Macintosh, Mac OS X, and Apple / Bandai Pippin (`qemu-x86` runtime, `75`-key settings schema):
+RetroBoot 7.0.1 updates `qemu-x86` (`linux-x86-r2`) with full **3dfx Voodoo2** sky, mipmap, palette, blending, and W-buffer fixes for **Need for Speed II SE**, **Quake II**, and **LEGO Island**, building on RetroBoot 7.0.0's **Windows 3.11 for Workgroups**, **Windows 95 OSR2.5**, and **Windows 98 SE** PC emulation (`winpc` family) alongside Classic Macintosh, Mac OS X, and Apple / Bandai Pippin (`qemu-x86` runtime, `75`-key settings schema):
 
 - **Windows 3.11, Windows 95 & Windows 98 SE (`qemu-x86`, Base & Deluxe):** Isolated `/usr/lib/retroboot/qemu-x86/` (`qemu-system-i386`, quiet SeaBIOS with APM 1.2 + `acpi-rb-battery.aml`), **RetroBoot Modular BIOS v7.00PG** POST splash in `rb-presenter`, offline `fsck.fat -a` disk integrity verification, per-machine RAM selection (`machine.winpc_ram_mb`), and **Raspberry Pi Zero 2 W** support for Windows 3.11 and Windows 95 (capped at `128` MB RAM) ([Chapter 14](14-windows-311-95-98.md)).
 - **8 Integrated Windows Hardware & Driver Subsystems:** **3dfx Voodoo2** 3D acceleration (`display.winpc_3d`, `gl=on` EGL / `gl=off` software on Win95/Win98), **ORiNOCO PCI Wi-Fi** (`11C1:AB20` via `/run/retroboot/airport.sock`), **`rb-battery`** real host battery & AC power reporting (APM 1.2 + ACPI SSDT), loopback-only **SMB1 `Z:` drive** (`\\10.0.2.4\RETROBOOT`), **Sound Blaster 16** / **Ensoniq ES1370** audio, `vmmouse`/`usb-tablet`, CUPS/PDF printing, Modern Web Helper proxy, and **Send `Ctrl+Alt+Delete` to Windows** (`POST /api/v1/guest/send-cad`) ([Chapter 14](14-windows-311-95-98.md)).
@@ -161,7 +161,7 @@ Manual instructions use PC key labels unless noted otherwise:
 
 RetroBoot separates local Platinum UI renders from live guest captures (decision D079):
 
-- **Platinum & Windows 98 UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's Apple Platinum + Iconfactory Copland theme (`docs/manual/scripts/capture_manual_shots.py`) and original MIT-licensed RetroBoot Windows 98 pixel art (refreshed for RetroBoot `7.0.0`).
+- **Platinum & Windows 98 UI renders:** Installer screens, local panel dialogs, and browser Web UI pages under `docs/images/manual/` are rendered using RetroBoot's Apple Platinum + Iconfactory Copland theme (`docs/manual/scripts/capture_manual_shots.py`) and original MIT-licensed RetroBoot Windows 98 pixel art (refreshed for RetroBoot `7.0.x`, with updated `7.0.1` 3dfx EGL gameplay captures).
 - **Live Proxmox captures:** `../images/retroboot-proxmox-boot.gif` (captured on Proxmox in 3.0.0) and live Mac OS / local panel shots (`panel-main-341.png`, `panel-printers-341.png`, `macos9-print-dialog.png`, `macos9-volume-osd.png`, `finder-mega-deluxe-v7.png`, `zero2w-system755.png`) are captured from running RetroBoot systems (`3.5.1` for main panel, `3.4.2` for Printers/Volume OSD, `mega-deluxe-v7` for Finder) and clearly labeled as virtual-machine or board captures.
 - **Redacted & synthetic examples:** Live pairing codes, session cookies, SSH keys, and home Wi-Fi credentials are never published; pairing screens show temporary/synthetic example values.
 - **Public guides:** Topic-focused quick guides remain available for [Installing](../guide/installing.md), [Families & Kids](../guide/families-and-kids.md), [Mac Disk Library](../guide/disk-library.md), [Web Management](../guide/web-management.md), [Image Servers](../guide/image-servers.md), and [Upgrading](../guide/upgrading.md).

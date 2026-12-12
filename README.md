@@ -2,7 +2,7 @@
 
 RetroBoot turns a spare PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Mac, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98 PC** appliance for kids, families, and retro enthusiasts—no collector hardware required. Power on, hear a genuine classic Mac startup chime or see the RetroBoot BIOS POST screen, and the selected Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen. Press **Ctrl+Alt+Delete** on a PC keyboard (or **Home** / **Select+Start** on a game controller) at any time to open the local **RetroBoot** panel (automatically styled in **Apple Platinum** or **Windows 98**), or manage everything from a phone or browser on your local network.
 
-[User Manual](docs/manual/README.md) · [Download RetroBoot 7.0.0](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Windows 3.11/95/98](docs/manual/14-windows-311-95-98.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 7.0.0](docs/guide/upgrading.md) · [Disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
+[User Manual](docs/manual/README.md) · [Download RetroBoot 7.0.1](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Windows 3.11/95/98](docs/manual/14-windows-311-95-98.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 7.0.1](docs/guide/upgrading.md) · [Disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
 
 ![A cold boot in Proxmox shows the RetroBoot checkerboard, Mac OS 9 startup and Finder](docs/images/retroboot-proxmox-boot.gif)
 
@@ -21,13 +21,13 @@ RetroBoot is a sister project to **[ClassicMac](https://github.com/amcchord/Clas
 2. **Flash to USB or SD:** Write it with **balenaEtcher**, **Raspberry Pi Imager**, **Fedora Media Writer**, or **Rufus** in **DD Image** mode.
 3. **Boot & pick a system:** Choose **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with a focused 13-app `Applications` tab, pre-personalized color *The Oregon Trail* v1.2, clean ACTION Menus™ with corner menus removed, ACTION GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot—featuring Kid Pix Studio Deluxe & Logical Journey of the Zoombinis), **Mac OS 9.2.2 (Classic Clean desktop)**, **Windows 3.11 / 95 / 98 SE** ([Chapter 14](docs/manual/14-windows-311-95-98.md)), or browse the **OS-grouped Mac & Windows library** (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, *Windows 98*, *Windows 95*, *Windows 3.11*, plus *Apple / Bandai Pippin*).
 
-## What's in RetroBoot 7.0.0
+## What's in RetroBoot 7.0.1
 
-RetroBoot 7.0.0 adds full **Windows 3.11 for Workgroups**, **Windows 95 OSR2.5**, and **Windows 98 SE** PC emulation (`winpc` family) via an isolated `/usr/lib/retroboot/qemu-x86/` runtime alongside Classic Macintosh, Mac OS X, and Apple / Bandai Pippin (`75`-key settings schema):
+RetroBoot 7.0.1 updates `qemu-x86` (`linux-x86-r2`) with full **3dfx Voodoo2** sky, mipmap, palette, blending, and W-buffer fixes for **Need for Speed II SE**, **Quake II**, and **LEGO Island**, building on RetroBoot 7.0.0's **Windows 3.11 for Workgroups**, **Windows 95 OSR2.5**, and **Windows 98 SE** PC emulation (`winpc` family) alongside Classic Macintosh, Mac OS X, and Apple / Bandai Pippin (`75`-key settings schema):
 
-- **Windows 3.11, Windows 95 & Windows 98 SE (`7.0.0`, Base & Deluxe).** Boots quietly through `rb-presenter`'s **RetroBoot Modular BIOS v7.00PG** POST splash into SeaBIOS (`bios-256k.bin` with APM 1.2 + `acpi-rb-battery.aml`), verifies FAT16/FAT32 disks offline with `fsck.fat -a`, supports per-machine RAM selection (`machine.winpc_ram_mb`: `auto`, `16`–`512` MB; capped at `128` MB on Pi Zero 2 W for Windows 3.11 and Windows 95), and includes **New Blank Windows PC Disk** creation in `#/storage`.
-- **8 Integrated Windows Drivers & 3dfx Voodoo2 3D (`7.0.0`).** Ships **3dfx Voodoo2** 3D acceleration (`display.winpc_3d`, `gl=on` EGL / `gl=off` software on Win95/Win98), **ORiNOCO PCI Wi-Fi** (`11C1:AB20` via `/run/retroboot/airport.sock`), **`rb-battery`** host battery & AC passthrough (APM 1.2 + ACPI SSDT), loopback-only **SMB1 `Z:` drive** (`\\10.0.2.4\RETROBOOT` -> `/var/lib/retroboot/share/`), **Sound Blaster 16** / **Ensoniq ES1370** audio, `vmmouse`/`usb-tablet`, CUPS/PDF printing, Modern Web Helper proxy, and **Send `Ctrl+Alt+Delete` to Windows** (`POST /api/v1/guest/send-cad`).
-- **Automatic Windows 98 & Apple Platinum Themes (`7.0.0`).** Automatically switches both the local `rb-presenter` panel (`RBUI_THEME_WIN98`) and Web UI (`html.win98` with `#008080` teal desktop, Start Menu, sunken tray, gradient title bars, original MIT-licensed Win98 pixel-art icons, and Windows-aware controls) whenever a Windows startup disk is active, while keeping Apple Platinum 100% intact for Mac and Pippin guests.
+- **Windows 3.11, Windows 95 & Windows 98 SE (`7.0.x`, Base & Deluxe).** Boots quietly through `rb-presenter`'s **RetroBoot Modular BIOS v7.00PG** POST splash into SeaBIOS (`bios-256k.bin` with APM 1.2 + `acpi-rb-battery.aml`), verifies FAT16/FAT32 disks offline with `fsck.fat -a`, supports per-machine RAM selection (`machine.winpc_ram_mb`: `auto`, `16`–`512` MB; capped at `128` MB on Pi Zero 2 W for Windows 3.11 and Windows 95), and includes **New Blank Windows PC Disk** creation in `#/storage`.
+- **8 Integrated Windows Drivers & 3dfx Voodoo2 3D (`7.0.1`).** Ships **3dfx Voodoo2** 3D acceleration (`display.winpc_3d`, `gl=on` EGL / `gl=off` software on Win95/Win98; `linux-x86-r2` fixes hardware EGL & software skybox/mipmap/W-buffer rendering), **ORiNOCO PCI Wi-Fi** (`11C1:AB20` via `/run/retroboot/airport.sock`), **`rb-battery`** host battery & AC passthrough (APM 1.2 + ACPI SSDT), loopback-only **SMB1 `Z:` drive** (`\\10.0.2.4\RETROBOOT` -> `/var/lib/retroboot/share/`), **Sound Blaster 16** / **Ensoniq ES1370** audio, `vmmouse`/`usb-tablet`, CUPS/PDF printing, Modern Web Helper proxy, and **Send `Ctrl+Alt+Delete` to Windows** (`POST /api/v1/guest/send-cad`).
+- **Automatic Windows 98 & Apple Platinum Themes (`7.0.x`).** Automatically switches both the local `rb-presenter` panel (`RBUI_THEME_WIN98`) and Web UI (`html.win98` with `#008080` teal desktop, Start Menu, sunken tray, gradient title bars, original MIT-licensed Win98 pixel-art icons, and Windows-aware controls) whenever a Windows startup disk is active, while keeping Apple Platinum 100% intact for Mac and Pippin guests.
 
 ## What's in RetroBoot 6.2.0
 
@@ -77,7 +77,7 @@ RetroBoot 6.1.0 reorganizes the Mac library around operating systems, expands to
 | **Raspberry Pi Zero 2 W** | Dedicated microSD image preloaded with System 7.5.5 & Mac OS 8.1 (USB OTG hub required) | 68040 Macs & **Windows 3.11 / 95** (max `128` MB RAM; **no Win98**) |
 | **Planet Computers Gemini PDA** | Installer bundle run from Gemian (plus signed `.rbu` A/B OTA updates) | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, **Apple Pippin**, & **Windows 3.11 / 95 / 98** |
 
-Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v7.0.0) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
+Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v7.0.1) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
 
 ## Screenshots
 
@@ -85,7 +85,7 @@ Consult the [installation guide](docs/guide/installing.md) and [verify checksums
 | --- | --- | --- | --- | --- |
 | [<img src="docs/images/manual/bios-post-100pct.png" width="160" alt="RetroBoot Modular BIOS v7.00PG POST screen">](docs/manual/14-windows-311-95-98.md) | [<img src="docs/images/manual/web-win98-overview.png" width="160" alt="RetroBoot Web UI Overview in Windows 98 theme">](docs/manual/14-windows-311-95-98.md) | [<img src="docs/images/manual/win98-deluxe-lego-island.png" width="160" alt="LEGO Island running in Windows 98 SE Deluxe">](docs/manual/14-windows-311-95-98.md) | [<img src="docs/images/manual/finder-mega-deluxe-v7.png" width="160" alt="Mac OS 9.2.2 Mega Deluxe v7 Finder with focused 4-row 8-tab Launcher and clean ACTION Menus">](docs/manual/04-first-start-and-mac-library.md) | [<img src="docs/images/manual/web-win98-storage.png" width="160" alt="Web Storage and Media page with Windows 98, 95, 3.11 and Mac groups">](docs/manual/09-web-management-and-remote-screen.md) |
 
-*Boot GIF, Mega Deluxe v7 Finder, Windows 98 SE Deluxe (LEGO Island), and 3dfx EGL shots captured live on Proxmox; BIOS POST, Windows 98 local panel, and Platinum / Windows 98 Web UI screens rendered/captured in RetroBoot 7.0.0.*
+*Boot GIF, Mega Deluxe v7 Finder, Windows 98 SE Deluxe (LEGO Island), and 3dfx EGL shots captured live on Proxmox; BIOS POST, Windows 98 local panel, and Platinum / Windows 98 Web UI screens rendered/captured in RetroBoot 7.0.1.*
 
 ## Under the hood
 
@@ -95,12 +95,12 @@ The Debian 13 host handles your hardware quietly behind the scenes—Linux stays
 
 | Guide | Covers |
 | --- | --- |
-| [User Manual](docs/manual/README.md) | Complete 14-chapter RetroBoot 7.0.0 manual, 5-engine architecture, Power Mac G5, Apple Pippin, Windows 3.11/95/98, printing, Web UI, and full `75`-key settings reference |
+| [User Manual](docs/manual/README.md) | Complete 14-chapter RetroBoot 7.0.1 manual, 5-engine architecture, Power Mac G5, Apple Pippin, Windows 3.11/95/98, printing, Web UI, and full `75`-key settings reference |
 | [Windows 3.11, 95 & 98 PC Mode](docs/manual/14-windows-311-95-98.md) | `qemu-x86`, BIOS POST splash, 3dfx Voodoo2 3D, ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery`, `Z:` SMB1 share, Pi Zero 2 W rules & Windows 98 UI |
 | [Apple / Bandai Pippin](docs/manual/13-apple-bandai-pippin.md) | 6-step Pippin wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump library, AppleJack + trackball mapping & Game Chooser |
 | [Install](docs/guide/installing.md) | PC, Raspberry Pi, Universal USB/SD, BitLocker & flashing safety |
 | [Families & kids](docs/guide/families-and-kids.md) | Mega Deluxe (Kid Pix, Zoombinis), Print-to-PDF, gamepads & Fresh Install checkpoints |
-| [Upgrade to 7.0.0](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5, Zero 2 W & Gemini PDA) |
+| [Upgrade to 7.0.1](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5, Zero 2 W & Gemini PDA) |
 | [Mac & Windows disk library](docs/guide/disk-library.md) | All 29 OS-grouped Mac systems, Windows 3.11/95/98 editions, and Power Mac G5 / Pippin options |
 | [Image servers](docs/guide/image-servers.md) | Custom HTTPS catalogs and packaging `retroboot-thin-1` disk archives |
 | [Web management](docs/guide/web-management.md) | Browser pairing, Overview, Files (`PICT`/ZIP/Move & `Z:`), Win98/Platinum switching & remote Screen audio |
