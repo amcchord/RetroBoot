@@ -361,9 +361,9 @@ static bool prop_truthy(const char *v)
 
 bool rb_input_legacy_mouse_props(const char *id_mouse, const char *id_touchpad, const char *id_pointingstick)
 {
-    if (prop_truthy(id_touchpad))
-        return false;
-    return prop_truthy(id_mouse) || prop_truthy(id_pointingstick);
+    /* Pointing sticks measure pressure, so keep libinput's acceleration even
+     * when udev marks the stick as a mouse (e.g. a ThinkPad TrackPoint). */
+    return prop_truthy(id_mouse) && !prop_truthy(id_touchpad) && !prop_truthy(id_pointingstick);
 }
 
 static bool legacy_mouse_sample(struct rb_input *in, struct libinput_event *ev,

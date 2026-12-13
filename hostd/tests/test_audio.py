@@ -429,6 +429,9 @@ PI5_CARDS = """ 0 [vc4hdmi0       ]: vc4-hdmi - vc4-hdmi-0
  1 [vc4hdmi1       ]: vc4-hdmi - vc4-hdmi-1
                       vc4-hdmi-1
 """
+ZERO2W_CARDS = """ 0 [vc4hdmi        ]: vc4-hdmi - vc4-hdmi
+                      vc4-hdmi
+"""
 USB_LINE = """ 3 [Device         ]: USB-Audio - USB Audio Device
                       C-Media Electronics Inc. USB Audio Device at usb-xhci-hcd.0-1, full speed
 """
@@ -509,6 +512,21 @@ class PiAudioTests(unittest.TestCase):
         out = self.choose(["HDMI-A-1"], displays={"HDMI-A-1": edid()})
         self.assertEqual((out["card_id"], out["alsa"]), ("vc4hdmi0", "default:CARD=vc4hdmi0"))
         self.assertEqual(audio.qemu_audiodev(out["alsa"]), "alsa,id=snd0,out.dev=default:CARD=vc4hdmi0")
+
+    def test_zero2w_unnumbered_card_routes_to_the_single_hdmi_port(self):
+        asound, drm = make_pi_tree(self.root, cards=ZERO2W_CARDS, usb=True, displays={"HDMI-A-1": edid()})
+        kw = dict(driving=["HDMI-A-1"], drm=drm, pcms={"default:CARD=vc4hdmi"})
+        for setting in ("auto", "hdmi"):
+            out = audio.choose(asound, prefer="pi", output=setting, **kw)
+            self.assertEqual((out["connector"], out["alsa"]), ("HDMI-A-1", "default:CARD=vc4hdmi"))
+        items = audio.list_outputs(asound, active_output="hdmi", **kw)
+        self.assertEqual([o["card_id"] for o in items if o["active"]], ["vc4hdmi"])
+
+    def test_zero2w_unplugged_hdmi_falls_back_to_usb(self):
+        asound, drm = make_pi_tree(self.root, cards=ZERO2W_CARDS, usb=True)
+        kw = dict(driving=["HDMI-A-1"], drm=drm, pcms={"default:CARD=vc4hdmi"})
+        self.assertEqual(audio.choose(asound, prefer="pi", **kw)["kind"], "usb")
+        self.assertNotIn("hdmi", [o["kind"] for o in audio.list_outputs(asound, **kw)])
 
     def test_second_port(self):
         out = self.choose(["HDMI-A-2"], displays={"HDMI-A-2": edid()})

@@ -14,11 +14,23 @@ RetroBoot is built so that neither an update nor a frozen Mac OS can strand your
 
 ### Game audio and display checks
 
+- If Quake on Mac OS 9.2.2 returns to 640×480, [check the memory assigned to Quake](06-display-and-3d-graphics.md#quake-on-mac-os-922-mega-deluxe-v7).
 - On System 6.0.8, Brickles 7.0 can run through five balls in under two seconds. The game’s Slower setting and the host CPU limit did not fix the timing or sound in testing. Glider+ responded normally on the same system.
 - On a Quadra running System 7.1, color depth can change immediately. If a new resolution does not take effect, save your work and restart the guest. We tested 800×600 and 640×480.
 - On Windows 3.11 or 95, select Sound Blaster effects and AdLib music in the game’s setup. On Windows 98, check the AudioPCI mixer and update the host before retesting.
+- In Tiger Deluxe, the Quake III Arena intro may appear black or green while the music plays. Press Escape during the long movie to reach the next screen. Use your own license key when prompted.
 - If Power Mac G5 audio drops out, stop other demanding workloads and replay the same passage. In the G5 machine’s options, try **Processors → 1 CPU**, save and restart the guest. This reduced interruptions on Tiger in testing. If performance gets worse, restore the previous value. The default is **2 CPUs**.
 - In Mac OS X Panther, a resolution change can leave part of the desktop temporarily undrawn. Wait for the screen to settle before clicking. If it stays incomplete, return to the previous resolution.
+
+### Blank browser screen after starting without a monitor
+
+Open **Screen** in a browser that was paired before startup. Choose **Recovery…** to check the guest state. If the browser needs a pairing code, reconnect a display and open **Network & Web Access** on the computer.
+
+### Laptop and Pi checks
+
+- If the fan runs while a classic Mac is idle, move the pointer to dismiss the animated screen saver. Compare fan noise after a minute at the Finder. To reduce sustained CPU use, change the screen saver in the guest.
+- For a slow TrackPoint, use **Keyboard & Mouse → Pointer speed**. Adjust **Mouse DPI** only for a separate mouse.
+- On a Pi Zero 2 W, select **Automatic** in Sound and use **Test Sound**. Check the display volume and that the mini-HDMI cable reaches a display that supports audio. If the display has no speakers, try USB audio.
 
 ## Software Updates
 
@@ -33,7 +45,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.1.1-product.rbu` (x86-64 PC), `retroboot-update-7.1.1-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.1.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.1.1-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.1.2-product.rbu` (x86-64 PC), `retroboot-update-7.1.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.1.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.1.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

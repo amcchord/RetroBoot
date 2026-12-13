@@ -1319,9 +1319,15 @@ class Boot4KAndIsoContinuityTest(unittest.TestCase):
         self.assertIn('esp/EFI/BOOT/BOOTIA32.EFI', src)
         self.assertIn('esp/EFI/retroboot/grubia32.efi', src)
 
+    def test_image_and_hostd_release_versions_match(self):
+        hostd = load(IMAGE.parent / 'hostd/retroboot/__init__.py', 'hostd_version')
+        self.assertRegex(hostd.__version__, r'^\d+\.\d+\.\d+$')
+        lines = (IMAGE / 'config/image.conf').read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith('version=')],
+                         [f'version={hostd.__version__}'])
+
     def test_release_400_image_config_qemu_g5_and_controllers(self):
         image_conf = (IMAGE / 'config/image.conf').read_text()
-        self.assertRegex(image_conf, r'(?m)^version=7\.1\.1$')
         self.assertRegex(image_conf, r'(?m)^root_mib=3072$')
 
         fetch = (IMAGE / 'scripts/fetch-components.sh').read_text()

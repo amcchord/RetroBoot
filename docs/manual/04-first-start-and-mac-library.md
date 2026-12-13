@@ -12,7 +12,7 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.1.1**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.1.2**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
 
 <table>
   <tr>

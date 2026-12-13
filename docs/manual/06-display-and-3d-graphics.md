@@ -91,6 +91,8 @@ From the moment the bootloader hands off to the kernel, RetroBoot draws a classi
 
 ---
 
+Changing resolution does not change the physical mouse DPI. If a laptop pointing stick moves too slowly, adjust **Pointer speed** in **Keyboard & Mouse**.
+
 ## Per-Mac Screen Size, Physical Modes & 15-Second Auto-Revert
 
 - **Mac screen (`display.guest_size`, applies live):**
@@ -102,6 +104,12 @@ From the moment the bootloader hands off to the kernel, RetroBoot draws a classi
   - **Explicit mode (`WxH@R Hz`):** Switches your monitor or TV to any hardware mode it advertises. To protect against out-of-range modes, RetroBoot displays a **15-second confirmation prompt** (**Keep** / **Revert**, with **Revert** as the default). If you do not confirm within 15 seconds—or if you triggered the change from the Web UI without confirming—RetroBoot automatically restores the previous display mode.
 
 ---
+
+### Quake on Mac OS 9.2.2 Mega Deluxe v7
+
+If **Monitor Resolution** changes but **Game Resolution** returns to 640×480, quit Quake. In the Finder, open **Macintosh HD → Games → Quake**, select the Quake application and choose **File → Get Info → Memory**. Set **Preferred Size** to the **Suggested Size** shown there. Relaunch Quake and set both resolutions.
+
+On the ThinkPad X1 Carbon, increasing Preferred Size from 9,565 K to the suggested 15,565 K allowed Quake 1.08.2 to draw at 1024×768. The desktop returned to 960×540 on exit. The values can vary by machine.
 
 ## Power Mac G5 Graphics: ATI Radeon 9800, Radeon 7000 & Standard VGA Live Resize (`4.0.0` / `5.1.0`)
 

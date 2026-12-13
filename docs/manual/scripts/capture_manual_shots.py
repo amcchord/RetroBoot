@@ -6,11 +6,11 @@ Sources:
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh 6.2.0 Web Management UI screenshots against an
+  - Group C (15 images): fresh Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (Apple Platinum +
     Iconfactory Copland bundle via --platinum-bundle when present), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (13 images): fresh 6.2.0 local Platinum panel renders generated from
+  - Group D (13 images): fresh local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (Apple Platinum + Iconfactory Copland via
     RBUI_ASSETS when --platinum-bundle is present, 960x540, checkerboard,
@@ -229,15 +229,15 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.1.1/audit/vm360-ship-welcome.png"),
+    ("installer-welcome.png", "7.1.2/audit/vm360-ship-welcome.png"),
     ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
     ("installer-disk.png", "3.4.2/qa-350-disk.png"),
-    ("installer-erase.png", "7.1.1/audit/vm360-ship-erase.png"),
-    ("installer-macs.png", "7.1.1/audit/vm360-ship-systems.png"),
-    ("installer-display.png", "7.1.1/audit/vm360-ship-display.png"),
-    ("installer-timezone.png", "7.1.1/audit/vm360-ship-timezone.png"),
-    ("installer-progress.png", "7.1.1/audit/vm360-ship-progress.png"),
-    ("installer-done.png", "7.1.1/audit/vm360-ship-check.png"),
+    ("installer-erase.png", "7.1.2/audit/vm360-ship-erase.png"),
+    ("installer-macs.png", "7.1.2/audit/vm360-ship-systems.png"),
+    ("installer-display.png", "7.1.2/audit/vm360-ship-display.png"),
+    ("installer-timezone.png", "7.1.2/audit/vm360-ship-timezone.png"),
+    ("installer-progress.png", "7.1.2/audit/vm360-ship-progress.png"),
+    ("installer-done.png", "7.1.2/audit/vm360-ship-check.png"),
     ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
@@ -395,10 +395,52 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
+# Shared PC build examples for the local panel and browser. No live device data.
+CURRENT_BUILD = "7.1.2-20261213T174308Z-5262038f"
+PREVIOUS_BUILD = "7.1.1-20261213T161855Z-cc87e022"
+
+
+def manual_update_status() -> dict:
+    from datetime import datetime, timedelta
+
+    def entry(build_id):
+        version, stamp, _ = build_id.split("-")
+        dt = datetime.strptime(stamp, "%Y%m%dT%H%M%SZ")
+        return {"version": version, "build_id": build_id, "label": f"{version} (build {dt:%Y-%m-%d %H:%M})"}, dt
+
+    current, installed = entry(CURRENT_BUILD)
+    previous, earlier = entry(PREVIOUS_BUILD)
+    history = [
+        {"kind": "update", "result": "installed", "version": item["version"],
+         "at": stamp.isoformat() + "Z", "message": f"RetroBoot was updated to {item['version']}."}
+        for item, stamp in ((current, installed), (previous, earlier))
+    ]
+    url = "https://mcchord.net/retroboot-downloads/feed.json"
+    return {
+        "available": True,
+        "reason": None,
+        "current": dict(current, flavor="product", slot="a"),
+        "boot": {"kind": "normal", "committed": True},
+        "staged": None,
+        "previous": dict(previous, newer=False, update_capable=True, slot="b"),
+        "last_result": history[0],
+        "history": history,
+        "usb": [],
+        "check": {
+            "at": (installed + timedelta(minutes=5)).isoformat() + "Z",
+            "url": url,
+            "found": None,
+            "latest": dict(current, bytes=615_802_880, notes=None),
+        },
+        "url": url,
+        "can_install": True,
+    }
+
+
 def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | None = None):
     sys.path.insert(0, str(WORKTREE / "web" / "dev"))
     import mock_server  # noqa: E402
-    from retroboot import schema as hschema  # noqa: E402
+    from retroboot import __version__, schema as hschema  # noqa: E402
 
     args = mock_server.parser().parse_args([
         "--profile", "laptop",
@@ -408,8 +450,6 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
     ])
     args.platinum = str(platinum_bundle) if platinum_bundle else None
     if win98_bundle:
-        from retroboot import __version__
-
         # The existing public desktop screenshot contains no device or account data.
         desktop = (WORKTREE / "docs" / "images" / "manual" / "win98-deluxe-desktop.png").read_bytes()
 
@@ -429,13 +469,13 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
         args.theme, args.win98 = "win98", str(win98_bundle)
         m = ManualPC(args)
-        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v3")
+        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v4")
         m.desired["display.guest_size"] = m.applied["display.guest_size"] = "1024x768"
         m.catalog = [e for e in m.catalog if e.get("machine_family") == "winpc"]
         for entry in m.catalog:
             entry["name"] = entry["name"].removesuffix(" (mock)")
             if entry.get("machine") == "win98se":
-                entry["id"] = "win-98-deluxe-v3"
+                entry["id"] = "win-98-deluxe-v4"
 
         class ManualPCHandler(mock_server.Handler):
             mock = m
@@ -593,8 +633,8 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
     # Scrub 0.2.0-dev from seeded logs
     for src_name, lines in m.logs.items():
         m.logs[src_name] = [
-            line.replace("0.2.0-dev", "6.2.0")
-            .replace("0.2.0", "6.2.0")
+            line.replace("0.2.0-dev", __version__)
+            .replace("0.2.0", __version__)
             .replace("os921", "os922-mega-deluxe-v7")
             .replace("9.2.0-rb3", "9.2.0-rb22")
             for line in lines
@@ -678,71 +718,13 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
     m.bluetooth_json = patched_bt
 
-    update_status = {
-        "available": True,
-        "reason": None,
-        "current": {
-            "version": "6.2.0",
-            "build_id": "6.2.0-20261211T160000Z-92c02e7c",
-            "flavor": "product",
-            "label": "6.2.0 (build 2026-12-11 16:00)",
-            "slot": "a",
-        },
-        "boot": {"kind": "normal", "committed": True},
-        "staged": None,
-        "previous": {
-            "version": "6.1.0",
-            "build_id": "6.1.0-20261209T094422Z-59419e86",
-            "label": "6.1.0 (build 2026-12-09 09:44)",
-            "newer": False,
-            "update_capable": True,
-            "slot": "b",
-        },
-        "last_result": {
-            "kind": "update",
-            "result": "installed",
-            "version": "6.2.0",
-            "at": "2026-12-11T16:00:00Z",
-            "message": "RetroBoot was updated to 6.2.0.",
-        },
-        "history": [
-            {
-                "kind": "update",
-                "result": "installed",
-                "version": "6.2.0",
-                "at": "2026-12-11T16:00:00Z",
-                "message": "RetroBoot was updated to 6.2.0.",
-            },
-            {
-                "kind": "update",
-                "result": "installed",
-                "version": "6.1.0",
-                "at": "2026-12-09T09:44:22Z",
-                "message": "RetroBoot was updated to 6.1.0.",
-            },
-        ],
-        "usb": [],
-        "check": {
-            "at": "2026-12-11T16:05:00Z",
-            "url": "https://mcchord.net/retroboot-downloads/feed.json",
-            "found": None,
-            "latest": {
-                "version": "6.2.0",
-                "build_id": "6.2.0-20261211T160000Z-92c02e7c",
-                "label": "6.2.0 (build 2026-12-11 16:00)",
-                "bytes": 611_573_760,
-                "notes": None,
-            },
-        },
-        "url": "https://mcchord.net/retroboot-downloads/feed.json",
-        "can_install": True,
-    }
+    update_status = manual_update_status()
 
     orig_status_json = m.status_json
 
     def patched_status_json() -> dict:
         d = orig_status_json()
-        d["host"]["version"] = "6.2.0"
+        d["host"]["version"] = __version__
         active_id = m.applied.get("machine.active")
         active_m = m.machines.get(active_id) or {}
         if active_m:
@@ -753,15 +735,15 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
             d["guest"]["cpu"] = active_m.get("cpu_label")
             d["graphics"]["family"] = active_m.get("family", "powermac")
         d["versions"] = {
-            "RetroBoot": "6.2.0",
-            "RetroBoot service": "6.2.0",
-            "Display service": "6.2.0",
+            "RetroBoot": __version__,
+            "RetroBoot service": __version__,
+            "Display service": __version__,
             "Emulator": "QEMU 11.0.2 + ClassicMac patches",
             "G5 emulator": "QEMU 11.0.2 (PowerMac7,3)",
             "68k emulator": "QEMU 11.0.2 (Quadra 800)",
-            "Host kernel": "6.12.118-amd64",
-            "Image": "retroboot-6.2.0-20261211T160000Z-92c02e7c",
-            "Previous slot": "6.1.0-20261209T094422Z-59419e86",
+            "Host kernel": "6.12.121+deb13-amd64",
+            "Image": "retroboot-" + CURRENT_BUILD,
+            "Previous slot": PREVIOUS_BUILD,
             "Package manifest": "sha256:7d1e9c0b4a…31f0",
             "Settings schema": str(m.schema_version),
         }
@@ -971,7 +953,7 @@ def capture_web_group(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
 
 # ---------------------------------------------------------------------------
-# Group D — 13 Fresh 6.2.0 Local Platinum Panel Renders (rbui-render)
+# Group D — 13 Fresh Local Platinum Panel Renders (rbui-render)
 # ---------------------------------------------------------------------------
 
 def _pure_qr_matrix(text: str) -> list[str]:
@@ -1177,7 +1159,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
     sys.path.insert(0, str(WORKTREE / "hostd" / "tests"))
 
     import helpers  # noqa: E402
-    from retroboot import __version__, bluetooth as bt_mod, schema, security as sec_mod  # noqa: E402
+    from retroboot import bluetooth as bt_mod, schema, security as sec_mod  # noqa: E402
     from retroboot.hostd import Hostd  # noqa: E402
     from retroboot.panel import (  # noqa: E402
         bluetooth as bt_panel,
@@ -1331,45 +1313,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # and the Close button (#11); a fresh render replaces the 3.2.0 live capture.
         km_doc = c.DisplaySound(p, page="keyboard").doc()
 
-        # 39. Software Update (6.2.0 installed, 6.1.0 previous, Clean Update)
-        app.updates.public = lambda: {
-            "available": True,
-            "reason": None,
-            "current": {
-                "version": "6.2.0",
-                "build_id": "6.2.0-20261211T160000Z-92c02e7c",
-                "flavor": "product",
-                "label": "6.2.0 (build 2026-12-11 16:00)",
-                "slot": "a",
-            },
-            "boot": {"kind": "normal", "committed": True},
-            "staged": None,
-            "previous": {
-                "version": "6.1.0",
-                "build_id": "6.1.0-20261209T094422Z-59419e86",
-                "label": "6.1.0 (build 2026-12-09 09:44)",
-                "newer": False,
-                "update_capable": True,
-                "slot": "b",
-            },
-            "last_result": None,
-            "history": [],
-            "usb": [],
-            "check": {
-                "at": "2026-12-11T16:05:00Z",
-                "url": "https://mcchord.net/retroboot-downloads/feed.json",
-                "found": None,
-                "latest": {
-                    "version": "6.2.0",
-                    "build_id": "6.2.0-20261211T160000Z-92c02e7c",
-                    "label": "6.2.0 (build 2026-12-11 16:00)",
-                    "bytes": 611_573_760,
-                    "notes": None,
-                },
-            },
-            "url": "https://mcchord.net/retroboot-downloads/feed.json",
-            "can_install": True,
-        }
+        # 39. Software Update
+        app.updates.public = manual_update_status
+
         async def _noop_scan_usb():
             return []
         app.updates.scan_usb = _noop_scan_usb
@@ -1389,9 +1335,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         bt_scr = bt_panel.BluetoothDevices(p)
         bt_doc = bt_scr.doc()
 
-        # 41. Diagnostics (6.2.0 and 192.168.1.50, with example host GPU / VRAM / 3D status)
-        saved_ctrl_ver = c.__version__
-        c.__version__ = "6.2.0"
+        # 41. Diagnostics (example address, with example host GPU / VRAM / 3D status)
         saved_host_gfx = getattr(app, "host_graphics", None)
         app.host_graphics = lambda: {
             "cards": [
@@ -1424,7 +1368,6 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             diag.addresses = ["192.168.1.50"]
             diag_doc = diag.doc()
         finally:
-            c.__version__ = saved_ctrl_ver
             if saved_host_gfx is None:
                 delattr(app, "host_graphics")
             else:
@@ -1597,7 +1540,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
 
 def build_group_d(platinum_bundle: Path | None = None) -> None:
     label = f"Platinum bundle: {platinum_bundle}" if platinum_bundle else "built-in Platinum fallback"
-    print(f"=== Group D: 6.2.0 Local Platinum Panel Renders ({label}) ===")
+    print(f"=== Group D: Local Platinum Panel Renders ({label}) ===")
     if not RBUI_RENDER.exists():
         raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
 
@@ -1651,7 +1594,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
     machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
-    machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v3"}
+    machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v4"}
     app = _FakeApp(doc_dir / "hostd", machines=[machine])
     app.active_ui_theme = lambda: "win98"
     app.platform.model = "RetroBoot PC"

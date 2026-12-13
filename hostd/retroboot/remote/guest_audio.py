@@ -21,7 +21,6 @@ _MAX_NAME = 4096
 _MAX_PCM = 64 * 1024
 _HANDSHAKE_TIMEOUT = 3.0
 _PACKET_TIMEOUT = 2.0
-_IDLE_TIMEOUT = 30.0
 
 
 async def _negotiate(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -82,8 +81,9 @@ async def guest_audio(path: Path) -> AsyncIterator[tuple[int, int, bytes]]:
         await asyncio.wait_for(_negotiate(reader, writer), _HANDSHAKE_TIMEOUT)
         enabled = True
         while True:
-            # A silent guest can pause for a long time between complete messages.
-            kind = await asyncio.wait_for(reader.read(1), _IDLE_TIMEOUT)
+            # QEMU sends no keepalives during silence. Only time out partial
+            # messages. EOF or viewer cancellation still ends an idle stream.
+            kind = await reader.read(1)
             if not kind:
                 return
             if kind != b"\xff":

@@ -85,6 +85,25 @@ class GuestAudioTests(unittest.IsolatedAsyncioTestCase):
         await self._read(b"\xff\x01\x00\x01")  # disable capture
         self.assertEqual(await asyncio.wait_for(self.reader.read(1), 1), b"")
 
+    async def test_silent_desktop_can_resume_playback_minutes_later(self):
+        await self._handshake()
+        pcm = b"\x03\x00\x05\x00"
+        self.writer.write(packet(pcm))
+        await asyncio.wait_for(self.first, 1)
+        resumed = asyncio.create_task(anext(self.stream))
+        await asyncio.sleep(0)  # Begin waiting for the next message.
+        # Advance the event loop clock without making the test wait two minutes.
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        with (
+            mock.patch.object(loop, "slow_callback_duration", 180),
+            mock.patch.object(loop, "time", side_effect=lambda: clock() + 120),
+        ):
+            await asyncio.sleep(0.01)
+            self.writer.write(packet(pcm))
+            self.assertEqual(await asyncio.wait_for(resumed, 1), (44100, 2, pcm))
+        self.assertTrue(self.clients.empty())
+
     async def test_clean_eof_stops_without_reconnecting(self):
         await self._handshake()
         self.writer.write_eof()

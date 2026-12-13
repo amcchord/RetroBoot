@@ -1,6 +1,6 @@
-# RetroBoot 7.1.1 User Manual
+# RetroBoot 7.1.2 User Manual
 
-Welcome to the complete **RetroBoot 7.1.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.1.2** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -58,7 +58,15 @@ flowchart LR
 
 ---
 
-## What's new in RetroBoot 7.1.1
+## What's new in RetroBoot 7.1.2
+
+- **ThinkPad TrackPoint** and other pointing sticks keep their acceleration when Legacy mouse tracking is on. Mouse DPI still applies to a separate mouse.
+- **Raspberry Pi Zero 2 W** recognizes its single HDMI audio port. Connect a display that advertises audio support and choose **Automatic** in Sound.
+- **Browser sound** stays connected on silent desktops. Start a game or play a sound after a long pause without reconnecting.
+- **Remote Screen** shows the guest and Recovery when RetroBoot starts without a monitor. Pair a browser before disconnecting the display.
+- **Guest shutdown** closes the control connection before the next machine starts.
+
+## Changes in RetroBoot 7.1.1
 
 - **Windows 95** uses the PCI slots expected by the Base and Deluxe disks. New v2 downloads use Windows Logon and can change desktop resolution while running. Updating RetroBoot leaves existing disks in place.
 - **Windows 98** plays AudioPCI sound at the intended sample rate. Deluxe v4 adds game audio fixes for LEGO Island, Quake II Test and Need for Speed II SE, plus eight Entertainment Pack shortcuts.

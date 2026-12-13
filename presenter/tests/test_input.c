@@ -4,9 +4,12 @@
 
 static void test_legacy_mouse_props(void)
 {
-    /* Mice and pointing sticks use legacy DPI scaling; touchpads NEVER do. */
+    /* Only mice use legacy DPI scaling. TrackPoints can also advertise ID_INPUT_MOUSE. */
     CHECK(rb_input_legacy_mouse_props("1", NULL, NULL));
-    CHECK(rb_input_legacy_mouse_props(NULL, NULL, "1"));
+    CHECK(!rb_input_legacy_mouse_props("1", NULL, "1"));
+    CHECK(!rb_input_legacy_mouse_props(NULL, NULL, "1"));
+    CHECK(!rb_input_legacy_mouse_props("0", NULL, "1"));
+    CHECK(rb_input_legacy_mouse_props("1", "0", "0"));
     CHECK(!rb_input_legacy_mouse_props(NULL, "1", NULL));
     CHECK(!rb_input_legacy_mouse_props("1", "1", NULL));
     CHECK(!rb_input_legacy_mouse_props(NULL, "1", "1"));

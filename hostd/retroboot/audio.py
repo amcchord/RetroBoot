@@ -69,16 +69,17 @@ the codec's own jack detection; on an HDMI/DP card it turns the IEC958 switches 
 (each converter's digital output enable), which no init sets
 (:func:`hda_output_stage`).
 
-Raspberry Pi 4 and 5 (``prefer="pi"``):
+Raspberry Pi Zero 2 W, 4 and 5 (``prefer="pi"``):
 
-* HDMI audio is the ``vc4-hdmi`` driver, one card per port (``vc4hdmi0`` is
-  HDMI-A-1, ``vc4hdmi1`` HDMI-A-2).  Its ``hw:`` device takes only IEC958
-  subframes, so the guest gets alsa-lib's card configuration
+* The ``vc4-hdmi`` driver provides one card per HDMI port. HDMI-A-1 uses
+  ``vc4hdmi`` on the Zero 2 W and ``vc4hdmi0`` on the Pi 4 and 5. HDMI-A-2 uses
+  ``vc4hdmi1``. Its ``hw:`` device takes only IEC958 subframes, so the guest
+  gets alsa-lib's card configuration
   (``/usr/share/alsa/cards/vc4-hdmi.conf``): the card's default, plug ->
   softvol -> IEC958, as ``default:CARD=vc4hdmi0`` or ``sysdefault:CARD=vc4hdmi0``
   (:func:`vc4_pcm`); the raw ``hdmi:CARD=vc4hdmi0,DEV=0`` only without that
-  file.  These
-  cards have no ELD in ``/proc/asound``; a port counts as connected when DRM
+  file. These cards may have no ELD in ``/proc/asound``.
+  A port counts as connected when DRM
   reports its connector connected and the display's EDID offers audio, and only
   while RetroBoot drives that port (the presenter's primary first, then its
   mirrors): vc4 plays HDMI audio only on an enabled output.
@@ -258,6 +259,9 @@ def playback_outputs(root: Path = ASOUND, sys_root: Path | None = None) -> list[
                 out["kind"] = "hdmi"
                 out["vc4"] = True
                 out["connector"] = f"HDMI-A-{int(port.group(1)) + 1}" if port else None
+                if not port and card["id"] == "vc4hdmi":
+                    # The Zero 2 W has a single, unnumbered vc4-hdmi card.
+                    out["connector"] = "HDMI-A-1"
             elif card["driver"] in GEMINI_CARD_DRIVERS:
                 # Gemini PDA: only DL1 reaches the codec (speakers and the jack)
                 if pid == GEMINI_PCM:

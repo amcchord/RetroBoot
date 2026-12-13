@@ -6,7 +6,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 7.0.0 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
+<sub>Rendered from RetroBoot 7.1.2 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 
@@ -33,6 +33,10 @@ A code works once and expires after 5 minutes. After too many wrong codes it's r
 The name `retroboot.local` works on most phones and computers. When two RetroBoots share a network, the second one gives itself a unique name such as `retroboot-1a2b.local`, and the panel shows the name it really has.
 
 > **Running in VirtualBox?** VirtualBox's default **NAT** network gives the VM an isolated `10.0.2.15` address, which blocks incoming browser connections and `retroboot.local` from your host. Switch the VM's **Network → Attached to** setting from **NAT** to **Bridged Adapter**, or add a NAT **Port Forwarding** rule (such as Host Port `8443` → Guest Port `443`) and open `https://localhost:8443/`.
+
+### Using Screen without a monitor
+
+Pair the browser before disconnecting the display. On the next startup, open **Screen** to use the guest. Choose **Recovery…** to open the control panel at 800×600. To pair another browser, reconnect a display for the local code.
 
 ## Finding your way around
 

@@ -145,6 +145,18 @@ RetroBoot supports five template families across its catalogs (`TEMPLATE_FAMILIE
   - Each valid bank begins with signature byte `0x5a`, partition version `2`, an 8-bit header checksum at byte `1`, an Adler-32 payload checksum at offset `16`, a 32-bit generation counter at offset `20`, and an `APL,MacOS75` partition containing the signed 24-bit RTC offset at XPRAM `0xEC` (within ±86,400 seconds).
   - Always package the `nvram.img` paired with that exact `disk.img` after a clean Mac OS X shutdown.
 
+### Matching a classic application’s suggested memory
+
+An application can have a Finder memory preference below the size suggested by its author. This can limit the available game resolutions. For an installed Mac, [change the application’s Preferred Size in Finder](06-display-and-3d-graphics.md#quake-on-mac-os-922-mega-deluxe-v7).
+
+To make that change while preparing an HFS+ image, shut down the guest and work on a copy of the disk. Before packaging the image, run the following command in your build environment.
+
+```sh
+python3 guest/build/appsize.py disk.img "Games:Quake:Quake" --use-suggested
+```
+
+The tool copies the preferred byte count from the application’s `SIZE` resource with ID −1 into any existing Finder overrides with IDs 0 and 1. It keeps the minimum sizes, flags and suggested value intact, then checks the volume. Finder can add a virtual memory allowance to the displayed value. Boot the copy, check **Get Info → Memory**, test the game and shut down cleanly before packaging.
+
 ---
 
 ## Part 2 — `config.json` & Archive Rules Reference

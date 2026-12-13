@@ -1617,6 +1617,8 @@ static void present(struct presenter *p)
         }
     } else if (rc == -ENODEV) {
         close_output(p, "device gone");
+        /* The device can disappear during a flip without a udev event. */
+        rb_timer_arm(p->retry_timer, 1000);
     } else if (rc < 0) {
         if (!rb_timer_armed(p->retry_timer)) {
             rb_log("present failed on %s: %s; retrying", p->out.devnode, strerror(-rc));
@@ -1918,7 +1920,7 @@ static void setup_grid(struct presenter *p)
                                : NULL;
     p->cm_auto = rb_checker_multiple(p->W, p->H, p->s, p->mm_w, p->mm_h);
     p->cm = p->cm_auto;
-    if (p->boot.checker_scale > 0 && p->boot_grid[0] == 0) {
+    if (p->have_out && p->boot.checker_scale > 0 && p->boot_grid[0] == 0) {
         p->boot_grid[0] = p->W;
         p->boot_grid[1] = p->H;
         p->boot_grid[2] = p->s;
@@ -1930,7 +1932,8 @@ static void setup_grid(struct presenter *p)
     /* Every output shows the frame (primary 1:1, mirrors scaled); a re-grid
      * redraws them all. The pattern's anchor follows the startup geometry
      * (ind_relayout below). */
-    rb_output_set_frame(&p->out, p->W, p->H, false);
+    if (p->have_out)
+        rb_output_set_frame(&p->out, p->W, p->H, false);
     for (int i = 0; i < p->nheads; i++) {
         rb_xform_set_src_scale(&p->heads[i].xf, p->s);
         rb_output_set_frame(&p->heads[i], p->W, p->H, true);
@@ -1964,13 +1967,10 @@ static void assign_rotations(struct presenter *p)
         p->heads[i].rot = p->heads[i].panel_rot;
 }
 
-static void display_changed(struct presenter *p, const char *why)
+static void setup_frame(struct presenter *p, int w, int h)
 {
-    assign_rotations(p);
-    p->nedid = 0; /* outputs may have changed: read their EDID names again */
-    /* The frame is the primary output's logical (rotated) size. */
-    p->W = rb_output_lw(&p->out);
-    p->H = rb_output_lh(&p->out);
+    p->W = w;
+    p->H = h;
     free(p->shadow);
     p->shadow = calloc((size_t)p->W * p->H, 4);
     if (!p->shadow) {
@@ -1999,6 +1999,14 @@ static void display_changed(struct presenter *p, const char *why)
     if (p->scene == RB_SCENE_PANEL && p->panel_bg == RB_PANEL_BG_GUEST_DIMMED)
         render_dimmed_bg(p);
     update_borders(p);
+}
+
+static void display_changed(struct presenter *p, const char *why)
+{
+    assign_rotations(p);
+    p->nedid = 0; /* outputs may have changed: read their EDID names again */
+    /* The frame is the primary output's logical (rotated) size. */
+    setup_frame(p, rb_output_lw(&p->out), rb_output_lh(&p->out));
     tl_add(p, "display", "%s: %s (%s) %s %dx%d@%d rot %d (panel %d user %d) scale %d logical %dx%d checker %d (%s mm %dx%d); "
            "%d mirror(s)",
            why, p->out.devnode, p->out.driver, p->out.conn_name, p->W, p->H, p->out.refresh, p->out.rot,
@@ -6108,6 +6116,10 @@ int rb_presenter_main(const struct rb_opts *opts)
     }
     if (!p->have_out) {
         rb_log("display: no usable DRM device yet; waiting for hotplug");
+        /* A cold start without a monitor still needs a layout for Screen
+         * and Recovery. Match hostd's fallback panel size. Keep display
+         * null and leave the guest's mode alone until a real output arrives. */
+        setup_frame(p, 800, 600);
         rb_timer_arm(p->retry_timer, 1000);
     }
 

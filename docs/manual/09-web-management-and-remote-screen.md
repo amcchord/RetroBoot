@@ -122,10 +122,15 @@ Every setting in the Web UI follows a transactional draft-and-apply model shared
 
 Open **Screen** from the navigation sidebar, the **Go** menu, or **Use Mac OS from This Browser** on **Overview**. Remote Screen requires an `https://` connection (`wss://.../api/v1/screen/stream`).
 
+### Starting without a monitor
+
+Pair your browser while a display is connected. After a restart without a monitor, open **Screen** to use the guest at its own resolution. Choose **Recovery…** on the key bar for an 800×600 control panel. A connected monitor takes over display sizing. A new browser still needs the code shown on the local display.
+
 ### Video Stream, Audio & Display Controls
 
 - **Lossless tile stream:** `hostd` taps the presenter's sealed shared-memory surface (`/run/retroboot/remote.sock`) and sends only changed screen rectangles encoded losslessly as `zlib`-compressed BGRX tiles (or `png` fallback for browsers without `DecompressionStream`). Pacing adapts automatically—if a browser falls behind, intermediate frames are dropped rather than queued so latency stays low. (In lab measurements on a 1024×768 Mac OS 9.2.1 session with Chromium, the stream ran around 27 fps with ~19 ms median pointer latency; Safari 16.4+ and Firefox are supported in the protocol though lab timing measurements were recorded on Chromium.)
 - **Browser sound.** Select **Sound: Off** to listen to the current Mac or Windows guest. The button shows **Starting…** until the host confirms the connection, then **Sound: On**. Select it again to stop. Each paired browser controls its own playback.
+- **Silent desktop.** Leave sound on while the game loads. The browser stays connected through silence and resumes playback with the next sound.
 - **Sound: Retry.** Check the status message. Wait until the guest is running, enable sound, unmute the host and raise its volume. If the guest started with remote viewing or guest audio disabled, enable those settings and restart the guest before trying again.
 - **Privacy.** The browser receives audio from the emulator over the paired screen connection. RetroBoot does not open the microphone. Audio pauses during the private pairing screen. A guest restart can interrupt playback.
 - **Toolbar:**

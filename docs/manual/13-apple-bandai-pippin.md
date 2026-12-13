@@ -180,6 +180,8 @@ Every Pippin setting and library tool is available from a paired phone or deskto
 
 ---
 
+When watching a Pippin game in **Screen**, turn on **Sound** in the browser. A quiet game menu can leave the stream silent until the game resumes. Use **Test Sound** in the panel to check the local output separately.
+
 ## Troubleshooting Pippin Controls
 
 - **The controller isn't listed under Controller Mapping:** RetroBoot isn't reading it; see [If a controller doesn't respond](05-everyday-use-and-peripherals.md#if-a-controller-doesnt-respond).
