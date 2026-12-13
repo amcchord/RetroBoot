@@ -435,6 +435,31 @@ class PrintServerRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cups_prints[-1][2], "Laser Memo")
         self.assertEqual(printed[-1]["job"], "Laser Memo")
 
+        # 3b. Windows PSCRIPT.DRV PJL + UEL + EOT payload over Raw 9100 -> PDF with 0o775/0o664 perms
+        target_state["val"] = "pdf"
+        target_state["keep"] = False
+        rr2, rw2 = await asyncio.open_connection("127.0.0.1", srv.bound_raw_port)
+        pjl_ps = (
+            b"\x1b%-12345X@PJL JOB NAME=\"Win98 Doc\"\r\n"
+            b"@PJL ENTER LANGUAGE = POSTSCRIPT\r\n"
+            b"%!PS-Adobe-3.0\n%%Title: (Win98 Notepad)\nshowpage\n%%EOF\n"
+            b"\x04\x1b%-12345X@PJL EOJ\r\n\x1b%-12345X"
+        )
+        rw2.write(pjl_ps)
+        rw2.write_eof()
+        await rw2.drain()
+        rw2.close()
+        await helpers.wait_for(lambda: len(printed) >= 3, 5, 0.05, "Win98 Raw 9100 PJL->PDF")
+        self.assertEqual(printed[-1]["job"], "Win98 Notepad")
+        self.assertTrue(converted_inputs[-1].startswith(b"%!PS-Adobe-3.0"))
+        self.assertNotIn(b"@PJL", converted_inputs[-1])
+        self.assertFalse(converted_inputs[-1].endswith(b"\x04"))
+        out_pdf = root / printed[-1]["path"]
+        self.assertEqual(out_pdf.parent.stat().st_mode & 0o777, 0o775)
+        self.assertEqual(out_pdf.stat().st_mode & 0o777, 0o664)
+        target_state["val"] = "cups:Brother_HL"
+        target_state["keep"] = True
+
         # 4. LPD queue="pdf" overrides target="cups:Brother_HL".
         cups_before = len(cups_prints)
         res_override = await srv.process_job(ps, "Force PDF", source="lpd", queue="pdf")
@@ -704,21 +729,25 @@ class PrinterWebApiTests(unittest.IsolatedAsyncioTestCase):
         }, headers=self.h())
         self.assertEqual(bad_add.status, 422)
 
-        # 4. GET /api/v1/printers & /api/v1/status (off by default, then enable via checkmark API)
+        # 4. GET /api/v1/printers & /api/v1/status (enabled by default; disable then re-enable via API)
         gr = await self.client.get("/api/v1/printers", headers=self.h())
         self.assertEqual(gr.status, 200)
         gbody = await gr.json()
         self.assertTrue(gbody["cups_available"])
-        self.assertFalse(gbody["virtual"]["enabled"])
+        self.assertTrue(gbody["virtual"]["enabled"])
         self.assertEqual(gbody["virtual"]["target"], "cups:Brother-HL")
         self.assertTrue(next(p for p in gbody["printers"] if p["name"] == "Brother-HL")["is_target"])
         self.assertEqual(gbody["jobs"][0]["job_id"], "Brother_HL-5")
 
         st = await (await self.client.get("/api/v1/status", headers=self.h())).json()
         self.assertEqual(st["printer"]["target"], "cups:Brother-HL")
-        self.assertFalse(st["printer"]["enabled"])
+        self.assertTrue(st["printer"]["enabled"])
 
-        # Test page rejected with 409 while printers are turned off, then allowed once enabled
+        # Turn off, verify test page rejected with 409 while off, then re-enable
+        self.app.printer.sync = AsyncMock(return_value={"enabled": False, "running": False})
+        dis_r = await self.client.post("/api/v1/printers/enabled", json={"enabled": False}, headers=self.h())
+        self.assertEqual(dis_r.status, 200)
+        self.assertFalse((await dis_r.json())["enabled"])
         tr_off = await self.client.post("/api/v1/printers/pdf/test", json={}, headers=self.h())
         self.assertEqual(tr_off.status, 409)
         self.app.printer.sync = AsyncMock(return_value={"enabled": True, "running": True})

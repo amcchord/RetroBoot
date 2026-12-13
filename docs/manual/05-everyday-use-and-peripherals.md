@@ -57,6 +57,8 @@ Curated editions such as **Deluxe v11**, **SuperDeluxe v8**, **7.5.5 Deluxe v4**
 
 Before sending a clean Shut Down or Restart request (from the power button, **Ctrl+Alt+Delete → Shut Down…**, Web Overview, or Software Update), RetroBoot checks whether the Mac menu bar is obscured (`supervisor._wake_screen`). If a screensaver is active, RetroBoot automatically nudges the pointer 8 pixels for 0.5 seconds and back (`qmp.pointer_nudge()`), waits up to `4.0` seconds (`power_wake_settle_s`) for Mac OS to redraw the desktop, and then opens the Shut Down dialog cleanly.
 
+- **Live Optical Discs & Extra Drives:** Use **CD-ROM Drive** in the local **Ctrl+Alt+Delete** panel or **Storage & Media** (`#/storage`) in the Web UI to **Swap Disc…**, **Eject**, or **Force Eject / Force Replace** CD-ROM images and physical USB/optical drives live without rebooting, and attach up to 4 additional hard drives while stopped (see [Section 8.4](08-files-usb-and-printing.md#84-cd-rom-drives--disc-images) and [Section 8.7](08-files-usb-and-printing.md#87-additional-hard-drives-extra_disks)).
+
 ---
 
 ## Keyboard & Mouse (`Keyboard & Mouse`)

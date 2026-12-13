@@ -132,6 +132,22 @@ class G5Sources(unittest.TestCase):
             '0x31, 0x6b, 0x80, 0x81, 0x00',
             '0x78, 0x11, 0x00, 0x0a',
             '0xd8, 0x1b, 0x00, 0xa0',
+            'ATI_TEX_SLOTS',
+            'ati_glr_tex_reset',
+            'tex_evictions',
+        ):
+            self.assertIn(sym, text, sym)
+        self.assertNotIn('R100_GL_TEXC_BITS', text)
+        self.assertNotIn('MAX_TEXTURES', text)
+
+    def test_r350_ptolemy_patch_contract(self):
+        text = (ROOT / 'emulator/g5/retroboot-g5-r350-ptolemy-fixes.patch').read_text()
+        for sym in (
+            'd->blend ? ((bl >> R300_BLEND_DISCARD_SHIFT) & 7) : 0',
+            'R300_TX_SEL_ONE',
+            'tx_reg_en',
+            'tx_absent',
+            'u_txabsent',
         ):
             self.assertIn(sym, text, sym)
 
@@ -142,13 +158,15 @@ class G5Sources(unittest.TestCase):
             'g5-firmware-1',
             'g5-ati-r350-egl-1',
             'g5-ati-rv100-egl-1',
+            'g5-ati-r350-ptolemy-1',
+            'g5-ati-rv100-tex-eviction-1',
             'display-retroboot',
             'display-cursor-1',
         ):
             self.assertIn(feat, LOCK['features'])
-        self.assertEqual(LOCK.get('package_revision'), 'r3')
+        self.assertEqual(LOCK.get('package_revision'), 'r4')
         build_sh = (ROOT / 'emulator/scripts/build-g5-linux.sh').read_text()
-        self.assertIn('linux-ppc64-g5-r3', build_sh)
+        self.assertIn('linux-ppc64-g5-r4', build_sh)
 
 
 if __name__ == '__main__':

@@ -144,6 +144,7 @@
 #define w98_field rbui__w98_field
 #define w98_field_text_dx rbui__w98_field_text_dx
 #define w98_focus_ring rbui__w98_focus_ring
+#define w98_focus_ring_xor rbui__w98_focus_ring_xor
 #define w98_group rbui__w98_group
 #define w98_listbox rbui__w98_listbox
 #define w98_menu rbui__w98_menu
@@ -158,6 +159,8 @@
 #define w98_signal rbui__w98_signal
 #define w98_slider rbui__w98_slider
 #define w98_sunken rbui__w98_sunken
+#define w98_tab rbui__w98_tab
+#define w98_tab_width rbui__w98_tab_width
 #define w98_thumb_h rbui__w98_thumb_h
 #define w98_thumb_pos rbui__w98_thumb_pos
 #define w98_window rbui__w98_window

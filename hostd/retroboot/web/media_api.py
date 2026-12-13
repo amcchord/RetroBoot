@@ -4,13 +4,15 @@
     POST   /api/v1/media?name=FILE           upload (application/octet-stream, Content-Length)
     DELETE /api/v1/media/{name}              remove a file (409 media-in-use for the chosen disc)
     POST   /api/v1/media/{name}/install      {dest?, replace?, restart?} -> job media.install
+    POST   /api/v1/media/cd/eject            {force?} -> eject live CD-ROM without rebooting
+    POST   /api/v1/media/cd/change           {cd, force?} -> insert/swap ISO or physical drive
 
-The CD-ROM disc itself is the setting ``media.cd`` (PATCH /api/v1/settings,
-applied at the next Mac OS start).  Names are library file names; the API
+Names are library file names (or ``drive:<id>`` for physical optical drives); the API
 never accepts host paths.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from aiohttp import web
@@ -29,6 +31,8 @@ def register(server: "WebServer", router: web.UrlDispatcher) -> None:
     api = MediaApi(server)
     router.add_get("/api/v1/media", api.list)
     router.add_post("/api/v1/media", api.upload)
+    router.add_post("/api/v1/media/cd/eject", api.cd_eject)
+    router.add_post("/api/v1/media/cd/change", api.cd_change)
     router.add_delete("/api/v1/media/{name}", api.delete)
     router.add_post("/api/v1/media/{name}/install", api.install)
 
@@ -40,15 +44,54 @@ class MediaApi:
 
     def _err(self, e: MediaError):
         from .server import ApiError
-        return ApiError(e.status, e.code, e.message)
+        extra = {"tray_locked": True} if e.code == "tray-locked" else None
+        return ApiError(e.status, e.code, e.message, extra=extra)
 
     def _guest_active(self) -> bool:
         return bool(self.hostd.supervisor.active)
 
     async def list(self, request):
         s = self.hostd.settings
-        return web.json_response(self.hostd.media.public(s.desired, s.applied, self._guest_active(),
-                                                        self.hostd.supervisor.active_machine()))
+        out = self.hostd.media.public(s.desired, s.applied, self._guest_active(),
+                                     self.hostd.supervisor.active_machine())
+        drives = await asyncio.to_thread(self.hostd.optical.list) if self.hostd.optical.present() else []
+        out["cd_drives"] = [{k: d[k] for k in ("id", "kind", "usb", "product", "status",
+                                              "disc", "volume_name", "label")} for d in drives]
+        out["cdrom"] = await self.hostd.live_cd_state()
+        return web.json_response(out)
+
+    async def cd_eject(self, request):
+        from .server import ApiError
+        data = await self.server.body(request, required=False)
+        unknown = set(data) - {"force"}
+        if unknown:
+            raise ApiError(422, "invalid", "Some fields aren't recognized.", {k: "Unknown field." for k in unknown})
+        force = data.get("force", False)
+        if type(force) is not bool:
+            raise ApiError(422, "invalid", "force must be true or false.", {"force": "Must be true or false."})
+        try:
+            res = await self.hostd.live_cd_eject(force=force, origin="web")
+        except MediaError as e:
+            raise self._err(e)
+        return web.json_response(res)
+
+    async def cd_change(self, request):
+        from .server import ApiError
+        data = await self.server.body(request, required=True)
+        unknown = set(data) - {"cd", "force"}
+        if unknown:
+            raise ApiError(422, "invalid", "Some fields aren't recognized.", {k: "Unknown field." for k in unknown})
+        cd = data.get("cd")
+        if not isinstance(cd, str) or not cd.strip():
+            raise ApiError(422, "invalid", "Choose a CD image, drive, or none.", {"cd": "Required."})
+        force = data.get("force", False)
+        if type(force) is not bool:
+            raise ApiError(422, "invalid", "force must be true or false.", {"force": "Must be true or false."})
+        try:
+            res = await self.hostd.live_cd_change(cd, force=force, origin="web")
+        except MediaError as e:
+            raise self._err(e)
+        return web.json_response(res)
 
     async def upload(self, request):
         from .server import ApiError

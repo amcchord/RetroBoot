@@ -3,14 +3,181 @@ import { h, swap, Scope, uid, relTime } from '../util.js';
 import { win, button, badge, kv, pageHeader, notice, loading, errorState, emptyState, dialog, confirm, toast, copyButton } from '../ui.js';
 import { lineIcon, pixelIcon } from '../icons.js';
 import { bundleIcon } from '../platinum.js';
-import { subscribe } from '../store.js';
-import { settingsPanels } from '../settings.js';
+import { subscribe, store } from '../store.js';
+import { settingsPanels, currentValue, setDraft } from '../settings.js';
 import { webHelperExtras } from '../webhelper.js';
 import { bluetoothExtras } from '../bluetooth.js';
 import { track, activeJobs, jobOutcome } from '../jobs.js';
 import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Network', icon: 'network' };
+
+const PF_KEY = 'network.port_forwards';
+
+function portForwardExtras() {
+  const listEl = h('ul', { class: 'cp-list pf-list', 'aria-label': 'Port forwarding rules' });
+  const countEl = h('span', { class: 'muted small' });
+  const errEl = h('p', { class: 'field-error', hidden: true, role: 'alert' });
+  const protoId = uid('pf-proto');
+  const hostId = uid('pf-host');
+  const guestId = uid('pf-guest');
+  const protoSel = h(
+    'select',
+    { id: protoId, 'aria-label': 'Protocol', 'data-focus-key': 'pf-proto' },
+    h('option', { value: 'tcp' }, 'TCP'),
+    h('option', { value: 'udp' }, 'UDP'),
+  );
+  const hostInput = h('input', {
+    type: 'number',
+    id: hostId,
+    min: '1024',
+    max: '65535',
+    step: '1',
+    placeholder: 'Host (1024–65535)',
+    'aria-label': 'Host port',
+    'data-focus-key': 'pf-host-port',
+  });
+  const guestInput = h('input', {
+    type: 'number',
+    id: guestId,
+    min: '1',
+    max: '65535',
+    step: '1',
+    placeholder: 'Guest (1–65535)',
+    'aria-label': 'Guest port',
+    'data-focus-key': 'pf-guest-port',
+  });
+  const addBtn = button('Add', { className: 'btn-small', focusKey: 'pf-add', onClick: () => addRule() });
+
+  const rules = () => (Array.isArray(currentValue(PF_KEY)) ? currentValue(PF_KEY) : []);
+  const defMeta = () => {
+    const def = store.settings && store.settings.defs.get(PF_KEY);
+    return {
+      def,
+      maxItems: (def && def.maxItems) || 16,
+      reserved: new Set((def && def.reservedPorts) || [631, 5353, 8443]),
+      hostRange: (def && def.hostPortRange) || [1024, 65535],
+      guestRange: (def && def.guestPortRange) || [1, 65535],
+      protos: (def && def.protos) || ['tcp', 'udp'],
+      disabled: !!(def && !def.available),
+    };
+  };
+
+  function showErr(msg) {
+    errEl.hidden = !msg;
+    errEl.textContent = msg || '';
+  }
+
+  function addRule() {
+    const metaInfo = defMeta();
+    const list = rules();
+    if (list.length >= metaInfo.maxItems) {
+      showErr(`Up to ${metaInfo.maxItems} port forwarding rules are supported.`);
+      return;
+    }
+    const proto = String(protoSel.value || 'tcp').toLowerCase();
+    const rawHost = hostInput.value.trim();
+    const rawGuest = guestInput.value.trim();
+    const hostPort = Number(rawHost);
+    const guestPort = Number(rawGuest);
+    if (!metaInfo.protos.includes(proto)) {
+      showErr('Choose TCP or UDP.');
+      return;
+    }
+    if (!rawHost || !Number.isInteger(hostPort) || hostPort < metaInfo.hostRange[0] || hostPort > metaInfo.hostRange[1]) {
+      showErr(`Host port must be between ${metaInfo.hostRange[0]} and ${metaInfo.hostRange[1]} (ports below ${metaInfo.hostRange[0]} are not allowed).`);
+      return;
+    }
+    if (metaInfo.reserved.has(hostPort)) {
+      showErr(`Port ${hostPort} is reserved by RetroBoot (${[...metaInfo.reserved].sort((a, b) => a - b).join(', ')}).`);
+      return;
+    }
+    if (!rawGuest || !Number.isInteger(guestPort) || guestPort < metaInfo.guestRange[0] || guestPort > metaInfo.guestRange[1]) {
+      showErr(`Guest port must be between ${metaInfo.guestRange[0]} and ${metaInfo.guestRange[1]}.`);
+      return;
+    }
+    if (list.some((r) => String(r.proto).toLowerCase() === proto && Number(r.host_port) === hostPort)) {
+      showErr(`${proto.toUpperCase()} host port ${hostPort} is already forwarded.`);
+      return;
+    }
+    showErr('');
+    setDraft(PF_KEY, [...list, { proto, host_port: hostPort, guest_port: guestPort }]);
+    hostInput.value = '';
+    guestInput.value = '';
+    update();
+  }
+
+  function removeRule(idx) {
+    showErr('');
+    setDraft(PF_KEY, rules().filter((_, i) => i !== idx));
+    update();
+  }
+
+  for (const inp of [hostInput, guestInput]) {
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addRule();
+      }
+    });
+  }
+
+  const details = h(
+    'details',
+    { class: 'disclosure pf-details', 'data-focus-key': 'pf-details' },
+    h('summary', null, 'Advanced: Port Forwarding ', countEl, ' ', badge(`${osName()} restart`, 'quiet')),
+    h(
+      'div',
+      { class: 'subsection' },
+      h('p', { class: 'muted small' }, `Forward incoming TCP or UDP ports on this RetroBoot computer to ${osName()} (10.0.2.15). Host ports 1024–65535 are allowed (631, 5353, and 8443 are reserved). Changes apply when ${osName()} restarts.`),
+      listEl,
+      h(
+        'div',
+        { class: 'pf-add-row' },
+        h('div', { class: 'select-wrap' }, protoSel),
+        hostInput,
+        h('span', { class: 'pf-arrow', 'aria-hidden': 'true' }, '→'),
+        guestInput,
+        addBtn,
+      ),
+      errEl,
+    ),
+  );
+
+  const el = h('div', { class: 'pf-extras' }, details);
+
+  function update() {
+    const metaInfo = defMeta();
+    const list = rules();
+    countEl.textContent = `(${list.length}/${metaInfo.maxItems})`;
+    const atMax = list.length >= metaInfo.maxItems;
+    protoSel.disabled = metaInfo.disabled || atMax;
+    hostInput.disabled = metaInfo.disabled || atMax;
+    guestInput.disabled = metaInfo.disabled || atMax;
+    addBtn.disabled = metaInfo.disabled || atMax;
+    listEl.replaceChildren(
+      ...(list.length
+        ? list.map((r, idx) =>
+            h(
+              'li',
+              { class: 'pf-row' },
+              h('span', { class: 'pf-rule' }, badge(String(r.proto || 'tcp').toUpperCase(), 'quiet'), ' ', h('code', null, `:${r.host_port}`), ' → ', h('code', null, `:${r.guest_port}`)),
+              button('Remove', {
+                className: 'btn-small',
+                variant: 'quiet',
+                disabled: metaInfo.disabled,
+                ariaLabel: `Remove ${String(r.proto || 'tcp').toUpperCase()} port ${r.host_port} to ${r.guest_port}`,
+                onClick: () => removeRule(idx),
+              }),
+            ),
+          )
+        : [h('li', { class: 'muted small' }, `No port forwarding rules. Other devices cannot initiate connections into ${osName()}.`)]),
+    );
+  }
+
+  update();
+  return { el, update };
+}
 
 const STATE_WORD = { connected: 'Connected', disconnected: 'Not connected', connecting: 'Connecting…', off: 'Off', unavailable: 'Unavailable', up: 'Up', down: 'Down' };
 const SECURITY = { open: 'Open', wep: 'WEP', wpa: 'WPA', wpa2: 'WPA2', wpa3: 'WPA3', 'wpa2-enterprise': 'WPA2 Enterprise' };
@@ -51,6 +218,7 @@ export function render() {
   }));
   const otherPanels = scope.add(settingsPanels('network', {
     groups: ['Mac OS Networking', 'Web Management', 'Remote Screen'],
+    extras: { 'Mac OS Networking': portForwardExtras },
   }));
 
   const jumpTo = (id) => {
@@ -167,6 +335,7 @@ export function render() {
   function renderGuest() {
     const g = data.guest || {};
     const os = osName();
+    const forwards = Array.isArray(g.port_forwards) ? g.port_forwards : [];
     swap(
       guestEl,
       kv([
@@ -174,8 +343,14 @@ export function render() {
         ['State', stateBadge(g.state)],
         g.address ? [`${os} address`, h('code', null, g.address)] : null,
         g.adapter ? [`Adapter in ${os}`, g.adapter] : null,
+        forwards.length
+          ? [
+              'Port forwards',
+              h('ul', { class: 'plain-list' }, ...forwards.map((r) => h('li', null, h('code', null, `${String(r.proto || 'tcp').toUpperCase()} :${r.host_port} → :${r.guest_port}`)))),
+            ]
+          : null,
       ]),
-      h('p', { class: 'muted small' }, isWinTheme() ? `${os} reaches the network through RetroBoot (NAT). Other computers can’t connect into Windows directly.` : 'Mac OS reaches the network through RetroBoot. Other computers can’t connect into Mac OS directly, and AppleTalk discovery isn’t forwarded.'),
+      h('p', { class: 'muted small' }, isWinTheme() ? `${os} reaches the network through RetroBoot (NAT).${forwards.length ? ' Active port forwarding rules route incoming ports into Windows.' : ' Other computers can’t connect into Windows directly.'}` : `Mac OS reaches the network through RetroBoot.${forwards.length ? ' Active port forwarding rules route incoming ports into Mac OS.' : ' Other computers can’t connect into Mac OS directly, and AppleTalk discovery isn’t forwarded.'}`),
     );
   }
 

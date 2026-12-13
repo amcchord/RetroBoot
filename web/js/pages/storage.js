@@ -4,6 +4,7 @@ import { win, kv, button, badge, pageHeader, notice, loading, errorState, emptyS
 import { pixelIcon } from '../icons.js';
 import { store, subscribe, refreshSettings, refreshStatus } from '../store.js';
 import { settingsPanels, setDraft, currentValue, goToSetting } from '../settings.js';
+import { FAMILY_TEXT } from '../schema.js';
 import { track, activeJobs, doneMessage } from '../jobs.js';
 import { lifecycle } from '../actions.js';
 import { openRomModal, openG5ImportModal, isG5CompatibleOsx, isX86Host } from '../roms.js';
@@ -134,6 +135,11 @@ function osGroup(c) {
   return 'os9';
 }
 
+const EXTRA_DISK_FAMILIES = new Set(['powermac', 'quadra800', 'powermac-g5', 'winpc']);
+const EXTRA_DISK_EXT_RE = /\.(img|dsk|raw|qcow2)$/i;
+const EXTRA_DISK_BLANK_EXT_RE = /\.(img|dsk|raw)$/i;
+const EXTRA_DISK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$/;
+
 export function render() {
   const scope = new Scope();
   let data = null;
@@ -142,6 +148,14 @@ export function render() {
   let cps = null;
   let cpError = null;
   let cpLoading = false;
+  let mediaData = null;
+  let mediaError = null;
+  let cdBusy = false;
+  let cdBlocked = null; // { action: 'eject'|'change', cd?, label?, message }
+  let extraDisks = null;
+  let extraDiskError = null;
+  let extraDiskLoading = false;
+  let extraDiskBusy = false;
   let catalogWait = null; // hostd answers catalog_state "loading" until it has fetched the catalog
   let catalogError = null;
   let appliedImageServers = JSON.stringify(store.settings?.applied?.['catalog.urls'] || []);
@@ -154,7 +168,14 @@ export function render() {
   const catalogEl = h('div', null, loading());
   const fileEl = h('div');
   const cpEl = h('div', null, loading());
-  const shared = scope.add(settingsPanels('storage'));
+  const extraEl = h('div', null, loading());
+  const cdPanelEl = h('div', { class: 'cdrom-panel' }, loading());
+  const cdromExtras = () => ({
+    top: cdPanelEl,
+    el: h('div'),
+    update: () => renderCdPanel(),
+  });
+  const shared = scope.add(settingsPanels('storage', { extras: { 'CD-ROM': cdromExtras } }));
   let fileImport = null; // {name, fraction (upload), job}
   const fileInput = h('input', { type: 'file', accept: '.tar.gz,.tgz,application/gzip', class: 'visually-hidden', 'aria-label': 'Machine archive', 'data-machine-file': '' });
   fileInput.addEventListener('change', () => {
@@ -207,7 +228,7 @@ export function render() {
     h(
       'div',
       { class: 'two-col' },
-      h('div', { class: 'col' }, win({ title: 'Machines', icon: 'storage' }, machinesEl), win({ title: 'Checkpoints', icon: 'storage' }, cpEl)),
+      h('div', { class: 'col' }, win({ title: 'Machines', icon: 'storage' }, machinesEl), win({ title: 'Checkpoints', icon: 'storage' }, cpEl), win({ title: 'Additional Hard Drives', icon: 'disk' }, extraEl)),
       h('div', { class: 'col' }, win({ title: 'Import from Catalog', icon: 'network' }, catalogEl), fileWin, pippinWin, romWin, shared.el),
     ),
   );
@@ -225,9 +246,246 @@ export function render() {
     renderCatalog();
     renderFileImport();
     if (data && data.catalog_state === 'loading' && !catalogError) waitForCatalog();
-    await Promise.all([loadRoms(), loadPippin(), loadCheckpoints()]);
+    await Promise.all([loadMedia(), loadRoms(), loadPippin(), loadCheckpoints(), loadExtraDisks()]);
     renderCatalog();
     renderMachines();
+  }
+
+  async function loadMedia() {
+    try {
+      mediaData = await get('/api/v1/media');
+      mediaError = null;
+    } catch (err) {
+      mediaError = err;
+    }
+    renderCdPanel();
+  }
+
+  function renderCdPanel() {
+    if (mediaError && !mediaData) {
+      swap(cdPanelEl, errorState(mediaError, loadMedia));
+      return;
+    }
+    if (!mediaData) {
+      swap(cdPanelEl, loading());
+      return;
+    }
+    const cdrom = mediaData.cdrom || {};
+    const cdState = mediaData.cd || {};
+    const drives = mediaData.cd_drives || [];
+    const mediaList = (mediaData.media || []).filter((it) => it.can_insert);
+    const os = osName();
+    const insertedId = cdrom.inserted !== undefined ? cdrom.inserted : (cdState.inserted || null);
+    const isPhysical = typeof insertedId === 'string' && insertedId.startsWith('drive:');
+    const matchedDrive = isPhysical ? drives.find((d) => `drive:${d.id}` === insertedId) : null;
+    const matchedMedia = !isPhysical && insertedId ? mediaList.find((it) => it.id === insertedId) : null;
+    const discLabel = cdrom.label || matchedDrive?.label || matchedMedia?.label || insertedId || 'No disc inserted';
+    const desiredCd = cdState.desired && cdState.desired !== 'none' ? cdState.desired : null;
+
+    const tags = [
+      insertedId ? badge(isPhysical ? 'Physical Drive' : 'ISO Inserted', 'ok') : badge('Empty', 'quiet'),
+      cdrom.tray_open ? badge('Tray open', 'pending') : badge('Tray closed', 'quiet'),
+      cdrom.tray_locked ? badge('Locked by guest', 'pending') : null,
+      cdrom.guest_active ? (cdrom.live_supported ? badge('Live hot-swap', 'ok') : badge('Restart required', 'quiet')) : null,
+    ].filter(Boolean);
+
+    const driveInfo = drives.length
+      ? drives.map((d) => `${d.label || d.kind}${d.product ? ` (${d.product})` : ''}: ${d.status === 'disc' ? 'disc ready' : d.status || 'empty'}`).join(' · ')
+      : null;
+
+    const detailRows = [
+      ['Current disc', insertedId ? discLabel : 'No disc in drive'],
+      ['Tray status', `${cdrom.tray_open ? 'Open' : 'Closed'}${cdrom.tray_locked ? ` · Locked by ${os}` : ''}`],
+      cdrom.active_device ? ['Optical device', cdrom.active_device] : null,
+      !cdrom.guest_active && desiredCd && desiredCd !== insertedId ? ['Next startup', desiredCd] : null,
+      driveInfo ? ['Physical drive', driveInfo] : null,
+    ].filter(Boolean);
+
+    const blockedNotice = cdBlocked
+      ? notice({
+          level: 'warning',
+          title: `${os} has locked the CD-ROM tray`,
+          message: cdBlocked.message,
+          actions: [
+            cdBlocked.action === 'eject'
+              ? button('Force Eject', {
+                  variant: 'danger',
+                  className: 'btn-small',
+                  focusKey: 'cd-force-eject',
+                  disabled: cdBusy,
+                  onClick: () => ejectCd(true),
+                })
+              : button('Force Replace', {
+                  variant: 'danger',
+                  className: 'btn-small',
+                  focusKey: 'cd-force-replace',
+                  disabled: cdBusy,
+                  onClick: () => changeCd(cdBlocked.cd, true, cdBlocked.label),
+                }),
+            button('Dismiss', {
+              className: 'btn-small',
+              focusKey: 'cd-force-dismiss',
+              disabled: cdBusy,
+              onClick: () => {
+                cdBlocked = null;
+                renderCdPanel();
+              },
+            }),
+          ],
+        })
+      : null;
+
+    swap(
+      cdPanelEl,
+      h(
+        'div',
+        { class: 'cdrom-head' },
+        h('span', { class: 'cdrom-icon', html: pixelIcon('cd', 32) }),
+        h(
+          'div',
+          { class: 'cdrom-meta' },
+          h('div', { class: 'machine-head' }, h('strong', null, insertedId ? discLabel : 'CD-ROM Drive Empty'), h('span', { class: 'tag-row' }, ...tags)),
+          h('p', { class: 'muted small' }, cdrom.paused
+            ? `${os} is paused. Resume ${os} before changing discs.`
+            : cdrom.guest_active && cdrom.live_supported
+              ? `Swap or eject discs live without restarting ${os}.`
+              : `Choose a disc image or connected physical CD/DVD drive.`),
+        ),
+      ),
+      kv(detailRows, 'kv-compact'),
+      blockedNotice,
+      h(
+        'div',
+        { class: 'row-actions' },
+        button(insertedId ? 'Swap Disc…' : 'Insert Disc…', {
+          icon: 'cd',
+          className: 'btn-small',
+          focusKey: 'cd-swap',
+          disabled: cdBusy || !!cdrom.paused,
+          onClick: () => openSwapCdDialog(),
+        }),
+        button('Eject', {
+          className: 'btn-small',
+          focusKey: 'cd-eject',
+          disabled: cdBusy || !insertedId || !!cdrom.paused,
+          onClick: () => ejectCd(false),
+        }),
+      ),
+    );
+  }
+
+  async function ejectCd(force = false) {
+    if (cdBusy) return;
+    cdBusy = true;
+    renderCdPanel();
+    try {
+      const res = await post('/api/v1/media/cd/eject', force ? { force: true } : {});
+      if (res) {
+        mediaData = { ...(mediaData || {}), cd: res.cd || mediaData?.cd, cdrom: res.cdrom || mediaData?.cdrom };
+      }
+      cdBlocked = null;
+      toast('CD-ROM ejected.', { level: 'ok', timeout: 5000 });
+      await Promise.all([loadMedia(), refreshSettings().catch(() => {})]);
+    } catch (err) {
+      if (err && (err.code === 'tray-locked' || (err.status === 409 && err.body?.error?.tray_locked))) {
+        cdBlocked = {
+          action: 'eject',
+          message: err.message || `${osName()} currently has the disc mounted and locked the tray. Put the disc away inside ${osName()} first, or use Force Eject.`,
+        };
+      } else {
+        toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+      }
+    } finally {
+      cdBusy = false;
+      renderCdPanel();
+    }
+  }
+
+  async function changeCd(cdValue, force = false, label = null) {
+    if (cdBusy || !cdValue) return;
+    cdBusy = true;
+    renderCdPanel();
+    try {
+      const body = force ? { cd: cdValue, force: true } : { cd: cdValue };
+      const res = await post('/api/v1/media/cd/change', body);
+      if (res) {
+        mediaData = { ...(mediaData || {}), cd: res.cd || mediaData?.cd, cdrom: res.cdrom || mediaData?.cdrom };
+      }
+      cdBlocked = null;
+      const cdrom = res && res.cdrom;
+      const shown = label || cdrom?.label || cdValue;
+      toast(cdValue === 'none' ? 'CD-ROM ejected.' : `Inserted ${shown} into CD-ROM drive.`, { level: 'ok', timeout: 6000 });
+      await Promise.all([loadMedia(), refreshSettings().catch(() => {})]);
+    } catch (err) {
+      if (err && (err.code === 'tray-locked' || (err.status === 409 && err.body?.error?.tray_locked))) {
+        cdBlocked = {
+          action: 'change',
+          cd: cdValue,
+          label: label || cdValue,
+          message: err.message || `${osName()} currently has the disc mounted and locked the tray. Eject inside ${osName()} first, or use Force Replace.`,
+        };
+      } else {
+        toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+      }
+    } finally {
+      cdBusy = false;
+      renderCdPanel();
+    }
+  }
+
+  async function openSwapCdDialog() {
+    await loadMedia();
+    const drives = (mediaData && mediaData.cd_drives) || [];
+    const mediaList = ((mediaData && mediaData.media) || []).filter((it) => it.can_insert);
+    const cdrom = (mediaData && mediaData.cdrom) || {};
+    const curVal = cdrom.inserted || (mediaData && mediaData.cd && mediaData.cd.desired) || 'none';
+    const options = [
+      ...drives.map((d) => ({
+        value: `drive:${d.id}`,
+        label: `${d.label || d.kind}${d.product ? ` — ${d.product}` : ''}${d.disc ? '' : ' (empty)'}`,
+      })),
+      ...mediaList.map((it) => ({
+        value: it.id,
+        label: `${it.label || it.name} (${formatBytes(it.bytes)})`,
+      })),
+    ];
+    if (!options.length) {
+      await dialog({
+        title: 'No Discs Available',
+        icon: 'cd',
+        message: [
+          'No CD/DVD images are in the media library and no physical optical drive was found.',
+          'Drag an .iso, .toast, or .cdr image onto the Files page and choose Mount as CD, or insert a disc into a USB CD/DVD drive.',
+        ],
+        buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }],
+      });
+      return;
+    }
+    const selId = uid('cd-swap-pick');
+    const sel = h(
+      'select',
+      { id: selId },
+      ...options.map((o) => h('option', { value: o.value, selected: o.value === curVal }, o.label)),
+    );
+    const os = osName();
+    const choice = await dialog({
+      title: cdrom.inserted ? 'Swap CD-ROM Disc' : 'Insert CD-ROM Disc',
+      icon: 'cd',
+      message: [
+        cdrom.guest_active && cdrom.live_supported
+          ? `Select a disc image or physical drive to swap into the CD-ROM drive without restarting ${os}.`
+          : `Select a disc image or physical drive for the CD-ROM drive.`,
+      ],
+      content: h('div', { class: 'field' }, h('label', { for: selId }, 'Disc or drive'), h('div', { class: 'select-wrap' }, sel)),
+      buttons: [
+        { label: 'Cancel', value: 'cancel' },
+        { label: cdrom.inserted ? 'Swap Disc' : 'Insert Disc', value: 'ok', variant: 'default', primary: true },
+      ],
+      onOpen: () => sel.focus(),
+    });
+    if (choice !== 'ok') return;
+    const chosen = options.find((o) => o.value === sel.value);
+    await changeCd(sel.value, false, chosen ? chosen.label : sel.value);
   }
 
   async function loadRoms() {
@@ -669,6 +927,291 @@ export function render() {
     renderCheckpoints();
   }
 
+  function supportsExtraDisks(m) {
+    if (!m) return false;
+    if (m.supports_extra_disks !== undefined) return !!m.supports_extra_disks;
+    return EXTRA_DISK_FAMILIES.has(m.family || 'powermac');
+  }
+
+  async function loadExtraDisks() {
+    if (!selected) {
+      extraDisks = null;
+      renderExtraDisks();
+      return;
+    }
+    extraDiskLoading = true;
+    renderExtraDisks();
+    try {
+      extraDisks = await get(`/api/v1/machines/${encodeURIComponent(selected)}/extra-disks`);
+      extraDiskError = null;
+    } catch (err) {
+      extraDiskError = err;
+    }
+    extraDiskLoading = false;
+    renderExtraDisks();
+  }
+
+  function renderExtraDisks() {
+    if (loadError) return swap(extraEl, errorState(loadError, load));
+    if (!data) return;
+    const machines = data.machines || [];
+    if (!machines.length) return swap(extraEl, emptyState('No machines to configure.', 'disk'));
+    const m = machines.find((x) => x.id === selected) || machines[0];
+    const pickId = uid('edm');
+    const picker =
+      machines.length > 1
+        ? h(
+            'div',
+            { class: 'field-inline' },
+            h('label', { for: pickId }, 'Machine'),
+            h('div', { class: 'select-wrap' }, h('select', {
+              id: pickId,
+              'data-focus-key': 'ed-machine',
+              onchange: (e) => {
+                selected = e.target.value;
+                loadCheckpoints();
+                loadExtraDisks();
+              },
+            }, ...machines.map((x) => h('option', { value: x.id, selected: x.id === m.id }, x.name)))),
+          )
+        : null;
+
+    const edOs = winMachine(m) ? 'Windows' : osName();
+    const info = extraDisks && extraDisks.machine === m.id ? extraDisks : null;
+    const supported = info ? !!info.supported : supportsExtraDisks(m);
+    const maxDisks = (info && info.max_disks) || m.max_extra_disks || 4;
+    const list = (info && info.extra_disks) || m.extra_disks || [];
+
+    if (extraDiskLoading && !info && !m.extra_disks) {
+      swap(extraEl, picker, loading());
+      return;
+    }
+    if (extraDiskError && !info && !m.extra_disks) {
+      swap(extraEl, picker, errorState(extraDiskError, loadExtraDisks));
+      return;
+    }
+    if (!supported) {
+      const famName = (FAMILY_TEXT[m.family] && FAMILY_TEXT[m.family].machine) || m.family || 'This machine';
+      swap(
+        extraEl,
+        picker,
+        notice({
+          level: 'info',
+          title: 'Additional hard drives are not supported',
+          message: `${m.name} (${famName}) supports only its startup drive. Additional hard drives are available on Power Mac G4 / Mac OS X, Quadra 800, Power Mac G5, and Windows PCs.`,
+        }),
+      );
+      return;
+    }
+
+    const running = !!m.in_use;
+    const blockNote = running
+      ? notice({
+          level: 'info',
+          title: `Shut down ${edOs} first`,
+          message: `Shut down ${m.name} before adding or removing additional hard drives.`,
+          actions: [button(`Shut Down ${edOs}…`, { icon: 'power', focusKey: 'ed-shutdown', onClick: async () => { await lifecycle('shutdown'); refreshStatus().catch(() => {}); load(); } })],
+        })
+      : null;
+
+    const listEl = list.length
+      ? h(
+          'ul',
+          { class: 'cp-list extra-disk-list' },
+          ...list.map((d) =>
+            h(
+              'li',
+              { class: 'cp extra-disk-row' },
+              h(
+                'div',
+                null,
+                h('div', { class: 'machine-head' }, h('strong', null, d.name), badge(String(d.format || 'raw').toUpperCase(), 'quiet')),
+                h('p', { class: 'muted small' }, `${formatBytes(d.bytes)}${d.allocated_bytes != null ? ` · ${formatBytes(d.allocated_bytes)} used on disk` : ''}`),
+              ),
+              button('Remove…', {
+                className: 'btn-small',
+                variant: 'quiet',
+                focusKey: `extra-remove-${d.name}`,
+                disabled: running || extraDiskBusy,
+                onClick: () => removeExtraDisk(m, d),
+              }),
+            ),
+          ),
+        )
+      : emptyState(`${m.name} has no additional hard drives attached.`, 'disk');
+
+    swap(
+      extraEl,
+      h('p', { class: 'win-intro' }, `Attach up to ${maxDisks} additional hard drives (${list.length} of ${maxDisks} used) alongside ${m.name}’s startup disk.`),
+      picker,
+      blockNote,
+      listEl,
+      h(
+        'div',
+        { class: 'row-actions' },
+        button('Add Hard Drive…', {
+          icon: 'plus',
+          className: 'btn-small',
+          focusKey: 'extra-disk-add',
+          disabled: running || extraDiskBusy || list.length >= maxDisks,
+          onClick: () => addExtraDiskDialog(m, info),
+        }),
+      ),
+    );
+  }
+
+  async function addExtraDiskDialog(m, info) {
+    const sizes = (info && info.blank_sizes_gb) || (m.family === 'quadra800' ? [1, 2, 4] : m.family === 'winpc' ? [1, 2, 4, 8, 16, 32] : [2, 4, 8, 16, 32, 64]);
+    const existingNames = new Set(['disk.img', ...((info && info.extra_disks) || m.extra_disks || []).map((d) => d.name.toLowerCase())]);
+
+    const [shareRes, mediaRes] = await Promise.all([
+      get('/api/v1/share/list?path=').catch(() => ({ items: [] })),
+      get('/api/v1/media').catch(() => ({ media: [] })),
+    ]);
+    const fileCandidates = [];
+    for (const it of (shareRes && shareRes.items) || []) {
+      if (it.kind === 'file' && EXTRA_DISK_EXT_RE.test(it.path || it.mac_name || '')) {
+        fileCandidates.push({ key: `share:${it.path}`, mode: 'share', path: it.path, label: `${it.mac_name || it.path} (Files · ${formatBytes(it.bytes || 0)})`, defaultName: (it.path || '').split('/').pop() });
+      }
+    }
+    for (const it of (mediaRes && mediaRes.media) || []) {
+      if (EXTRA_DISK_EXT_RE.test(it.id || it.name || '')) {
+        fileCandidates.push({ key: `media:${it.id}`, mode: 'media', media: it.id, label: `${it.label || it.name} (Media Library · ${formatBytes(it.bytes || 0)})`, defaultName: it.id });
+      }
+    }
+
+    const modeName = uid('ed-mode');
+    const blankRadio = h('input', { type: 'radio', name: modeName, id: uid('ed-rb'), value: 'blank', checked: true });
+    const copyRadio = h('input', { type: 'radio', name: modeName, id: uid('ed-rc'), value: 'copy', disabled: !fileCandidates.length });
+    const sizeId = uid('ed-size');
+    const sizeSel = h('select', { id: sizeId }, ...sizes.map((g, i) => h('option', { value: String(g), selected: i === Math.min(1, sizes.length - 1) }, `${g} GB`)));
+    const fileId = uid('ed-file');
+    const fileSel = h(
+      'select',
+      { id: fileId, disabled: !fileCandidates.length },
+      ...(fileCandidates.length ? fileCandidates.map((c) => h('option', { value: c.key }, c.label)) : [h('option', { value: '' }, 'No .img, .dsk, .raw, or .qcow2 files in Files')]),
+    );
+    const nameId = uid('ed-name');
+    const nameInput = h('input', { type: 'text', id: nameId, maxlength: '64', placeholder: 'Optional (e.g. Games.img)', autocomplete: 'off', spellcheck: 'false' });
+    const errEl = h('p', { class: 'field-error', hidden: true, role: 'alert' });
+    const blankWrap = h('div', { class: 'field' }, h('label', { for: sizeId }, 'Blank disk size'), h('div', { class: 'select-wrap' }, sizeSel));
+    const copyWrap = h('div', { class: 'field', hidden: true }, h('label', { for: fileId }, 'Disk image in Files or Media Library'), h('div', { class: 'select-wrap' }, fileSel));
+
+    const syncMode = () => {
+      const isBlank = blankRadio.checked;
+      blankWrap.hidden = !isBlank;
+      copyWrap.hidden = isBlank;
+      errEl.hidden = true;
+    };
+    blankRadio.addEventListener('change', syncMode);
+    copyRadio.addEventListener('change', syncMode);
+
+    let payload = null;
+    const choice = await dialog({
+      title: `Add Hard Drive to “${m.name}”`,
+      icon: 'disk',
+      message: ['Create a new empty sparse disk image, or attach a copy of a .img, .dsk, .raw, or .qcow2 image from Files.'],
+      content: h(
+        'div',
+        { class: 'subsection' },
+        h(
+          'div',
+          { class: 'radio-row', role: 'radiogroup', 'aria-label': 'Drive source' },
+          h('label', { class: 'radio', for: blankRadio.id }, blankRadio, h('span', null, 'Create blank disk')),
+          h('label', { class: 'radio', for: copyRadio.id }, copyRadio, h('span', null, fileCandidates.length ? 'Copy from Files' : 'Copy from Files (none found)')),
+        ),
+        blankWrap,
+        copyWrap,
+        h('div', { class: 'field' }, h('label', { for: nameId }, 'File name (optional)'), nameInput, h('p', { class: 'muted small' }, 'Allowed extensions: .img, .dsk, .raw (plus .qcow2 when copying).')),
+        errEl,
+      ),
+      buttons: [
+        { label: 'Cancel', value: 'cancel' },
+        { label: 'Attach Drive', value: 'ok', variant: 'default', primary: true },
+      ],
+      validate: () => {
+        const isBlank = blankRadio.checked;
+        let customName = nameInput.value.trim();
+        let msg = null;
+        if (customName) {
+          if (/[\/\\,]|\.\./.test(customName) || customName.startsWith('.')) {
+            msg = 'Use a plain file name without slashes, commas, or "..".';
+          } else if (!EXTRA_DISK_NAME_RE.test(customName)) {
+            msg = 'File name must start with a letter or digit and use only standard characters (max 64).';
+          } else {
+            const hasExt = /\.[A-Za-z0-9]+$/.test(customName);
+            if (!hasExt) customName = `${customName}.img`;
+            if (isBlank && !EXTRA_DISK_BLANK_EXT_RE.test(customName)) {
+              msg = 'Blank disks must end in .img, .dsk, or .raw.';
+            } else if (!isBlank && !EXTRA_DISK_EXT_RE.test(customName)) {
+              msg = 'Copied disks must end in .img, .dsk, .raw, or .qcow2.';
+            } else if (existingNames.has(customName.toLowerCase())) {
+              msg = `“${customName}” is already attached to ${m.name}.`;
+            }
+          }
+        }
+        if (!isBlank && !fileCandidates.find((c) => c.key === fileSel.value)) {
+          msg = 'Choose a disk image from Files.';
+        }
+        if (msg) {
+          errEl.hidden = false;
+          errEl.textContent = msg;
+          return false;
+        }
+        if (isBlank) {
+          payload = { mode: 'blank', size_gb: Number(sizeSel.value), ...(customName ? { name: customName } : {}) };
+        } else {
+          const picked = fileCandidates.find((c) => c.key === fileSel.value);
+          payload = picked.mode === 'share'
+            ? { mode: 'share', path: picked.path, ...(customName ? { name: customName } : {}) }
+            : { mode: 'media', media: picked.media, ...(customName ? { name: customName } : {}) };
+        }
+        return true;
+      },
+    });
+    if (choice !== 'ok' || !payload) return;
+    extraDiskBusy = true;
+    renderExtraDisks();
+    try {
+      const res = await post(`/api/v1/machines/${encodeURIComponent(m.id)}/extra-disks`, payload);
+      const diskName = (res && res.disk && res.disk.name) || payload.name || 'Extra drive';
+      toast(`Attached ${diskName} to ${m.name}.`, { level: 'ok', timeout: 7000 });
+      await Promise.all([load(), refreshSettings().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 9000 });
+    } finally {
+      extraDiskBusy = false;
+      renderExtraDisks();
+    }
+  }
+
+  async function removeExtraDisk(m, d) {
+    const ok = await confirm({
+      title: `Remove “${d.name}” from ${m.name}?`,
+      icon: 'stop',
+      danger: true,
+      message: [
+        `Detaches and deletes the extra drive ${d.name} (${formatBytes(d.bytes)}) from ${m.name}.`,
+        'This cannot be undone. Files on the startup disk or in the shared volume are not affected.',
+      ],
+      acknowledge: `I understand that ${d.name} and its contents will be deleted.`,
+      confirmLabel: 'Remove Drive',
+    });
+    if (!ok) return;
+    extraDiskBusy = true;
+    renderExtraDisks();
+    try {
+      await del(`/api/v1/machines/${encodeURIComponent(m.id)}/extra-disks/${encodeURIComponent(d.name)}`);
+      toast(`Removed ${d.name} from ${m.name}.`, { level: 'ok', timeout: 6000 });
+      await Promise.all([load(), refreshSettings().catch(() => {})]);
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    } finally {
+      extraDiskBusy = false;
+      renderExtraDisks();
+    }
+  }
+
   function machineCard(m) {
     const activeDesired = currentValue('machine.active');
     const appliedActive = store.settings && store.settings.applied['machine.active'];
@@ -699,7 +1242,7 @@ export function render() {
             ? h('p', { class: 'muted' }, withFamily(sysDisplay, m.family))
             : m.family === 'quadra800' ? h('p', { class: 'muted' }, 'Color 68k Mac (Quadra 800)') : null,
         cap,
-        h('p', { class: 'muted small' }, used != null ? `${formatBytes(used)} used of ${formatBytes(total)}` : `${formatBytes(total)} disk`, m.checkpoints != null ? ` · ${m.checkpoints} checkpoint${m.checkpoints === 1 ? '' : 's'}` : ''),
+        h('p', { class: 'muted small' }, used != null ? `${formatBytes(used)} used of ${formatBytes(total)}` : `${formatBytes(total)} disk`, m.checkpoints != null ? ` · ${m.checkpoints} checkpoint${m.checkpoints === 1 ? '' : 's'}` : '', (m.extra_disks && m.extra_disks.length) ? ` · ${m.extra_disks.length} extra drive${m.extra_disks.length === 1 ? '' : 's'}` : ''),
         h(
           'div',
           { class: 'row-actions' },
@@ -732,9 +1275,23 @@ export function render() {
             onClick: () => {
               selected = m.id;
               loadCheckpoints();
+              loadExtraDisks();
               cpEl.closest('.win').scrollIntoView({ behavior: 'smooth', block: 'start' });
             },
           }),
+          supportsExtraDisks(m)
+            ? button('Extra Drives', {
+                className: 'btn-small',
+                variant: 'quiet',
+                focusKey: `extra-disks-${m.id}`,
+                onClick: () => {
+                  selected = m.id;
+                  loadCheckpoints();
+                  loadExtraDisks();
+                  extraEl.closest('.win').scrollIntoView({ behavior: 'smooth', block: 'start' });
+                },
+              })
+            : null,
           button(osxMachine(m) ? 'Start Up from Disc…' : 'Start Up from CD…', { className: 'btn-small', variant: 'quiet', focusKey: `cd-${m.id}`, onClick: () => startFromCd(m) }),
           button('Remove…', { className: 'btn-small', variant: 'quiet', focusKey: `remove-${m.id}`, onClick: () => removeMachine(m) }),
         ),
@@ -1235,7 +1792,7 @@ export function render() {
             'div',
             { class: 'field-inline' },
             h('label', { for: pickId }, 'Machine'),
-            h('div', { class: 'select-wrap' }, h('select', { id: pickId, 'data-focus-key': 'cp-machine', onchange: (e) => ((selected = e.target.value), loadCheckpoints()) }, ...machines.map((x) => h('option', { value: x.id, selected: x.id === m.id }, x.name)))),
+            h('div', { class: 'select-wrap' }, h('select', { id: pickId, 'data-focus-key': 'cp-machine', onchange: (e) => ((selected = e.target.value), loadCheckpoints(), loadExtraDisks()) }, ...machines.map((x) => h('option', { value: x.id, selected: x.id === m.id }, x.name)))),
           )
         : null;
     const cpOs = winMachine(m) ? 'Windows' : osName();
@@ -1752,7 +2309,10 @@ export function render() {
     if (configured !== appliedImageServers) {
       appliedImageServers = configured;
       load();
-    } else if (data) renderMachines();
+    } else if (data) {
+      renderMachines();
+      if (mediaData) renderCdPanel();
+    }
   }));
   let lastGuest = store.status && store.status.guest && store.status.guest.state;
   scope.add(

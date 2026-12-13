@@ -27,6 +27,7 @@ manifest = {
     'schema_version': 1,
     'flavor': lock['flavor'],
     'package': lock['package'],
+    'package_revision': lock['package_revision'],
     'host': {
         'system': platform.system(),
         'machine': platform.machine(),
@@ -47,6 +48,7 @@ manifest = {
         'display_backend': 'retroboot',
         'stripped': True,
         'openbios': os.environ.get('PORT_G5_FIRMWARE', 'pinned'),
+        'package_revision': lock['package_revision'],
         'profile': 'powermac-g5',
     },
     'features': list(lock['features']),

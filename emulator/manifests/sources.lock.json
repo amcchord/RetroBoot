@@ -313,9 +313,9 @@
       "sha256": "a45a4cd782b9bbe3cf8186fb49828094b4db02a5e9877f4faf971205c0d97803",
       "purpose": "ADB under bursts: a PMU ADB command's reply no longer overwrites autopoll data that is still waiting for its INT ACK (the event was lost and the reply went out flagged as autopoll data); the PowerBook buttons queue never holds a press without room for its release (a burst loses whole presses, never a release); research/pmu922",
       "files": [
+        "hw/input/adb-buttons.c",
         "hw/misc/macio/pmu.c",
-        "include/hw/misc/macio/pmu.h",
-        "hw/input/adb-buttons.c"
+        "include/hw/misc/macio/pmu.h"
       ]
     },
     {
@@ -332,8 +332,8 @@
       "purpose": "sound on slow hosts (emulator/reports/qtaudio2-20261012.md): the screamer's codec clock keeps a continuous timeline instead of losing every timer delay and every late DBDMA restart (r12/r13 delivered a 4.59 s QuickTime soundtrack in 5.08 s on the lab builder and 9.38 s at a 30 % vCPU cap, so ALSA ran dry: sound in bursts on the N5105/N4100); output commands complete dma-lead-us (5 ms) ahead of the codec, a late DMA catches up at up to twice real time on its own schedule, a pause over resync-ms (200) starts a new timeline; the host pre-roll starts at host-lead-ms (40) and grows by 20 ms after each detected host underrun up to host-lead-max-ms (120), shrinking a step per 20 s without one; the staging buffer grows to 64 KB and drops its oldest audio rather than hold the guest's DMA when the host is a whole buffer behind; trace events screamer_out, screamer_dma_done, screamer_host, screamer_underrun, screamer_drop. The every-other-buffer silences of a CPU-starved guest (QuickTime's 1536-frame buffer) are the guest's own output and are not changed.",
       "files": [
         "hw/audio/screamer.c",
-        "include/hw/audio/screamer.h",
-        "hw/audio/trace-events"
+        "hw/audio/trace-events",
+        "include/hw/audio/screamer.h"
       ]
     },
     {
@@ -342,9 +342,9 @@
       "purpose": "sound on slow hosts (emulator/reports/qtaudio2-20261012.md): mac_dbdma records when a channel raised its interrupt and clears that when the guest reads the channel's STATUS/CONTROL (Mac OS's sound driver does at once after IACK); with screamer.irq-hold-ms (default 100, 0 = off) an output command does not complete while channel 0x10's last interrupt is unserviced, at most that long, and only once the guest has been seen to service interrupts that way. On a slow vCPU Mac OS serviced the half-done interrupt so late that the next half completed first and the edge-triggered OpenPIC source merged the two (129 of 1457 at a 40 % vCPU cap); each merge cost the driver a half, its DBDMA program ran out and QuickTime's next 1536-frame buffer played as silence (35 ms every 70 ms on the N5105/N4100). Lab, vCPU capped at 75 %: 0 dropouts instead of 101; trace event screamer_hold.",
       "files": [
         "hw/audio/screamer.c",
-        "include/hw/audio/screamer.h",
         "hw/audio/trace-events",
         "hw/misc/macio/mac_dbdma.c",
+        "include/hw/audio/screamer.h",
         "include/hw/ppc/mac_dbdma.h"
       ]
     },
@@ -419,6 +419,40 @@
         "target/ppc/mmu_helper.c",
         "target/ppc/translate.c",
         "tcg/tcg-op.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ppc-ff-fma-hot.patch",
+      "purpose": "cpu (ppc fast-fpu): the fmadd family's zero-product and exact-product cases inlined into the helpers (no call, stack frame, canary or out-parameters in memory); the single-precision bound and the 128-bit path run out of line. Same decisions and results for every input (emulator/tests/ppcfpu conf)",
+      "sha256": "0bfbabb624512fa6c728e719716fbfbd7dbf9966a0877f4ee22fd42bc8e147d8",
+      "files": [
+        "target/ppc/fpu_fast.c.inc"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ppc-vmx-fma3.patch",
+      "purpose": "cpu (ppc fast-fpu, AltiVec): vmaddfp and vnmsubfp with the host's fused multiply-add (FMA3, detected at run time) when every lane has normal-or-zero operands and a normal result above FLT_MIN, which is softfloat's bit pattern; any other vector, and any host without FMA3, takes the SSE2 path as before",
+      "sha256": "76ef82e7307546c1461a69b9731b1bb19cc2d0117636364b90a9e61f3a766767",
+      "files": [
+        "target/ppc/int_helper.c",
+        "target/ppc/vmx_fast.c.inc"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ppc-ff-lazy-exact.patch",
+      "purpose": "cpu (ppc fast-fpu): single-precision add, multiply, divide and exact-product fmadd evaluate their exactness test (2Sum error, integer product test) only when rounding to single needs it: when the double result's bits below single precision are zero or a midpoint; otherwise the result is inexact and rounds the same whatever the test says. Same FPRs, FPSCR and flags (emulator/tests/ppcfpu conf)",
+      "sha256": "8379c0230b2689ade26a78d53cd71ecfc553579cea76b6213ab48119761e3764",
+      "files": [
+        "target/ppc/fpu_fast.c.inc"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ppc-vmx-neon.patch",
+      "purpose": "cpu (ppc fast-fpu, AltiVec): ARM64 NEON SIMD path (FV_SIMD = 1 under __aarch64__, GPL-2.0-or-later) for 4-lane fv4_add (vaddfp/vsubfp), fv4_madd (vmaddfp/vnmsubfp via vfmaq_f32/vfmsq_f32), fv4_maxmin, fv4_re, fv4_cmp, and 2-instruction vperm (veorq_u8(vandq_u8(vc, 0x1f), 0x0f) + vqtbl2q_u8), matching softfloat and x86-64 (5072/5072 fpconf hashes)",
+      "sha256": "88efc93defb1888d1a7ca5f2572033e777dc5fd1711afd0e401850dd7f760e59",
+      "files": [
+        "target/ppc/int_helper.c",
+        "target/ppc/vmx_fast.c.inc"
       ]
     },
     {
@@ -525,10 +559,10 @@
       "sha256": "6ef9a0179067ee597270ada3fabb2d96e179b3511bdbe238e8e02dd2141790db",
       "purpose": "opt-in UniNorth AGP compatibility aperture for selected master, with checked 4KiB GART PTEs and Radeon AGP capabilities; ARGB guest cursor composition and clipping; AGP defaults unchanged; cursor offsets retain the driver-selected first visible row and clip monochrome pixels within both planes",
       "files": [
-        "hw/pci-host/uninorth.c",
-        "include/hw/pci-host/uninorth.h",
         "hw/display/ati.c",
-        "hw/display/ati_int.h"
+        "hw/display/ati_int.h",
+        "hw/pci-host/uninorth.c",
+        "include/hw/pci-host/uninorth.h"
       ]
     },
     {
@@ -537,8 +571,8 @@
       "purpose": "opt-in native Core99 flash NVRAM: two contiguous 8KiB banks, Intel program/erase/status protocol, validated persistent backing, firmware feature gate; classic and legacy diagnostic layouts unchanged",
       "files": [
         "hw/nvram/mac_nvram.c",
-        "include/hw/nvram/mac_nvram.h",
-        "hw/ppc/mac_newworld.c"
+        "hw/ppc/mac_newworld.c",
+        "include/hw/nvram/mac_nvram.h"
       ]
     },
     {
@@ -547,6 +581,84 @@
       "purpose": "ClassicMac 4.8.1 ati/classicmac-texture-swap.patch: swap 16/32-bit ATI 3D textures by texel element size regardless of desktop depth",
       "files": [
         "hw/display/ati_3d.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/classicmac-texture-eviction.patch",
+      "purpose": "graphics (ati-vga R100): device-owned 1,024-slot LRU texture table (ATI_TEX_SLOTS) keyed by slot index and full texture descriptors (mc, pitch, len, w, h, fmt, swap, levels) with page-level dirty invalidation, preventing >1,024-texture eviction residency desync blackout (ClassicMac #55)",
+      "sha256": "ca7a160eec7d11c3e6f4a9e60bad21ed01bc5e4adc3dd23ded054037aa3205d9",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-tex-alpha.patch",
+      "purpose": "graphics (ati-vga R100): texture alpha as the chip uses it: PP_TXFORMAT ALPHA_IN_MAP clear makes the texel's alpha read 1 (X.org's R100 table sends x1r5g5b5 and x8r8g8b8 that way), and ALPHA_MASK_ENABLE keeps texels whose alpha is 0 from being drawn (ATI's RAVE driver sets it for cut-out textures drawn opaque, e.g. Bugdom's clover) (ati-vga.x-tex-alpha, default on; off = texel alpha always used, no mask)",
+      "sha256": "659bd3e068e0e590672e083553a2836323e96b59ca36a623f59f92bf7b289ced",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-wait-until-idle.patch",
+      "purpose": "graphics (ati-vga R100): WAIT_UNTIL reads back the 2D and 3D idle-clean bits once the engine is idle (ati-vga.x-wait-until-idle, default on; off = the stored value only). Mac OS 9's ATI driver (ARMQSSynchronize) polls it up to 100 times 1 ms apart and stops early only on those bits, which RAVE never writes, so every sync waited 100 ms",
+      "sha256": "d8862e500e513ad7aa68410271737356e7f19a3a8e5f579129f6382a7d80c292",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_int.h",
+        "hw/display/ati_regs.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-2d-sync-range.patch",
+      "purpose": "graphics (ati-vga R100): a 2D blit reads back only the 3D render targets it reads or writes, and those of a host-data blit still open (ati-vga.x-2d-sync-range, default on; off = every target, as before). Mac OS's ATI drivers upload textures with 2D host-data blits, and each one read back every target",
+      "sha256": "c2302559828f7d5b7f0620fc819e0c93eccc82642a703827c090284565a7314e",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-track-retire.patch",
+      "purpose": "graphics (ati-vga R100): a render target defined over VRAM that other tracked targets cover retires them, after reading back what GL still owns there (ati-vga.x-track-retire, default on; off = they stay). Bugdom's level allocates its back buffer inside the one its menus used; the stale target kept each frame's 2D clear from being done as a GL clear",
+      "sha256": "5c973af2f1cfa2bc0867c6e926477b1035f9e5ab57a1d546b32ecdbdf8df0390",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-gl-present.patch",
+      "purpose": "graphics (ati-vga R100): a plain 2D copy onto scanout rows (from their first pixel) from a GL-owned render target is a GL blit, read back asynchronously like a flipped frame, at most one in flight, bytes the CPU writes into those rows meanwhile kept (ati-vga.x-gl-present, default on; off = a synchronous readback for the 2D engine, as before). For games that present by a blit: Cro-Mag Rally, Bugdom",
+      "sha256": "92263aa33f125af1977e507c6098c57841785481d89b8e2707f2a8da7db20a4b",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_2d.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_glr.c",
+        "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-lazy-readback.patch",
+      "purpose": "graphics (ati-vga R100): an idle status read (RBBM_STATUS, GUI_STAT, WAIT_UNTIL) arms an MMIO trap over the VRAM of each GL-owned render target instead of reading them all back; the CPU's first access there reads back the targets it meets, removes the trap and completes in VRAM, so the CPU still sees the engine's output (ati-vga.x-lazy-readback, default on; off = synchronous readback at every status read)",
+      "sha256": "1edd3c911df05d4f4c78f73b15616aa26e9ac1e35cbea443e83ec9f220bea285",
+      "files": [
+        "hw/display/ati.c",
+        "hw/display/ati_3d.c",
+        "hw/display/ati_int.h"
       ]
     },
     {
@@ -567,10 +679,11 @@
     },
     {
       "path": "emulator/pippin/qemu-pippin-cuda.patch",
-      "sha256": "f68dc73417761759b01c2f63b9476be365c7ae921fa2db834aee81528852be47",
+      "sha256": "b33c94743b3345b4c89191ec580ed7655f716d1910873fbb0de41c120adc225a",
       "purpose": "ClassicMac Apple/Bandai Pippin CUDA extensions: warm start, 6805 address peek/poke, TIP termination and autopoll unblock",
       "files": [
         "hw/misc/macio/cuda.c",
+        "hw/misc/mos6522.c",
         "include/hw/misc/macio/cuda.h"
       ]
     },
@@ -584,7 +697,7 @@
     },
     {
       "path": "emulator/pippin/qemu-pippin-scsi-cd.patch",
-      "sha256": "e7aeb336e418154e3940faba4aa97edf9e7468b1cd993ede1355df29644cb38b",
+      "sha256": "0115d352d0f51fa01c0eca9eced1c152ab8f5a106f25beb64e82aa19e5fc8087",
       "purpose": "ClassicMac Apple/Bandai Pippin SCSI CD-ROM quirks: Apple Features page 0x31, READ_TOC format, TYPE_ROM MODE_SELECT, SET_CD_SPEED",
       "files": [
         "hw/scsi/scsi-disk.c"
@@ -622,7 +735,7 @@
     },
     {
       "path": "emulator/oldworld/qemu-oldworld-grandcentral.patch",
-      "sha256": "2f8c35588f8f6a22456223ef8a5d30783543de34d6e0f761a23b61cc3bc802a9",
+      "sha256": "6dcac6817588d90372f86706f73152b26998d027a0a5631e5bff51ec0ec95cc9",
       "purpose": "Opt-in Old World pmac7500 extensions on GrandCentral/CUDA/MOS6522 (nvram-le, board-id, curio-stub, swim3-stub, treq-on-tip-abort, t2-boot-cap-us); all default off/0 so Pippin and mac99 are unchanged",
       "files": [
         "hw/misc/macio/cuda.c",
@@ -638,8 +751,8 @@
     {
       "path": "emulator/pippin/hw_display_pippin_taos.c",
       "destination": "hw/display/pippin_taos.c",
-      "sha256": "25f5f09b2d32810d32ef4226e489787240318d630909cbb201316c056f694c56",
-      "bytes": 19989,
+      "sha256": "2189b61fefbc6d6a71234b1ff6877056de757a92f66e1d4912e1b1d6e9e7c37a",
+      "bytes": 20029,
       "binary_private_input": false
     },
     {
@@ -652,29 +765,29 @@
     {
       "path": "emulator/pippin/hw_input_adb-applejack.c",
       "destination": "hw/input/adb-applejack.c",
-      "sha256": "74d3229e7559a0def5ef48f2a6c566caad01f128eb25f44241721e956ee4da82",
-      "bytes": 11016,
+      "sha256": "4a15825ea5f2be41a8e015c7da8723ac83bdcf5eaedbeeb113dda7b356294c3d",
+      "bytes": 11482,
       "binary_private_input": false
     },
     {
       "path": "emulator/pippin/hw_misc_macio_grandcentral.c",
       "destination": "hw/misc/macio/grandcentral.c",
-      "sha256": "89ce3e41a866460191075f1cbd05c504469e8c1db7fabe820b8a42a57c3f7a53",
-      "bytes": 13983,
+      "sha256": "a2a7521c2e3f69be0ae5dc6aa83d0227e8fab6ca01dd88e3fbea4e523852a031",
+      "bytes": 14450,
       "binary_private_input": false
     },
     {
       "path": "emulator/pippin/include_hw_misc_macio_grandcentral.h",
       "destination": "include/hw/misc/macio/grandcentral.h",
-      "sha256": "f65549fc257c0af7cb7195960af26e18226ba80b2b5dc85163773dbb469de80a",
-      "bytes": 2468,
+      "sha256": "87dcabe51200a6533179d6bdc090ae9d556131cb76f3144fdd60a66b688adbf0",
+      "bytes": 2499,
       "binary_private_input": false
     },
     {
       "path": "emulator/pippin/hw_ppc_mac_pippin.c",
       "destination": "hw/ppc/mac_pippin.c",
-      "sha256": "98dac829a67ec0117d95c79f81269556eee73c5c5e98e97577d5f1a9f8fae5e4",
-      "bytes": 25213,
+      "sha256": "d61d53747439672e05ddfe1a32d130c1dfc7bfcf1b38fad795d46981fcc33bf3",
+      "bytes": 25210,
       "binary_private_input": false
     },
     {

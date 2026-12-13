@@ -1,6 +1,6 @@
-# RetroBoot 7.0.1 User Manual
+# RetroBoot 7.1.0 User Manual
 
-Welcome to the complete **RetroBoot 7.0.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.1.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -50,11 +50,23 @@ flowchart LR
 | 9 | [Web Management & Remote Screen](09-web-management-and-remote-screen.md) | Automatic **Apple Platinum / Windows 98** theme switching, QR/6-digit pairing, `#/machine` (`winpc_ram_mb`, `Send Ctrl+Alt+Delete`), `#/display` (`winpc_3d`, AppleJack), `#/storage` Windows & Pippin groups, `#/devices`, `#/diagnostics`, hidden `#/developer`, and live Screen KVM |
 | 10 | [Creating & Serving Custom Mac & PC Images](10-creating-and-serving-images.md) | Custom HTTPS image catalogs, `retroboot-thin-1` archive packaging (`catalog_archive.py`), Quadra/G5/OS X/Pippin/`windowsPC` metadata |
 | 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` & `fsck.fat` repair, Diagnostics GPU reporting, VirtualBox `VMSVGA`/SVGA3D FAQ, and release fixes |
-| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`75/75` keys: `71` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
+| 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`76/76` keys: `72` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
 | 14 | [Windows 3.11, Windows 95 & Windows 98 PC Mode](14-windows-311-95-98.md) | `qemu-x86` (`win311`/`win95`/`win98`), BIOS POST splash, 3dfx Voodoo2 3D, ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery` APM/ACPI, `Z:` SMB1 share, SB16/ES1370 audio, Pi Zero 2 W rules, and local/Web Windows 98 theme |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
+
+---
+
+## What's New in RetroBoot 7.1.0
+
+RetroBoot **7.1.0** upgrades the PowerPC Classic, Pippin, OS X G4, and Power Mac G5 emulators (`linux-ppc-r28`, `canonical-c18`, `linux-ppc64-g5-r4`), brings live optical disc hot-swap/eject, multi-disk storage, and SLIRP port forwarding (`76`-key settings schema), and adds WebProxy redirect-loop protection:
+
+- **Live Optical Disc Eject & Hot-Swap (`media.cd` Live):** Always attaches an empty removable optical drive (`cd0`) at startup so CD/DVD images and physical optical drives (`drive:<id>`) can be inserted, swapped, or ejected live without rebooting via Web **`#/storage`** (**Swap Disc…**, **Eject**), **`#/files`** (**Mount as CD**), and the local classic **CD-ROM Drive** panel, complete with inline **Force Eject / Force Replace** when the guest OS locks the tray (`409 tray-locked`) ([Chapter 8](08-files-usb-and-printing.md#84-cd-rom-drives--disc-images)).
+- **Additional Hard Drives (`extra_disks`, Up to 4 Extra Disks):** Attach up to **4 additional `.img`/`.dsk`/`.raw`/`.qcow2` hard drives** per machine on **Power Mac G4 / OS X**, **Quadra 800**, **Power Mac G5**, and **Windows PC** while stopped—create sparse blank disks or attach copies from **Web Files (`#/files` → Attach as Extra Drive…)** and the Media Library ([Chapter 8](08-files-usb-and-printing.md#87-additional-hard-drives-extra_disks)).
+- **SLIRP Port Forwarding (`network.port_forwards`) & WebProxy `<noscript>` Guard:** Configure up to `16` `TCP`/`UDP` port forwards (`1024–65535` excluding `631`/`5353`/`8443` → guest `1–65535`) under **`#/network` → Advanced: Port Forwarding**, and prevent infinite refresh loops on `<noscript><meta http-equiv="refresh">` JavaScript-trap pages in `rbwebproxy` ([Chapter 7](07-networking-airport-and-web-helper.md)).
+- **ATI R100 & R350 3D Fixes, Fast PPC FPU + ARM64 NEON, & Pippin Red Book CD-DA:** Fixes `>1,024` ATI R100/RV100 texture cache eviction across Power Mac G4 OS 9/OS X and G5 Radeon 7000, adds `@jm2` ATI alpha/readback speedups + fast FPU + ARM64 NEON SIMD (`5072/5072` `fpconf` bit parity, informed by `dadanobel/ptolemy`), adds G5 Radeon 9800 `RB3D_BLENDCNTL` discard gating & DXT1 1-bit transparent alpha preservation, and syncs ClassicMac 5.5.0 Pippin VBL/GrandCentral/AppleJack/Red Book CD-DA audio (`pippin-cdda-1`, `-rtc base=localtime`) ([Chapter 6](06-display-and-3d-graphics.md), [Chapter 13](13-apple-bandai-pippin.md)).
+- **Windows 98 SE Live Resize, Plus! 98 & Default Printing (`win-98-base-v2`, `win-98-deluxe-v3`, `linux-x86-r3`):** Adds ISA `-device rb-display` (`0x5310`..`0x531F`) + silent `RBDISP9X.EXE` / `vmdisp9x` 19-mode live display resizing, authentic `23px` Win98 push buttons & Property Sheet tabs in `rb-presenter`, `rb_pointer_router` mouse fix, zero-prompt `Windows Logon` + non-blocking `Z:` share auto-mount, Plus! 98 visual theme & clean 7-icon desktop, and out-of-the-box guest printing (`printer.enabled = true`, pre-configured `RetroBoot Print to PDF` at `10.0.2.2:9100`) ([Chapter 8](08-files-usb-and-printing.md), [Chapter 14](14-windows-311-95-98.md)).
 
 ---
 

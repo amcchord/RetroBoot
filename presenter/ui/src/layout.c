@@ -251,7 +251,8 @@ int button_width(const rbui *ui, const rb_node *b)
 {
     int w = tx_width(ui_ctrl_font(ui), 1, b->text, b->text ? strlen(b->text) : 0) + 24;
     if (b->width_hint > w) w = b->width_hint;
-    return w < RB_BUTTON_MIN_W ? RB_BUTTON_MIN_W : w;
+    int minw = ui_button_min_w(ui);
+    return w < minw ? minw : w;
 }
 
 rb_rect radio_opt_rect(const rbui *ui, const rb_node *n, int i)
@@ -264,8 +265,16 @@ rb_rect radio_opt_rect(const rbui *ui, const rb_node *n, int i)
     return rr(n->ctl.x - 2, n->ctl.y + i * RB_CTL_ROW_H, w, RB_CTL_ROW_H);
 }
 
-rb_rect bevel_rect(const rb_node *n, int i)
+rb_rect bevel_rect(const rbui *ui, const rb_node *n, int i)
 {
+    if (ui && ui->theme == RBUI_THEME_WIN98) {
+        int x = n->ctl.x;
+        for (int k = 0; k < i && k < n->nopts; ++k)
+            x += w98_tab_width(ui, &n->opts[k]);
+        int w = (i >= 0 && i < n->nopts) ? w98_tab_width(ui, &n->opts[i]) : 0;
+        int active = (n->sel == i);
+        return rr(x, n->ctl.y + (active ? 0 : 2), w, n->ctl.h - (active ? 0 : 2));
+    }
     return rr(n->ctl.x + i * BEVEL_PITCH, n->ctl.y, BEVEL_W, BEVEL_W);
 }
 
@@ -404,6 +413,7 @@ static int lay_stack(rbui *ui, rb_node **kids, int nkids, int x, int y, int w)
 
 static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
 {
+    int bh = ui_button_h(ui);
     int left_w = 0, right_w = 0, nleft = 0, nright = 0;
     for (int i = 0; i < n->nkids; ++i) {
         int bw = button_width(ui, n->kids[i]);
@@ -423,7 +433,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             rb_node *b = n->kids[i];
             if (b->align != AL_LEFT) continue;
             int bw = button_width(ui, b);
-            b->r = b->ctl = rr(left, y, bw, RB_BUTTON_H);
+            b->r = b->ctl = rr(left, y, bw, bh);
             left += bw + BUTTON_GAP;
         }
         for (int i = n->nkids - 1; i >= 0; --i) {
@@ -431,10 +441,10 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             if (b->align == AL_LEFT) continue;
             int bw = button_width(ui, b);
             right -= bw;
-            b->r = b->ctl = rr(right, y, bw, RB_BUTTON_H);
+            b->r = b->ctl = rr(right, y, bw, bh);
             right -= BUTTON_GAP;
         }
-        return RB_BUTTON_H;
+        return bh;
     }
     /* Narrow screen fallback: wrap left and right button groups cleanly across rows. */
     int cy = y, row_gap = 8;
@@ -445,15 +455,15 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             if (b->align != AL_LEFT) continue;
             int bw = button_width(ui, b);
             if (row_cnt > 0 && cx + bw > x + w) {
-                cy += RB_BUTTON_H + row_gap;
+                cy += bh + row_gap;
                 cx = x;
                 row_cnt = 0;
             }
-            b->r = b->ctl = rr(cx, cy, bw, RB_BUTTON_H);
+            b->r = b->ctl = rr(cx, cy, bw, bh);
             cx += bw + BUTTON_GAP;
             row_cnt++;
         }
-        if (nright > 0) cy += RB_BUTTON_H + row_gap;
+        if (nright > 0) cy += bh + row_gap;
     }
     if (nright > 0) {
         int i = 0;
@@ -474,17 +484,17 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             for (int j = i; j < row_end; ++j) {
                 if (n->kids[j]->align == AL_LEFT) continue;
                 int bw = button_width(ui, n->kids[j]);
-                n->kids[j]->r = n->kids[j]->ctl = rr(cx, cy, bw, RB_BUTTON_H);
+                n->kids[j]->r = n->kids[j]->ctl = rr(cx, cy, bw, bh);
                 cx += bw + BUTTON_GAP;
             }
             i = row_end;
             int more = 0;
             for (int j = i; j < n->nkids; ++j)
                 if (n->kids[j]->align != AL_LEFT) { more = 1; break; }
-            if (more) cy += RB_BUTTON_H + row_gap;
+            if (more) cy += bh + row_gap;
         }
     }
-    return cy + RB_BUTTON_H - y;
+    return cy + bh - y;
 }
 
 static int lay_columns(rbui *ui, rb_node *n, int x, int y, int w)
@@ -625,6 +635,21 @@ static int lay(rbui *ui, rb_node *n, int x, int y, int w)
         return b.h - bleed;
     }
     case N_BEVELS:
+        if (ui->theme == RBUI_THEME_WIN98) {
+            int tw = 0;
+            for (int i = 0; i < n->nopts; ++i)
+                tw += w98_tab_width(ui, &n->opts[i]);
+            int ty = y;
+            if (n->parent && n->parent->type == N_BAND) {
+                int band_y = y - (n->ay > 0 ? n->ay : 0);
+                int div_y = band_y + n->parent->height_hint - 2;
+                if (div_y - W98_TAB_H >= y)
+                    ty = div_y - W98_TAB_H;
+            }
+            h = W98_TAB_H + (ty - y);
+            n->ctl = rr(x, ty, tw, W98_TAB_H);
+            break;
+        }
         h = BEVEL_H;
         n->ctl = rr(x, y, n->nopts ? n->nopts * BEVEL_PITCH - (BEVEL_PITCH - BEVEL_W) : 0, BEVEL_H);
         break;

@@ -49,7 +49,10 @@ static void draw_button(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     const rbf_font *f = ui_ctrl_font(ui);
     if (ui->theme == RBUI_THEME_WIN98) {
         w98_button(g, n->ctl, n->text, state, n->is_default, f);
-        if (ui->focus == n && !disabled) w98_focus_ring(g, r_out(n->ctl, -4));
+        if (ui->focus == n && !disabled) {
+            rb_rect inner = n->is_default ? r_out(n->ctl, -1) : n->ctl;
+            w98_focus_ring(g, r_out(inner, -3));
+        }
     } else {
         pt_button(g, n->ctl, n->text, state, n->is_default, f);
         if (ui->focus == n && !disabled) pt_focus_ring(g, n->is_default ? r_out(n->ctl, 3) : n->ctl);
@@ -281,12 +284,16 @@ static void draw_icons(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
         const rb_opt *o = &n->opts[i];
         rb_rect ic = icons_icon_rect(n, i);
         int sel = i == n->sel && !disabled, dis = disabled || o->disabled;
-        if (o->icon >= 0) icon_draw_themed(g, o->icon, 32, ic.x, ic.y, sel ? ICON_SELECTED : dis, ui->theme);
+        int icon_dim = sel ? (w98 ? ICON_SELECTED_WIN98 : ICON_SELECTED) : dis;
+        if (o->icon >= 0) icon_draw_themed(g, o->icon, 32, ic.x, ic.y, icon_dim, ui->theme);
         int maxw = ICON_CELL_W - 8, tw = tx_width(f, 1, o->label, strlen(o->label));
         if (tw > maxw) tw = maxw;
         int tx = ic.x + 16 - (tw + 1) / 2, baseline = ic.y + 42;
-        if (sel) g_fill(g, tx - 2, baseline - 10, tw + 4, 13, w98 ? W98_NAVY : C_BLACK);
+        rb_rect lbox = rr(tx - 2, baseline - 10, tw + 4, 13);
+        if (sel) g_fillr(g, lbox, w98 ? W98_NAVY : C_BLACK);
         tx_draw_fit(g, f, tx, baseline, tw, o->label, sel ? C_WHITE : dis ? pal->disabled : pal->text);
+        if (w98 && sel && ui->focus == n)
+            w98_focus_ring_xor(g, lbox);
     }
     g->clip = old;
 }
@@ -374,6 +381,14 @@ static void draw_meters(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     g->clip = old;
 }
 
+static int band_has_tabs(const rbui *ui, const rb_node *n)
+{
+    if (!ui || ui->theme != RBUI_THEME_WIN98) return 0;
+    for (int i = 0; i < n->nkids; ++i)
+        if (n->kids[i]->type == N_BEVELS) return 1;
+    return 0;
+}
+
 /* Monitors' top band and Sound's volume band: separators across the window. */
 static void draw_band(rbui *ui, rb_gfx *g, rb_node *n)
 {
@@ -383,33 +398,54 @@ static void draw_band(rbui *ui, rb_gfx *g, rb_node *n)
         else pt_separator(g, n->ctl.x, n->ctl.y, n->ctl.w - 1);
     }
     if (n->rule & RULE_BOTTOM) {
-        if (w98) w98_separator(g, n->ctl.x, n->ctl.y + n->ctl.h - 2, n->ctl.w - 1);
-        else pt_separator(g, n->ctl.x, n->ctl.y + n->ctl.h - 2, n->ctl.w - 1);
+        if (band_has_tabs(ui, n)) {
+            int dy = n->ctl.y + n->ctl.h - 2;
+            g_hline(g, n->ctl.x, dy, n->ctl.w - 1, W98_HILITE);
+            g_hline(g, n->ctl.x, dy + 1, n->ctl.w - 1, W98_SHADOW);
+        } else if (w98) {
+            w98_separator(g, n->ctl.x, n->ctl.y + n->ctl.h - 2, n->ctl.w - 1);
+        } else {
+            pt_separator(g, n->ctl.x, n->ctl.y + n->ctl.h - 2, n->ctl.w - 1);
+        }
     }
 }
 
-/* Monitors' bevel buttons: the chosen one stays pressed and draws its icon selected (each
- * channel darkened as the Finder darkens a selected icon); labels in Geneva 9 below. */
+/* Monitors' bevel buttons: in Platinum, 40x40 bevels; in Win98, Property Sheet tabs. */
 static void draw_bevels(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
 {
-    int w98 = ui->theme == RBUI_THEME_WIN98;
+    if (ui->theme == RBUI_THEME_WIN98) {
+        const rbf_font *f = ui_ctrl_font(ui);
+        for (int pass = 0; pass < 2; ++pass) {
+            for (int i = 0; i < n->nopts; ++i) {
+                int active = (n->sel == i);
+                if ((pass == 0 && active) || (pass == 1 && !active)) continue;
+                const rb_opt *o = &n->opts[i];
+                rb_rect b = bevel_rect(ui, n, i);
+                int dis = disabled || o->disabled;
+                w98_tab(g, b, o->label, o->icon, active, dis, f);
+                if (ui->focus == n && !disabled && i == ui->focus_opt) {
+                    rb_rect fr = active ? rr(b.x + 2, b.y + 3, b.w - 4, b.h - 5)
+                                        : rr(b.x + 3, b.y + 3, b.w - 6, b.h - 5);
+                    w98_focus_ring(g, fr);
+                }
+            }
+        }
+        return;
+    }
     for (int i = 0; i < n->nopts; ++i) {
         const rb_opt *o = &n->opts[i];
-        rb_rect b = bevel_rect(n, i);
+        rb_rect b = bevel_rect(ui, n, i);
         int dis = disabled || o->disabled;
         int pressed = !dis && (n->sel == i || (ui->track == TR_RADIO && ui->tnode == n && ui->track_opt == i &&
                                                 ui->track_inside));
-        if (w98) w98_bevel(g, b, pressed);
-        else pt_bevel(g, b, pressed);
+        pt_bevel(g, b, pressed);
         if (o->icon >= 0) icon_draw_themed(g, o->icon, BEVEL_W, b.x, b.y, pressed ? ICON_SELECTED : dis, ui->theme);
         int tw = tx_width(ui->f_tiny, 1, o->label, strlen(o->label));
         int lx = b.x + (43 - tw) / 2;
         if (tw > BEVEL_PITCH - 4) lx = b.x + (BEVEL_W - (BEVEL_PITCH - 4)) / 2;
         tx_draw_fit(g, ui->f_tiny, lx, b.y + 51, BEVEL_PITCH - 4, o->label, fg(ui, dis));
-        if (ui->focus == n && !disabled && i == ui->focus_opt) {
-            if (w98) w98_focus_ring(g, r_out(b, -3));
-            else pt_focus_ring(g, b);
-        }
+        if (ui->focus == n && !disabled && i == ui->focus_opt)
+            pt_focus_ring(g, b);
     }
 }
 

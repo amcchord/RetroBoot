@@ -267,6 +267,11 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
                 "-device", "scsi-cd,scsi-id=3,drive=cd0",
                 "-drive", f"file={safe_path(options.cd_image, 'cd image')},if=none,id=cd0,media=cdrom,readonly=on,format=raw",
             ]
+        else:
+            args += [
+                "-device", "scsi-cd,scsi-id=3,drive=cd0",
+                "-drive", "if=none,id=cd0,media=cdrom,readonly=on",
+            ]
         if options.cd_drive is not None and not (boot_cd and options.boot_cd_drive):
             args += [
                 "-device", "scsi-cd,scsi-id=4,drive=cd1",

@@ -715,7 +715,7 @@ static int describe_fn(rb_node *n, void *ctx)
             cJSON_AddStringToObject(oo, "id", n->opts[i].id);
             rb_rect orr = rr(0, 0, 0, 0);
             if (n->type == N_RADIO) orr = radio_opt_rect(d->ui, n, i);
-            else if (n->type == N_BEVELS) orr = bevel_rect(n, i);
+            else if (n->type == N_BEVELS) orr = bevel_rect(d->ui, n, i);
             else if (n->type == N_LIST && n->icon_view) orr = icons_icon_rect(n, i);   /* the icon */
             else if (n->type == N_LIST) {
                 int vis = i - n->scroll;

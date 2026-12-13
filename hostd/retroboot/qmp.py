@@ -40,6 +40,7 @@ class QMPClient:
         self.greeting: dict | None = None
         self.closed = asyncio.Event()
         self.events: list[dict] = []
+        self.tray_state: dict[str, bool] = {}
 
     @property
     def connected(self) -> bool:
@@ -80,6 +81,11 @@ class QMPClient:
                     self.events.append(msg)
                     if len(self.events) > 500:
                         del self.events[:250]
+                    if msg.get("event") == "DEVICE_TRAY_MOVED":
+                        data = msg.get("data") or {}
+                        dev = data.get("device") or data.get("id")
+                        if isinstance(dev, str) and dev:
+                            self.tray_state[dev] = bool(data.get("tray-open"))
                     for h in list(self.event_handlers):
                         try:
                             h(msg)
@@ -186,6 +192,43 @@ class QMPClient:
         if fmt != "ppm":
             args["format"] = fmt
         await self.execute("screendump", args, timeout=30.0)
+
+    async def query_block(self) -> list[dict]:
+        res = await self.execute("query-block")
+        return list(res) if isinstance(res, list) else []
+
+    async def query_cdrom(self, device: str = "cd0") -> dict | None:
+        for entry in await self.query_block():
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("device") == device:
+                ins = entry.get("inserted")
+                return {
+                    "device": device,
+                    "removable": bool(entry.get("removable", False)),
+                    "tray_open": bool(entry.get("tray_open", False)),
+                    "locked": bool(entry.get("locked", False)),
+                    "inserted": isinstance(ins, dict) and bool(ins),
+                    "file": ins.get("file") if isinstance(ins, dict) else None,
+                    "driver": ins.get("drv") if isinstance(ins, dict) else None,
+                }
+        return None
+
+    async def open_tray(self, device: str = "cd0", force: bool = False) -> None:
+        await self.execute("blockdev-open-tray", {"device": device, "force": bool(force)})
+
+    async def eject_medium(self, device: str = "cd0", force: bool = False) -> None:
+        await self.execute("eject", {"device": device, "force": bool(force)})
+
+    async def change_medium(self, device: str, filename: str, fmt: str = "raw",
+                            force: bool = False, read_only: bool = True) -> None:
+        await self.execute("blockdev-change-medium", {
+            "device": device,
+            "filename": str(filename),
+            "format": fmt,
+            "force": bool(force),
+            "read-only-mode": "read-only" if read_only else "read-write",
+        })
 
 
 # --- Frame analysis ----------------------------------------------------------

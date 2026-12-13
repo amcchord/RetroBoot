@@ -23,6 +23,8 @@ from __future__ import annotations
 
 import asyncio
 import grp
+
+from ..guestnet import slirp_hostfwd_suffix
 import json
 import logging
 import pwd
@@ -87,12 +89,13 @@ def guest_nic_args(settings: dict, paths, machine) -> list[str]:
     adapter = effective_adapter(settings, machine, paths.qemu_package)
     if adapter == "none":
         return ["-nic", "none"]
+    hostfwd = slirp_hostfwd_suffix(settings)
     if adapter == ETHERNET:
-        return ["-nic", "user,model=sungem"]
+        return ["-nic", f"user,model=sungem{hostfwd}"]
     sock = Path(paths.run) / SOCKET_NAME
     if "," in str(sock):
         raise ValueError("AirPort socket path must not contain commas")
-    return ["-nic", "none", "-netdev", "user,id=apnet",
+    return ["-nic", "none", "-netdev", f"user,id=apnet{hostfwd}",
             "-global", "macio-newworld.airport=true", "-global", "retroboot-airport.netdev=apnet",
             "-chardev", f"socket,id=airport0,path={sock},reconnect-ms=1000",
             "-global", "retroboot-airport.chardev=airport0"]

@@ -191,6 +191,17 @@ class ApplyEngine:
             results["remote"] = self.settings.applied["remote.screen"]
         if "machine.cpu_limit" in keys and callable(getattr(self.app, "sync_cpu_limit", None)):
             results["cpu_limit"] = await self.app.sync_cpu_limit("setting")
+        if "media.cd" in keys and getattr(self.app, "supervisor", None) is not None and self.app.supervisor.active:
+            fn = getattr(self.app, "live_cd_apply", None)
+            if callable(fn):
+                from .media import MediaError
+                try:
+                    results["media_cd"] = await fn(self.settings.applied.get("media.cd", "none"))
+                except MediaError as exc:
+                    if exc.code == "not-supported":
+                        results["media_cd"] = {"pending_restart": True}
+                    else:
+                        raise JobFailed(exc.message, None, exc.code) from exc
         if any(k.startswith("developer.") for k in keys):
             from . import devaccess
             results["developer_ssh"] = await devaccess.sync_ssh(
@@ -299,8 +310,23 @@ class ApplyEngine:
         if live:
             confirm_keys = [k for k in live if schema.BY_KEY[k].confirm]
             previous = {k: self.settings.applied[k] for k in confirm_keys}
+            prev_media_cd = self.settings.applied.get("media.cd", "none")
             self.settings.mark_applied(live)
-            result["adapters"] = await self.apply_live_keys(live)
+            try:
+                result["adapters"] = await self.apply_live_keys(live)
+            except JobFailed:
+                if "media.cd" in live:
+                    self.settings.applied["media.cd"] = prev_media_cd
+                    self.settings.store.save()
+                raise
+            if "media.cd" in live and (result.get("adapters") or {}).get("media_cd", {}).get("pending_restart"):
+                # Running QEMU lacks live removable cd0 control: keep previous applied value and
+                # defer media.cd into restart_keys so restart=True restarts cleanly with the new CD.
+                self.settings.applied["media.cd"] = prev_media_cd
+                self.settings.store.save()
+                live = [k for k in live if k != "media.cd"]
+                if "media.cd" not in restart_keys:
+                    restart_keys = list(restart_keys) + ["media.cd"]
             result["applied"] += live
             if confirm_keys:
                 seconds = self.app.cfg.confirm_seconds or max(schema.BY_KEY[k].confirm for k in confirm_keys)

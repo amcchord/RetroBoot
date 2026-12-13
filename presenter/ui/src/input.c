@@ -126,7 +126,7 @@ static int edge_opt(const rb_node *n, int last)
 /* The rectangle of option i of a radio group or a row of bevel buttons (node coordinates). */
 static rb_rect opt_rect(rbui *ui, const rb_node *n, int i)
 {
-    return n->type == N_BEVELS ? bevel_rect(n, i) : radio_opt_rect(ui, n, i);
+    return n->type == N_BEVELS ? bevel_rect(ui, n, i) : radio_opt_rect(ui, n, i);
 }
 
 static void slider_set(rbui *ui, rb_node *n, double v)

@@ -17,6 +17,7 @@ from .util import read_json
 log = logging.getLogger("retroboot.pippin")
 
 FEATURE = "pippin-runtime-1"
+CDDA_FEATURE = "pippin-cdda-1"
 PACKAGE_BIN = "bin/qemu-system-ppc"
 NO_PACKAGE = "This RetroBoot needs an updated PowerPC emulator before it can start Apple Pippin."
 NO_ROM = (
@@ -69,6 +70,14 @@ def package_capable(root: Path) -> bool:
         return False
     features = set(manifest.get("features") or ())
     return {FEATURE, "display-retroboot"}.issubset(features)
+
+
+def package_features(root: Path) -> set[str]:
+    try:
+        manifest = read_json(Path(root) / "manifest.json", 16 * 1024 * 1024)
+    except (OSError, ValueError):
+        return set()
+    return set(manifest.get("features") or ())
 
 
 def supply_rom(machine, paths) -> Path | None:
@@ -206,6 +215,7 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
         "-name", name,
         "-audiodev", audio,
         "-action", "reboot=shutdown",
+        "-rtc", "base=localtime",
         "-qmp", f"unix:{safe_path(paths.qmp_control, 'qmp control', 'output')},server=on,wait=off",
         "-qmp", f"unix:{safe_path(paths.qmp_events, 'qmp events', 'output')},server=on,wait=off",
         "-serial", f"file:{safe_path(paths.serial_log, 'serial log', 'output')}",
@@ -218,17 +228,26 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
         args += ["-qmp", f"unix:{safe_path(options.lab_qmp, 'lab qmp', 'output')},server=on,wait=off"]
 
     cd_path, cd_is_drive = _resolve_active_disc(machine, settings, paths, options)
+    scsi_cd = SCSI_CD_DEVICE
     if cd_path is not None:
         if cd_is_drive:
             drive_arg = f"file.driver=host_cdrom,file.filename={safe_path(cd_path, 'CD-ROM drive', 'device')},if=none,id=cd0,media=cdrom,readonly=on,format=raw"
         else:
             drive_arg = f"file={safe_path(cd_path, 'Pippin disc image')},if=none,id=cd0,media=cdrom,readonly=on,format=raw"
+            if CDDA_FEATURE in package_features(package):
+                cue_sidecar = Path(str(cd_path) + ".cue")
+                if not cue_sidecar.is_file() and cd_path.suffix.lower() != ".cue":
+                    alt_cue = cd_path.with_suffix(".cue")
+                    if alt_cue.is_file():
+                        cue_sidecar = alt_cue
+                if cue_sidecar.is_file() and not os.path.islink(cue_sidecar):
+                    scsi_cd += f",cue={safe_path(cue_sidecar, 'Pippin cue sidecar')}"
     else:
         drive_arg = "if=none,id=cd0,media=cdrom,readonly=on"
 
     args += [
         "-drive", drive_arg,
-        "-device", SCSI_CD_DEVICE,
+        "-device", scsi_cd,
     ]
 
     if options.display_backend == "retroboot":

@@ -151,10 +151,10 @@ class WinpcBackendTests(unittest.TestCase):
             paths.serial_log.parent.mkdir(parents=True, exist_ok=True)
             paths.serial_log.touch()
 
-            for prof, exp_ram, exp_cpu, exp_vga, exp_3d in (
-                ("win311", "16", "486", "cirrus", False),
-                ("win95", "64", "pentium", "std", True),
-                ("win98", "128", "pentium2", "std", True),
+            for prof, exp_ram, exp_cpu, exp_vga, exp_3d, exp_nic_addr in (
+                ("win311", "16", "486", "cirrus", False, "0x3"),
+                ("win95", "64", "pentium", "std", True, "0x4"),
+                ("win98", "128", "pentium2", "std", True, "0x5"),
             ):
                 m = _make_win_machine(root, f"m-{prof}", prof, size_mb=256)
                 opts = LaunchOptions(
@@ -172,13 +172,13 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("-vga") + 1], exp_vga)
                 if exp_3d:
                     want_gl = "on" if prof == "win98" else "off"
-                    self.assertIn(f"voodoo2,gl={want_gl}", argv)
+                    self.assertIn(f"voodoo2,gl={want_gl},addr=0x3", argv)
                 else:
                     self.assertFalse(any("voodoo2" in a for a in argv))
                 if prof == "win98":
                     self.assertIn("pc,acpi=on,vmport=off", argv)
                     self.assertIn("usb-tablet", argv)
-                    self.assertIn("ES1370,audiodev=snd0", argv)
+                    self.assertIn("ES1370,audiodev=snd0,addr=0x4", argv)
                     self.assertIn("rb-battery,chardev=power0", argv)
                     self.assertTrue(any("acpi-rb-battery.aml" in a for a in argv))
                 else:
@@ -187,7 +187,7 @@ class WinpcBackendTests(unittest.TestCase):
                     self.assertIn("sb16,audiodev=snd0", argv)
                     self.assertIn("rb-battery,chardev=power0", argv)
                     self.assertFalse(any("acpi-rb-battery.aml" in a for a in argv))
-                self.assertIn("rb-wifi-pci,netdev=wifi0,chardev=airport0", argv)
+                self.assertIn(f"rb-wifi-pci,netdev=wifi0,chardev=airport0,addr={exp_nic_addr}", argv)
                 self.assertTrue(any("guestfwd=tcp:10.0.2.4:445-tcp:127.0.0.1:44455" in a for a in argv))
                 spec = launch_spec(m, argv, paths, "sess-1", settings, "rbguest", "retroboot")
                 self.assertEqual(spec["family"], WINPC)
@@ -199,6 +199,49 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertEqual(bios["disk_mb"], 256)
                 self.assertEqual(bios["has_3d"], exp_3d)
                 self.assertIn("Windows", bios["os_label"])
+
+    def test_win98_pci_slots_pinned_across_audio_3d_and_extra_disks(self):
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root)
+            paths = Paths(root)
+            paths.ensure()
+            paths.serial_log.parent.mkdir(parents=True, exist_ok=True)
+            paths.serial_log.touch()
+            for idx, extra in enumerate(([], ["d1.img"], ["d1.img", "d2.img"])):
+                m = _make_win_machine(
+                    root,
+                    f"w98-slot-{idx}",
+                    "win98",
+                    size_mb=256,
+                    settings={"winpc_3d": "off"} if idx == 0 else None,
+                )
+                for fn in extra:
+                    (m.dir / fn).write_bytes(b"\x00" * (1024 * 1024))
+                if extra:
+                    m.update_meta(extra_disks=extra)
+                    m = Machine(m.id, m.dir, {**m.meta, "extra_disks": extra})
+                opts = LaunchOptions(
+                    display_backend="retroboot",
+                    win_share_port=44455,
+                    winpc_gl=False,
+                    audio_capable=(idx != 0),
+                    power_socket=paths.run / "power.sock",
+                )
+                settings = schema.defaults({
+                    "network.guest": "nat",
+                    "display.winpc_3d": "off" if idx == 0 else "auto",
+                })
+                argv = build_argv(m, settings, paths, None, opts)
+                self.assertIn("pcnet,netdev=net0,addr=0x5", argv)
+                if idx != 0:
+                    self.assertIn("voodoo2,gl=off,addr=0x3", argv)
+                    self.assertIn("ES1370,audiodev=snd0,addr=0x4", argv)
+                else:
+                    self.assertFalse(any("voodoo2" in a for a in argv))
+                    self.assertFalse(any("ES1370" in a for a in argv))
+                if len(extra) > 1:
+                    self.assertIn("ich9-ahci,id=ahci0,addr=0x6", argv)
 
     def test_pointer_flags_and_usb_overdrive_disabled(self):
         td, root = helpers.scratch()
@@ -813,7 +856,69 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertIn("Windows", fail.message)
                 self.assertNotIn("Mac OS", fail.message)
 
+                # Phase 1B: show_scene sets classic_guest=False for winpc and True for classic Mac
+                from retroboot.panel.controller import DisplaySound, PowerAlert, Printers, RetroBootWindow
+                await app.show_scene("guest")
+                self.assertFalse(app.scene["classic_guest"])
+                self.assertNotIn("absolute_pointer", app.scene)  # default True
+
+                helpers.make_machine(root, "classic-mac")
+                mac_classic = app.machines.get("classic-mac")
+                app.supervisor.machine = mac_classic
+                await app.show_scene("guest")
+                self.assertTrue(app.scene["classic_guest"])
+                app.supervisor.machine = m
+
+                # Phase 1B: RetroBootWindow, PowerAlert, Printers, DisplaySound Win98 UI polish
+                app.supervisor.timeline = lambda: [{"event": "finder_detected", "t": 4.0}]
+                win_scr = RetroBootWindow(app.panel)
+                win_doc = json.dumps(win_scr.doc())
+                self.assertIn("Windows started in 4 s", win_doc)
+                self.assertIn('"winpc"', win_doc)
+
+                pa_doc = json.dumps(PowerAlert(app.panel).doc())
+                self.assertIn("Windows shuts down cleanly first.", pa_doc)
+                self.assertNotIn("Mac OS", pa_doc)
+
+                pr_doc = json.dumps(Printers(app.panel).doc())
+                self.assertIn("RetroBoot Print to PDF", pr_doc)
+                self.assertIn("Enable printing", pr_doc)
+                self.assertIn("Use Printer", pr_doc)
+                self.assertIn("10.0.2.2:9100", pr_doc)
+                self.assertNotIn("Color LaserWriter", pr_doc)
+                self.assertNotIn("Enable Mac printing", pr_doc)
+
+                ds_doc = json.dumps(DisplaySound(app.panel).doc())
+                self.assertNotIn("ATI Radeon", ds_doc)
+
         asyncio.run(run())
+
+    def test_winpc_vgamem_and_rb_display_device(self):
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root, features=["rb-display-1"])
+            paths = Paths(root)
+            paths.ensure()
+            m98 = _make_win_machine(root, "w98d", "win98", size_mb=256)
+            m311 = _make_win_machine(root, "w311d", "win311", size_mb=256)
+            settings = {**schema.defaults(), "display.guest_size": "1280x720"}
+
+            argv98 = build_argv(m98, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())
+            self.assertIn("VGA.vgamem_mb=32", argv98)
+            self.assertIn("rb-display,width=1280,height=720", argv98)
+
+            # Auto geometry uses presenter display mode
+            argv_auto = build_argv(m98, schema.defaults(), paths, {"mode": [1920, 1080]}, LaunchOptions())
+            self.assertIn("rb-display,width=960,height=540", argv_auto)
+
+            # win311 does not attach rb-display
+            argv311 = build_argv(m311, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())
+            self.assertFalse(any("rb-display" in a for a in argv311))
+
+            # Absent rb-display-1 feature omits -device rb-display
+            _make_x86_pkg(root, features=[])
+            argv_nofeat = build_argv(m98, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())
+            self.assertFalse(any("rb-display" in a for a in argv_nofeat))
 
 
 if __name__ == "__main__":

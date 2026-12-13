@@ -76,8 +76,8 @@ Each setting says when it takes effect:
 
 | Kind | Examples | When it takes effect |
 | --- | --- | --- |
-| Live | CPU speed limit, pixel size, Mac screen size, scaling, main display, rotation, swap Command/Option, recovery keys, pointer speed, volume, automatic start, startup indicator, web helper, remote screen | At once |
-| Mac OS restart | Startup machine, memory, processor, time zone, the battery in Mac OS, Mac OS keys, the graphics card, sound on or off, Mac OS networking and adapter, the shared folder, the CD-ROM disc | At the next Mac OS start |
+| Live | CPU speed limit, **CD-ROM disc (live hot-swap/eject)**, pixel size, Mac screen size, scaling, main display, rotation, swap Command/Option, recovery keys, pointer speed, volume, automatic start, startup indicator, web helper, remote screen | At once |
+| Mac OS / Guest restart | Startup machine, memory, processor, time zone, the battery in Mac OS, Mac OS keys, the graphics card, sound on or off, Mac OS networking and adapter, **port forwarding (`network.port_forwards`)**, the shared folder | At the next start |
 | Timed | Display resolution | At once, and goes back after 15 s unless you keep it |
 
 Edits stay a local draft (marked *Edited*) until you click **Apply**. A saved change that needs a restart is marked *Pending*, with *In use now: …* beside it. **Apply and Restart Mac OS** asks Mac OS to restart cleanly through its own Restart. If you'd rather wait, **Apply Without Restarting** saves the change for the next start.
@@ -103,7 +103,7 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 
 ## Machines, checkpoints and media
 
-*Storage & Media* lists your Macs and their checkpoints. It imports machines from the RetroBoot Mac library (checked by SHA-256), from RetroBoot downloads when the computer was installed with their sign-in (each entry names its catalog; earlier versions of a system appear after **Show older versions**), or from an archive file you choose (**Import from a File**), chooses the CD-ROM disc, and turns the shared folder on or off. A checkpoint can only be taken while Mac OS is shut down, so the copy is never half-written.
+*Storage & Media* lists your Macs, Windows PCs, Pippin consoles, and their checkpoints. It imports machines from the RetroBoot library (checked by SHA-256), from RetroBoot downloads when installed with a sign-in (earlier versions appear under **Show older versions**), or from an archive file you choose (**Import from a File**), manages **Additional Hard Drives** (up to 4 extra `.img`/`.dsk`/`.raw`/`.qcow2` drives on supported machine families while stopped), swaps or ejects **CD-ROM** discs live without rebooting, and turns the shared folder on or off. A checkpoint can only be taken while the guest is shut down, so the copy is never half-written.
 
 **Remove…** deletes a Mac with its disk and checkpoints, after a warning that names it and the space it frees; tick the box to confirm. It can't be undone, and the shared folder isn't touched. RetroBoot refuses to remove the Mac that is running, the one chosen to start, or your only Mac, and says why. A power cut during a removal leaves nothing half-deleted: RetroBoot finishes the cleanup at its next start. From 1.6.0 the computer's own Startup Disk window offers the same removal as **Delete…** ([polish](../../hostd/reports/polish-2026-10-13.md#1-remove-a-mac-delete-apiv1machinesid); on the test machines the refusal for the running Mac was checked, and nothing was removed: [fleet7](../../image/reports/fleet7-2026-10-13.md)).
 

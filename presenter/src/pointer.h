@@ -53,3 +53,42 @@ double rb_mouse_dpi(const char *property);
 /* Convert physical travel to a 200-DPI virtual mouse report. */
 bool rb_pointer_native(struct rb_pointer_delta *remainder, const struct rb_mouse_motion *mouse,
                        int override_dpi, double gain, int32_t *x, int32_t *y);
+
+struct rb_guest;
+
+/* Guest pointer routing state shared between presenter.c and unit tests. */
+struct rb_pointer_router {
+    bool classic_guest;
+    bool legacy_mouse;
+    bool relative_supported;
+    bool relative_pointer;
+    bool relative_only;
+    bool native_cursor;
+    bool pointer_dirty;
+    bool pointer_sent;
+    int mouse_dpi;
+    double speed;
+    double gx, gy;
+    struct rb_pointer_delta relative_remainder;
+    struct rb_pointer_delta mouse_remainder;
+    struct rb_pointer_delta rel_at;
+    struct rb_pointer_delta rel_pending;
+    struct rb_pointer_delta rel_frac;
+};
+
+static inline bool rb_pointer_abs_as_relative(const struct rb_pointer_router *r)
+{
+    return r->relative_only && r->relative_pointer;
+}
+
+void rb_pointer_router_set_classic(struct rb_pointer_router *r, bool classic_guest);
+void rb_pointer_router_set_legacy_mouse(struct rb_pointer_router *r, bool legacy_mouse);
+void rb_pointer_router_clamp(struct rb_pointer_router *r, int guest_w, int guest_h, bool has_surface);
+bool rb_pointer_router_send(struct rb_pointer_router *r, struct rb_guest *guest, bool can_send,
+                            int guest_w, int guest_h, bool *need_rel_report);
+void rb_pointer_router_motion(struct rb_pointer_router *r, struct rb_guest *guest, bool guest_active,
+                              bool has_surface, int guest_w, int guest_h, double dx, double dy,
+                              double ratio, const struct rb_mouse_motion *mouse, bool *need_rel_report);
+void rb_pointer_router_motion_abs(struct rb_pointer_router *r, bool update_guest, double gx, double gy);
+const char *rb_pointer_router_nudge(struct rb_pointer_router *r, struct rb_guest *guest,
+                                    int guest_w, int guest_h, int *nudge_x, int *nudge_y, int *nudge_rel);

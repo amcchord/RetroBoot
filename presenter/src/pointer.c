@@ -1,4 +1,5 @@
 #include "pointer.h"
+#include "guest.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -206,4 +207,150 @@ bool rb_pointer_native(struct rb_pointer_delta *remainder, const struct rb_mouse
      * owns acceleration, so this conversion uses neither velocity nor screen fit. */
     double dpi = override_dpi ? override_dpi : mouse->dpi;
     return rb_pointer_relative(remainder, mouse->dx, mouse->dy, gain, dpi / 200, x, y);
+}
+
+void rb_pointer_router_set_classic(struct rb_pointer_router *r, bool classic_guest)
+{
+    r->classic_guest = classic_guest;
+    if (!classic_guest) {
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+    }
+}
+
+void rb_pointer_router_set_legacy_mouse(struct rb_pointer_router *r, bool legacy_mouse)
+{
+    r->legacy_mouse = legacy_mouse;
+    if (!legacy_mouse || !r->classic_guest) {
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+    }
+}
+
+void rb_pointer_router_clamp(struct rb_pointer_router *r, int guest_w, int guest_h, bool has_surface)
+{
+    double maxx = has_surface && guest_w > 0 ? guest_w - 1 : 0;
+    double maxy = has_surface && guest_h > 0 ? guest_h - 1 : 0;
+    if (r->gx < 0) r->gx = 0;
+    if (r->gy < 0) r->gy = 0;
+    if (r->gx > maxx) r->gx = maxx;
+    if (r->gy > maxy) r->gy = maxy;
+}
+
+bool rb_pointer_router_send(struct rb_pointer_router *r, struct rb_guest *guest, bool can_send,
+                            int guest_w, int guest_h, bool *need_rel_report)
+{
+    if (need_rel_report)
+        *need_rel_report = false;
+    if (!r->pointer_dirty)
+        return false;
+    r->pointer_dirty = false;
+    r->relative_remainder = (struct rb_pointer_delta){0};
+    if (can_send && guest) {
+        if (rb_pointer_abs_as_relative(r)) {
+            struct rb_pointer_delta move;
+            if (rb_pointer_abs_to_rel(&r->rel_at, r->gx, r->gy, guest_w, guest_h, r->speed, &move)) {
+                r->rel_pending.x += move.x;
+                r->rel_pending.y += move.y;
+                if (need_rel_report)
+                    *need_rel_report = true;
+            }
+        } else {
+            rb_guest_send_pointer(guest, (uint32_t)r->gx, (uint32_t)r->gy);
+        }
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+        r->pointer_sent = true;
+        return true;
+    }
+    return false;
+}
+
+void rb_pointer_router_motion(struct rb_pointer_router *r, struct rb_guest *guest, bool guest_active,
+                              bool has_surface, int guest_w, int guest_h, double dx, double dy,
+                              double ratio, const struct rb_mouse_motion *mouse, bool *need_rel_report)
+{
+    if (need_rel_report)
+        *need_rel_report = false;
+    if (!r->classic_guest && r->native_cursor) {
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+    }
+    bool g = guest_active && has_surface && guest;
+    bool native = g && mouse && r->legacy_mouse && r->classic_guest && r->relative_supported;
+    if (native) {
+        rb_pointer_router_send(r, guest, g, guest_w, guest_h, need_rel_report);
+        int32_t x, y;
+        if (rb_pointer_native(&r->mouse_remainder, mouse, r->mouse_dpi, r->speed, &x, &y)) {
+            r->native_cursor = true;
+            r->pointer_sent = false;
+            rb_guest_send_relative(guest, x, y);
+        }
+    } else {
+        if (!r->native_cursor) {
+            r->gx += dx * r->speed / ratio;
+            r->gy += dy * r->speed / ratio;
+            rb_pointer_router_clamp(r, guest_w, guest_h, has_surface);
+        }
+        if (g && (rb_pointer_abs_as_relative(r) || r->native_cursor)) {
+            rb_pointer_router_send(r, guest, g, guest_w, guest_h, need_rel_report);
+            int32_t x, y;
+            if (rb_pointer_relative(&r->relative_remainder, dx, dy, r->speed, ratio, &x, &y)) {
+                rb_guest_send_relative(guest, x, y);
+                if (rb_pointer_abs_as_relative(r)) {
+                    double mx = x, my = y;
+                    if (!r->classic_guest)
+                        rb_osx_report_move(x, y, &mx, &my);
+                    rb_pointer_rel_track(&r->rel_at, mx, my, guest_w, guest_h);
+                }
+            }
+        } else if (!r->native_cursor) {
+            r->relative_remainder = (struct rb_pointer_delta){0};
+            r->pointer_dirty = true;
+        }
+    }
+}
+
+void rb_pointer_router_motion_abs(struct rb_pointer_router *r, bool update_guest, double gx, double gy)
+{
+    if (!r->classic_guest && r->native_cursor) {
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+    }
+    if (update_guest) {
+        r->gx = gx;
+        r->gy = gy;
+        r->pointer_dirty = true;
+    }
+}
+
+const char *rb_pointer_router_nudge(struct rb_pointer_router *r, struct rb_guest *guest,
+                                    int guest_w, int guest_h, int *nudge_x, int *nudge_y, int *nudge_rel)
+{
+    enum { NUDGE_REL_PX = 4 };
+    if (!r->classic_guest && r->native_cursor) {
+        r->native_cursor = false;
+        r->mouse_remainder = (struct rb_pointer_delta){0};
+    }
+    if (r->native_cursor)
+        return "guest owns the cursor position";
+    int x = (int)lround(r->gx), y = (int)lround(r->gy);
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x >= guest_w) x = guest_w - 1;
+    if (y >= guest_h) y = guest_h - 1;
+    int nx = x + 1 < guest_w ? x + 1 : (x > 0 ? x - 1 : x);
+    *nudge_x = x;
+    *nudge_y = y;
+    *nudge_rel = 0;
+    if (rb_pointer_abs_as_relative(r)) {
+        *nudge_x = (int)lround(r->rel_at.x);
+        *nudge_y = (int)lround(r->rel_at.y);
+        int step = *nudge_x + NUDGE_REL_PX < guest_w ? NUDGE_REL_PX : -NUDGE_REL_PX;
+        *nudge_rel = -step;
+        rb_guest_send_relative(guest, step, 0);
+        return NULL;
+    }
+    rb_guest_send_pointer(guest, (uint32_t)nx, (uint32_t)y);
+    return NULL;
 }

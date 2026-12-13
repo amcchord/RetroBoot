@@ -2023,9 +2023,66 @@ static void test_win98_theme(void)
     CHECK(icon_get_themed("sun_low", 16, RBUI_THEME_WIN98) != NULL, "win98 sun_low present");
     CHECK(icon_get_themed("sun_high", 16, RBUI_THEME_WIN98) != NULL, "win98 sun_high present");
 
+    /* Win98 push buttons: 23px height and >= 75px min width */
+    int okr[4] = {0};
+    CHECK(widget_rect(ui, "ok", okr) && okr[2] >= W98_BUTTON_MIN_W && okr[3] == W98_BUTTON_H,
+          "win98 button size %dx%d (expect >=75x23)", okr[2], okr[3]);
+
     /* Switching theme via rbui_set_theme updates layout cleanly */
     rbui_set_theme(ui, RBUI_THEME_PLATINUM);
     CHECK(rbui_get_theme(ui) == RBUI_THEME_PLATINUM, "switched back to platinum");
+    CHECK(widget_rect(ui, "ok", okr) && okr[2] >= RB_BUTTON_MIN_W && okr[2] < W98_BUTTON_MIN_W &&
+          okr[3] == RB_BUTTON_H, "platinum button size restored %dx%d", okr[2], okr[3]);
+
+    /* Win98 Property Sheet tabs (N_BEVELS in N_BAND) and icon view selection */
+    const char *w98_tabs_doc =
+        "{\"id\":\"ds\",\"theme\":\"win98\",\"kind\":\"window\",\"title\":\"Display & Sound\",\"width\":507,\"items\":["
+        "{\"type\":\"band\",\"height\":76,\"rule\":\"bottom\",\"items\":["
+        "{\"type\":\"icon\",\"icon\":\"display\",\"size\":64,\"x\":10,\"y\":4},"
+        "{\"type\":\"bevels\",\"id\":\"page\",\"value\":\"monitor\",\"x\":89,\"y\":10,\"items\":["
+        "{\"id\":\"monitor\",\"label\":\"Monitor\",\"icon\":\"monitor_page\"},"
+        "{\"id\":\"sound\",\"label\":\"Sound\",\"icon\":\"sound_page\"},"
+        "{\"id\":\"keys\",\"label\":\"Keyboard\",\"icon\":\"keyboard\",\"disabled\":true}]}]},"
+        "{\"type\":\"list\",\"id\":\"panes\",\"view\":\"icons\",\"columns\":3,\"value\":\"disp\","
+        "\"items\":[{\"id\":\"disp\",\"label\":\"Display\",\"icon\":\"display\"},"
+        "{\"id\":\"snd\",\"label\":\"Sound\",\"icon\":\"sound\"}]}"
+        "]}";
+    CHECK(set(ui, w98_tabs_doc) == 0, "win98 tabs+icons doc accepted");
+    rbui_render(ui, px, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    rb_node *tabs = node_by_id(ui->doc.root, "page");
+    CHECK(tabs != NULL, "tabs node found");
+    if (tabs) {
+        rb_rect t0 = ui_node_screen(ui, tabs, bevel_rect(ui, tabs, 0));
+        rb_rect t1 = ui_node_screen(ui, tabs, bevel_rect(ui, tabs, 1));
+        rb_rect t2 = ui_node_screen(ui, tabs, bevel_rect(ui, tabs, 2));
+        CHECK(t0.h == W98_TAB_H && t1.h == W98_TAB_H - 2, "active tab taller (%d vs %d)", t0.h, t1.h);
+        CHECK(t1.x >= t0.x + t0.w && t2.x >= t1.x + t1.w, "tabs laid out side by side");
+        /* Active tab bottom covers divider with W98_FACE; inactive tab sits above #FFFFFF/#808080 divider */
+        CHECK((px[(t0.y + t0.h) * 640 + t0.x + t0.w / 2] & 0xFFFFFFu) == W98_FACE,
+              "active tab flush over divider");
+        CHECK((px[(t0.y + t0.h) * 640 + t1.x + t1.w / 2] & 0xFFFFFFu) == W98_HILITE &&
+              (px[(t0.y + t0.h + 1) * 640 + t1.x + t1.w / 2] & 0xFFFFFFu) == W98_SHADOW,
+              "tab strip divider under inactive tab is #FFFFFF/#808080");
+        /* Click second tab switches selection */
+        click(ui, t1.x + t1.w / 2, t1.y + t1.h / 2);
+        CHECK(strstr(ev_last(&e), "\"id\":\"page\"") && strstr(ev_last(&e), "\"value\":\"sound\""),
+              "click switches win98 tab: %s", ev_last(&e));
+        int prev_ev = e.n;
+        click(ui, t2.x + t2.w / 2, t2.y + t2.h / 2);
+        CHECK(e.n == prev_ev, "disabled win98 tab ignored");
+    }
+    /* Selected icon in Win98 icon view uses 50% #000080 tint and #000080 label box */
+    rb_node *panes = node_by_id(ui->doc.root, "panes");
+    CHECK(panes != NULL, "icons list found");
+    if (panes) {
+        rb_rect ic0 = ui_node_screen(ui, panes, icons_icon_rect(panes, 0));
+        int navy_px = 0;
+        for (int yy = ic0.y; yy < ic0.y + ic0.h; ++yy)
+            for (int xx = ic0.x; xx < ic0.x + ic0.w; ++xx)
+                if ((px[yy * 640 + xx] & 0xFFFFFFu) == W98_NAVY) ++navy_px;
+        CHECK(navy_px >= 20, "selected win98 icon has #000080 checkerboard tint (%d px)", navy_px);
+    }
+
     free(px);
     ev_clear(&e);
     rbui_free(ui);

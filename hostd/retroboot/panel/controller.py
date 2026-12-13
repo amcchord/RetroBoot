@@ -434,7 +434,10 @@ class JobScreen(Screen):
 
 def _guest_noun(app, machine=None) -> str:
     sup = getattr(app, "supervisor", None)
-    m = machine or (sup.machine if sup and sup.active and sup.machine is not None else (sup.active_machine() if sup else None))
+    sup_m = getattr(sup, "machine", None) if sup is not None else None
+    sup_active = bool(getattr(sup, "active", False)) if sup is not None else False
+    active_fn = getattr(sup, "active_machine", None) if sup is not None else None
+    m = machine or (sup_m if sup_active and sup_m is not None else (active_fn() if callable(active_fn) else None))
     if m is not None and getattr(m, "winpc", False):
         return "Windows"
     if m is None and getattr(app, "active_ui_theme", lambda: "platinum")() == "win98":
@@ -593,7 +596,7 @@ class RetroBootWindow(Screen):
     def _diagnostics_summary(self) -> str:
         t = {e["event"]: e["t"] for e in self.app.supervisor.timeline()}
         if "finder_detected" in t:
-            return f"Mac OS started in {t['finder_detected']:.0f} s"
+            return f"{_guest_noun(self.app)} started in {t['finder_detected']:.0f} s"
         return f"RetroBoot {__version__}"
 
     def _speed_summary(self) -> str:
@@ -627,6 +630,30 @@ class RetroBootWindow(Screen):
                 return str(hit.get("description") or hit.get("name") or qname)
             return qname
         return "Save as PDF"
+
+    def _cdrom_summary(self) -> str:
+        sup = self.app.supervisor
+        media = getattr(self.app, "media", None)
+        cur = None
+        if sup.active and media is not None and getattr(media, "inserted", None):
+            cur = media.inserted
+        else:
+            val = self.app.settings.applied.get("media.cd", "none")
+            cur = None if not val or val == "none" else val
+        if not cur:
+            return "Empty"
+        if isinstance(cur, str) and cur.startswith("drive:"):
+            opt = getattr(self.app, "optical", None)
+            if opt is not None and hasattr(opt, "find"):
+                drv = opt.find(cur)
+                if drv and drv.get("label"):
+                    return str(drv["label"])
+            return "Physical disc"
+        if media is not None and hasattr(media, "item"):
+            it = media.item(cur)
+            if it and it.get("label"):
+                return str(it["label"])
+        return str(cur)
 
     def _is_pippin(self) -> bool:
         sup = self.app.supervisor
@@ -665,6 +692,7 @@ class RetroBootWindow(Screen):
                 rows.append(ui.row("installer", "Start Installer", "RetroBoot's installer on this card", "cd"))
             return rows
         rows = [ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
+                ui.row("cdrom", "CD-ROM Drive…", self._cdrom_summary(), "cd"),
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
                 ui.row("keyboard", "Keyboard & Mouse", self._keyboard_summary(), "keyboard"),
                 ui.row("speed", "Speed Limit", self._speed_summary(), "chip"),
@@ -703,8 +731,9 @@ class RetroBootWindow(Screen):
         host = self.cpu.sample()
         m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
         idle = "Paused" if sup.paused else "Not running" if not sup.active else None
+        guest_icon = "winpc" if (m is not None and getattr(m, "winpc", False)) else "mac"
         out.append(ui.meters(
-            ui.meter(m.name if m else _guest_noun(app), f"{round(mac * 100)}%" if mac is not None else idle, mac, "mac"),
+            ui.meter(m.name if m else _guest_noun(app), f"{round(mac * 100)}%" if mac is not None else idle, mac, guest_icon),
             ui.meter(f"All {cores} processors" if cores and cores > 1 else "Processor",
                      f"{round(host * 100)}%" if host is not None else None, host, "chip")))
         u = app.updates.public()
@@ -825,6 +854,10 @@ class RetroBootWindow(Screen):
         self.selected = None
         if pane == "disk":
             await p.show(StartupDisk(p, back=p.show_recovery))
+        elif pane == "cdrom":
+            screen = CdRomDrive(p, back=p.show_recovery)
+            await screen._load()
+            await p.show(screen)
         elif pane == "download":
             await p.show(CatalogList(p, back=p.show_recovery, then=after_download))
         elif pane == "update":
@@ -875,7 +908,7 @@ class RetroBootWindow(Screen):
             await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
-PANES = ("disk", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
+PANES = ("disk", "cdrom", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
          "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 
@@ -1217,10 +1250,12 @@ class Stopped(Screen):
         self.message = message
 
     def doc(self):
-        return ui.alert(self.doc_id, "note", self.message, "Start Mac OS again, or power off this computer.",
+        noun = _guest_noun(self.app)
+        return ui.alert(self.doc_id, "note", self.message, f"Start {noun} again, or power off this computer.",
                         ui.buttons(ui.btn("poweroff", "Power Off"), ui.btn("start", "Start Up", default=True)))
 
     async def action(self, id, values):
+        noun = _guest_noun(self.app)
         if id == "start":
             m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
             miss = _missing_rom_for_machine(self.app, m)
@@ -1229,11 +1264,11 @@ class Stopped(Screen):
                 await self.panel.show(RomDownloadScreen(
                     self.panel, kind=miss, back=lambda: self.panel.show(self),
                     on_ready=lambda: self.panel.start_job(
-                        lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS", self._after),
+                        lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {noun}", self._after),
                     machine_name=m.name if m else None,
                 ))
                 return
-            await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
+            await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {noun}",
                                        self._after)
         elif id == "poweroff":
             await self.app.supervisor.poweroff("panel")
@@ -1244,7 +1279,8 @@ class Stopped(Screen):
         if job.state == SUCCEEDED:
             await self.panel.close()
         else:
-            await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
+            noun = _guest_noun(self.app)
+            await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
 class PowerAlert(Screen):
@@ -1260,10 +1296,17 @@ class PowerAlert(Screen):
     def doc(self):
         machine = getattr(self.app.supervisor, "machine", None)
         osx = bool(getattr(machine, "osx", False))
+        winpc = bool(getattr(machine, "winpc", False))
+        detail = None
+        if self.app.supervisor.active:
+            if winpc:
+                detail = "Windows shuts down cleanly first."
+            elif osx:
+                detail = "Mac OS X shuts down first, as if you chose Shut Down from the Apple menu."
+            else:
+                detail = "Mac OS shuts down first, as if you chose Shut Down from the Special menu."
         return ui.alert(self.doc_id, "caution", "Do you want to shut down this computer?",
-                        ("Mac OS X shuts down first, as if you chose Shut Down from the Apple menu." if osx else
-                         "Mac OS shuts down first, as if you chose Shut Down from the Special menu.")
-                        if self.app.supervisor.active else None,
+                        detail,
                         ui.buttons(ui.btn("restart", "Restart"), ui.btn("cancel", "Cancel"),
                                    ui.btn("shutdown", "Shut Down", default=True)))
 
@@ -1272,10 +1315,11 @@ class PowerAlert(Screen):
         if id == "cancel":
             await (self.back() if self.back else self.panel.close())
         elif sup.active or sup.launch_pending:
-            # A running (or about to start) Mac OS gets the ordinary clean path.
+            # A running (or about to start) guest gets the ordinary clean path.
             kind = "restart" if id == "restart" else "shutdown"
+            noun = _guest_noun(self.app)
             await self.panel.start_job(lambda: self.app.lifecycle_job(kind, poweroff=True, origin="panel"),
-                                       "Shutting down" if kind == "shutdown" else "Restarting Mac OS",
+                                       "Shutting down" if kind == "shutdown" else f"Restarting {noun}",
                                        self._after, allow_force=True)
         elif id == "shutdown":
             await sup.poweroff("panel")
@@ -1979,11 +2023,21 @@ class Printers(Screen):
             return qname
         return target
 
+    def _is_winpc(self) -> bool:
+        sup = getattr(self.app, "supervisor", None)
+        m = (sup.machine if sup and sup.active and sup.machine is not None else sup.active_machine()) if sup else None
+        if m is not None and getattr(m, "winpc", False):
+            return True
+        if getattr(sup, "family", None) == "winpc":
+            return True
+        return m is None and getattr(self.app, "active_ui_theme", lambda: "platinum")() == "win98"
+
     def doc(self):
         s = self.app.settings.applied
         enabled = bool(s.get("printer.enabled", False))
         target = str(s.get("printer.target") or "pdf")
         keep_pdf = bool(s.get("printer.keep_pdf", False))
+        winpc = self._is_winpc()
         printer_srv = getattr(self.app, "printer", None)
         pub = printer_srv.public() if printer_srv is not None and callable(getattr(printer_srv, "public", None)) else {}
         running = bool(pub.get("running", enabled))
@@ -2004,18 +2058,27 @@ class Printers(Screen):
         if self.selected not in valid_ids:
             self.selected = target if target in valid_ids else "pdf"
 
+        header_name = "RetroBoot Print to PDF" if winpc else "Color LaserWriter 12/600 PS"
+        off_text = "Printing is turned off." if winpc else "Mac printing is turned off."
+        if winpc:
+            hint_text = ("Windows prints via “RetroBoot Print to PDF” (10.0.2.2:9100)." if enabled else
+                         "Check “Enable printing” below to print to PDF or a configured printer.")
+        else:
+            hint_text = ("Mac OS 9 auto-adds “RetroBoot Printer” (10.0.2.2, AppleTalk off)." if enabled else
+                         "Check “Enable Mac printing” below to print from Mac OS to PDF or a configured printer.")
+        enable_label = "Enable printing" if winpc else "Enable Mac printing"
+        use_label = "Use Printer" if winpc else "Use for Mac"
+
         items = [
             ui.columns(
                 ui.icon("printer", 32),
                 ui.stack(
-                    ui.text(f"Color LaserWriter 12/600 PS: {status_word}", "emphasis"),
-                    ui.text(f"Active output: {active_label}" if enabled else "Mac printing is turned off.", "small"),
-                    ui.text("Mac OS 9 auto-adds “RetroBoot Printer” (10.0.2.2, AppleTalk off)." if enabled else
-                            "Check “Enable Mac printing” below to print from Mac OS to PDF or a configured printer.",
-                            "small"),
+                    ui.text(f"{header_name}: {status_word}", "emphasis"),
+                    ui.text(f"Active output: {active_label}" if enabled else off_text, "small"),
+                    ui.text(hint_text, "small"),
                 ),
             ),
-            ui.checkbox("enabled", "Enable Mac printing", enabled),
+            ui.checkbox("enabled", enable_label, enabled),
             ui.lst("target", rows, self.selected, rows=5),
         ]
         if not self.cups_available:
@@ -2029,7 +2092,7 @@ class Printers(Screen):
             items.append(ui.text(self.error, "emphasis"))
         is_cups_sel = bool(self.selected and self.selected.startswith("cups:") and self.cups_available)
         items.append(ui.buttons(
-            ui.btn("use", "Use for Mac", disabled=not self.selected or self.selected == target),
+            ui.btn("use", use_label, disabled=not self.selected or self.selected == target),
             ui.btn("test", "Test Page", disabled=(not self.selected) or (not enabled)),
             ui.btn("remove", "Remove…", disabled=not is_cups_sel),
         ))
@@ -2042,6 +2105,7 @@ class Printers(Screen):
 
     async def change(self, id, value):
         self.error = None
+        winpc = self._is_winpc()
         if id == "target":
             self.selected = str(value) if value else None
             await self.panel.refresh()
@@ -2056,10 +2120,13 @@ class Printers(Screen):
                 sup = getattr(self.app, "supervisor", None)
                 running_guest = bool(sup and getattr(sup, "active", False))
                 auto_setup = bool(self.app.settings.applied.get("printer.mac_auto_setup", True))
-                self.notice = ("Mac printing enabled. Restart Mac OS to auto-add “RetroBoot Printer”."
-                               if running_guest and auto_setup else "Mac printing enabled.")
+                if winpc:
+                    self.notice = "Printing enabled."
+                else:
+                    self.notice = ("Mac printing enabled. Restart Mac OS to auto-add “RetroBoot Printer”."
+                                   if running_guest and auto_setup else "Mac printing enabled.")
             else:
-                self.notice = "Mac printing turned off."
+                self.notice = "Printing turned off." if winpc else "Mac printing turned off."
             await self.panel.refresh()
 
     async def action(self, id, values):
@@ -2074,7 +2141,8 @@ class Printers(Screen):
         sel = self.selected
         if id == "use" and sel:
             await _apply_printer_settings(self.app, {"printer.target": sel})
-            self.notice = f"Mac OS now prints to {self._active_output_label(sel)}."
+            noun = "Windows" if self._is_winpc() else "Mac OS"
+            self.notice = f"{noun} now prints to {self._active_output_label(sel)}."
             await p.refresh()
         elif id == "test" and sel:
             await self._test_page(sel)
@@ -2785,6 +2853,7 @@ class DisplaySound(Screen):
         gfx = app.graphics.ui_context()
         startup_mac = app.machines.get(v.get("machine.active"))
         quadra = startup_mac is not None and startup_mac.quadra
+        is_winpc = startup_mac is not None and getattr(startup_mac, "winpc", False)
         is_g5 = startup_mac is not None and getattr(startup_mac, "family", None) == "powermac-g5"
         from .g5_oobe import (
             CARD_TO_ROM_KIND,
@@ -2839,7 +2908,7 @@ class DisplaySound(Screen):
                 gfx_note = f"Mac OS uses {w} × {h} with the ATI Radeon. Takes effect when Mac OS restarts."
             else:
                 gfx_note = "For 3D games and programs. Takes effect when Mac OS restarts."
-            graphics = None if quadra else ui.stack(
+            graphics = None if (quadra or is_winpc) else ui.stack(
                 ui.checkbox("display.graphics", "3D acceleration (ATI Radeon)", ati_on,
                             disabled=not gfx.get("available") and not ati_on),
                 ui.text(gfx_note, "small") if gfx_note else None,
@@ -2873,9 +2942,10 @@ class DisplaySound(Screen):
     def _sound_page(self, v: dict, caps: dict) -> list:
         chime_opts = _choice_items("audio.startup_chime", STARTUP_CHIME_LABELS)
         output_opts = self._sound_outputs()
+        noun = _guest_noun(self.app)
         return [ui.group("Sound Output", [
-            ui.checkbox("audio.enabled", "Play Mac OS sound", v["audio.enabled"]),
-            ui.text("Takes effect when Mac OS restarts.", "small"),
+            ui.checkbox("audio.enabled", f"Play {noun} sound", v["audio.enabled"]),
+            ui.text(f"Takes effect when {noun} restarts.", "small"),
             ui.popup("audio.startup_chime", "Startup chime:", chime_opts, str(v.get("audio.startup_chime", "auto"))),
             ui.popup("audio.output", "Sound output:", output_opts, str(v.get("audio.output", "auto"))),
             ui.popup("speakers.output", "Output:", [("speaker", "Speakers and headphones"),
@@ -2958,11 +3028,12 @@ class DisplaySound(Screen):
         # "Apply and Restart" is offered as soon as one is ticked
         pending = pending or [k for k, val in v.items() if k in schema.BY_KEY and
                               schema.BY_KEY[k].apply == schema.GUEST_RESTART and val != app.settings.desired.get(k)]
+        noun = _guest_noun(app)
         if self.notice and not self.error:
-            items.append(ui.text(self.notice + (" Some take effect when Mac OS restarts."
+            items.append(ui.text(self.notice + (f" Some take effect when {noun} restarts."
                                                 if pending and app.supervisor.active else ""), "small"))
         elif pending and app.supervisor.active:
-            items.append(ui.text("Some changes take effect when Mac OS restarts.", "small"))
+            items.append(ui.text(f"Some changes take effect when {noun} restarts.", "small"))
         if self.error:
             items.append(ui.text(self.error, "emphasis"))
         # Sound's Main Volume, applied as it moves; Mute where the mixer has a switch.
@@ -4118,6 +4189,183 @@ class ConfirmDelete(Screen):
         else:
             await self.panel.message("caution", f"“{self.machine.name}” was not deleted.", job.message,
                                      then=lambda: self.disk.reopen())
+
+
+class CdRomDrive(Screen):
+    """Live CD-ROM / DVD-ROM drive controls: insert, swap, eject, and Force Eject on lock."""
+    doc_id = "cdrom-drive"
+    tick = 2.0
+
+    def __init__(self, panel, back):
+        super().__init__(panel)
+        self.back = back
+        self.cdrom: dict = {
+            "inserted": None,
+            "label": None,
+            "tray_open": False,
+            "tray_locked": False,
+            "live_supported": False,
+            "active_device": None,
+            "guest_active": False,
+            "paused": False,
+        }
+        self.sources: list[dict] = []
+        self.selected: str = "none"
+        self.notice: str | None = None
+        self.locked_action: tuple[str, str | None] | None = None  # ("eject", None) | ("change", cd_id)
+
+    async def on_tick(self):
+        await self._load()
+        if self.panel.screen is self and self.panel.visible:
+            await self.panel.refresh()
+
+    async def _load(self):
+        app = self.app
+        opt = getattr(app, "optical", None)
+        drives = await asyncio.to_thread(opt.list) if (opt is not None and opt.present()) else []
+        sup = app.supervisor
+        if hasattr(sup, "cd_sources"):
+            self.sources = sup.cd_sources(drives)
+        else:
+            self.sources = []
+        if callable(getattr(app, "live_cd_state", None)):
+            try:
+                self.cdrom = await app.live_cd_state()
+            except Exception:  # noqa: BLE001
+                pass
+        valid_ids = {"none"} | {s["id"] for s in self.sources}
+        if self.selected not in valid_ids:
+            cur = self.cdrom.get("inserted") if sup.active else app.settings.applied.get("media.cd", "none")
+            self.selected = cur if cur in valid_ids else "none"
+
+    def _current_id(self) -> str:
+        sup = self.app.supervisor
+        if sup.active:
+            return self.cdrom.get("inserted") or "none"
+        val = self.app.settings.applied.get("media.cd", "none")
+        return val or "none"
+
+    def doc(self):
+        sup = self.app.supervisor
+        cur = self._current_id()
+        cur_label = self.cdrom.get("label") if sup.active else None
+        if not cur_label and cur != "none":
+            hit = next((s for s in self.sources if s["id"] == cur), None)
+            cur_label = hit["label"] if hit else cur
+        status_parts = []
+        if cur != "none":
+            status_parts.append(f"Inserted: {cur_label}")
+        else:
+            status_parts.append("No disc inserted")
+        if sup.active:
+            if self.cdrom.get("paused"):
+                status_parts.append("Guest paused")
+            elif self.cdrom.get("tray_locked"):
+                status_parts.append("In use by guest (tray locked)")
+            elif self.cdrom.get("tray_open"):
+                status_parts.append("Tray open")
+            elif self.cdrom.get("live_supported"):
+                status_parts.append("Live swap ready")
+            else:
+                status_parts.append("Changes apply on restart")
+        else:
+            status_parts.append("Applies at next startup")
+
+        items = [
+            ui.columns(
+                ui.icon("cd", 32),
+                ui.stack(
+                    ui.text("CD-ROM Drive", "emphasis"),
+                    ui.text(" · ".join(status_parts)),
+                ),
+            )
+        ]
+        rows = [ui.row("none", "No disc (Empty)", "Eject or leave drive empty", "cd", checked=cur == "none")]
+        for s in self.sources:
+            rows.append(ui.row(s["id"], s["title"], s["where"], "cd", checked=cur == s["id"]))
+        items.append(ui.lst("cd", rows, self.selected, rows=5))
+        if self.notice:
+            items.append(ui.text(self.notice, "small"))
+
+        force_btn = None
+        if self.locked_action is not None:
+            action_kind, _ = self.locked_action
+            force_label = "Force Eject" if action_kind == "eject" else "Force Replace"
+            force_btn = ui.btn("force", force_label, align="left")
+
+        can_eject = cur != "none" and not self.cdrom.get("paused")
+        can_swap = self.selected != cur and not self.cdrom.get("paused")
+        swap_label = "Eject" if self.selected == "none" else ("Swap Disc" if cur != "none" else "Insert Disc")
+        items.append(ui.buttons(
+            ui.btn("eject", "Eject", align="left", disabled=not can_eject),
+            force_btn,
+            ui.btn("swap", swap_label, disabled=not can_swap),
+            ui.btn("cancel", "Done", default=True),
+        ))
+        return ui.window(self.doc_id, "CD-ROM Drive", items, width=520)
+
+    async def change(self, id, value):
+        if id == "cd":
+            self.selected = value or "none"
+            self.notice = None
+            self.locked_action = None
+            await self.panel.refresh()
+
+    async def action(self, id, values):
+        if id == "cancel":
+            await self.back()
+            return
+        from ..media import MediaError
+        if id == "eject":
+            await self._run_eject(force=False)
+        elif id == "swap":
+            target = (values or {}).get("cd") or self.selected
+            if target == "none":
+                await self._run_eject(force=False)
+            else:
+                await self._run_change(target, force=False)
+        elif id == "force" and self.locked_action is not None:
+            kind, target = self.locked_action
+            if kind == "eject":
+                await self._run_eject(force=True)
+            elif target:
+                await self._run_change(target, force=True)
+
+    async def _run_eject(self, *, force: bool):
+        from ..media import MediaError
+        try:
+            res = await self.app.live_cd_eject(force=force, origin="panel")
+            self.cdrom = res["cdrom"]
+            self.selected = "none"
+            self.locked_action = None
+            self.notice = "Disc ejected."
+        except MediaError as exc:
+            if exc.code == "tray-locked":
+                self.locked_action = ("eject", None)
+                self.cdrom["tray_locked"] = True
+            else:
+                self.locked_action = None
+            self.notice = exc.message
+        await self._load()
+        await self.panel.refresh()
+
+    async def _run_change(self, target: str, *, force: bool):
+        from ..media import MediaError
+        try:
+            res = await self.app.live_cd_change(target, force=force, origin="panel")
+            self.cdrom = res["cdrom"]
+            self.selected = target
+            self.locked_action = None
+            self.notice = f"Inserted {self.cdrom.get('label') or target}."
+        except MediaError as exc:
+            if exc.code == "tray-locked":
+                self.locked_action = ("change", target)
+                self.cdrom["tray_locked"] = True
+            else:
+                self.locked_action = None
+            self.notice = exc.message
+        await self._load()
+        await self.panel.refresh()
 
 
 class StartFromCD(Screen):

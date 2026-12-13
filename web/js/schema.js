@@ -156,6 +156,11 @@ function normalizeDef(d, caps, capsKnown) {
     group: d.group || null,
     warningValues: d.warning_values || null,
     advanced: !!d.advanced,
+    maxItems: d.max_items != null ? Number(d.max_items) : null,
+    reservedPorts: Array.isArray(d.reserved_ports) ? d.reserved_ports.map(Number) : null,
+    hostPortRange: Array.isArray(d.host_port_range) ? d.host_port_range.map(Number) : null,
+    guestPortRange: Array.isArray(d.guest_port_range) ? d.guest_port_range.map(Number) : null,
+    protos: Array.isArray(d.protos) ? d.protos.map(String) : null,
     // The kinds of Mac a setting applies to (hostd schema "families"); null: every Mac.
     families: Array.isArray(d.families) ? d.families.map(String) : null,
   };

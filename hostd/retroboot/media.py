@@ -91,6 +91,17 @@ def identify(path: Path) -> dict:
     elif len(head) >= 84 and head[82:84] == b"\x01\x00" and 0 < head[0] <= 63 and \
             84 + sum(struct.unpack(">II", head[64:72])) == size:
         out.update(kind="disk-image", format="dc42", volume_name=head[1:1 + head[0]].decode("mac_roman"))
+    elif head[:4] == b"QFI\xfb" and len(head) >= 72:
+        # QCOW2 v2/v3 disk image: reject images with backing files or external data files.
+        version, backing_off, backing_sz = struct.unpack(">IQ I", head[4:20])
+        if version in (2, 3) and backing_off == 0 and backing_sz == 0:
+            out.update(kind="disk-image", format="qcow2")
+    elif len(head) >= 512 and head[510:512] == b"\x55\xaa":
+        # MBR / FAT boot sector (e.g. Windows / PC disk images)
+        has_part = any(head[446 + i * 16 + 4] != 0 and any(head[446 + i * 16 + 8:446 + i * 16 + 16])
+                       for i in range(4))
+        if has_part or b"FAT" in head[54:62] or b"FAT32" in head[82:90]:
+            out.update(kind="disk-image", format="raw")
     elif head[:4] == b"SIT!" or head[:16] == b"StuffIt (c)1997-" or head[:4] in (b"ST46", b"ST50", b"ST60"):
         out.update(kind="archive", format="stuffit")
     elif b"(This file must be converted with BinHex" in head[:512]:
@@ -133,6 +144,18 @@ class MediaLibrary:
         if not stat.S_ISREG(st.st_mode) or p.parent.resolve() != self.root.resolve():
             return None
         return p
+
+    def name_for_path(self, target: str | Path) -> str | None:
+        """Reverse-lookup a library file name from a resolved path."""
+        if not target or not self.root.is_dir():
+            return None
+        try:
+            resolved = Path(target).resolve()
+        except OSError:
+            return None
+        if resolved.parent != self.root.resolve():
+            return None
+        return resolved.name if self.path(resolved.name) is not None else None
 
     def item(self, name: str) -> dict | None:
         p = self.path(name)

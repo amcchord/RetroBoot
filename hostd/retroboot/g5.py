@@ -10,7 +10,8 @@ from typing import Any
 
 from . import g5_graphics, osx, roms as rom_mod
 from .audio import qemu_audiodev
-from .machines import MachineError, MachineUnavailable, guest_geometry, safe_path
+from .guestnet import slirp_hostfwd_suffix
+from .machines import MachineError, MachineUnavailable, disk_format, guest_geometry, resolved_extra_disks, safe_path
 from .quadra import read_regular, write_new
 from .util import read_json
 
@@ -325,6 +326,18 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
         else:
             medium += f",file={safe_path(cd, 'CD image')},format=raw"
     args += ["-drive", medium, "-boot", "d" if boot_cd else "c"]
+    for i, ep in enumerate(resolved_extra_disks(machine)):
+        p_str = safe_path(ep, f"extra disk {ep.name}")
+        fmt = disk_format(ep)
+        if i == 0:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=sata1",
+                     "-device", "ide-hd,bus=sata.1,drive=sata1"]
+        elif i == 1:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra1",
+                     "-device", "ide-hd,bus=ide.2,unit=1,drive=extra1"]
+        else:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra{i}",
+                     "-device", f"usb-storage,bus=usb-bus.2,drive=extra{i}"]
 
     gfx = resolve_graphics(machine, settings, paths, boot_cd=boot_cd)
     if gfx["card"] == RADEON_9800:
@@ -369,8 +382,9 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
             "-device", f"virtio-9p-pci,bus=pcix1,addr=0x2,fsdev=hostshare,mount_tag={tag}",
         ]
 
+    net_arg = f"user,model=sungem{slirp_hostfwd_suffix(settings)}" if settings.get("network.guest", "nat") == "nat" else "none"
     args += [
-        "-nic", "user,model=sungem" if settings.get("network.guest", "nat") == "nat" else "none",
+        "-nic", net_arg,
         "-serial", f"file:{safe_path(paths.serial_log, 'serial log', 'output')}",
         "-action", "reboot=shutdown",
         "-qmp", f"unix:{safe_path(paths.qmp_control, 'qmp control', 'output')},server=on,wait=off",

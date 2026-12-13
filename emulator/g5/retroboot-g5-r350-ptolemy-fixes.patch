@@ -1,0 +1,186 @@
+diff --git a/hw/display/ati_r350_3d.c b/hw/display/ati_r350_3d.c
+index 4aed837..946cabb 100644
+--- a/hw/display/ati_r350_3d.c
++++ b/hw/display/ati_r350_3d.c
+@@ -164,6 +164,7 @@ typedef struct R300DrawState {
+     uint32_t res_off;       /* the buffer being resolved FROM */
+     uint32_t res_pitch;
+     bool textured;
++    uint32_t tx_reg_en;     /* raw R300_TX_ENABLE unit bitmask */
+     bool psc_split;         /* the stream control split the bound arrays */
+     bool lod_any;           /* a bound unit wants coordinate derivatives */
+     bool blend;
+@@ -1843,7 +1844,12 @@ static void r300_us_sample(void *ctx, unsigned unit, bool proj,
+     uint32_t t;
+ 
+     if (unit >= R300_TEX_UNITS || !d->tex[unit].en) {
+-        texel[0] = texel[1] = texel[2] = texel[3] = 1.0f;
++        if (unit >= R300_TEX_UNITS || !(d->tx_reg_en & (1u << unit))) {
++            texel[0] = texel[1] = texel[2] = 0.0f;
++            texel[3] = 1.0f;
++        } else {
++            texel[0] = texel[1] = texel[2] = texel[3] = 1.0f;
++        }
+         return;
+     }
+     u = &d->tex[unit];
+@@ -2310,7 +2316,12 @@ static void r300_raster_tri(ATIR350State *s, const R300DrawState *d,
+                         tex[2] = r300_texel_chan(&d->tex[0], texel, 3);
+                         tex[3] = r300_texel_chan(&d->tex[0], texel, 0);
+                     } else {
+-                        tex[0] = tex[1] = tex[2] = tex[3] = 1.0f;
++                        if (!(d->tx_reg_en & 1u)) {
++                            tex[0] = tex[1] = tex[2] = 0.0f;
++                            tex[3] = 1.0f;
++                        } else {
++                            tex[0] = tex[1] = tex[2] = tex[3] = 1.0f;
++                        }
+                     }
+                 }
+                 col[0][0] = cr;
+@@ -4323,6 +4334,10 @@ static void r300_tex_setup(ATIR350State *s, R300DrawState *d, unsigned unit)
+         if (u->dxt && u->sel[ch] < R300_TX_SEL_ZERO) {
+             u->sel[ch] = R300_TX_SEL_W - ch;
+         }
++        /* DXT1 carries 1-bit punch-through alpha in W; keep it even if SEL_ONE. */
++        if (u->dxt == 1 && ch == 0 && u->sel[ch] == R300_TX_SEL_ONE) {
++            u->sel[ch] = R300_TX_SEL_W;
++        }
+     }
+     u->clamp_s = filt0 & 7;
+     u->clamp_t = (filt0 >> 3) & 7;
+@@ -4656,7 +4671,8 @@ static bool r300_setup_draw(ATIR350State *s, R300DrawState *d,
+      * coordinate: four of Beach.saver's draws would change and there is
+      * no evidence they should.
+      */
+-    d->textured = (s->regs[R300_TX_ENABLE >> 2] & ((1u << R300_TEX_UNITS) - 1)) &&
++    d->tx_reg_en = s->regs[R300_TX_ENABLE >> 2] & ((1u << R300_TEX_UNITS) - 1);
++    d->textured = d->tx_reg_en &&
+                   (vsize >= 8 || r300_pvs_computes(&d->vs, first_tex) ||
+                    r300_bypass_tc_loc(s, 0) >= 0 ||
+                    r300_forwards_split_tc(d, first_tex));
+@@ -4678,7 +4694,7 @@ static bool r300_setup_draw(ATIR350State *s, R300DrawState *d,
+ 
+         d->blend = bl & R300_BLEND_ENABLE;
+         d->blend_read = bl & R300_BLEND_READ_ENABLE;
+-        d->discard = (bl >> R300_BLEND_DISCARD_SHIFT) & 7;
++        d->discard = d->blend ? ((bl >> R300_BLEND_DISCARD_SHIFT) & 7) : 0;
+         d->src_factor = (bl >> R300_BLEND_SRC_SHIFT) & R300_BLEND_FACTOR_MASK;
+         d->dst_factor = (bl >> R300_BLEND_DST_SHIFT) & R300_BLEND_FACTOR_MASK;
+         d->comb_fcn = (bl >> R300_BLEND_COMB_FCN_SHIFT) & 7;
+@@ -9489,6 +9505,7 @@ static R300GlOutcome r300_gl_prims(ATIR350State *s, R300DrawState *d,
+         r300_gl_filt(&d->tex[i], &req, i);
+         req.cube[i] = d->tex[i].en && d->tex[i].cube;
+         req.textured |= d->tex[i].en ? (1u << i) : 0;
++        req.tx_absent |= !(d->tx_reg_en & (1u << i)) ? (1u << i) : 0;
+     }
+     req.wmask = gl_wmask;
+     req.alpha_test = d->alpha_test;
+diff --git a/hw/display/ati_r350_gl.c b/hw/display/ati_r350_gl.c
+index 67d77f8..7ac2d5e 100644
+--- a/hw/display/ati_r350_gl.c
++++ b/hw/display/ati_r350_gl.c
+@@ -1351,7 +1351,7 @@ static inline void r350_gl_barrier(void)
+ 
+ typedef struct R350GlProg {
+     GLuint prog;
+-    GLint u_rect, u_org, u_texsize, u_clamp, u_textured;
++    GLint u_rect, u_org, u_texsize, u_clamp, u_textured, u_txabsent;
+     GLint u_alphatest, u_affunc, u_afref, u_discard;
+     GLint u_blend, u_blendread, u_cfac, u_afac, u_konst;
+     GLint u_usk;
+@@ -1765,6 +1765,7 @@ static const char *fs_src =
+ "uniform ivec2 u_clamp;\n"
+ "uniform int u_tf[16];\n"
+ "uniform int u_textured;\n"
++"uniform int u_txabsent;\n"
+ "uniform int u_alphatest;\n"
+ "uniform int u_affunc;\n"
+ "uniform float u_afref;\n"
+@@ -2100,7 +2101,7 @@ R300_CUBE_GLSL
+ "\n"
+ "vec4 us_fetch(int un, vec4 coord, int dset)\n"
+ "{\n"
+-"    if (((u_txen >> un) & 1) == 0) return vec4(1.0);\n"
++"    if (((u_txen >> un) & 1) == 0) return ((u_txabsent >> un) & 1) != 0 ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(1.0);\n"
+ "    int w = u_txsize[un].x, h = u_txsize[un].y;\n"
+ "    precise float fs = coord.x * float(w);\n"
+ "    precise float ft = coord.y * float(h);\n"
+@@ -2293,7 +2294,7 @@ R300_CUBE_GLSL
+ "        c = shaded;\n"
+ "    }\n"
+ "#else\n"
+-"    vec4 texel = vec4(1.0);\n"
++"    vec4 texel = ((u_txabsent & 1) != 0) ? vec4(0.0, 0.0, 0.0, 1.0) : vec4(1.0);\n"
+ "    if (u_textured != 0 && u_tf[0] != 0) {\n"
+ "        vec4 der = vec4(0.0);\n"
+ "        if (u_tf[1] != 0) {\n"
+@@ -2561,6 +2562,7 @@ static void gl_prog_locs(R350GlProg *p)
+     p->u_texsize = glGetUniformLocation(p->prog, "u_texsize");
+     p->u_clamp = glGetUniformLocation(p->prog, "u_clamp");
+     p->u_textured = glGetUniformLocation(p->prog, "u_textured");
++    p->u_txabsent = glGetUniformLocation(p->prog, "u_txabsent");
+     p->u_alphatest = glGetUniformLocation(p->prog, "u_alphatest");
+     p->u_affunc = glGetUniformLocation(p->prog, "u_affunc");
+     p->u_afref = glGetUniformLocation(p->prog, "u_afref");
+@@ -3719,6 +3721,7 @@ bool ati_r350_gl_clear(R350GlCtx *g, int x0, int y0, int w, int h,
+ /* a request's general-form state, flattened the way the uniforms take it */
+ typedef struct R350GlGen {
+     uint32_t textured;
++    uint32_t tx_absent;
+     unsigned slot[R350_GL_TEXUNITS];
+     GLint size[R350_GL_TEXUNITS * 2], clamp[R350_GL_TEXUNITS * 2];
+     GLint tf[R350_GL_TEXUNITS * R350_GL_TF];
+@@ -3735,7 +3738,7 @@ typedef struct R350GlUnit {
+     int wave;
+     int surf_w, surf_h;
+     unsigned tex_slot;                  /* > R350_GL_TEXSLOTS: white */
+-    int tex_w, tex_h, clamp_s, clamp_t, textured;
++    int tex_w, tex_h, clamp_s, clamp_t, textured, tx_absent;
+     GLint tf[R350_GL_TF];
+     uint32_t wmask;
+     int alpha_test, af_func, discard;
+@@ -3946,6 +3949,7 @@ static void gl_gen_from(R350GlGen *e, const R350GlReq *r)
+     unsigned un;
+ 
+     e->textured = r->textured;
++    e->tx_absent = r->tx_absent;
+     for (un = 0; un < R350_GL_TEXUNITS; un++) {
+         e->slot[un] = r->tex_slot[un];
+         e->size[un * 2] = r->tex_w[un];
+@@ -3993,6 +3997,7 @@ static void gl_emit(R350GlCtx *g, const R350GlUnit *u, const R350GlUnit *prev)
+     glUniform2i(p->u_clamp, u->clamp_s, u->clamp_t);
+     glUniform1iv(p->u_tf, R350_GL_TF, u->tf);
+     glUniform1i(p->u_textured, u->textured);
++    glUniform1i(p->u_txabsent, u->gen ? (GLint)u->ge.tx_absent : u->tx_absent);
+     glUniform1i(p->u_alphatest, u->alpha_test);
+     glUniform1i(p->u_affunc, u->af_func);
+     glUniform1f(p->u_afref, u->af_ref);
+@@ -4181,6 +4186,7 @@ static void gl_enqueue_pass(R350GlCtx *g, const R350GlReq *r,
+     u->clamp_t = r->clamp_t[0];
+     gl_tf(r, u->tf);
+     u->textured = r->textured & 1;
++    u->tx_absent = (int)(r->tx_absent & 1);
+     u->wmask = r->wmask;
+     u->alpha_test = r->alpha_test;
+     u->af_func = r->af_func;
+@@ -4646,6 +4652,7 @@ bool ati_r350_gl_draw(R350GlCtx *g, const R350GlReq *r)
+         glUniform1iv(p->u_tf, R350_GL_TF, tf);
+     }
+     glUniform1i(p->u_textured, r->textured & 1);
++    glUniform1i(p->u_txabsent, (GLint)r->tx_absent);
+     glUniform1i(p->u_alphatest, r->alpha_test);
+     glUniform1i(p->u_affunc, r->af_func);
+     glUniform1f(p->u_afref, r->af_ref);
+diff --git a/hw/display/ati_r350_gl.h b/hw/display/ati_r350_gl.h
+index 5692021..8f05c79 100644
+--- a/hw/display/ati_r350_gl.h
++++ b/hw/display/ati_r350_gl.h
+@@ -187,6 +187,7 @@ typedef struct R350GlReq {
+     int cube[R350_GL_TEXUNITS];
+     uint8_t border[R350_GL_TEXUNITS][4];
+     uint32_t textured;
++    uint32_t tx_absent;
+ 
+     uint32_t wmask;             /* RB3D_COLOR_CHANNEL_MASK as an ARGB mask */
+ 

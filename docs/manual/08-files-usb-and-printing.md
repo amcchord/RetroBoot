@@ -79,17 +79,25 @@ Plug a USB thumb drive into the RetroBoot computer to browse and exchange files 
 
 ## 8.4 CD-ROM Drives & Disc Images
 
-RetroBoot supports physical optical drives, emulated Media Library discs, and inside-Mac OS virtual CD utilities:
+RetroBoot supports **live hot-swap and eject** for both physical optical drives and Media Library ISOs (`media.cd`), as well as inside-Mac OS virtual CD utilities:
+
+### Live CD-ROM Drive (`Swap Disc…`, `Eject`, `Force Eject / Force Replace`)
+
+RetroBoot always attaches an empty removable optical drive (`cd0`) at startup even when `media.cd` is `"none"`, so you can insert, swap, or eject CD-ROM images and physical drives **without rebooting**:
+
+1. Open **Storage & Media (`#/storage`) → CD-ROM** in the Web UI (or **Ctrl+Alt+Delete ▸ CD-ROM Drive** in the local classic panel) or use **Mount as CD** in **Web Files (`#/files`)**.
+2. Click **Swap Disc…** / **Insert Disc…** (`POST /api/v1/media/cd/change`) and pick any uploaded `.iso`/`.toast` image or connected physical optical drive (`drive:<id>`), or click **Eject** (`POST /api/v1/media/cd/eject`) to empty the tray immediately (`media.cd` apply policy is **`live`**).
+3. **Tray Locked (`409 tray-locked`):** While Mac OS or Windows has a disc mounted, the guest locks the virtual tray. Drag the disc to the **Trash** (or choose **Special ▸ Put Away** / Windows **Eject**) first—or click **Force Eject** / **Force Replace** inline if you want RetroBoot to release the tray immediately anyway.
 
 ### Physical USB or Built-In CD-ROM Drives
 
 1. Insert a disc into a USB CD/DVD drive or built-in optical drive connected to the RetroBoot computer.
-2. Restart Mac OS (or select **Start Up from CD…** on a blank or existing machine to boot from the disc, e.g., for Mac OS installation). Mac OS 9 only detects IDE CD-ROM disc changes at startup.
-3. While Mac OS has the disc mounted, QEMU locks the drive's physical eject button. Drag the disc icon to the **Trash** (or choose **Special ▸ Put Away**) inside Mac OS to unlock and eject the tray.
+2. Select the physical drive (`drive:<id>`) in **Swap Disc…** (no reboot required), or choose **Start Up from CD…** on a blank or existing machine to boot directly from the disc (for example, to install Mac OS or Windows).
+3. While the guest has the disc mounted, drag it to the **Trash** (or choose **Special ▸ Put Away**) to unlock and eject cleanly, or use **Force Eject**.
 
 ### Media Library ISO & Toast Mounting
 
-Disc images uploaded via **Mount as CD** or the media API live in `/var/lib/retroboot/media/` and are identified by content (Apple Partition Map, HFS/HFS+, or ISO 9660 larger than 4 MiB). Choose the active disc under **Storage & Media ▸ CD-ROM drive** (`media.cd`) and restart Mac OS.
+Disc images uploaded via **Mount as CD** or the media API live in `/var/lib/retroboot/media/` and are identified by content (Apple Partition Map, HFS/HFS+, or ISO 9660 larger than 4 MiB). Choose or swap the active disc anytime under **Storage & Media ▸ CD-ROM** (`media.cd`).
 
 ### Virtual CD/DVD-ROM Utility (`GImg` / `VCDM`) in Deluxe Editions
 
@@ -103,17 +111,15 @@ Disc images uploaded via **Mount as CD** or the media API live in `/var/lib/retr
 
 ## 8.5 Printing in RetroBoot (Print-to-PDF & Physical/Network/USB CUPS)
 
-RetroBoot includes an integrated PostScript/PDF print server in `hostd` paired with socket-isolated Linux **CUPS** so Mac OS 9 can print straight to PDFs or real network and USB printers without enabling AppleTalk.
+RetroBoot includes an integrated PostScript/PDF print server in `hostd` paired with socket-isolated Linux **CUPS** so classic Mac OS and Windows guests can print straight to PDFs or real network and USB printers without enabling AppleTalk.
 
-Mac printing is **off by default** (`printer.enabled` = `false`). To turn it on, check **Enable Mac printing** at the top of **Ctrl+Alt+Delete ▸ Printers…** or **Printers** in the Web UI.
+Guest printing is **enabled by default** (`printer.enabled` = `true`). To turn it off or inspect queues, toggle **Enable printing** at the top of **Ctrl+Alt+Delete ▸ Printers…** or **Printers** in the Web UI.
 
-### Automatic Mac OS 9 Setup (`RetroBoot Printer`)
+### Automatic Guest Setup (`RetroBoot Printer` / `RetroBoot Print to PDF`)
 
-When **Enable Mac printing** (`printer.enabled`) and **Auto-configure Mac OS 9 Desktop Printer** (`printer.mac_auto_setup`, `guest_restart`) are both enabled, `rbguestprep` inspects the stopped HFS+ disk before Mac OS 9 starts and automatically provisions:
-
-- **Desktop Printer:** **`RetroBoot Printer`** using **Apple Color LaserWriter 12/600 PS** (`LaserWriter 8` with the built-in `LaserWriter Color 12/600 PS` PPD) over TCP/IP LPR to `10.0.2.2` (queue `retroboot`).
-- **AppleTalk stays OFF:** Startup stays fast because AppleTalk is never activated.
-- **User printers preserved:** If you have already created your own Desktop Printer on the Mac OS 9 desktop, RetroBoot leaves it untouched.
+- **Mac OS 9:** When **Enable printing** (`printer.enabled`) and **Auto-configure Mac OS 9 Desktop Printer** (`printer.mac_auto_setup`, `guest_restart`) are enabled, `rbguestprep` inspects the stopped HFS+ disk before Mac OS 9 starts and automatically provisions:
+  - **Desktop Printer:** **`RetroBoot Printer`** using **Apple Color LaserWriter 12/600 PS** (`LaserWriter 8` with the built-in `LaserWriter Color 12/600 PS` PPD) over TCP/IP LPR to `10.0.2.2` (queue `retroboot`), keeping **AppleTalk OFF** for fast boot and leaving any user-created Desktop Printers untouched.
+- **Windows 98 SE (`win-98-base-v2`, `win-98-deluxe-v3`):** Ships pre-configured with **`RetroBoot Print to PDF`** (`10.0.2.2:9100`, port `RBTCP:`) set as the default Windows printer—just choose **File → Print** (supported across Notepad, WordPad, Word 97, etc.). Windows 95 and Windows 3.11 users can add a PostScript / AppSocket printer pointing to `10.0.2.2:9100`.
 
 ### Printing from Mac OS 9, 68k, and Mac OS X
 
@@ -141,7 +147,7 @@ The Web UI displays a toast notification when a PDF finishes, and **Recent Print
 
 RetroBoot ships `cups`, `cups-client`, `cups-filters`, `ipp-usb`, and `avahi-utils` with `cupsd` bound **strictly to the Unix socket `/run/cups/cups.sock`** (keeping TCP `127.0.0.1:631` reserved for Mac OS IPP, and storing mutable CUPS configuration on `/var/lib/retroboot/cups`). You can manage printers from either **Ctrl+Alt+Delete ▸ Printers…** on the local computer or **Printers** in the Web UI:
 
-<img src="../images/manual/panel-printers-341.png" width="540" alt="Local panel Printers window showing Color LaserWriter 12/600 PS status, output list, Also save PDF copy, Enable Mac printing, Find Printers, and Add by IP">
+<img src="../images/manual/panel-printers-341.png" width="540" alt="Local panel Printers window showing Color LaserWriter 12/600 PS status, output list, Also save PDF copy, Enable printing, Find Printers, and Add by IP">
 
 <img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Linux Printers, Add a Printer discovery/manual tools, and Recent Print Jobs">
 
@@ -183,6 +189,18 @@ flowchart LR
   GS -->|"lp -h /run/cups/cups.sock"| CUPS
   CUPS --> HW
 ```
+
+---
+
+## 8.7 Additional Hard Drives (`extra_disks`)
+
+RetroBoot **7.1.0** lets you attach up to **4 additional hard drives** per machine on supported hardware families (**Power Mac G4 / OS X**, **Quadra 800**, **Power Mac G5**, and **Windows PC**; excluded on **Apple Pippin**, **Old World PowerPC**, and **Compact 68k**):
+
+1. Shut down the target machine first (additional hard drives can only be added or removed when the machine is stopped, preventing half-written filesystem corruption).
+2. In **Web Storage & Media (`#/storage`) → Additional Hard Drives** (or click **Extra Drives** on any machine card):
+   - **Create blank disk:** Allocates a new sparse `.img`, `.dsk`, or `.raw` image inside that machine's directory (family size presets: `2–64 GB` on Power Mac G4/G5, `1–4 GB` on Quadra 800, `1–32 GB` on Windows PC).
+   - **Copy from Files or Media Library:** Copies a `.img`, `.dsk`, `.raw`, or `.qcow2` image into the machine's directory without touching the original file (or click **Attach as Extra Drive…** directly on `.img`/`.dsk`/`.raw`/`.qcow2` files inside **Web Files `#/files`**).
+3. RetroBoot isolates all extra disks strictly inside `/var/lib/retroboot/machines/<id>/` (never arbitrary host paths), prevents collisions with the primary `disk.img` startup drive, and exposes **Remove** with an explicit confirmation checkbox when you want to detach and delete an extra drive.
 
 ---
 

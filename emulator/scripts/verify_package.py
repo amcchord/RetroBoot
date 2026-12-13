@@ -126,8 +126,18 @@ if _fw=='source':
 # Graphics (research/gfx, experimental): the R100 Radeon model of ati-vga, off unless
 # the argv adds -vga none -device ati-vga,model=r100; the firmware names it ATY,Rage6p.
 _ati=output('-device','ati-vga,help')
-for prop in ['model','guest_hwcursor','x-accel-stats']:
+for prop in ['model','guest_hwcursor','x-accel-stats',
+             'x-tex-alpha','x-wait-until-idle','x-2d-sync-range',
+             'x-track-retire','x-gl-present','x-lazy-readback']:
     assert prop in _ati,prop
+for xprop in ['x-tex-alpha','x-wait-until-idle','x-2d-sync-range',
+              'x-track-retire','x-gl-present','x-lazy-readback']:
+    assert re.search(rf'{re.escape(xprop)}=<bool>.*default: on', _ati), (xprop, _ati)
+_tex = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1]/'tests/test_radeon_textures.py'),
+                       '--gl-optional', '--qemu', str(q), '--support', str(p/'share/qemu')],
+                      capture_output=True, text=True, timeout=180)
+assert _tex.returncode == 0, _tex.stdout + _tex.stderr
+checks['radeon_textures'] = 'pass' if 'SKIP' not in _tex.stdout else _tex.stdout.strip().splitlines()[-1]
 if 'x-agp=<bool>' in _ati:
     assert re.search(r'x-agp=<bool>.*default: off', _ati)
     assert re.search(r'x-agp-compat=<bool>.*default: off', output('-device','uni-north-pci-pcihost,help'))
@@ -406,15 +416,22 @@ def keys_contract():
 checks['keys']=keys_contract()
 def pippin_contract():
     """Pippin runtime: -M pippin machine, adb-applejack buttons QOM property,
-    and pippin-runtime-1 / display-cursor-1 package features."""
+    GrandCentral/SCSI-CD props, test_pippin_hw.py, and pippin-runtime-1 /
+    pippin-cdda-1 / display-cursor-1 package features."""
     assert 'pippin' in output('-machine', 'help')
     assert 'video-out' in output('-M', 'pippin,help')
     aj_help = output('-device', 'adb-applejack,help')
     assert 'buttons=<uint32>' in aj_help, aj_help
+    assert 'cuda-idle-irq-ms=<uint32>' in output('-device', 'grandcentral,help')
+    assert 'cue=<str>' in output('-device', 'scsi-cd,help')
     if (p/'manifest.json').exists():
         feats = set(json.loads((p/'manifest.json').read_text()).get('features', []))
         assert 'pippin-runtime-1' in feats, feats
+        assert 'pippin-cdda-1' in feats, feats
         assert 'display-cursor-1' in feats, feats
+    _phw = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1]/'tests/test_pippin_hw.py'), str(q)],
+                          capture_output=True, text=True, timeout=120)
+    assert _phw.returncode == 0, _phw.stdout + _phw.stderr
     with tempfile.TemporaryDirectory(prefix='retroboot-pippin-') as tmp:
         rom = Path(tmp)/'kinka-dummy.rom'
         rom.write_bytes(b'\x00'*(4*1024*1024))

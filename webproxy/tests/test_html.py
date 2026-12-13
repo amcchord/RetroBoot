@@ -127,6 +127,22 @@ class FullViewTests(unittest.TestCase):
     def test_charset(self):
         self.assertIn("Café “quotes” -> arrows", self.out)
 
+    def test_noscript_refresh_trap_dropped_while_fallback_kept(self):
+        trap = (
+            '<html><head><title>Trap</title></head><body>'
+            '<p>Main article text.</p>'
+            '<noscript><meta http-equiv="ReFrEsH" content="0; url=https://news.example/nojs"><p>Enable JS!</p></noscript>'
+            '<noscript><p>Real fallback note.</p></noscript>'
+            '</body></html>'
+        )
+        res = html.translate(trap, ctx("https://news.example/story", view="full"))
+        out = res.body.decode("mac_roman")
+        self.assertNotIn("http-equiv=\"refresh\"", out.lower())
+        self.assertNotIn("Enable JS!", out)
+        self.assertNotIn("/nojs", out)
+        self.assertIn("Real fallback note.", out)
+        self.assertIn("Main article text.", out)
+
 
 class ViewTests(unittest.TestCase):
     ARTICLE = ("<html><head><title>A long story - Paper</title></head><body><div id=nav>"

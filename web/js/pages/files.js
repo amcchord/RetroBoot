@@ -39,6 +39,7 @@ function finderSize(it) {
 const EXT_IMG = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tif', 'tiff', 'pict', 'pct']);
 const EXT_PDF = new Set(['pdf']);
 const EXT_TEXT = new Set(['txt', 'text', 'md', 'log', 'csv', 'json', 'xml', 'htm', 'html', 'ini', 'cfg', 'rtf']);
+const EXT_DISK = new Set(['img', 'dsk', 'raw', 'qcow2']);
 
 function extOf(name) {
   const i = (name || '').lastIndexOf('.');
@@ -472,10 +473,64 @@ export function render() {
       if (it.type) parts.push(`, type ${it.type}/${it.creator || '????'}`);
       parts.push('.');
       if (pvKind) parts.push(' ', h('button', { type: 'button', class: 'btn btn-small', onclick: () => previewItem(it) }, 'Preview'), '.');
+      if (EXT_DISK.has(extOf(it.mac_name || it.path)) && !it.open) {
+        parts.push(' ', h('button', { type: 'button', class: 'btn btn-small', onclick: () => attachAsExtraDrive(it) }, 'Attach as Extra Drive…'));
+      }
       if (it.download === 'macbinary') parts.push(' It downloads as MacBinary (.bin) so the resource fork survives; ', h('a', { href: downloadUrl(it, 'data'), download: it.mac_name }, 'download the data fork only'), '.');
       if (it.open) parts.push(` ${osName()} has it open.`);
     }
     selEl.replaceChildren(...parts);
+  }
+
+  async function attachAsExtraDrive(it) {
+    let machinesRes;
+    try {
+      machinesRes = await get('/api/v1/machines');
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+      return;
+    }
+    const eligible = ((machinesRes && machinesRes.machines) || []).filter((m) => {
+      const supported = m.supports_extra_disks !== undefined
+        ? !!m.supports_extra_disks
+        : ['powermac', 'quadra800', 'powermac-g5', 'winpc'].includes(m.family || 'powermac');
+      const count = Array.isArray(m.extra_disks) ? m.extra_disks.length : 0;
+      const maxDisks = m.max_extra_disks || 4;
+      return supported && !m.in_use && count < maxDisks;
+    });
+    if (!eligible.length) {
+      await dialog({
+        title: 'No Eligible Stopped Machine',
+        icon: 'caution',
+        message: [
+          `Shut down the target machine first (and ensure it has fewer than 4 extra drives attached) before attaching ${q(it.mac_name)}.`,
+          'You can also manage extra drives under Storage & Media.',
+        ],
+        buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }],
+      });
+      return;
+    }
+    const pickId = uid('ed-target');
+    const sel = h('select', { id: pickId }, ...eligible.map((m) => h('option', { value: m.id }, m.name)));
+    const choice = await dialog({
+      title: `Attach ${q(it.mac_name)} as Extra Drive`,
+      icon: 'disk',
+      message: [`Copies ${q(it.mac_name)} into the selected machine as an additional hard drive. The copy in ${q(volume())} stays untouched.`],
+      content: h('div', { class: 'field' }, h('label', { for: pickId }, 'Machine (shut down)'), h('div', { class: 'select-wrap' }, sel)),
+      buttons: [
+        { label: 'Cancel', value: 'cancel' },
+        { label: 'Attach Copy', value: 'ok', variant: 'default', primary: true },
+      ],
+      onOpen: () => sel.focus(),
+    });
+    if (choice !== 'ok') return;
+    try {
+      const res = await post(`/api/v1/machines/${encodeURIComponent(sel.value)}/extra-disks`, { mode: 'share', path: it.path });
+      const mName = eligible.find((m) => m.id === sel.value)?.name || sel.value;
+      toast(`Attached ${(res && res.disk && res.disk.name) || it.mac_name} to ${mName}.`, { level: 'ok', timeout: 7000 });
+    } catch (err) {
+      toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+    }
   }
 
   // -- selection and keys -------------------------------------------------------------------------

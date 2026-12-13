@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${PORT_WORK:-$ROOT/build/linux-osx}"
-PACKAGE="${PORT_PACKAGE:-$ROOT/output/linux-ppc-osx10}"
+PACKAGE="${PORT_PACKAGE:-$ROOT/output/canonical-c18}"
 python3 "$ROOT/emulator/scripts/prepare_osx_sources.py" --work-dir "$WORK" \
   --cache-dir "${PORT_OSX_SOURCE_CACHE:-$ROOT/build/osx-source-cache}"
 mkdir -p "$WORK/build" "$WORK/logs" "$PACKAGE/bin" "$PACKAGE/share/qemu"
@@ -16,6 +16,13 @@ if [ ! -f "$WORK/build/build.ninja" ]; then
 fi
 ninja -C "$WORK/build" -j "${PORT_JOBS:-4}" qemu-system-ppc qemu-img \
   2>&1 | tee "$WORK/logs/build.log"
+python3 - "$WORK/logs/build.log" <<'PY'
+import sys
+from pathlib import Path
+warnings = [l for l in Path(sys.argv[1]).read_text().splitlines() if ': warning:' in l]
+print(f'compiler warnings: {len(warnings)}')
+assert not warnings, warnings[:10]
+PY
 # Execute the actual depth completion/dispatch source with real QEMU threads
 # under ASan. BQL/VM-stop/GL reset calls are explicitly simulated by this test.
 DEPTH_CHECK_DIR="$(mktemp -d "$WORK/depth-check.XXXXXX")"
@@ -77,6 +84,6 @@ PY
 cp "$OSX_NDRV" "$PACKAGE/share/qemu/qemu_vga.ndrv"
 cp -a "$WORK/qemu/pc-bios/keymaps" "$PACKAGE/share/qemu/"
 python3 "$ROOT/emulator/scripts/make_macosx_flash_seed.py" "$PACKAGE/share/qemu/macosx-flash-seed.img"
+python3 "$ROOT/emulator/scripts/osx_package_manifest.py" "$PACKAGE" "$WORK"
 python3 "$ROOT/emulator/scripts/verify_osx_package.py" "$PACKAGE" \
   2>&1 | tee "$WORK/logs/capabilities.log"
-python3 "$ROOT/emulator/scripts/osx_package_manifest.py" "$PACKAGE" "$WORK"

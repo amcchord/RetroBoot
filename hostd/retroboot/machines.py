@@ -53,6 +53,14 @@ class MachineUnavailable(MachineError):
     missing): the message is a plain sentence for the panel and the web."""
 
 
+class ExtraDiskError(Exception):
+    """Structured HTTP-mapped error for per-machine extra hard disk validation and ops."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
 # --- Machine families (D044) ------------------------------------------------
 # machine.json "family": the emulated Mac.  A machine without it is a Power Mac G4
 # (QEMU mac99, qemu-system-ppc) exactly as before; "quadra800" is a Quadra 800
@@ -127,6 +135,88 @@ FAMILY_CHOICES = {
 ROM_FILE = "Quadra800.rom"           # a Quadra Mac's ROM and PRAM, in its machine directory
 PRAM_FILE = "pram.img"
 _FILE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+MAX_EXTRA_DISKS = 4
+EXTRA_DISK_EXTENSIONS = (".img", ".dsk", ".raw", ".qcow2")
+EXTRA_DISK_FAMILIES = (POWERMAC, QUADRA800, POWERMAC_G5, WINPC)
+EXTRA_DISK_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,63}$")
+
+
+def supports_extra_disks(machine_or_family: Any) -> bool:
+    fam = getattr(machine_or_family, "family", machine_or_family)
+    return fam in EXTRA_DISK_FAMILIES
+
+
+def disk_format(path_or_name: str | Path) -> str:
+    return "qcow2" if str(path_or_name).strip().lower().endswith(".qcow2") else "raw"
+
+
+def validate_extra_disks(meta: Any, machine_dir: Path | None = None) -> list[str]:
+    """Validate ``machine.json['extra_disks']`` (managed filenames inside ``machine.dir``)."""
+    raw = meta.get("extra_disks") if isinstance(meta, dict) else None
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise MachineError("Additional hard drives list is invalid.")
+    if len(raw) > MAX_EXTRA_DISKS:
+        raise MachineError(f"At most {MAX_EXTRA_DISKS} additional hard drives are supported.")
+    boot_disk = (meta.get("disk") or "disk.img") if isinstance(meta, dict) else "disk.img"
+    reserved = {
+        boot_disk, "machine.json", "state.json", "nvram.img", "pram.img",
+        "floppy.img", "floppy2.img", ROM_FILE, "MacROM.rom", "pmac-7500.rom",
+        "pippin.rom", "kinka13.rom", "bootrom.bin", "ati-radeon-9800.rom", "ati-radeon-7000.rom",
+    }
+    boot_resolved = None
+    if machine_dir is not None:
+        try:
+            boot_resolved = (machine_dir / boot_disk).resolve()
+        except OSError:
+            boot_resolved = None
+    out: list[str] = []
+    seen: set[str] = set()
+    for entry in raw:
+        if not isinstance(entry, str) or not entry or "/" in entry or "\\" in entry \
+                or ".." in entry or entry.startswith(".") or any(c in entry for c in (",", "\n", "\r", "\0")) \
+                or not EXTRA_DISK_NAME_RE.fullmatch(entry):
+            raise MachineError("Invalid additional hard drive filename.")
+        if Path(entry).suffix.lower() not in EXTRA_DISK_EXTENSIONS:
+            raise MachineError(f"Additional hard drive must end with {', '.join(EXTRA_DISK_EXTENSIONS)}.")
+        if entry in reserved:
+            raise MachineError("The boot hard drive or system file cannot be attached as an additional drive.")
+        if machine_dir is not None and boot_resolved is not None:
+            try:
+                if (machine_dir / entry).resolve() == boot_resolved:
+                    raise MachineError("The boot hard drive cannot be attached again as an additional drive.")
+            except OSError:
+                pass
+        key = entry.lower()
+        if key in seen:
+            raise MachineError("Duplicate additional hard drive.")
+        seen.add(key)
+        out.append(entry)
+    return out
+
+
+def resolved_extra_disks(machine: "Machine") -> list[Path]:
+    """Return validated, regular-file paths inside ``machine.dir`` for QEMU attachment."""
+    if not supports_extra_disks(machine):
+        return []
+    names = validate_extra_disks(machine.meta, machine.dir)
+    dir_resolved = machine.dir.resolve()
+    boot_resolved = machine.disk.resolve()
+    out: list[Path] = []
+    for name in names:
+        p = machine.dir / name
+        try:
+            st = p.lstat()
+        except OSError as exc:
+            raise MachineError(f"Missing additional hard drive: {name}") from exc
+        if os.path.islink(p) or not os.path.isfile(p) or st.st_size < 512:
+            raise MachineError(f"Additional hard drive is not a valid image file: {name}")
+        resolved = p.resolve()
+        if resolved.parent != dir_resolved or resolved == boot_resolved:
+            raise MachineError(f"Invalid additional hard drive location: {name}")
+        out.append(resolved)
+    return out
 
 
 def family_of_template(template) -> str | None:
@@ -544,6 +634,36 @@ class Machine:
         cpu = self.settings().get("cpu") or active_cpu or "7400"
         return "PowerPC G3" if cpu == "g3" else "PowerPC G4 (7400)"
 
+    @property
+    def supports_extra_disks(self) -> bool:
+        return supports_extra_disks(self.family)
+
+    def extra_disk_names(self) -> list[str]:
+        if not self.supports_extra_disks:
+            return []
+        try:
+            return validate_extra_disks(self.meta, self.dir)
+        except MachineError:
+            return []
+
+    def extra_disks_info(self) -> list[dict]:
+        out: list[dict] = []
+        for name in self.extra_disk_names():
+            p = self.dir / name
+            try:
+                st = p.lstat()
+                if os.path.islink(p) or not os.path.isfile(p):
+                    continue
+                out.append({
+                    "name": name,
+                    "bytes": st.st_size,
+                    "allocated_bytes": st.st_blocks * 512,
+                    "format": disk_format(name),
+                })
+            except OSError:
+                continue
+        return out
+
     def public(self) -> dict:
         st = self.state()
         disk = None
@@ -559,7 +679,10 @@ class Machine:
                 "prep": self.meta.get("prep"), "blank": self.blank,
                 "startup_volume": self.startup_volume() if self.blank else "system",
                 "family": self.family, "family_label": FAMILY_LABELS[self.family], "guest_os": self.guest_os,
-                "settings": self.settings(), "cpu_label": self.cpu_label()}
+                "settings": self.settings(), "cpu_label": self.cpu_label(),
+                "supports_extra_disks": self.supports_extra_disks,
+                "max_extra_disks": MAX_EXTRA_DISKS if self.supports_extra_disks else 0,
+                "extra_disks": self.extra_disks_info()}
 
 
 _CLASSIC_RAM_CHOICES = (256, 384, 512, 768, 896)
@@ -976,6 +1099,12 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
                 or not _FILE_NAME_RE.fullmatch(name) or name in (disk, "machine.json", "state.json"):
             raise MachineError(f"Invalid {key} file name")
     direct_framebuffer(meta.get("template"))
+    if "extra_disks" in meta and meta["extra_disks"] is not None:
+        if not supports_extra_disks(family):
+            if meta["extra_disks"]:
+                raise MachineError("Additional hard drives are not supported for this machine.")
+        else:
+            validate_extra_disks(meta)
     return meta
 
 
@@ -1545,6 +1674,15 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
         share = safe_path(paths.share, "share path", "dir")
         args += ["-device", f"virtio-9p-pci,addr=0x14,fsdev=share0,mount_tag={tag}",
                  "-fsdev", f"local,id=share0,security_model=none,path={share}"]
+    for i, ep in enumerate(resolved_extra_disks(machine)):
+        p_str = safe_path(ep, f"extra disk {ep.name}")
+        fmt = disk_format(ep)
+        if i == 0:
+            args += ["-drive", f"file={p_str},format={fmt},media=disk,index=1"]
+        else:
+            slot = 0x15 + (i - 1)
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra{i}",
+                     "-device", f"virtio-blk-pci,drive=extra{i},addr={hex(slot)}"]
     return args
 
 
@@ -1604,6 +1742,8 @@ def launch_spec(machine: Machine, argv: list[str], paths: Paths, session: str, s
             package["root"] = str(paths.qemu_osx_package)
             package["verify"] = list(OSX_PACKAGE_FILES)
             writable.insert(2, str(machine.nvram))
+    for ep in resolved_extra_disks(machine):
+        writable.append(str(ep))
     if ndrv:
         # The launcher re-verifies the variant it is about to load.
         package["overlay"] = {"dir": ndrv["dir"], "files": {ndrv["file"]: ndrv["sha256"]}}

@@ -32,7 +32,7 @@ from aiohttp import web
 from .. import __version__, schema
 from ..catalog import MAX_ARCHIVE, RESERVE, download_of
 from ..jobs import Busy
-from ..machines import BLANK_SIZES_GB, MachineError
+from ..machines import BLANK_SIZES_GB, ExtraDiskError, MachineError
 from ..network import NetworkError
 from ..security import PairingError, ensure_certificate
 from ..settings import NothingToConfirm, StaleRevision
@@ -138,6 +138,9 @@ class WebServer:
         r.add_post("/api/v1/machines/{id}/start-cd", self.machines_start_cd)
         r.add_get("/api/v1/machines/{id}/settings", self.machines_settings_get)
         r.add_patch("/api/v1/machines/{id}/settings", self.machines_settings_patch)
+        r.add_get("/api/v1/machines/{id}/extra-disks", self.extra_disks_list)
+        r.add_post("/api/v1/machines/{id}/extra-disks", self.extra_disks_add)
+        r.add_delete("/api/v1/machines/{id}/extra-disks/{name}", self.extra_disks_delete)
         r.add_get("/api/v1/machines/{id}/checkpoints", self.checkpoints_list)
         r.add_post("/api/v1/machines/{id}/checkpoints", self.checkpoints_create)
         r.add_delete("/api/v1/machines/{id}/checkpoints/{cp}", self.checkpoints_delete)
@@ -986,6 +989,34 @@ class WebServer:
             raise ApiError(422, "invalid", str(exc))
         return web.json_response({"machine": m.id, "settings": updated})
 
+    async def extra_disks_list(self, request):
+        m = self._machine(request)
+        try:
+            return web.json_response(self.hostd.list_extra_disks(m.id))
+        except ExtraDiskError as exc:
+            raise ApiError(exc.status, exc.code, exc.message)
+
+    async def extra_disks_add(self, request):
+        m = self._machine(request)
+        data = await self.body(request, required=True)
+        unknown = set(data) - {"mode", "size_gb", "media", "path", "name"}
+        if unknown:
+            raise ApiError(422, "invalid", "Unknown fields.", {k: "Unknown field." for k in sorted(unknown)})
+        try:
+            res = await self.hostd.add_extra_disk(m.id, data, origin="web")
+        except ExtraDiskError as exc:
+            raise ApiError(exc.status, exc.code, exc.message)
+        return web.json_response(res, status=201)
+
+    async def extra_disks_delete(self, request):
+        m = self._machine(request)
+        name = request.match_info["name"]
+        try:
+            res = self.hostd.remove_extra_disk(m.id, name, origin="web")
+        except ExtraDiskError as exc:
+            raise ApiError(exc.status, exc.code, exc.message)
+        return web.json_response(res)
+
     async def audio_outputs(self, request):
         return web.json_response({"outputs": self.hostd.list_audio_outputs(),
                                   "selected": self.hostd.settings.desired.get("audio.output", "auto")})
@@ -1052,7 +1083,8 @@ class WebServer:
             "web_proxy": h.webproxy.public(),
             "guest": {"mode": h.settings.applied["network.guest"], "state": "up" if guest_up else "down",
                       "address": "10.0.2.15" if h.settings.applied["network.guest"] == "nat" else None,
-                      "adapter": "Ethernet (Sungem)"},
+                      "adapter": "Ethernet (Sungem)",
+                      "port_forwards": list(h.settings.applied.get("network.port_forwards") or [])},
         })
 
     async def wifi(self, request):

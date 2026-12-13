@@ -267,6 +267,56 @@ class PippinCatalogDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]["title"], "Super Marathon")
 
+    def test_multitrack_cue_generates_cdda_and_reanchored_cue_and_cleans_up(self):
+        sec0 = b"PIPPIN_DATA_0____" + bytes(2048 - 17)
+        sec1 = b"PIPPIN_DATA_1____" + bytes(2048 - 17)
+        track1_bin = _make_raw_2352_sector(sec0, mode=1) + _make_raw_2352_sector(sec1, mode=1)
+        track2_audio = b"\x11\x22" * (2352 * 4 // 2)  # 4 frames (2352B each)
+        track3_audio = b"\x33\x44" * (2352 * 3 // 2)  # 3 frames (2352B each)
+        cue_text = (
+            'FILE "Multi (Track 1).bin" BINARY\n'
+            '  TRACK 01 MODE1/2352\n'
+            '    INDEX 01 00:00:00\n'
+            'FILE "Multi (Track 2).bin" BINARY\n'
+            '  TRACK 02 AUDIO\n'
+            '    INDEX 00 00:00:00\n'
+            '    INDEX 01 00:01:00\n'
+            'FILE "Multi (Track 3).bin" BINARY\n'
+            '  TRACK 03 AUDIO\n'
+            '    INDEX 01 00:00:00\n'
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            games_dir = root / "games"
+            zpath = root / "multi.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("Multi.cue", cue_text)
+                zf.writestr("Multi (Track 1).bin", track1_bin)
+                zf.writestr("Multi (Track 2).bin", track2_audio)
+                zf.writestr("Multi (Track 3).bin", track3_audio)
+
+            dest_iso = games_dir / "Multi (Pippin).iso"
+            extract_zip_to_iso(zpath, dest_iso)
+
+            cdda = Path(str(dest_iso) + ".cdda")
+            cue_out = Path(str(dest_iso) + ".cue")
+            self.assertEqual(dest_iso.read_bytes(), sec0 + sec1)
+            self.assertTrue(cdda.is_file())
+            self.assertEqual(cdda.read_bytes(), track2_audio + track3_audio)
+            cue_body = cue_out.read_text()
+            self.assertIn('FILE "Multi (Pippin).iso" BINARY', cue_body)
+            self.assertIn('FILE "Multi (Pippin).iso.cdda" BINARY', cue_body)
+            self.assertIn("TRACK 02 AUDIO", cue_body)
+            self.assertIn("TRACK 03 AUDIO", cue_body)
+            # Track 2 is 4 frames; Track 3 starts at frame 4 -> 00:00:04
+            self.assertIn("INDEX 01 00:00:04", cue_body)
+
+            cat = PippinCatalog(games_dir, root / "dl")
+            cat.delete_disc(dest_iso.name)
+            self.assertFalse(dest_iso.exists())
+            self.assertFalse(cdda.exists())
+            self.assertFalse(cue_out.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

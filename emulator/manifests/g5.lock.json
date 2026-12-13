@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "ppc64-g5",
   "package": "linux-ppc64-g5",
-  "package_revision": "r3",
+  "package_revision": "r4",
   "target_list": "ppc64-softmmu",
   "binary": "qemu-system-ppc64",
   "note": "Power Mac G5 (PowerMac7,3 / PowerPC 970FX) runtime on cat7/qemu 11.1.50 and cat7/openbios with RetroBoot display socket and Linux EGL ATI R350 (Radeon 9800) + RV100 (Radeon 7000) backends.",
@@ -108,7 +108,7 @@
     },
     {
       "path": "emulator/g5/retroboot-g5-ati-rv100-egl.patch",
-      "sha256": "d9fc620093b94e3d3e28ea6a6f3311fe66f0cc4e19921cf94c20f67fe5ab98df",
+      "sha256": "9d14292259a7d00c2c0b47e6b39333ec2f586bf7e6a8890df0ef8838a59a76c6",
       "files": [
         "hw/display/ati.c",
         "hw/display/ati_2d.c",
@@ -120,7 +120,17 @@
         "hw/display/ati_int.h",
         "hw/display/meson.build"
       ],
-      "purpose": "Linux EGL/GLES 3.0 hardware 3D backend for ATI RV100/Radeon 7000 (ati-vga,model=rv100,gl=on|off, default off; SW renderer rejection; gl-stats/x-accel-stats)"
+      "purpose": "Linux EGL/GLES 3.0 hardware 3D backend for ATI RV100/Radeon 7000 (ati-vga,model=rv100,gl=on|off, default off; SW renderer rejection; gl-stats/x-accel-stats; device-owned 1024-slot texture LRU)"
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-r350-ptolemy-fixes.patch",
+      "sha256": "2c09d783e0c08f42b159fff3db44a9506ca137cf1ef0a4e808689cb5184a3da7",
+      "files": [
+        "hw/display/ati_r350_3d.c",
+        "hw/display/ati_r350_gl.c",
+        "hw/display/ati_r350_gl.h"
+      ],
+      "purpose": "R350 Ptolemy fixes: gate RB3D_BLENDCNTL discard on blend enable, preserve DXT1 1-bit transparent texel alpha across SW and GL, and sample disabled texture units as (0,0,0,1)"
     }
   ],
   "features": [
@@ -129,6 +139,8 @@
     "g5-firmware-1",
     "g5-ati-r350-egl-1",
     "g5-ati-rv100-egl-1",
+    "g5-ati-r350-ptolemy-1",
+    "g5-ati-rv100-tex-eviction-1",
     "display-retroboot",
     "display-cursor-1",
     "display-relative-pointer",

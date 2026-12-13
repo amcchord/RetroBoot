@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audio import qemu_audiodev
-from .machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError, MachineUnavailable, safe_path
+from .display import guest_geometry
+from .guestnet import slirp_hostfwd_suffix
+from .machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError, MachineUnavailable, disk_format, resolved_extra_disks, safe_path
 from .util import read_json
 
 if TYPE_CHECKING:
@@ -28,6 +30,7 @@ BIOS_FILE = "share/qemu/bios-256k.bin"
 VGABIOS_STD = "share/qemu/vgabios-stdvga.bin"
 VGABIOS_CIRRUS = "share/qemu/vgabios-cirrus.bin"
 ACPI_BATTERY_AML = "share/qemu/acpi-rb-battery.aml"
+RB_DISPLAY_FEATURE = "rb-display-1"
 PACKAGE_MANIFEST = "manifest.json"
 PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE, VGABIOS_STD, VGABIOS_CIRRUS, ACPI_BATTERY_AML)
 CRITICAL_PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE)
@@ -49,6 +52,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "nic": "pcnet",
         "audio": "sb16",
         "pointer": "vmmouse",
+        "pci_slots": {"nic": "0x3", "ahci": "0x4"},
     },
     "win95": {
         "os_label": WIN_OS_CHOICES["win95"],
@@ -63,6 +67,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "nic": "pcnet",
         "audio": "sb16",
         "pointer": "vmmouse",
+        "pci_slots": {"voodoo2": "0x3", "nic": "0x4", "ahci": "0x5"},
     },
     "win98": {
         "os_label": WIN_OS_CHOICES["win98"],
@@ -77,6 +82,7 @@ PROFILES: dict[str, dict[str, Any]] = {
         "nic": "pcnet",
         "audio": "ES1370",
         "pointer": "usb-tablet",
+        "pci_slots": {"voodoo2": "0x3", "audio": "0x4", "nic": "0x5", "ahci": "0x6"},
     },
 }
 
@@ -248,9 +254,9 @@ def bios_info(machine: "Machine | None", settings: dict | None = None,
     }
 
 
-def _netdev_arg(smb_port: int | None, *, net_id: str = "net0") -> str:
-    """User-mode SLIRP netdev, optionally forwarding SMB1 (ports 445/139) to loopback."""
-    base = f"user,id={net_id}"
+def _netdev_arg(smb_port: int | None, *, net_id: str = "net0", hostfwd: str = "") -> str:
+    """User-mode SLIRP netdev, optionally forwarding SMB1 (ports 445/139) and user hostfwd rules."""
+    base = f"user,id={net_id}{hostfwd}"
     if smb_port is None:
         return base
     port = int(smb_port)
@@ -337,13 +343,36 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         "-bios", bios,
         "-vga", spec["vga"],
     ]
+    if spec["vga"] == "std":
+        args += ["-global", "VGA.vgamem_mb=32"]
 
+    if profile in ("win95", "win98") and RB_DISPLAY_FEATURE in feats:
+        gw, gh = guest_geometry(
+            display,
+            settings.get("display.guest_size", "auto"),
+            settings.get("display.pixel_scale", "auto"),
+            WINPC,
+        )
+        args += ["-device", f"rb-display,width={gw},height={gh}"]
+
+    slots = spec["pci_slots"]
     if r3d["enabled"]:
         gl_flag = "on" if r3d["gl"] else "off"
-        args += ["-device", f"voodoo2,gl={gl_flag}"]
+        args += ["-device", f"voodoo2,gl={gl_flag},addr={slots['voodoo2']}"]
 
-    # Storage: Primary master IDE HDD + Secondary master IDE CD-ROM
+    # Storage: Primary master IDE HDD + up to 4 extra disks + Secondary IDE CD-ROM
     args += ["-drive", f"file={disk},format=raw,if=ide,index=0,media=disk"]
+    extra_disks = resolved_extra_disks(machine)
+    if len(extra_disks) > 1:
+        args += ["-device", f"ich9-ahci,id=ahci0,addr={slots['ahci']}"]
+    for i, ep in enumerate(extra_disks):
+        p_str = safe_path(ep, f"extra disk {ep.name}")
+        fmt = disk_format(ep)
+        if i == 0:
+            args += ["-drive", f"file={p_str},format={fmt},if=ide,index=1,media=disk"]
+        else:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra{i}",
+                     "-device", f"ide-hd,bus=ahci0.{i - 1},drive=extra{i}"]
 
     def cd_medium(path: Path, drive: bool, label: str) -> str:
         if drive:
@@ -351,7 +380,7 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         return ",file=" + safe_path(path, label) + ",format=raw"
 
     boot_cd = options.boot_cd is not None
-    cd = "if=ide,index=2,media=cdrom,readonly=on"
+    cd = "if=ide,index=2,media=cdrom,id=cd0,readonly=on"
     if boot_cd:
         cd += cd_medium(options.boot_cd, options.boot_cd_drive, "cd")
     elif options.cd_image is not None:
@@ -359,7 +388,7 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     args += ["-drive", cd]
 
     if options.cd_drive is not None and not (boot_cd and options.boot_cd_drive):
-        args += ["-drive", "if=ide,index=3,media=cdrom,readonly=on" + cd_medium(options.cd_drive, True, "cd drive")]
+        args += ["-drive", "if=ide,index=3,media=cdrom,id=cd1,readonly=on" + cd_medium(options.cd_drive, True, "cd drive")]
 
     if boot_cd:
         args += ["-boot", "once=d,order=dc"]
@@ -377,8 +406,8 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     args += ["-audiodev", audio]
     if audio_on:
         audio_dev = spec["audio"]
-        if audio_dev == "sb16":
-            args += ["-device", "sb16,audiodev=snd0"]
+        if "audio" in slots:
+            args += ["-device", f"{audio_dev},audiodev=snd0,addr={slots['audio']}"]
         else:
             args += ["-device", f"{audio_dev},audiodev=snd0"]
 
@@ -405,14 +434,16 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     airport_sock = getattr(options, "airport_socket", None)
     use_airport = net_on and adapter == "airport" and spec["supports_airport"] and airport_sock is not None
 
+    hostfwd = slirp_hostfwd_suffix(settings) if net_on else ""
     if use_airport:
         args += [
-            "-netdev", _netdev_arg(smb_port, net_id="wifi0"),
+            "-netdev", _netdev_arg(smb_port, net_id="wifi0", hostfwd=hostfwd),
             "-chardev", f"socket,id=airport0,path={safe_path(airport_sock, 'airport socket', 'output')}",
-            "-device", "rb-wifi-pci,netdev=wifi0,chardev=airport0",
+            "-device", f"rb-wifi-pci,netdev=wifi0,chardev=airport0,addr={slots['nic']}",
         ]
     elif net_on or smb_port is not None:
-        args += ["-netdev", _netdev_arg(smb_port, net_id="net0"), "-device", f"{spec['nic']},netdev=net0"]
+        args += ["-netdev", _netdev_arg(smb_port, net_id="net0", hostfwd=hostfwd),
+                 "-device", f"{spec['nic']},netdev=net0,addr={slots['nic']}"]
     else:
         args += ["-nic", "none"]
 
@@ -445,6 +476,8 @@ def launch_spec(machine: "Machine", argv: list[str], paths: "Paths", session: st
     pkg_root = Path(paths.qemu_x86_package)
     verify_list = [f for f in PACKAGE_FILES if (f in CRITICAL_PACKAGE_FILES) or (pkg_root / f).is_file()]
     writable = [str(machine.dir), str(machine.disk)]
+    for ep in resolved_extra_disks(machine):
+        writable.append(str(ep))
     for flp_name in ("floppy.img", "floppy2.img"):
         flp = machine.dir / flp_name
         if flp.is_file():

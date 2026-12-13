@@ -1,0 +1,190 @@
+diff --git a/target/ppc/int_helper.c b/target/ppc/int_helper.c
+index 5cd4fbc..b42d92a 100644
+--- a/target/ppc/int_helper.c
++++ b/target/ppc/int_helper.c
+@@ -543,9 +543,13 @@ VARITHFP(maxfp, float32_max, fv_max, false)
+ #undef VARITHFP
+ 
+ #if FV_SIMD
++#ifdef __aarch64__
++#define FV4_MADD(r, a, c, b, nmsub) fv4_madd(r, a, c, b, nmsub)
++#else
+ #define FV4_MADD(r, a, c, b, nmsub) \
+     (fv_have_fma() ? fv4_madd_fma(r, a, c, b, nmsub) \
+                    : fv4_madd(r, a, c, b, nmsub))
++#endif
+ #else
+ #define FV4_MADD(r, a, c, b, nmsub) false
+ #endif
+@@ -1338,10 +1342,15 @@ void helper_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+ void helper_fast_VPERM(ppc_avr_t *r, ppc_avr_t *a, ppc_avr_t *b, ppc_avr_t *c)
+ {
+ #if FV_SIMD
++#ifdef __aarch64__
++    fv_vperm_neon(r, a, b, c);
++    return;
++#else
+     if (likely(fv_have_ssse3())) {
+         fv_vperm_ssse3(r, a, b, c);
+         return;
+     }
++#endif
+ #endif
+     helper_VPERM(r, a, b, c);
+ }
+diff --git a/target/ppc/vmx_fast.c.inc b/target/ppc/vmx_fast.c.inc
+index 7589fe7..9d3e8a1 100644
+--- a/target/ppc/vmx_fast.c.inc
++++ b/target/ppc/vmx_fast.c.inc
+@@ -481,6 +481,151 @@ fv_vperm_ssse3(ppc_avr_t *r, const ppc_avr_t *a, const ppc_avr_t *b,
+                      _mm_or_si128(_mm_and_si128(sel, rb),
+                                   _mm_andnot_si128(sel, ra)));
+ }
++#elif defined(__aarch64__)
++/*
++ * PPC_FAST_FPU_SIMD on AArch64 NEON (D020; vperm inspired by
++ * dadanobel/ptolemy epicycle/vmx_neon.h, GPL-2.0-or-later).
++ * Identical per-lane conditions and softfloat fallback as x86-64; requires
++ * -ffp-contract=off on scalar code (build-linux.sh).
++ */
++#include <arm_neon.h>
++#define FV_SIMD 1
++
++static inline uint32x4_t fv4_nz(uint32x4_t x)
++{
++    uint32x4_t a = vandq_u32(x, vdupq_n_u32(0x7fffffff));
++    uint32x4_t lo = vcgtq_u32(a, vdupq_n_u32(0x007fffff));
++    uint32x4_t hi = vcltq_u32(a, vdupq_n_u32(0x7f800000));
++
++    return vorrq_u32(vceqzq_u32(a), vandq_u32(lo, hi));
++}
++
++static inline uint32x4_t fv4_res(uint32x4_t y)
++{
++    uint32x4_t a = vandq_u32(y, vdupq_n_u32(0x7fffffff));
++    uint32x4_t lo = vcgtq_u32(a, vdupq_n_u32(0x00800000));
++    uint32x4_t hi = vcltq_u32(a, vdupq_n_u32(0x7f800000));
++
++    return vorrq_u32(vceqzq_u32(a), vandq_u32(lo, hi));
++}
++
++static inline bool fv4_all(uint32x4_t ok)
++{
++    return vminvq_u32(ok) != 0;
++}
++
++/* vaddfp, vsubfp */
++static inline bool fv4_add(ppc_avr_t *r, const ppc_avr_t *a,
++                           const ppc_avr_t *b, bool sub)
++{
++    uint32x4_t ia = vld1q_u32(a->u32), ib = vld1q_u32(b->u32);
++    float32x4_t fa = vreinterpretq_f32_u32(ia), fb = vreinterpretq_f32_u32(ib);
++    uint32x4_t y = vreinterpretq_u32_f32(sub ? vsubq_f32(fa, fb)
++                                             : vaddq_f32(fa, fb));
++    uint32x4_t ok = vandq_u32(vandq_u32(fv4_nz(ia), fv4_nz(ib)), fv4_res(y));
++
++    if (!fv4_all(ok)) {
++        return false;
++    }
++    vst1q_u32(r->u32, y);
++    return true;
++}
++
++/* vmaddfp (a*c + b), vnmsubfp (-(a*c - b) = b - a*c) via single-rounding FMA */
++static inline bool fv4_madd(ppc_avr_t *r, const ppc_avr_t *a,
++                            const ppc_avr_t *c, const ppc_avr_t *b, bool nmsub)
++{
++    uint32x4_t ia = vld1q_u32(a->u32), ic = vld1q_u32(c->u32);
++    uint32x4_t ib = vld1q_u32(b->u32);
++    float32x4_t fa = vreinterpretq_f32_u32(ia), fc = vreinterpretq_f32_u32(ic);
++    float32x4_t fb = vreinterpretq_f32_u32(ib);
++    uint32x4_t y = vreinterpretq_u32_f32(nmsub ? vfmsq_f32(fb, fa, fc)
++                                               : vfmaq_f32(fb, fa, fc));
++    uint32x4_t ay = vandq_u32(y, vdupq_n_u32(0x7fffffff));
++    uint32x4_t ok = vandq_u32(vandq_u32(fv4_nz(ia), fv4_nz(ic)), fv4_nz(ib));
++
++    /* normal, above FLT_MIN, finite (zero excluded so sign/-0 is exact) */
++    ok = vandq_u32(ok, vcgtq_u32(ay, vdupq_n_u32(0x00800000)));
++    ok = vandq_u32(ok, vcltq_u32(ay, vdupq_n_u32(0x7f800000)));
++    if (!fv4_all(ok)) {
++        return false;
++    }
++    vst1q_u32(r->u32, y);
++    return true;
++}
++
++/* vmaxfp, vminfp (ARMv8 FMAX(+0,-0)=+0, FMIN(+0,-0)=-0 for normal/zero) */
++static inline bool fv4_maxmin(ppc_avr_t *r, const ppc_avr_t *a,
++                              const ppc_avr_t *b, bool max)
++{
++    uint32x4_t ia = vld1q_u32(a->u32), ib = vld1q_u32(b->u32);
++    float32x4_t fa = vreinterpretq_f32_u32(ia), fb = vreinterpretq_f32_u32(ib);
++
++    if (!fv4_all(vandq_u32(fv4_nz(ia), fv4_nz(ib)))) {
++        return false;
++    }
++    vst1q_u32(r->u32, vreinterpretq_u32_f32(max ? vmaxq_f32(fa, fb)
++                                                : vminq_f32(fa, fb)));
++    return true;
++}
++
++/* vrefp, vrsqrtefp (1/x and 1/sqrt(x), exact IEEE roundings) */
++static inline bool fv4_re(ppc_avr_t *r, const ppc_avr_t *b, bool rsqrt)
++{
++    uint32x4_t ib = vld1q_u32(b->u32);
++    uint32x4_t a = vandq_u32(ib, vdupq_n_u32(0x7fffffff));
++    uint32x4_t ok = vandq_u32(vcgtq_u32(a, vdupq_n_u32(0x007fffff)),
++                              vcltq_u32(a, vdupq_n_u32(0x7f800000)));
++    float32x4_t fb = vreinterpretq_f32_u32(ib);
++    uint32x4_t y;
++
++    if (rsqrt) {
++        ok = vandq_u32(ok, vceqq_u32(a, ib)); /* positive */
++        fb = vsqrtq_f32(fb);
++    }
++    if (!fv4_all(ok)) {
++        return false;
++    }
++    y = vreinterpretq_u32_f32(vdivq_f32(vdupq_n_f32(1.0f), fb));
++    if (!fv4_all(fv4_res(y))) {
++        return false;
++    }
++    vst1q_u32(r->u32, y);
++    return true;
++}
++
++/* vcmpeqfp, vcmpgefp, vcmpgtfp */
++static inline bool fv4_cmp(ppc_avr_t *r, const ppc_avr_t *a,
++                           const ppc_avr_t *b, int kind,
++                           uint32_t *all, uint32_t *none)
++{
++    uint32x4_t ia = vld1q_u32(a->u32), ib = vld1q_u32(b->u32);
++    float32x4_t fa = vreinterpretq_f32_u32(ia), fb = vreinterpretq_f32_u32(ib);
++    uint32x4_t y;
++
++    if (!fv4_all(vandq_u32(fv4_nz(ia), fv4_nz(ib)))) {
++        return false;
++    }
++    y = kind == 0 ? vceqq_f32(fa, fb) :
++        kind == 1 ? vcgeq_f32(fa, fb) :
++                    vcgtq_f32(fa, fb);
++    vst1q_u32(r->u32, y);
++    *all = vminvq_u32(y) != 0 ? (uint32_t)-1 : 0;
++    *none = vmaxvq_u32(y) != 0 ? (uint32_t)-1 : 0;
++    return true;
++}
++
++/* 2-instruction vperm via NEON vqtbl2q_u8 */
++static inline void fv_vperm_neon(ppc_avr_t *r, const ppc_avr_t *a,
++                                 const ppc_avr_t *b, const ppc_avr_t *c)
++{
++    uint8x16_t va = vld1q_u8(a->u8), vb = vld1q_u8(b->u8), vc = vld1q_u8(c->u8);
++    uint8x16_t idx = veorq_u8(vandq_u8(vc, vdupq_n_u8(0x1f)),
++                              vdupq_n_u8(0x0f));
++    uint8x16x2_t tbl = {{ va, vb }};
++
++    vst1q_u8(r->u8, vqtbl2q_u8(tbl, idx));
++}
+ #else
+ #define FV_SIMD 0
+ #endif

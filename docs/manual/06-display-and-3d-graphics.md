@@ -105,8 +105,8 @@ Power Mac G5 emulation in RetroBoot builds on **Howard Spoelstra (`@cat7` / `Cat
 
 | G5 Graphics Option (`display.g5_graphics`) | Emulated Hardware & ROM | Acceleration / Resize Behavior |
 | --- | --- | --- |
-| **`ATI Radeon 9800 (3D acceleration)`** (`ati-radeon9800`, recommended) | Emulated Radeon 9800 (`ati-radeon9800`) with verified 128 KB Mac FCode ROM (`ati-radeon-9800.rom`) | Uses **Linux EGL Desktop OpenGL 3.3 Core** (`libOpenGL.so.0` -> `libGL.so.1` fallback, `g5_graphics.py`: `EGL_EXT_platform_device`, `EGL_OPENGL_API` `0x30A2`, rejecting Mesa software rasterizers), EDID 1.3 digital flat-panel modes (cold-boot native resolution & `1280×800`), and 16bpp/32bpp GL offload. Choose `display.g5_gl_mode`: **`on`** (Full GL, default), **`fast`**, or **`off`** (Software fallback). |
-| **`ATI Radeon 7000`** (`ati-radeon7000`) | Emulated Radeon 7000 (`ati-vga,model=rv100,agp=on`) with verified 128 KB Mac FCode ROM (`ati-radeon-7000.rom`) | Uses **Linux EGL/GLES 3.0** (`gl=on` when `display.g5_gl_mode` is `on`/`fast` and supported by the G5 emulator package, otherwise `gl=off`) with EDID 1.3 `1280×800` mode support. |
+| **`ATI Radeon 9800 (3D acceleration)`** (`ati-radeon9800`, recommended) | Emulated Radeon 9800 (`ati-radeon9800`) with verified 128 KB Mac FCode ROM (`ati-radeon-9800.rom`) | Uses **Linux EGL Desktop OpenGL 3.3 Core** (`libOpenGL.so.0` -> `libGL.so.1` fallback, `g5_graphics.py`: `EGL_EXT_platform_device`, `EGL_OPENGL_API` `0x30A2`, rejecting Mesa software rasterizers), EDID 1.3 digital flat-panel modes (cold-boot native resolution & `1280×800`), 16bpp/32bpp GL offload, `RB3D_BLENDCNTL` discard-unchanged gating on active blending (`blend != 0`), and DXT1 1-bit transparent alpha preservation (`linux-ppc64-g5-r4`, informed by `dadanobel/ptolemy`). Choose `display.g5_gl_mode`: **`on`** (Full GL, default), **`fast`**, or **`off`** (Software fallback). |
+| **`ATI Radeon 7000`** (`ati-radeon7000`) | Emulated Radeon 7000 (`ati-vga,model=rv100,agp=on`) with verified 128 KB Mac FCode ROM (`ati-radeon-7000.rom`) | Uses **Linux EGL/GLES 3.0** (`gl=on` when `display.g5_gl_mode` is `on`/`fast` and supported by the G5 emulator package, otherwise `gl=off`) with EDID 1.3 `1280×800` mode support and the >1,024 texture eviction fix. |
 | **`Standard VGA`** (`standard`) | Built-in QEMU Standard VGA (`-vga std`, `VGA.host-resize=on`, `VGA.vgamem_mb=64`) | Requires no external ROM; supports **live host-resize** (`VGA.host-resize=on`) and is used automatically for CD boot (`boot_cd`) or if a Radeon ROM is not yet installed. |
 
 ### Guided Radeon ROM Download & USB Import Workflow (`roms.py`)
@@ -123,7 +123,11 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## 3D Acceleration on Power Mac G4 (Emulated ATI Radeon R100 / `ATY,Rage6p`)
 
-Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting it under **Graphics card** in the Web UI or per-Mac **Options…**) replaces QEMU's standard VGA card with an emulated **ATI Radeon R100** (`ati-vga,model=r100,vgamem_mb=32`, reported in Apple System Profiler as **`ATI,Rage6p`**, vendor ID `1002`, `32 MB` VRAM). Changes take effect when Mac OS restarts.
+Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting it under **Graphics card** in the Web UI or per-Mac **Options…**) replaces QEMU's standard VGA card with an emulated **ATI Radeon R100** (`ati-vga,model=r100,vgamem_mb=32`, reported in Apple System Profiler as **`ATI,Rage6p`**, vendor ID `1002`, `32 MB` VRAM). Changes take effect when Mac OS restarts. RetroBoot **7.1.0** (`linux-ppc-r28` & `canonical-c18`) incorporates **ClassicMac 5.5.0** and `@jm2` upstream ATI R100 and PPC FPU improvements (PRs `#27`, `#28`, `#29`) alongside an **ARM64 NEON AltiVec/FPU fast path** inspired by `dadanobel/ptolemy` (`5072/5072` IEEE-754 hash parity on both x86-64 and ARM64):
+
+- **>1,024 Texture Cache Eviction Fix:** Evicts stale entries cleanly beyond 1,024 active Radeon R100 textures instead of blacking out complex 3D scenes in Mac OS 9 and Mac OS X.
+- **Texture Alpha & Readback Performance:** Enables texture alpha compositing (`ati-vga.x-tex-alpha` on) and trims GPU stalls with lazy readbacks, fence retirement tracking, scoped 2D sync ranges, wait-until-idle batching, and GL presentation optimizations.
+- **Faster PowerPC FPU & ARM64 NEON SIMD:** Accelerates hot FMA paths (`ff-fma-hot`, `ff-lazy-exact`) with `FMA3`/`AVX` on x86-64 and single-rounding `vfmaq_f32` / `vqtbl2q_u8` NEON intrinsics on ARM64 Raspberry Pi / Gemini hardware.
 
 ### Mac OS 9 vs. Mac OS X Support
 

@@ -34,7 +34,7 @@ class X86Sources(unittest.TestCase):
         self.assertEqual(X86['qemu'], PPC['qemu'])
         self.assertEqual(X86['target_list'], 'i386-softmmu')
         self.assertEqual(X86['package'], 'linux-x86')
-        self.assertEqual(X86['package_revision'], 'r2')
+        self.assertEqual(X86['package_revision'], 'r3')
 
     def test_shared_patches_match_ppc_and_all_hashes_valid(self):
         ppc = {e['path']: e['sha256'] for e in PPC['retroboot_patches']}
@@ -77,6 +77,16 @@ class X86Sources(unittest.TestCase):
             ('emulator/x86/include_hw_display_voodoo2.h', 'include/hw/display/voodoo2.h'),
         ):
             self.assertEqual(patch_file(v2, dst), (ROOT / src).read_text(), src)
+
+        disp = (ROOT / 'emulator/patches/retroboot-x86-display-resize.patch').read_text()
+        self.assertEqual(
+            patch_file(disp, 'hw/misc/rb_display.c'),
+            (ROOT / 'emulator/x86/hw_misc_rb_display.c').read_text(),
+        )
+        self.assertEqual(
+            patch_file(disp, 'include/hw/misc/rb_display.h'),
+            (ROOT / 'emulator/x86/include_hw_misc_rb_display.h').read_text(),
+        )
 
     def test_firmware_and_asl_contracts(self):
         sb = X86['seabios']
@@ -124,6 +134,13 @@ class X86Sources(unittest.TestCase):
                     '!strcmp(type, "wake")'):
             self.assertIn(sym, bat_c, sym)
 
+        disp_c = (ROOT / 'emulator/x86/hw_misc_rb_display.c').read_text()
+        disp_h = (ROOT / 'emulator/x86/include_hw_misc_rb_display.h').read_text()
+        for sym in ('TYPE_RB_DISPLAY', '0x5242', '0x5310'):
+            self.assertIn(sym, disp_h, sym)
+        for sym in ('host-resize-request', 'TYPE_VOODOO2', 'passthrough_active'):
+            self.assertIn(sym, disp_c, sym)
+
     def test_build_script_and_features(self):
         build_sh = (ROOT / 'emulator/scripts/build-linux-x86.sh').read_text()
         for needle in ('--target-list=i386-softmmu', '--enable-werror',
@@ -136,7 +153,7 @@ class X86Sources(unittest.TestCase):
                      'tcg-hot-data-pages', 'x86-voodoo2-1',
                      'x86-voodoo2-egl-1', 'x86-wifi-pci-1',
                      'x86-battery-1', 'x86-seabios-quiet-apm-1',
-                     'x86-acpi-battery-1'):
+                     'x86-acpi-battery-1', 'rb-display-1'):
             self.assertIn(feat, X86['features'])
 
 

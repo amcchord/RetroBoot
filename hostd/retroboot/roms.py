@@ -680,9 +680,10 @@ class RomManager(quadra.RomStore):
 async def _https_get(session, url: str, headers: dict[str, str] | None = None):
     """GET following HTTPS-only redirects (allows Archive.org CDN mirror hosts)."""
     from yarl import URL
+    from . import __version__
 
     current = url
-    req_headers = {"User-Agent": "RetroBoot/7.0.1", "Accept-Encoding": "identity", **(headers or {})}
+    req_headers = {"User-Agent": f"RetroBoot/{__version__}", "Accept-Encoding": "identity", **(headers or {})}
     for _ in range(8):
         resp = await session.get(current, headers=req_headers, allow_redirects=False)
         if resp.status in (301, 302, 303, 307, 308):

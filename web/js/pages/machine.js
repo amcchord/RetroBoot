@@ -85,7 +85,7 @@ function summary(machineSettingsCache) {
       g.system && g.system !== g.machine_name ? ['System', g.system] : null,
       ...rows,
     ]),
-    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. ', isWinTheme() ? 'Disks and Windows installers are on ' : 'Disks, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
+    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. ', isWinTheme() ? 'Disks, extra drives, CDs, and Windows installers are on ' : 'Disks, extra drives, CDs, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
   ];
 }
 

@@ -14,6 +14,7 @@ from retroboot.jobs import Job, SUCCEEDED
 from retroboot.panel import ui
 from retroboot.panel.controller import (
     CatalogList,
+    CdRomDrive,
     CorruptDiskRecovery,
     DisplaySound,
     KeepSetting,
@@ -978,3 +979,71 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pushed, [55])
         self.assertFalse(app.laptop.muted)
         self.assertGreater(len(app.presenter.docs), before_docs)
+
+    async def test_cdrom_drive_screen_swap_eject_and_force_unlock(self):
+        from retroboot.media import MediaError
+
+        app = _FakeApp(self.root)
+        app.optical = SimpleNamespace(present=lambda: True, list=lambda: [])
+        app.supervisor = SimpleNamespace(
+            active=True,
+            state="running",
+            content_seen=True,
+            paused=False,
+            cd_sources=lambda _drives: [{"id": "Myst.iso", "title": "Myst", "where": "Media Library", "label": "Myst"}],
+        )
+        calls: list[tuple[str, bool, str | None]] = []
+        state = {
+            "inserted": "Myst.iso",
+            "label": "Myst",
+            "tray_open": False,
+            "tray_locked": False,
+            "live_supported": True,
+            "active_device": "cd0",
+            "guest_active": True,
+            "paused": False,
+        }
+
+        async def live_cd_state():
+            return dict(state)
+
+        async def live_cd_eject(*, force=False, origin="panel"):
+            calls.append(("eject", force, None))
+            if not force:
+                raise MediaError(409, "tray-locked", "Locked by Mac OS")
+            state["inserted"] = None
+            state["label"] = None
+            state["tray_open"] = True
+            return {"cdrom": dict(state)}
+
+        async def live_cd_change(cd, *, force=False, origin="panel"):
+            calls.append(("change", force, cd))
+            state["inserted"] = cd if cd != "none" else None
+            return {"cdrom": dict(state)}
+
+        app.live_cd_state = live_cd_state
+        app.live_cd_eject = live_cd_eject
+        app.live_cd_change = live_cd_change
+
+        panel = Panel(app)
+        scr = CdRomDrive(panel, back=lambda: None)
+        await panel.show(scr)
+        self.assertEqual(scr.doc_id, "cdrom-drive")
+
+        # Eject hits 409 tray-locked and reveals Force Eject button
+        await scr.action("eject", {})
+        self.assertEqual(scr.locked_action, ("eject", None))
+        btns = _all_buttons(app.presenter.docs[-1])
+        self.assertEqual(btns["force"]["label"], "Force Eject")
+
+        # Force Eject retries with force=True
+        await scr.action("force", {})
+        self.assertEqual(calls[-1], ("eject", True, None))
+        self.assertIsNone(scr.locked_action)
+        self.assertIsNone(state["inserted"])
+
+        # Selecting Myst.iso and clicking swap inserts disc live
+        await scr.change("cd", "Myst.iso")
+        await scr.action("swap", {})
+        self.assertEqual(calls[-1], ("change", False, "Myst.iso"))
+        self.assertEqual(state["inserted"], "Myst.iso")

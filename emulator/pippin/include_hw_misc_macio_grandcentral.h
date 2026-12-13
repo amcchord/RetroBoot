@@ -83,6 +83,7 @@ struct GrandCentralState {
     uint32_t int_mask;
     uint32_t int_levels;
     qemu_irq cpu_irq;
+    uint32_t cuda_idle_irq_ms;
 
     /* NVRAM state (64 pages x 32 bytes = 8 KiB) */
     uint16_t nvram_addr_hi;

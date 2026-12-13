@@ -107,7 +107,7 @@ class SchemaAndApplyTests(unittest.TestCase):
         self.assertEqual(by_key["input.natural_scroll"]["apply"], "live")
         self.assertEqual(schema.BY_KEY["printer.enabled"].group, "storage")
         self.assertEqual(by_key["printer.enabled"]["group"], "Storage")
-        self.assertEqual(by_key["printer.enabled"]["default"], False)
+        self.assertEqual(by_key["printer.enabled"]["default"], True)
         self.assertEqual(by_key["printer.enabled"]["apply"], "live")
         self.assertEqual(schema.BY_KEY["usb_share.enabled"].group, "storage")
         self.assertEqual(by_key["usb_share.enabled"]["group"], "Storage")
@@ -181,7 +181,7 @@ class ApplyAndApiFeatureTests(unittest.IsolatedAsyncioTestCase):
             "input.gamepad_mode": "wasd",
             "input.natural_scroll": True,
             "audio.output": "hdmi-test",
-            "printer.enabled": True,
+            "printer.enabled": False,
             "usb_share.enabled": False,
         }, origin="web")
         cfg_msgs = [m for m in sent if m.get("t") == "set_config"]

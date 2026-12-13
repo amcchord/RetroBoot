@@ -459,7 +459,10 @@ static void blit_icon(rb_gfx *g, const rbi_icon *ic, int x, int y, int size, int
                 if (!idx) continue;
                 c = ic->pal[idx];
             }
-            if (dim == ICON_SELECTED) {
+            if (dim == ICON_SELECTED_WIN98) {
+                /* Win98 Explorer/Desktop selection: 50% checkerboard #000080 tint. */
+                if ((xx + yy) & 1) c = (c & 0xFF000000u) | W98_NAVY;
+            } else if (dim == ICON_SELECTED) {
                 /* Selected (Finder), measured on Mac OS 9.2.2: the largest channel (or channels)
                  * halved, the others quartered, rounding down: (102,153,255) -> (25,38,127). */
                 unsigned r = (c >> 16) & 255u, gg = (c >> 8) & 255u, bb = c & 255u;

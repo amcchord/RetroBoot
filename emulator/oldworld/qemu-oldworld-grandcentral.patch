@@ -364,10 +364,11 @@
      gc_update_cpu_irq(s);
  }
  
-@@ -378,6 +572,12 @@
+@@ -378,5 +572,11 @@
  static const Property grandcentral_properties[] = {
      DEFINE_PROP_UINT64("frequency", GrandCentralState, frequency, 16500000),
      DEFINE_PROP_DRIVE("nvram-drive", GrandCentralState, nvram_blk),
+     DEFINE_PROP_UINT32("cuda-idle-irq-ms", GrandCentralState, cuda_idle_irq_ms, 50),
 +    DEFINE_PROP_BOOL("nvram-le", GrandCentralState, nvram_le, false),
 +    DEFINE_PROP_UINT32("board-id", GrandCentralState, board_id, 0),
 +    DEFINE_PROP_BOOL("curio-stub", GrandCentralState, curio_stub, false),

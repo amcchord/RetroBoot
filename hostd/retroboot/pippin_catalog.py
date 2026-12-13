@@ -14,6 +14,7 @@ import re
 import shutil
 import time
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable
 from urllib.parse import quote, urlsplit
@@ -302,6 +303,304 @@ def parse_cue_data_track(cue_text: str) -> tuple[str | None, int]:
     return (current_file, 0) if current_file else (None, 0)
 
 
+@dataclass
+class CueTrack:
+    track_number: int
+    mode: str
+    is_audio: bool
+    sector_size: int
+    file_ref: str
+    pregap_frames: int = 0
+    index00_frames: int | None = None
+    index01_frames: int = 0
+    has_index01: bool = False
+
+
+def parse_cue_msf_frames(msf: str) -> int | None:
+    m = re.fullmatch(r"(\d+):(\d{1,2}):(\d{1,2})", (msf or "").strip())
+    if not m:
+        return None
+    mm, ss, ff = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if ss >= 60 or ff >= 75:
+        return None
+    return (mm * 60 + ss) * 75 + ff
+
+
+def format_cue_msf_frames(total_frames: int) -> str:
+    frames = max(0, int(total_frames))
+    mm = frames // (60 * 75)
+    ss = (frames // 75) % 60
+    ff = frames % 75
+    return f"{mm:02d}:{ss:02d}:{ff:02d}"
+
+
+def _extract_cue_file_token(trimmed: str) -> str | None:
+    m = re.match(r'^FILE\s+"([^"]+)"', trimmed, flags=re.IGNORECASE)
+    if m:
+        return m.group(1)
+    parts = trimmed.split()
+    return parts[1] if len(parts) >= 2 else None
+
+
+def parse_cue_tracks(cue_text: str) -> list[CueTrack]:
+    """Parse all FILE / TRACK / PREGAP / INDEX records from a ``.cue`` sheet."""
+    current_file: str | None = None
+    tracks: list[CueTrack] = []
+    for raw_line in cue_text.splitlines():
+        trim = raw_line.strip()
+        if not trim:
+            continue
+        upper = trim.upper()
+        if upper.startswith("FILE "):
+            name = _extract_cue_file_token(trim)
+            if not name:
+                continue
+            if not is_safe_archive_name(name):
+                raise PippinCatalogError("The .cue file references an unsafe track path.", "invalid_disc")
+            current_file = name
+            continue
+        if upper.startswith("TRACK "):
+            parts = trim.split()
+            if len(parts) < 3:
+                continue
+            try:
+                num = int(parts[1])
+            except ValueError:
+                continue
+            if not current_file:
+                raise PippinCatalogError("Track appeared before FILE in .cue file.", "invalid_disc")
+            mode = parts[2].upper()
+            is_audio = mode == "AUDIO"
+            if mode.endswith("/2048"):
+                sector_size = ISO_SECTOR
+            elif mode.endswith("/2352") or is_audio:
+                sector_size = RAW_SECTOR
+            else:
+                raise PippinCatalogError(f"Unsupported CUE track mode {mode}.", "invalid_disc")
+            tracks.append(CueTrack(track_number=num, mode=mode, is_audio=is_audio,
+                                   sector_size=sector_size, file_ref=current_file))
+            continue
+        if not tracks:
+            continue
+        last = tracks[-1]
+        if upper.startswith("PREGAP "):
+            parts = trim.split()
+            if len(parts) >= 2:
+                frames = parse_cue_msf_frames(parts[1])
+                if frames is not None:
+                    last.pregap_frames += frames
+        elif upper.startswith("INDEX "):
+            parts = trim.split()
+            if len(parts) >= 3:
+                try:
+                    idx_num = int(parts[1])
+                except ValueError:
+                    continue
+                frames = parse_cue_msf_frames(parts[2])
+                if frames is None:
+                    continue
+                if idx_num == 0:
+                    last.index00_frames = frames
+                    if not last.has_index01:
+                        last.index01_frames = frames
+                elif idx_num == 1:
+                    last.index01_frames = frames
+                    last.has_index01 = True
+    return tracks
+
+
+def remove_cue_sidecars(dest_iso: Path) -> None:
+    Path(str(dest_iso) + ".cue").unlink(missing_ok=True)
+    Path(str(dest_iso) + ".cdda").unlink(missing_ok=True)
+
+
+def find_multi_track_cue(source_path: Path) -> tuple[Path, list[CueTrack]] | None:
+    src = Path(source_path)
+    ext = src.suffix.lower()
+    candidates: list[Path] = []
+    if ext == ".cue":
+        candidates.append(src)
+    elif ext in (".bin", ".img", ".iso"):
+        candidates.append(src.with_suffix(".cue"))
+        candidates.append(Path(str(src) + ".cue"))
+    for cand in candidates:
+        if not cand.is_file() or cand.stat().st_size > MAX_CUE_BYTES:
+            continue
+        try:
+            tracks = parse_cue_tracks(cand.read_text(encoding="utf-8", errors="replace"))
+        except PippinCatalogError:
+            continue
+        if tracks and (len(tracks) > 1 or any(t.is_audio for t in tracks)):
+            return cand, tracks
+    return None
+
+
+def _skip_bytes(stream, n: int) -> None:
+    if n <= 0:
+        return
+    if stream.seekable():
+        stream.seek(n, os.SEEK_CUR)
+        return
+    left = n
+    while left > 0:
+        chunk = stream.read(min(IO_CHUNK, left))
+        if not chunk:
+            raise PippinCatalogError("Unexpected EOF seeking track.", "invalid_disc")
+        left -= len(chunk)
+
+
+def _read_exact(stream, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = stream.read(n - len(buf))
+        if not chunk:
+            raise PippinCatalogError("Unexpected EOF reading track data.", "invalid_disc")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _convert_multi_track_cue(
+    tracks: list[CueTrack],
+    open_member: Callable[[str], Any],
+    size_of_member: Callable[[str], int],
+    dest_iso: Path,
+    progress: Callable[[int, int], None] | None = None,
+) -> Path:
+    """Convert a multi-track ``.cue`` into ``dest_iso`` + ``<dest_iso>.cdda`` + ``<dest_iso>.cue``."""
+    data_idx = next((i for i, t in enumerate(tracks) if not t.is_audio), -1)
+    if data_idx < 0:
+        raise PippinCatalogError("No data track found in .cue file.", "invalid_disc")
+
+    file_sizes: dict[str, int] = {}
+    total_bytes = 0
+    for t in tracks:
+        if t.file_ref not in file_sizes:
+            sz = size_of_member(t.file_ref)
+            file_sizes[t.file_ref] = sz
+            total_bytes += sz
+    processed_bytes = 0
+    if progress:
+        progress(0, total_bytes)
+
+    data_track = tracks[data_idx]
+    data_file_bytes = file_sizes[data_track.file_ref]
+    if data_file_bytes < data_track.sector_size or (data_file_bytes % data_track.sector_size) != 0:
+        raise PippinCatalogError("Unsupported data track sector alignment in .cue file.", "invalid_disc")
+    data_total_sectors = data_file_bytes // data_track.sector_size
+    data_start_sector = data_track.index01_frames
+    data_end_sector = data_total_sectors
+    if data_idx + 1 < len(tracks) and tracks[data_idx + 1].file_ref == data_track.file_ref:
+        nxt = tracks[data_idx + 1]
+        boundary = nxt.index00_frames if nxt.index00_frames is not None else nxt.index01_frames
+        data_end_sector = min(data_total_sectors, boundary)
+    if data_end_sector <= data_start_sector:
+        raise PippinCatalogError("Data track is empty in .cue file.", "invalid_disc")
+
+    iso_part = dest_iso.with_name(f".{dest_iso.name}.part.{os.getpid()}")
+    cdda_path = Path(str(dest_iso) + ".cdda")
+    cdda_part = dest_iso.with_name(f".{cdda_path.name}.part.{os.getpid()}")
+    cue_path = Path(str(dest_iso) + ".cue")
+    cue_part = dest_iso.with_name(f".{cue_path.name}.part.{os.getpid()}")
+
+    try:
+        with open_member(data_track.file_ref) as data_in, open(iso_part, "wb") as iso_out:
+            _skip_bytes(data_in, data_start_sector * data_track.sector_size)
+            remaining = data_end_sector - data_start_sector
+            payload_offset = 0 if data_track.sector_size == ISO_SECTOR else -1
+            while remaining > 0:
+                batch = min(256, remaining)
+                chunk = _read_exact(data_in, batch * data_track.sector_size)
+                if data_track.sector_size == ISO_SECTOR:
+                    iso_out.write(chunk)
+                else:
+                    if payload_offset < 0:
+                        mode_byte = chunk[15]
+                        payload_offset = 24 if (mode_byte == 2 or "MODE2" in data_track.mode) else 16
+                    out_buf = bytearray(batch * ISO_SECTOR)
+                    for i in range(batch):
+                        s = i * RAW_SECTOR + payload_offset
+                        d = i * ISO_SECTOR
+                        out_buf[d:d + ISO_SECTOR] = chunk[s:s + ISO_SECTOR]
+                    iso_out.write(out_buf)
+                remaining -= batch
+                processed_bytes += len(chunk)
+                if progress:
+                    progress(min(processed_bytes, total_bytes), total_bytes)
+            iso_out.flush()
+            os.fsync(iso_out.fileno())
+
+        cue_lines = [
+            f'FILE "{dest_iso.name}" BINARY',
+            f"  TRACK {data_track.track_number:02d} MODE1/2048",
+            "    INDEX 01 00:00:00",
+        ]
+        audio_indices = [i for i, t in enumerate(tracks) if t.is_audio]
+        if audio_indices:
+            cue_lines.append(f'FILE "{cdda_path.name}" BINARY')
+            cdda_cursor = 0
+            with open(cdda_part, "wb") as cdda_out:
+                for i in audio_indices:
+                    t = tracks[i]
+                    f_bytes = file_sizes[t.file_ref]
+                    if (f_bytes % RAW_SECTOR) != 0:
+                        raise PippinCatalogError(
+                            f"Audio track {t.track_number} is not 2352-byte sector aligned.", "invalid_disc"
+                        )
+                    f_total = f_bytes // RAW_SECTOR
+                    start_sec = t.index00_frames if t.index00_frames is not None else t.index01_frames
+                    end_sec = f_total
+                    if i + 1 < len(tracks) and tracks[i + 1].file_ref == t.file_ref:
+                        nxt = tracks[i + 1]
+                        boundary = nxt.index00_frames if nxt.index00_frames is not None else nxt.index01_frames
+                        end_sec = min(f_total, boundary)
+                    sector_count = max(0, end_sec - start_sec)
+
+                    cue_lines.append(f"  TRACK {t.track_number:02d} AUDIO")
+                    if t.pregap_frames > 0:
+                        cue_lines.append(f"    PREGAP {format_cue_msf_frames(t.pregap_frames)}")
+                    if t.index00_frames is not None and t.index00_frames < t.index01_frames:
+                        cue_lines.append(f"    INDEX 00 {format_cue_msf_frames(cdda_cursor)}")
+                        cue_lines.append(
+                            f"    INDEX 01 {format_cue_msf_frames(cdda_cursor + (t.index01_frames - t.index00_frames))}"
+                        )
+                    else:
+                        cue_lines.append(f"    INDEX 01 {format_cue_msf_frames(cdda_cursor)}")
+
+                    if sector_count > 0:
+                        with open_member(t.file_ref) as a_in:
+                            _skip_bytes(a_in, start_sec * RAW_SECTOR)
+                            left = sector_count
+                            while left > 0:
+                                batch = min(256, left)
+                                chunk = _read_exact(a_in, batch * RAW_SECTOR)
+                                cdda_out.write(chunk)
+                                left -= batch
+                                processed_bytes += len(chunk)
+                                if progress:
+                                    progress(min(processed_bytes, total_bytes), total_bytes)
+                        cdda_cursor += sector_count
+                cdda_out.flush()
+                os.fsync(cdda_out.fileno())
+
+        os.chmod(iso_part, 0o644)
+        os.replace(iso_part, dest_iso)
+        if audio_indices:
+            os.chmod(cdda_part, 0o644)
+            os.replace(cdda_part, cdda_path)
+            cue_part.write_text("\n".join(cue_lines) + "\n", encoding="utf-8")
+            os.chmod(cue_part, 0o644)
+            os.replace(cue_part, cue_path)
+        else:
+            remove_cue_sidecars(dest_iso)
+        if progress:
+            progress(total_bytes, total_bytes)
+        return dest_iso
+    finally:
+        iso_part.unlink(missing_ok=True)
+        cdda_part.unlink(missing_ok=True)
+        cue_part.unlink(missing_ok=True)
+
+
 class _SectorWriter:
     """Streams raw 2352-byte MODE1/MODE2 or 2048-byte ISO sectors into a 2048-byte ``.iso`` file."""
 
@@ -424,17 +723,48 @@ def extract_zip_to_iso(zip_path: Path, dest_iso: Path, progress: Callable[[int, 
 
             cue_target: str | None = None
             mode_hint = 0
+            cue_tracks: list[CueTrack] = []
             for info in infos:
                 if info.filename.lower().endswith(".cue") and 0 < info.file_size <= MAX_CUE_BYTES:
                     if info.flag_bits & 0x1:
                         continue
                     try:
-                        cue_bytes = zf.read(info)
-                        cue_target, mode_hint = parse_cue_data_track(cue_bytes.decode("utf-8", "replace"))
+                        cue_text = zf.read(info).decode("utf-8", "replace")
+                        parsed = parse_cue_tracks(cue_text)
+                        if parsed and (len(parsed) > 1 or any(t.is_audio for t in parsed)):
+                            cue_tracks = parsed
+                            break
+                        cue_target, mode_hint = parse_cue_data_track(cue_text)
                         if cue_target:
                             break
-                    except (zipfile.BadZipFile, RuntimeError, ValueError):
+                    except (zipfile.BadZipFile, RuntimeError, ValueError, PippinCatalogError):
                         continue
+
+            if cue_tracks:
+                def _match_zip_info(ref: str):
+                    if not is_safe_archive_name(ref):
+                        raise PippinCatalogError("The .cue file references an unsafe binary path.", "invalid_disc")
+                    ref_base = ref.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                    hit = next((i for i in infos if i.filename.lower() == ref.lower()), None)
+                    if hit is None:
+                        hit = next((i for i in infos if i.filename.replace("\\", "/").rsplit("/", 1)[-1].lower() == ref_base), None)
+                    if hit is None:
+                        raise PippinCatalogError(f"Could not locate track file '{ref}' inside ZIP.", "invalid_disc")
+                    if hit.flag_bits & 0x1:
+                        raise PippinCatalogError("Encrypted ZIP entries are not supported.", "invalid_disc")
+                    if hit.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                        raise PippinCatalogError("Unsupported ZIP compression method.", "invalid_disc")
+                    if not (0 < hit.file_size <= MAX_DISC_UNCOMP_BYTES):
+                        raise PippinCatalogError("Pippin disc image size is out of bounds.", "invalid_disc")
+                    return hit
+
+                return _convert_multi_track_cue(
+                    cue_tracks,
+                    lambda ref: zf.open(_match_zip_info(ref), "r"),
+                    lambda ref: _match_zip_info(ref).file_size,
+                    dest_iso,
+                    progress=progress,
+                )
 
             chosen = None
             if cue_target:
@@ -485,6 +815,7 @@ def extract_zip_to_iso(zip_path: Path, dest_iso: Path, progress: Callable[[int, 
                 os.fsync(out_f.fileno())
         os.chmod(part_path, 0o644)
         os.replace(part_path, dest_iso)
+        remove_cue_sidecars(dest_iso)
         return dest_iso
     except zipfile.BadZipFile as exc:
         raise PippinCatalogError("Invalid or corrupt Pippin ZIP archive.", "invalid_disc") from exc
@@ -493,10 +824,39 @@ def extract_zip_to_iso(zip_path: Path, dest_iso: Path, progress: Callable[[int, 
 
 
 def convert_raw_bin_to_iso(src_path: Path, dest_iso: Path, progress: Callable[[int, int], None] | None = None) -> Path:
-    """Convert a ``.cue``/``.bin`` (2352-byte Mode 1/2) or copy an existing 2048-byte disc to ``dest_iso``."""
+    """Convert a ``.cue``/``.bin`` (single or multi-track Red Book CD-DA) or copy an existing 2048-byte disc to ``dest_iso``."""
     src_path = Path(src_path)
     dest_iso = Path(dest_iso)
     dest_iso.parent.mkdir(parents=True, exist_ok=True)
+
+    multi = find_multi_track_cue(src_path)
+    if multi is not None:
+        cue_path, tracks = multi
+        base_dir = cue_path.parent.resolve()
+
+        def _resolve_local_track(ref: str) -> Path:
+            if not is_safe_archive_name(ref):
+                raise PippinCatalogError("The .cue file references an unsafe binary path.", "invalid_disc")
+            rel = ref.replace("\\", "/")
+            cand = cue_path.parent / rel
+            if not cand.is_file():
+                cand = cue_path.parent / rel.rsplit("/", 1)[-1]
+            if not cand.is_file() or cand.is_symlink():
+                raise PippinCatalogError(f"Could not locate track file '{ref}' referenced by .cue.", "invalid_disc")
+            resolved = cand.resolve()
+            if resolved.parent != base_dir and base_dir not in resolved.parents:
+                raise PippinCatalogError("The .cue file references a file outside its directory.", "invalid_disc")
+            return resolved
+
+        return _convert_multi_track_cue(
+            tracks,
+            lambda ref: open(_resolve_local_track(ref), "rb"),
+            lambda ref: _resolve_local_track(ref).stat().st_size,
+            dest_iso,
+            progress=progress,
+        )
+
+    remove_cue_sidecars(dest_iso)
 
     actual = src_path
     mode_hint = 0
@@ -538,6 +898,7 @@ def convert_raw_bin_to_iso(src_path: Path, dest_iso: Path, progress: Callable[[i
             os.fsync(out_f.fileno())
         os.chmod(part_path, 0o644)
         os.replace(part_path, dest_iso)
+        remove_cue_sidecars(dest_iso)
         return dest_iso
     finally:
         part_path.unlink(missing_ok=True)
@@ -545,9 +906,10 @@ def convert_raw_bin_to_iso(src_path: Path, dest_iso: Path, progress: Callable[[i
 
 async def _https_get(session, url: str, headers: dict[str, str] | None = None):
     from yarl import URL
+    from . import __version__
 
     current = url
-    req_headers = {"User-Agent": "RetroBoot/7.0.1", **(headers or {})}
+    req_headers = {"User-Agent": f"RetroBoot/{__version__}", **(headers or {})}
     for _ in range(8):
         resp = await session.get(current, headers=req_headers, allow_redirects=False)
         if resp.status in (301, 302, 303, 307, 308):
@@ -653,7 +1015,9 @@ class PippinCatalog:
         found = self.resolve_disc(disc_id)
         if found is None:
             return False
-        Path(found["path"]).unlink(missing_ok=True)
+        p = Path(found["path"])
+        p.unlink(missing_ok=True)
+        remove_cue_sidecars(p)
         return True
 
     def list_usb_discs(self, drives: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:

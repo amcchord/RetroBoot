@@ -9,8 +9,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
+EVICTION = 'emulator/patches/classicmac-texture-eviction.patch'
+TEX_ALPHA = 'emulator/patches/retroboot-ati-tex-alpha.patch'
 QEMU_PATCH = 'emulator/patches/retroboot-ati-r100.patch'
 OPENBIOS = 'emulator/openbios/retroboot-ati-radeon.patch'
+# fewer synchronous readbacks of 3D output, each with an x- switch (default on)
+READBACK_PATCHES = (
+    'emulator/patches/retroboot-ati-wait-until-idle.patch',
+    'emulator/patches/retroboot-ati-2d-sync-range.patch',
+    'emulator/patches/retroboot-ati-track-retire.patch',
+    'emulator/patches/retroboot-ati-gl-present.patch',
+    'emulator/patches/retroboot-ati-lazy-readback.patch',
+)
 
 
 def sha(path):
@@ -40,6 +50,73 @@ class ATISources(unittest.TestCase):
         self.assertIn('devfn == s->agp_devfn', code)
         self.assertIn('entry.perm = IOMMU_NONE', code)
 
+    def test_texture_eviction(self):
+        """Device-owned 1,024-slot LRU texture table preventing >1,024-texture
+        eviction residency blackout (ClassicMac #55)."""
+        series = [e['path'] for e in LOCK['retroboot_patches']]
+        self.assertEqual(series.index(EVICTION),
+                         series.index('emulator/patches/classicmac-texture-swap.patch') + 1)
+        self.assertEqual(series.index(TEX_ALPHA), series.index(EVICTION) + 1)
+        entry = next(e for e in LOCK['retroboot_patches'] if e['path'] == EVICTION)
+        self.assertEqual(entry['sha256'], sha(ROOT / EVICTION))
+        self.assertEqual(sorted(entry['files']), sorted(touched(EVICTION)))
+        for f in entry['files']:
+            self.assertTrue(f.startswith('hw/display/ati'), f)
+        code = '\n'.join(added(EVICTION))
+        self.assertIn('ATI_TEX_SLOTS', code)
+        self.assertIn('ATITexDesc', code)
+        self.assertIn('ATITexSlot', code)
+
+    def test_texture_alpha(self):
+        """ALPHA_IN_MAP and ALPHA_MASK_ENABLE as the chip uses them, in the
+        card's files only, behind a switch whose off position is the old
+        sampling."""
+        entry = next(e for e in LOCK['retroboot_patches'] if e['path'] == TEX_ALPHA)
+        self.assertEqual(entry['sha256'], sha(ROOT / TEX_ALPHA))
+        self.assertEqual(sorted(entry['files']), sorted(touched(TEX_ALPHA)))
+        for f in entry['files']:
+            self.assertTrue(f.startswith('hw/display/ati'), f)
+        code = '\n'.join(added(TEX_ALPHA))
+        self.assertIn('DEFINE_PROP_BOOL("x-tex-alpha", ATIVGAState, tex_alpha, true)', code)
+        self.assertIn('if (s->tex_alpha) {', code)                     # the off position
+        self.assertIn('tu->opaque = !(fmt & (1u << 6));', code)        # ALPHA_IN_MAP
+        self.assertIn('tu->alpha_mask = fmt & (1u << 28);', code)      # ALPHA_MASK_ENABLE
+        self.assertIn('T[u].a < amask[u]) discard;', code)
+
+    def test_readback_patches_pinned_switchable_and_card_only(self):
+        """In order after the card's patches, only the card's files, each
+        behind a default-on switch whose off position is the old behaviour."""
+        series = [e['path'] for e in LOCK['retroboot_patches']]
+        for a, b in zip(READBACK_PATCHES, READBACK_PATCHES[1:]):
+            self.assertEqual(series.index(a) + 1, series.index(b))
+        self.assertEqual(series.index(READBACK_PATCHES[0]), series.index(TEX_ALPHA) + 1)
+        for name in READBACK_PATCHES:
+            entry = next(e for e in LOCK['retroboot_patches'] if e['path'] == name)
+            self.assertEqual(entry['sha256'], sha(ROOT / name))
+            self.assertEqual(sorted(entry['files']), sorted(touched(name)))
+            for f in entry['files']:
+                self.assertTrue(f.startswith('hw/display/ati'), f)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-wait-until-idle.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-wait-until-idle", ATIVGAState, wait_until_idle, true)', code)
+        self.assertIn('case WAIT_UNTIL:', code)
+        self.assertIn('if (ati_is_radeon(s)) {', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-2d-sync-range.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-2d-sync-range", ATIVGAState, sync2d_range, true)', code)
+        self.assertIn('ati_3d_sync(s, ATI_SYNC_2D);', code)
+        self.assertIn('void ati_3d_sync_vram(ATIVGAState *s, const uint64_t (*r)[2], int n)', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-track-retire.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-track-retire", ATIVGAState, track_retire, true)', code)
+        self.assertIn('if (!s->track_retire) {', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-gl-present.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-gl-present", ATIVGAState, gl_present, true)', code)
+        self.assertIn('!s->gl_present', code)
+        self.assertIn('ati_glr_target_read_async(t->r, &f->img, f->snap)', code)
+        code = '\n'.join(added('emulator/patches/retroboot-ati-lazy-readback.patch'))
+        self.assertIn('DEFINE_PROP_BOOL("x-lazy-readback", ATIVGAState, lazy_readback, true)', code)
+        self.assertIn('if (why == ATI_SYNC_STATUS && s->lazy_readback) {', code)
+        self.assertIn('memory_region_add_subregion_overlap(&s->vga.vram, 0, &t->trap_mr[i], 1);', code)
+        self.assertIn('track_readback(s, &t->track[i]);     /* may drop the BQL */', code)
+
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']
         i = [e['path'] for e in series].index(QEMU_PATCH)
@@ -47,7 +124,8 @@ class ATISources(unittest.TestCase):
         ati_files = set(series[i]['files'])
         self.assertFalse([e['path'] for e in series[i + 1:]
                           if ati_files & set(e['files']) and
-                          e['path'] not in ('emulator/patches/retroboot-macosx-agp.patch',
+                          e['path'] not in (EVICTION, TEX_ALPHA, *READBACK_PATCHES,
+                                            'emulator/patches/retroboot-macosx-agp.patch',
                                             'emulator/patches/classicmac-texture-swap.patch',
                                             'emulator/pippin/qemu-pippin-build.patch',
                                         'emulator/oldworld/qemu-oldworld-build.patch')])

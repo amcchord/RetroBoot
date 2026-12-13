@@ -98,10 +98,42 @@ class PippinBackendTests(unittest.TestCase):
         self.assertIn("scsi-cd,bus=mesh-scsi.0,scsi-id=3,drive=cd0", joined)
         self.assertIn(pippin.SCSI_CD_DEVICE, joined)
         self.assertIn("retroboot,socket=", joined)
-
         spec = machines.launch_spec(self.machine, argv, self.paths, "p1", settings, None, "retroboot")
         self.assertEqual(spec["family"], machines.PIPPIN)
         self.assertIn(str(self.machine.dir / "flash.img"), spec["writable"])
+
+    def test_pippin_localtime_rtc_empty_cd0_and_cdda_cue(self):
+        iso = self.paths.pippin_games_dir / "Marathon (Pippin).iso"
+        iso.parent.mkdir(parents=True, exist_ok=True)
+        iso.write_bytes(b"\x00" * 2048 * 4)
+        pippin.prepare(self.machine)
+        settings = {
+            **schema.defaults(),
+            "pippin.active_disc": iso.name,
+            "system.timezone": "UTC",
+        }
+
+        # Empty cd0 attached when active_disc is none (live CD hot-swap ready)
+        argv_empty = machines.build_argv(
+            self.machine, {**settings, "pippin.active_disc": "none"}, self.paths, {"mode": [1280, 720]}, LaunchOptions()
+        )
+        self.assertIn("-rtc", argv_empty)
+        self.assertEqual(argv_empty[argv_empty.index("-rtc") + 1], "base=localtime")
+        self.assertIn("if=none,id=cd0,media=cdrom,readonly=on", argv_empty)
+
+        # Red Book CD-DA: cue= passed on scsi-cd when sidecar exists and pippin-cdda-1 feature is declared
+        cue_sidecar = Path(str(iso) + ".cue")
+        cue_sidecar.write_text('FILE "Marathon (Pippin).iso" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+        argv_no_feat = machines.build_argv(self.machine, settings, self.paths, {"mode": [1280, 720]}, LaunchOptions())
+        self.assertNotIn("cue=", " ".join(argv_no_feat))
+
+        pkg = self.paths.qemu_package
+        manifest = json.loads((pkg / "manifest.json").read_text())
+        manifest["features"].append(pippin.CDDA_FEATURE)
+        (pkg / "manifest.json").write_text(json.dumps(manifest))
+        argv_cdda = machines.build_argv(self.machine, settings, self.paths, {"mode": [1280, 720]}, LaunchOptions())
+        scsi_dev = next(a for a in argv_cdda if "scsi-cd" in a)
+        self.assertIn(f",cue={cue_sidecar.resolve()}", scsi_dev)
 
     def test_missing_rom_or_uncapable_package_refused(self):
         roms.RomManager(self.paths.roms_dir).remove_kind(roms.PIPPIN_KIND)

@@ -14,7 +14,8 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from .audio import qemu_audiodev
-from .machines import MachineError, MachineUnavailable, guest_geometry, safe_path
+from .guestnet import slirp_hostfwd_suffix
+from .machines import MachineError, MachineUnavailable, disk_format, guest_geometry, resolved_extra_disks, safe_path
 
 FEATURE = "macosx-runtime-1"
 QEMU_FEATURE = "macosx-qemu-10.0-1"
@@ -334,7 +335,8 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     if options.cd_drive is not None and not cd_drive:
         second += f",file.driver=host_cdrom,file.filename={safe_path(options.cd_drive, 'CD-ROM drive', 'device')},format=raw"
     args += ["-drive", medium, "-drive", second, "-boot", "d" if options.boot_cd else "c"]
-    args += ["-nic", "user,model=sungem" if settings.get("network.guest", "nat") == "nat" else "none"]
+    net_arg = f"user,model=sungem{slirp_hostfwd_suffix(settings)}" if settings.get("network.guest", "nat") == "nat" else "none"
+    args += ["-nic", net_arg]
     # mac99 otherwise creates its own keyboard + relative mouse. Own the USB
     # controller explicitly to avoid duplicate mice selecting the wrong pointer.
     pointer = "usb-mouse" if relative_mouse_only(machine) else "usb-tablet"
@@ -351,4 +353,18 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
         keyboard += ",x-keep-keys-on-reset=on"
     args += ["-device", "pci-ohci,id=osx-usb", "-device", keyboard,
              "-device", f"{pointer},bus=osx-usb.0"]
+    extra_disks = resolved_extra_disks(machine)
+    if len(extra_disks) >= 3:
+        args += ["-device", "usb-hub,id=osx-hub,bus=osx-usb.0"]
+    for i, ep in enumerate(extra_disks):
+        p_str = safe_path(ep, f"extra disk {ep.name}")
+        fmt = disk_format(ep)
+        if i == 0:
+            args += ["-drive", f"file={p_str},format={fmt},media=disk,index=1"]
+        elif len(extra_disks) == 2:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra{i}",
+                     "-device", f"usb-storage,bus=osx-usb.0,drive=extra{i}"]
+        else:
+            args += ["-drive", f"file={p_str},format={fmt},if=none,id=extra{i}",
+                     "-device", f"usb-storage,bus=osx-usb.0,port=3.{i},drive=extra{i}"]
     return args

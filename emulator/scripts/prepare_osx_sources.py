@@ -48,7 +48,10 @@ def validate_scope(tree, names, lock):
     forbidden = [name for name in names
                  if name.startswith(("target/", "tcg/", "accel/", "fpu/", "hw/ide/"))
                  and name not in allowed]
-    if names != sorted(lock["port"]["files"]) or forbidden:
+    expected = set(lock["port"]["files"])
+    for entry in lock.get("patches", []):
+        expected.update(entry["files"])
+    if names != sorted(expected) or forbidden:
         raise SystemExit("OS X patch scope differs from the reviewed inventory")
     if fix is not None:
         if fix != PPC_FEX_FIX or fix["path"] not in names:
@@ -86,10 +89,13 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     cache.mkdir(parents=True, exist_ok=True)
     lock = json.loads(LOCK.read_text())
-    patch = ROOT / lock["port"]["path"]
-    if sha(patch) != lock["port"]["sha256"]:
-        raise SystemExit("OS X port patch differs from its lock")
-    identity = sha(LOCK)
+    patches = [(ROOT / lock["port"]["path"], lock["port"]["sha256"])]
+    for entry in lock.get("patches", []):
+        patches.append((ROOT / entry["path"], entry["sha256"]))
+    for patch, digest in patches:
+        if sha(patch) != digest:
+            raise SystemExit(f"OS X port patch differs from its lock: {patch}")
+    identity = ":".join([sha(LOCK)] + [digest for _, digest in patches])
     tree, stamp = work / "qemu", work / "prepared.json"
     if stamp.exists():
         state = json.loads(stamp.read_text())
@@ -115,8 +121,9 @@ def main():
     run("git", "-C", str(tree), "init", "-q")
     run("git", "-C", str(tree), "add", ".")
     run("git", "-C", str(tree), "-c", "user.name=RetroBoot", "-c", "user.email=retroboot@invalid", "commit", "-qm", "Pinned Debian QEMU source")
-    run("git", "-C", str(tree), "apply", "--check", str(patch))
-    run("git", "-C", str(tree), "apply", str(patch))
+    for patch, _ in patches:
+        run("git", "-C", str(tree), "apply", "--check", str(patch))
+        run("git", "-C", str(tree), "apply", str(patch))
     names = changes(tree)
     validate_scope(tree, names, lock)
     clone(lock["classicmac"], work / "classicmac")

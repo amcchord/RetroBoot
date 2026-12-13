@@ -47,6 +47,7 @@ checks['vga_edid'] = 'pinned source-built driver and VGA EDID properties; native
 if (p/'manifest.json').exists():
     manifest = json.loads((p/'manifest.json').read_text())
     assert manifest['sources']['qemu'] == lock['qemu']
+    assert manifest['sources'].get('patches') == lock.get('patches')
     assert set(lock['features']) <= set(manifest['features'])
     for name, expected in manifest['files'].items():
         assert hashlib.sha256((p/name).read_bytes()).hexdigest() == expected['sha256'], name
@@ -105,7 +106,9 @@ for name, script, extra in [
     ('screamer_fallback',root/'research/osx-audio/qtest_codec.py',['--share',str(p/'share/qemu'),'--run',str(Path(audio_tmp.name)/'screamer_fallback'),'--legacy']),
     ('screamer_s0',root/'research/osx-audio/qtest_s0.py',['--share',str(p/'share/qemu'),'--run',str(Path(audio_tmp.name)/'screamer_s0')]),
     ('screamer_s0_default',root/'research/osx-audio/qtest_s0.py',['--share',str(p/'share/qemu'),'--run',str(Path(audio_tmp.name)/'screamer_s0_default'),'--legacy']),
-    ('argb_cursor',root/'research/gfx/tests/qtest_radeon_cursor.py',['--support',str(p/'share/qemu')])]:
+    ('argb_cursor',root/'research/gfx/tests/qtest_radeon_cursor.py',['--support',str(p/'share/qemu')]),
+    ('texture_eviction',root/'emulator/tests/qtest_radeon_texture_eviction.py',['--bios',str(p/'share/qemu')]),
+    ('texture_eviction_sampling',root/'emulator/tests/qtest_radeon_texture_eviction.py',['--bios',str(p/'share/qemu'),'--texture-sampling'])]:
     result = subprocess.run([sys.executable,str(script),'--qemu',str(q),*extra],capture_output=True,text=True,timeout=90)
     assert result.returncode == 0, result.stdout+result.stderr
     checks[name] = json.loads(result.stdout) if name == 'native_flash' else 'pass; synthetic device test'

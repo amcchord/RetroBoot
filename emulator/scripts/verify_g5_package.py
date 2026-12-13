@@ -54,8 +54,11 @@ def main() -> None:
         m = json.loads((p / 'manifest.json').read_text())
         for feat in ('g5-runtime-1', 'g5-qemu-11.1-1', 'g5-firmware-1',
                      'g5-ati-r350-egl-1', 'g5-ati-rv100-egl-1',
+                     'g5-ati-r350-ptolemy-1', 'g5-ati-rv100-tex-eviction-1',
                      'display-retroboot', 'display-cursor-1'):
             assert feat in m.get('features', []), feat
+        assert m.get('sources', {}).get('package_revision') == lock.get('package_revision')
+        assert m.get('sources', {}).get('patches') == lock.get('patches')
         for rel, spec in m['files'].items():
             assert hashlib.sha256((p / rel).read_bytes()).hexdigest() == spec['sha256'], rel
         checks['manifest_features'] = m['features']
@@ -170,8 +173,10 @@ def main() -> None:
                     proc.terminate(); proc.wait(timeout=10)
 
         checks['ati_r350_gl'] = probe_gl('ati-radeon9800,gl=fast', 'r9800')
-        checks['ati_rv100_gl'] = probe_gl('ati-vga,model=rv100,gl=on,rombar=0',
-                                          'rv100')
+        rv100_stats = probe_gl('ati-vga,model=rv100,gl=on,rombar=0', 'rv100')
+        rv100_text = str(rv100_stats.get('return', ''))
+        assert 'tex_live=' in rv100_text and 'tex_evictions=' in rv100_text, rv100_stats
+        checks['ati_rv100_gl'] = rv100_stats
 
     checks['runtime_qualification'] = 'not run'
     print(json.dumps(checks, indent=2))

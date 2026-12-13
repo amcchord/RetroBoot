@@ -1,6 +1,8 @@
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #include "guest.h"
 #include "pointer.h"
 #include "rbtest.h"
@@ -180,11 +182,142 @@ static void test_osx_reports(void)
     CHECK_EQ(ccx, 1); CHECK_EQ(ccy, 0);
 }
 
+static bool recv_guest_msg(int fd, uint32_t *type, uint32_t *a, uint32_t *b)
+{
+    uint8_t buf[32];
+    ssize_t n = recv(fd, buf, sizeof buf, MSG_DONTWAIT);
+    if (n < 8)
+        return false;
+    uint32_t hdr[2];
+    memcpy(hdr, buf, sizeof hdr);
+    *type = hdr[0];
+    *a = *b = 0;
+    if (hdr[1] >= 8 && n >= 16) {
+        uint32_t args[2];
+        memcpy(args, buf + 8, sizeof args);
+        *a = args[0];
+        *b = args[1];
+    }
+    return true;
+}
+
+/* Bug #1: Win98 with usb-tablet (classic_guest=false, legacy_mouse=true,
+ * relative_supported=true, relative_pointer=false) must ALWAYS emit
+ * RBD_POINTER_ABS and never RBD_POINTER_REL or snap back to (0,0)/(1,1). */
+static void test_win98_usb_tablet_routing(void)
+{
+    int sv[2];
+    CHECK_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv), 0);
+    struct rb_guest g = {0};
+    g.fd = sv[0];
+    g.hello = true;
+    struct rb_pointer_router r = {
+        .classic_guest = false,
+        .legacy_mouse = true,
+        .relative_supported = true,
+        .relative_pointer = false,
+        .relative_only = false,
+        .speed = 1.0,
+        .gx = 16,
+        .gy = 16,
+        .rel_at = {16, 16},
+    };
+    struct rb_mouse_motion mouse = {120, 80, 800};
+    bool need_rel = false;
+    uint32_t type = 0, a = 0, b = 0;
+
+    /* Relative host mouse motion on Win98 usb-tablet must update gx/gy and send ABS. */
+    rb_pointer_router_motion(&r, &g, true, true, 1024, 768, 120, 80, 1.0, &mouse, &need_rel);
+    CHECK(!need_rel);
+    CHECK(!r.native_cursor);
+    CHECK(r.pointer_dirty);
+    CHECK(!recv_guest_msg(sv[1], &type, &a, &b));
+
+    CHECK(rb_pointer_router_send(&r, &g, true, 1024, 768, &need_rel));
+    CHECK(!need_rel);
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_ABS);
+    CHECK_EQ(a, 136u);
+    CHECK_EQ(b, 96u);
+
+    /* Click stability: flush before button press without further motion emits nothing extra. */
+    CHECK(!rb_pointer_router_send(&r, &g, true, 1024, 768, &need_rel));
+    CHECK(!recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ((uint32_t)r.gx, 136u);
+    CHECK_EQ((uint32_t)r.gy, 96u);
+
+    /* Absolute motion (e.g. tablet/touch) updates gx/gy and emits RBD_POINTER_ABS. */
+    rb_pointer_router_motion_abs(&r, true, 512, 384);
+    CHECK(rb_pointer_router_send(&r, &g, true, 1024, 768, &need_rel));
+    CHECK(!need_rel);
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_ABS);
+    CHECK_EQ(a, 512u);
+    CHECK_EQ(b, 384u);
+
+    /* Pointer nudge on Win98 emits RBD_POINTER_ABS near (512,384), never (0,0)/(1,1). */
+    int nx = 0, ny = 0, nrel = 0;
+    CHECK(rb_pointer_router_nudge(&r, &g, 1024, 768, &nx, &ny, &nrel) == NULL);
+    CHECK_EQ(nrel, 0);
+    CHECK_EQ(nx, 512);
+    CHECK_EQ(ny, 384);
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_ABS);
+    CHECK_EQ(a, 513u);
+    CHECK_EQ(b, 384u);
+
+    /* Even if QEMU briefly reports pointer-mode relative=true (e.g. PS/2 during BIOS),
+     * relative_only=false keeps usb-tablet emitting ABS on Win98. */
+    r.relative_pointer = true;
+    rb_pointer_router_motion(&r, &g, true, true, 1024, 768, 40, 20, 1.0, &mouse, &need_rel);
+    CHECK(!need_rel);
+    CHECK(!r.native_cursor);
+    CHECK(rb_pointer_router_send(&r, &g, true, 1024, 768, &need_rel));
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_ABS);
+    CHECK_EQ(a, 552u);
+    CHECK_EQ(b, 404u);
+    r.relative_pointer = false;
+
+    /* Switching from a classic guest (native_cursor=true, non-zero mouse_remainder)
+     * to classic_guest=false must reset native_cursor and mouse_remainder immediately. */
+    rb_pointer_router_set_classic(&r, true);
+    rb_pointer_router_motion(&r, &g, true, true, 1024, 768, 10, 10, 1.0, &mouse, &need_rel);
+    CHECK(r.native_cursor);
+    r.mouse_remainder = (struct rb_pointer_delta){0.4, -0.3};
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_REL);
+
+    rb_pointer_router_set_classic(&r, false);
+    CHECK(!r.native_cursor);
+    CHECK(r.mouse_remainder.x == 0.0 && r.mouse_remainder.y == 0.0);
+
+    rb_pointer_router_motion(&r, &g, true, true, 1024, 768, 25, 15, 1.0, &mouse, &need_rel);
+    CHECK(!r.native_cursor);
+    CHECK(rb_pointer_router_send(&r, &g, true, 1024, 768, &need_rel));
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_ABS);
+    CHECK_EQ(a, 577u);
+    CHECK_EQ(b, 419u);
+
+    /* Disabling legacy_mouse also resets native_cursor and mouse_remainder. */
+    rb_pointer_router_set_classic(&r, true);
+    r.native_cursor = true;
+    r.mouse_remainder = (struct rb_pointer_delta){0.25, 0.75};
+    rb_pointer_router_set_legacy_mouse(&r, false);
+    CHECK(!r.native_cursor);
+    CHECK(r.mouse_remainder.x == 0.0 && r.mouse_remainder.y == 0.0);
+
+    close(sv[0]);
+    close(sv[1]);
+}
+
 int main(void)
 {
     test_native_mouse();
     test_absolute_to_relative();
     test_osx_reports();
+    test_win98_usb_tablet_routing();
     struct rb_pointer_delta r = {0};
     int32_t x, y;
     /* Four half-pixel reports at 2x scaling still move one guest pixel. */

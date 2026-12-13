@@ -1378,6 +1378,16 @@ html.win98 .g5-switch-box {
   box-shadow: inset 1px 1px 0 #ffffff, 1px 1px 0 #ffffff;
 }
 
+html.win98 .cdrom-panel {
+  border-bottom-color: #808080;
+  box-shadow: 0 1px 0 #ffffff;
+}
+
+html.win98 .pf-rule,
+html.win98 .extra-disk-row {
+  font: 11px/14px var(--w98-font);
+}
+
 /* ---- Win98 Classic Scrollbars ---- */
 
 html.win98 body *::-webkit-scrollbar {

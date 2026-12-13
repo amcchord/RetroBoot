@@ -166,11 +166,19 @@ class Checkpoints:
                     src_extra = machine.dir / extra
                     if src_extra.is_file():
                         shutil.copy2(src_extra, staging / extra)
+            extra_disk_names = []
+            for extra_name in machine.extra_disk_names():
+                src_extra = machine.dir / extra_name
+                if src_extra.is_file() and not os.path.islink(src_extra):
+                    await copy_disk(src_extra, staging / extra_name)
+                    extra_disk_names.append(extra_name)
             shutil.copy2(machine.dir / "machine.json", staging / "machine.json")
             meta = {"schema": 1, "id": cp_id, "label": (label or "Checkpoint")[:80], "created": wall(),
                     "machine": machine.id, "disk_bytes": disk_bytes, "allocated_bytes": alloc_bytes,
                     "method": method, "settings": settings, "settings_revision": settings_revision,
                     "package": package, "last_exit": st.get("last_exit")}
+            if extra_disk_names:
+                meta["extra_disks"] = extra_disk_names
             if diskless:
                 meta["diskless"] = True
             if kind:
@@ -223,6 +231,28 @@ class Checkpoints:
                 os.replace(tmp_extra, machine.dir / extra)
                 if method == "snapshot":
                     method = "floppy"
+        cp_extra: list[str] | None = None
+        try:
+            cp_meta = read_json(cp / "checkpoint.json", 1024 * 1024)
+            if isinstance(cp_meta.get("extra_disks"), list):
+                cp_extra = [n for n in cp_meta["extra_disks"] if isinstance(n, str)]
+        except (OSError, ValueError):
+            cp_extra = None
+        for extra_name in (cp_extra if cp_extra is not None else machine.extra_disk_names()):
+            if "/" in extra_name or "\\" in extra_name or ".." in extra_name or extra_name.startswith("."):
+                continue
+            src_extra = cp / extra_name
+            if src_extra.is_file() and not os.path.islink(src_extra):
+                tmp_extra = machine.dir / f".{extra_name}.restore"
+                try:
+                    tmp_extra.unlink()
+                except FileNotFoundError:
+                    pass
+                await copy_disk(src_extra, tmp_extra)
+                os.chmod(tmp_extra, 0o660)
+                os.replace(tmp_extra, machine.dir / extra_name)
+        if cp_extra is not None:
+            machine.update_meta(extra_disks=cp_extra)
         machine.set_state(clean=True, restored_from=cp_id, restored_at=wall())
         return {"checkpoint": cp_id, "method": method}
 
@@ -245,8 +275,8 @@ class Checkpoints:
             saved_machine = validate_meta(read_json(cp / "machine.json", 1024 * 1024), machine.id)
             if saved_machine.get("guest_os") != machine.guest_os:
                 raise ValueError("The checkpoint's operating-system identity does not match this Mac.")
-            restored_meta = {k: v for k, v in machine.meta.items() if k not in ("os_version", "os_build")}
-            restored_meta.update({k: saved_machine[k] for k in ("os_version", "os_build") if k in saved_machine})
+            restored_meta = {k: v for k, v in machine.meta.items() if k not in ("os_version", "os_build", "extra_disks")}
+            restored_meta.update({k: saved_machine[k] for k in ("os_version", "os_build", "extra_disks") if k in saved_machine})
             nvram = read_nvram(cp / "nvram.img")
             if hashlib.sha256(nvram).hexdigest() != meta.get("nvram_sha256"):
                 raise CheckpointError("The checkpoint's OS X startup memory does not match its record.", "invalid_nvram")
@@ -261,6 +291,14 @@ class Checkpoints:
                                     ignore=shutil.ignore_patterns(machine.disk.name, "nvram.img"))
             method = await copy_disk(cp / "disk.img", staging / machine.disk.name)
             os.chmod(staging / machine.disk.name, 0o660)
+            for extra_name in (meta.get("extra_disks") or machine.extra_disk_names()):
+                if not isinstance(extra_name, str) or "/" in extra_name or "\\" in extra_name \
+                        or ".." in extra_name or extra_name.startswith("."):
+                    continue
+                src_extra = cp / extra_name
+                if src_extra.is_file() and not os.path.islink(src_extra):
+                    await copy_disk(src_extra, staging / extra_name)
+                    os.chmod(staging / extra_name, 0o660)
             write_new(staging, staging / "nvram.img", nvram, 0o660)
             atomic_write_json(staging / "state.json", {**machine.state(), "clean": True,
                                                        "restored_from": cp_id, "restored_at": wall(),

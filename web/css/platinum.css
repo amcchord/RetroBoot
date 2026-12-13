@@ -3337,3 +3337,76 @@ html:not(.pt) details.disclosure[open] > summary::before {
   background: #fff;
   border: 1px solid #bbb;
 }
+
+/* Live CD-ROM Drive panel (storage.js) & Port Forwarding editor (network.js) */
+.cdrom-panel {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #888;
+  box-shadow: 0 1px 0 #fff;
+}
+
+.cdrom-head {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.cdrom-icon img.pt-icon,
+.cdrom-icon svg.px {
+  width: 32px;
+  height: 32px;
+}
+
+.cdrom-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.pf-extras {
+  margin-top: 8px;
+}
+
+.pf-list {
+  display: grid;
+  gap: 4px;
+}
+
+.pf-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  padding: 3px 6px;
+}
+
+.pf-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 11px/15px var(--small);
+}
+
+.pf-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.pf-add-row input[type="number"] {
+  width: 108px;
+  min-width: 0;
+  flex: 1 1 88px;
+}
+
+.pf-arrow {
+  color: var(--ink-2);
+}

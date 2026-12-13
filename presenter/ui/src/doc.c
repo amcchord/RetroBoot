@@ -167,7 +167,7 @@ static int parse_options(pctx *p, const char *path, const cJSON *o, const char *
     const cJSON *it;
     cJSON_ArrayForEach(it, arr) {
         char sub[160];
-        snprintf(sub, sizeof(sub), "%s.%s[%d]", path, key, i);
+        snprintf(sub, sizeof(sub), "%.120s.%.16s[%d]", path, key, i);
         rb_opt *op = &n->opts[i];
         op->icon = -1;
         op->signal = -1;
@@ -217,7 +217,7 @@ static int parse_rows(pctx *p, const char *path, const cJSON *o, rb_node *n, int
     const cJSON *it;
     cJSON_ArrayForEach(it, arr) {
         char sub[160];
-        snprintf(sub, sizeof(sub), "%s.items[%d]", path, i);
+        snprintf(sub, sizeof(sub), "%.130s.items[%d]", path, i);
         rb_opt *op = &n->opts[i];
         op->icon = -1;
         op->signal = -1;
@@ -511,7 +511,7 @@ static int parse_items(pctx *p, const char *path, const cJSON *arr, rb_node *par
     const cJSON *it;
     cJSON_ArrayForEach(it, arr) {
         char sub[160];
-        snprintf(sub, sizeof(sub), "%s%sitems[%d]", path, path[0] ? "." : "", i);
+        snprintf(sub, sizeof(sub), "%.130s%sitems[%d]", path, path[0] ? "." : "", i);
         rb_node *child = NULL;
         int rc = parse_item(p, sub, it, parent, depth, &child, buttons_only);
         if (child) parent->kids[parent->nkids++] = child;

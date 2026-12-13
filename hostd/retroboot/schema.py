@@ -107,6 +107,9 @@ PRINTER_TARGET_RE = re.compile(r"^(pdf|cups:[A-Za-z0-9][A-Za-z0-9_-]{0,47})\Z")
 MAX_REDIRECTS = 64
 MAX_BYPASS_HOSTS = 128
 MAX_IMAGE_SERVERS = 8
+MAX_PORT_FORWARDS = 16
+PORT_FORWARD_PROTOS = ("tcp", "udp")
+PORT_FORWARD_RESERVED_PORTS = (631, 5353, 8443)
 MOUSE_DPI_MIN = 100
 MOUSE_DPI_MAX = 100000
 # A 68k Mac's memory (quadra.py; machine.quadra_ram_mb).  The emulator workstream measures
@@ -241,6 +244,7 @@ class Setting:
         wire_type = {"machine": "enum", "host_mode": "enum", "timezone": "enum", "media": "enum",
                      "audio_output": "enum", "float": "number", "pixel_scale": "enum",
                      "redirects": "list", "bypass_hosts": "list", "catalog_urls": "list",
+                     "port_forwards": "list",
                      "gamepad_map": "object", "ssh_keys": "string", "qemu_args": "string"}.get(self.type, self.type)
         d: dict[str, Any] = {
             "key": self.key, "type": wire_type, "kind": self.type, "default": self.default,
@@ -269,6 +273,12 @@ class Setting:
                 for c in d["choices"]:
                     c["family"] = ctx.machine_families.get(c["value"], "powermac")
                     c["guest_os"] = (ctx.machine_guest_os or {}).get(c["value"], "classic")
+        if self.type == "port_forwards":
+            d["max_items"] = MAX_PORT_FORWARDS
+            d["reserved_ports"] = list(PORT_FORWARD_RESERVED_PORTS)
+            d["host_port_range"] = [1024, 65535]
+            d["guest_port_range"] = [1, 65535]
+            d["protos"] = list(PORT_FORWARD_PROTOS)
         if self.range is not None:
             d["range"] = {"min": self.range[0], "max": self.range[1], "step": self.step or 1}
             d["min"], d["max"] = self.range
@@ -425,6 +435,8 @@ class Setting:
             return validate_redirects(value)
         if t == "bypass_hosts":
             return validate_bypass_hosts(value)
+        if t == "port_forwards":
+            return validate_port_forwards(value)
         if t == "host_mode":
             if value == "auto":
                 return value
@@ -536,6 +548,41 @@ def validate_bypass_hosts(value: Any) -> list[str]:
         if host not in seen:
             seen.add(host)
             out.append(host)
+    return out
+
+
+def validate_port_forwards(value: Any) -> list[dict[str, Any]]:
+    """network.port_forwards: list of up to 16 SLIRP host->guest port forwarding rules."""
+    if not isinstance(value, list):
+        raise ValueError("Provide a list of port forwarding rules.")
+    if len(value) > MAX_PORT_FORWARDS:
+        raise ValueError(f"Up to {MAX_PORT_FORWARDS} port forwarding rules.")
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, int]] = set()
+    allowed_keys = {"proto", "host_port", "guest_port"}
+    for i, raw in enumerate(value, 1):
+        if not isinstance(raw, dict):
+            raise ValueError(f"Rule {i}: expected an object with proto, host_port, and guest_port.")
+        extra = set(raw) - allowed_keys
+        if extra:
+            raise ValueError(f"Rule {i}: unsupported field(s): {', '.join(sorted(extra))}.")
+        proto = raw.get("proto")
+        if not isinstance(proto, str) or proto.strip().lower() not in PORT_FORWARD_PROTOS:
+            raise ValueError(f"Rule {i}: proto must be 'tcp' or 'udp'.")
+        proto = proto.strip().lower()
+        host_port = raw.get("host_port")
+        if type(host_port) is not int or not (1024 <= host_port <= 65535):
+            raise ValueError(f"Rule {i}: host_port must be an integer between 1024 and 65535.")
+        if host_port in PORT_FORWARD_RESERVED_PORTS:
+            raise ValueError(f"Rule {i}: host_port {host_port} is reserved by RetroBoot.")
+        guest_port = raw.get("guest_port")
+        if type(guest_port) is not int or not (1 <= guest_port <= 65535):
+            raise ValueError(f"Rule {i}: guest_port must be an integer between 1 and 65535.")
+        key = (proto, host_port)
+        if key in seen:
+            raise ValueError(f"Rule {i}: duplicate {proto.upper()} host port {host_port}.")
+        seen.add(key)
+        out.append({"proto": proto, "host_port": host_port, "guest_port": guest_port})
     return out
 
 
@@ -1037,20 +1084,23 @@ SETTINGS: tuple[Setting, ...] = (
        label="Sites not to help (whitelist)",
        help="Web sites the Modern Web Helper passes through untouched without rewriting pages, images, "
             "or redirects. Subdomains are included automatically."),
+    _s(key="network.port_forwards", type="port_forwards", default=[],
+       apply=GUEST_RESTART, group="network", label="Port forwarding",
+       help="Forward TCP or UDP ports from this computer into the guest (up to 16 rules, host ports 1024–65535 excluding 631, 5353, and 8443)."),
     # Media library (retroboot/media.py): a registered disc image, never a host path.
-    _s(key="media.cd", type="media", default="none", apply=GUEST_RESTART, group="media",
+    _s(key="media.cd", type="media", default="none", apply=LIVE, group="media",
        choice_labels={"none": "No disc"}, label="CD-ROM drive",
-       help="The disc image in Mac OS's CD-ROM drive. Mac OS notices a new disc when it starts, "
-            "so a change applies when Mac OS restarts."),
+       help="The disc image in the CD-ROM drive. Changes apply immediately without restarting the guest "
+            "(or at the next startup if the guest is shut down)."),
     _s(key="share.enabled", type="bool", default=True, apply=GUEST_RESTART, group="share",
        label="Shared volume", help="Show a shared folder as a disk in Mac OS."),
     _s(key="share.volume_name", type="string", default="RetroBoot Share",
        pattern=VOLUME_NAME_RE.pattern, apply=GUEST_RESTART, group="share",
        label="Shared volume name",
        help="1 to 27 letters, digits, spaces, hyphens or underscores."),
-    _s(key="printer.enabled", type="bool", default=False, apply=LIVE, group="storage",
-       label="Enable Mac printing",
-       help="Listen for Mac OS PostScript print jobs and save PDFs into RetroBoot Share/Printed PDFs or forward to a configured printer."),
+    _s(key="printer.enabled", type="bool", default=True, apply=LIVE, group="storage",
+       label="Enable printing",
+       help="Listen for guest PostScript print jobs and save PDFs into RetroBoot Share/Printed PDFs or forward to a configured printer."),
     _s(key="printer.target", type="string", default="pdf", pattern=PRINTER_TARGET_RE.pattern,
        apply=LIVE, group="storage", label="Mac printer output",
        help="Choose pdf to save into RetroBoot Share, or cups:<name> to send print jobs to a configured printer."),

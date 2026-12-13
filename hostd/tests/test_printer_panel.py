@@ -223,24 +223,27 @@ class TestPrinterPanel(unittest.IsolatedAsyncioTestCase):
         app_no_cups = _FakeApp(self.root, with_cups=False)
         panel = Panel(app_no_cups)
         win = RetroBootWindow(panel)
-        # Printers are off by default until turned on via the checkmark.
-        self.assertFalse(app_no_cups.settings.applied["printer.enabled"])
-        self.assertEqual(win._printer_summary(), "Off")
+        # Printers are enabled by default in schema.
+        self.assertTrue(app_no_cups.settings.applied["printer.enabled"])
+        self.assertEqual(win._printer_summary(), "Save as PDF")
         doc = win.doc()
         pane_rows = {r["id"]: r for r in _find_id(doc, "pane")["items"]}
         self.assertIn("printers", pane_rows)
         self.assertEqual(pane_rows["printers"]["label"], "Printers…")
-        self.assertEqual(pane_rows["printers"]["detail"], "Off")
+        self.assertEqual(pane_rows["printers"]["detail"], "Save as PDF")
 
-        # Open Printers while off -> checkbox unchecked, Test Page disabled, CUPS buttons disabled
+        # Open Printers and turn off -> checkbox unchecked, Test Page disabled, CUPS buttons disabled
         await win.open("printers")
         self.assertIsInstance(panel.screen, Printers)
+        await panel.screen.change("enabled", False)
+        self.assertFalse(app_no_cups.settings.applied["printer.enabled"])
+        self.assertEqual(win._printer_summary(), "Off")
         off_doc = panel.screen.doc()
         self.assertFalse(_find_id(off_doc, "enabled")["value"])
         self.assertTrue(_all_buttons(off_doc)["test"].get("disabled"))
         self.assertIn("Enable Mac printing", _all_text(off_doc))
 
-        # Turn printing on via the checkmark -> summary says Save as PDF, Test Page enabled
+        # Turn printing back on via the checkmark -> summary says Save as PDF, Test Page enabled
         await panel.screen.change("enabled", True)
         self.assertTrue(app_no_cups.settings.applied["printer.enabled"])
         self.assertEqual(win._printer_summary(), "Save as PDF")

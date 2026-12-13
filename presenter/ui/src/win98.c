@@ -132,24 +132,22 @@ void w98_button(rb_gfx *g, rb_rect r, const char *label, int state, int is_defau
     rb_rect inner = r;
     if (is_default) {
         g_frame(g, r, W98_DKSHADOW);
-        inner = rr(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+        inner = r_out(r, -1);
     }
     g_fillr(g, inner, W98_FACE);
     if (state == PT_PRESSED) {
-        g_frame(g, inner, W98_DKSHADOW);
-        if (inner.w >= 4 && inner.h >= 4)
-            g_frame(g, rr(inner.x + 1, inner.y + 1, inner.w - 2, inner.h - 2), W98_SHADOW);
+        sunken_ctrl(g, inner);
     } else {
         raised_ctrl(g, inner);
     }
     if (label && f) {
-        int maxw = r.w - 12;
+        int maxw = inner.w - 10;
         if (maxw > 0) {
             int tw = tx_width(f, 1, label, strlen(label));
             if (tw > maxw) tw = maxw;
             int shift = (state == PT_PRESSED) ? 1 : 0;
-            int x = r.x + (r.w - tw) / 2 + shift;
-            int base = r.y + (r.h - f->cap) / 2 + f->cap + shift;
+            int x = inner.x + (inner.w - tw) / 2 + shift;
+            int base = inner.y + (inner.h - f->cap) / 2 + f->cap + shift;
             if (state == PT_DISABLED)
                 draw_disabled_text(g, f, x, base, maxw, label);
             else
@@ -507,6 +505,58 @@ void w98_bevel(rb_gfx *g, rb_rect r, int pressed)
         raised_ctrl(g, r);
 }
 
+int w98_tab_width(const rbui *ui, const rb_opt *o)
+{
+    const rbf_font *f = ui_ctrl_font(ui);
+    int tw = (o->label && f) ? tx_width(f, 1, o->label, strlen(o->label)) : 0;
+    int iw = o->icon >= 0 ? 16 + 5 : 0;
+    int w = 10 + iw + tw + 10;
+    return w < 56 ? 56 : w;
+}
+
+void w98_tab(rb_gfx *g, rb_rect r, const char *label, int icon, int active, int disabled, const rbf_font *f)
+{
+    if (r.w < 8 || r.h < 8) return;
+    rb_rect tr = active ? rr(r.x - 2, r.y, r.w + 4, r.h + 2) : r;
+
+    /* Fill body while leaving 2px clipped top corners transparent. */
+    g_fill(g, tr.x + 1, tr.y + 1, tr.w - 2, tr.h - 1, W98_FACE);
+    g_pixel(g, tr.x + 1, tr.y, W98_FACE);
+    g_pixel(g, tr.x + tr.w - 2, tr.y, W98_FACE);
+
+    /* Top edge + 2px clipped top-left / top-right corners. */
+    g_hline(g, tr.x + 2, tr.y, tr.w - 4, W98_HILITE);
+    g_hline(g, tr.x + 2, tr.y + 1, tr.w - 4, W98_LIGHT);
+    g_pixel(g, tr.x + 1, tr.y + 1, W98_HILITE);
+    g_pixel(g, tr.x + tr.w - 2, tr.y + 1, W98_DKSHADOW);
+    g_pixel(g, tr.x + tr.w - 3, tr.y + 1, W98_SHADOW);
+
+    /* Left raised edge (#FFFFFF / #DFDFDF). */
+    g_vline(g, tr.x, tr.y + 2, tr.h - 2, W98_HILITE);
+    g_vline(g, tr.x + 1, tr.y + 2, tr.h - 2, W98_LIGHT);
+
+    /* Right shadow edge (#808080 / #000000). */
+    g_vline(g, tr.x + tr.w - 2, tr.y + 2, tr.h - 2, W98_SHADOW);
+    g_vline(g, tr.x + tr.w - 1, tr.y + 2, tr.h - 2, W98_DKSHADOW);
+
+    int ix = r.x + 10;
+    int iy = r.y + (r.h - 16) / 2;
+    if (icon >= 0) {
+        icon_draw_themed(g, icon, 16, ix, iy, disabled, RBUI_THEME_WIN98);
+        ix += 16 + 5;
+    }
+    if (label && label[0] && f) {
+        int maxw = r.x + r.w - 8 - ix;
+        if (maxw > 0) {
+            int base = r.y + (r.h - f->cap) / 2 + f->cap;
+            if (disabled)
+                draw_disabled_text(g, f, ix, base, maxw, label);
+            else
+                tx_draw_fit(g, f, ix, base, maxw, label, W98_DKSHADOW);
+        }
+    }
+}
+
 void w98_slider(rb_gfx *g, rb_rect track, int thumb_x, int thumb_y, int pressed, int disabled)
 {
     /* Sunken 4px horizontal channel centered vertically on track */
@@ -557,6 +607,27 @@ void w98_focus_ring(rb_gfx *g, rb_rect r)
     for (int y = r.y + 1; y < r.y + r.h - 1; ++y) {
         if ((r.x + y) & 1) g_pixel(g, r.x, y, W98_DKSHADOW);
         if ((r.x + r.w - 1 + y) & 1) g_pixel(g, r.x + r.w - 1, y, W98_DKSHADOW);
+    }
+}
+
+static void xor_pixel(rb_gfx *g, int x, int y)
+{
+    x += g->dx;
+    y += g->dy;
+    if (r_has(g->clip, x, y))
+        g->px[(size_t)y * (size_t)g->stride + (size_t)x] ^= 0x00FFFFFFu;
+}
+
+void w98_focus_ring_xor(rb_gfx *g, rb_rect r)
+{
+    if (r.w < 4 || r.h < 4) return;
+    for (int x = r.x; x < r.x + r.w; ++x) {
+        if ((x + r.y) & 1) xor_pixel(g, x, r.y);
+        if ((x + r.y + r.h - 1) & 1) xor_pixel(g, x, r.y + r.h - 1);
+    }
+    for (int y = r.y + 1; y < r.y + r.h - 1; ++y) {
+        if ((r.x + y) & 1) xor_pixel(g, r.x, y);
+        if ((r.x + r.w - 1 + y) & 1) xor_pixel(g, r.x + r.w - 1, y);
     }
 }
 

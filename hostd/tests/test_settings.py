@@ -387,5 +387,143 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(st.state["applied"]["audio.volume"], 70)
 
 
+class PortForwardTests(unittest.TestCase):
+    def test_schema_validation_and_describe(self):
+        s = schema.BY_KEY["network.port_forwards"]
+        self.assertEqual(s.apply, schema.GUEST_RESTART)
+        self.assertEqual(schema.defaults()["network.port_forwards"], [])
+        desc = s.describe()
+        self.assertEqual(desc["type"], "list")
+        self.assertEqual(desc["kind"], "port_forwards")
+        self.assertEqual(desc["max_items"], 16)
+        self.assertEqual(desc["reserved_ports"], [631, 5353, 8443])
+
+        valid = [
+            {"proto": "TCP", "host_port": 8080, "guest_port": 80},
+            {"proto": "udp", "host_port": 8080, "guest_port": 80},
+        ]
+        out = s.validate(valid)
+        self.assertEqual(
+            out,
+            [
+                {"proto": "tcp", "host_port": 8080, "guest_port": 80},
+                {"proto": "udp", "host_port": 8080, "guest_port": 80},
+            ],
+        )
+
+        # Reject invalid entries: <1024, >65535, reserved ports, duplicates, bad proto, >16 items
+        for bad in (
+            [{"proto": "tcp", "host_port": 80, "guest_port": 80}],
+            [{"proto": "tcp", "host_port": 631, "guest_port": 631}],
+            [{"proto": "tcp", "host_port": 5353, "guest_port": 5353}],
+            [{"proto": "tcp", "host_port": 8443, "guest_port": 443}],
+            [{"proto": "tcp", "host_port": 65536, "guest_port": 80}],
+            [{"proto": "tcp", "host_port": 2000, "guest_port": 0}],
+            [{"proto": "icmp", "host_port": 2000, "guest_port": 80}],
+            [{"proto": "tcp", "host_port": 2000, "guest_port": 80, "extra": 1}],
+            [
+                {"proto": "tcp", "host_port": 2000, "guest_port": 80},
+                {"proto": "tcp", "host_port": 2000, "guest_port": 81},
+            ],
+            [{"proto": "tcp", "host_port": 2000 + i, "guest_port": 80} for i in range(17)],
+        ):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                s.validate(bad)
+
+    def test_guestnet_suffix_and_launchers(self):
+        from retroboot import g5, guestnet, osx, quadra, winpc
+        from retroboot.machines import G5_SCHEMA, OSX_SCHEMA, WIN_SCHEMA, LaunchOptions, Machine, MachineRegistry, family_fields, build_argv
+
+        settings = {
+            **schema.defaults(),
+            "network.guest": "nat",
+            "network.port_forwards": [
+                {"proto": "tcp", "host_port": 8081, "guest_port": 80},
+                {"proto": "udp", "host_port": 9000, "guest_port": 9000},
+            ],
+        }
+        expected = ",hostfwd=tcp::8081-:80,hostfwd=udp::9000-:9000"
+        self.assertEqual(guestnet.slirp_hostfwd_suffix(settings), expected)
+        self.assertEqual(guestnet.slirp_hostfwd_suffix({}), "")
+
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        helpers.make_package(root)
+        cfg = helpers.make_config(root)
+        paths = cfg.paths
+        paths.ensure()
+        helpers.make_machine(root)
+        reg = MachineRegistry(paths)
+        m = reg.get("mac-os-9")
+
+        # PowerMac (mac99 ethernet)
+        argv_pm = build_argv(m, settings, paths, None, LaunchOptions())
+        self.assertIn(f"user,model=sungem{expected}", argv_pm)
+
+        # Quadra 800
+        q_pkg = root / "usr/lib/retroboot/qemu-m68k"
+        (q_pkg / "bin").mkdir(parents=True, exist_ok=True)
+        (q_pkg / "share/qemu").mkdir(parents=True, exist_ok=True)
+        (q_pkg / "bin/qemu-system-m68k").write_text("#!/bin/sh\n")
+        (q_pkg / "share/qemu/classicvirtio-68k.rom").write_bytes(b"rom")
+        (q_pkg / "share/qemu/mac_qfb.rom").write_bytes(b"rom")
+        t_q = {"machineFamily": "quadra800"}
+        m_q = Machine("mac-os-9", m.dir, {**m.meta, "template": t_q, **family_fields(t_q)})
+        (m.dir / "Quadra800.rom").write_bytes(b"\x00" * 1024 * 1024)
+        (m.dir / "pram.img").write_bytes(b"\x00" * 256)
+        from unittest import mock
+        with mock.patch.object(quadra, "check_rom", return_value=None):
+            argv_q = quadra.build_argv(m_q, settings, paths, None, LaunchOptions())
+            self.assertIn(f"user,model=dp83932{expected}", argv_q)
+
+        # OS X PowerPC
+        osx_pkg = Path(paths.qemu_osx_package)
+        (osx_pkg / "bin").mkdir(parents=True, exist_ok=True)
+        (osx_pkg / "share/qemu").mkdir(parents=True, exist_ok=True)
+        (osx_pkg / "bin/qemu-system-ppc").write_text("#!/bin/sh\n")
+        (osx_pkg / "share/qemu/openbios-ppc-osx").write_bytes(b"fw")
+        (osx_pkg / "manifest.json").write_text(json.dumps({"features": [osx.FEATURE, osx.QEMU_FEATURE, osx.NVRAM_FEATURE]}))
+        t_ox = {"machineFamily": "powerMacOSX", "guestOS": "macosx-10.4"}
+        m_ox = Machine("mac-os-9", m.dir, {**m.meta, "schema_version": OSX_SCHEMA, "template": t_ox,
+                                          "os_version": "10.4.6", "os_build": "8I128", **family_fields(t_ox)})
+        (m.dir / "nvram.img").write_bytes(b"\x00" * 16384)
+        with mock.patch.object(osx, "package_capable", return_value=True), \
+             mock.patch.object(osx, "read_nvram", return_value=b"\x00" * 16384), \
+             mock.patch.object(osx, "rtc_base", return_value="base=utc"):
+            argv_ox = osx.build_argv(m_ox, settings, paths, None, LaunchOptions())
+            self.assertIn(f"user,model=sungem{expected}", argv_ox)
+
+        # G5 PowerPC
+        g5_pkg = root / "usr/lib/retroboot/qemu-g5"
+        (g5_pkg / "bin").mkdir(parents=True, exist_ok=True)
+        (g5_pkg / "share/qemu").mkdir(parents=True, exist_ok=True)
+        (g5_pkg / "bin/qemu-system-ppc64").write_text("#!/bin/sh\n")
+        (g5_pkg / "share/qemu/openbios-ppc64-g5").write_bytes(b"fw")
+        (g5_pkg / "share/qemu/openbios-ppc32").write_bytes(b"fw")
+        t_g5 = {"machineFamily": "powerMacG5", "guestOS": "macosx-10.4"}
+        m_g5 = Machine("mac-os-9", m.dir, {**m.meta, "schema_version": G5_SCHEMA, "template": t_g5,
+                                          "os_version": "10.4.6", "os_build": "8I128", **family_fields(t_g5)})
+        with mock.patch.object(g5, "package_capable", return_value=True), \
+             mock.patch.object(g5, "rtc_base_for_nvram", return_value="base=utc"):
+            argv_g5 = g5.build_argv(m_g5, settings, paths, None, LaunchOptions())
+            self.assertIn(f"user,model=sungem{expected}", argv_g5)
+
+        # WinPC
+        x86_pkg = root / "usr/lib/retroboot/qemu-x86"
+        (x86_pkg / "bin").mkdir(parents=True, exist_ok=True)
+        (x86_pkg / "share/qemu").mkdir(parents=True, exist_ok=True)
+        (x86_pkg / "bin/qemu-system-i386").write_text("#!/bin/sh\n")
+        (x86_pkg / "share/qemu/bios-256k.bin").write_bytes(b"bios")
+        t_w = {"machineFamily": "winpc", "guestOS": "win98"}
+        m_w_meta = {k: v for k, v in m.meta.items() if k not in ("nvram", "os_version", "os_build")}
+        m_w_meta.update(template=t_w, **family_fields(t_w))
+        m_w = Machine("mac-os-9", m.dir, m_w_meta)
+        with mock.patch.object(winpc, "package_features", return_value=set()):
+            argv_w = winpc.build_argv(m_w, settings, paths, None, LaunchOptions())
+            self.assertIn(f"user,id=net0{expected}", argv_w)
+            argv_w_off = winpc.build_argv(m_w, {**settings, "network.guest": "off"}, paths, None, LaunchOptions())
+            self.assertFalse(any("hostfwd=" in a for a in argv_w_off))
+
+
 if __name__ == "__main__":
     unittest.main()

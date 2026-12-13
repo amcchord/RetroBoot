@@ -56,6 +56,7 @@ In **Network ▸ Mac OS Networking**, two settings govern how Mac OS connects (b
 | --- | --- | --- | --- |
 | **Mac OS networking** (`network.guest`) | *Share this computer's connection* (`nat`), *No network* (`none`) | Share (`nat`) | `none` disconnects Mac OS completely (`-nic none`). |
 | **Mac OS network adapter** (`network.guest_adapter`) | *Ethernet*, *AirPort* | Ethernet | PowerMac only; falls back to Ethernet if AirPort software is absent. |
+| **Port forwarding** (`network.port_forwards`) | List of up to `16` `{proto, host_port, guest_port}` rules | `[]` | Forward host TCP/UDP ports `1024–65535` (excluding reserved `631`, `5353`, `8443`) into guest `1–65535`; applies on guest restart (`guest_restart`). |
 
 With sharing enabled, QEMU's user-mode network stack (SLIRP) assigns Mac OS fixed DHCP values:
 
@@ -64,8 +65,15 @@ With sharing enabled, QEMU's user-mode network stack (SLIRP) assigns Mac OS fixe
 - **DNS Server:** `10.0.2.3`
 
 Because Mac OS sits behind NAT:
-- Mac OS can make outbound connections to the internet and local network, but computers on your LAN cannot initiate connections into Mac OS, and AppleTalk broadcasts do not cross the NAT boundary.
+- Mac OS can make outbound connections to the internet and local network, but computers on your LAN cannot initiate connections into Mac OS unless you configure explicit **Port Forwarding** rules (`network.port_forwards`), and AppleTalk broadcasts do not cross the NAT boundary.
 - RetroBoot only updates Mac OS's TCP/IP preferences if the disk is still using RetroBoot's DHCP setup; any custom manual IP configuration you create in Mac OS is left untouched.
+
+### SLIRP Port Forwarding (`network.port_forwards`)
+
+If you want devices on your LAN to connect into a server or multi-player game running inside Mac OS, Apple Pippin, or Windows (for example a vintage web/FTP server or classic LAN game port), expand **Advanced: Port Forwarding** in Web **`#/network`** (inside **Mac OS Networking** or **Windows Networking**):
+
+- **Rules & Limits:** Up to **16** rules per setup. Each rule pairs `TCP` or `UDP`, a **Host port (`1024–65535`)**, and a **Guest port (`1–65535`)**. Duplicate `(proto, host_port)` rules, privileged ports below `1024`, and RetroBoot's reserved appliance ports (**`631`**, **`5353`**, **`8443`**) are rejected both in the UI and by `hostd`.
+- **Apply Policy (`guest_restart`):** Adding or removing rules attaches QEMU's SLIRP `hostfwd=<proto>::<host_port>-:<guest_port>` arguments on the next guest start; outbound guest-to-host `nftables` isolation (`inet retroboot_guest`) stays unchanged.
 
 ### Host Protection (`nftables inet retroboot_guest`)
 
@@ -128,6 +136,7 @@ The Modern Web Helper runs as a sandboxed, unprivileged systemd unit (`retroboot
 - Outbound guest TCP port `80` traffic is redirected by `nftables` (`inet retroboot_webproxy`) to `127.0.0.1:8080`, and guest DNS queries (`53`) are routed through the helper's DNS forwarder on port `8053`. (You can also point a browser explicitly at HTTP proxy `10.0.2.2:8080`.)
 - Type web addresses **without `https://`** (for example, `en.wikipedia.org` or `news.ycombinator.com`). The helper checks whether the destination supports HTTPS, fetches the modern page upstream using strict TLS certificate verification, strips scripts and stylesheets, converts SVG/WebP/AVIF/modern images into JPEG or GIF (scaled to max width `640` px, JPEG quality `72`), and encodes text into Mac OS Roman.
 - Classic Mac downloads (`.sit`, `.sea`, `.hqx`, `.bin`, `.dmg`, `.img`, `.smi`) pass through with proper headers/types so Internet Explorer and Netscape hand them straight to StuffIt Expander or Disk Copy.
+- **`<noscript>` JS-redirect guard:** When removing `<noscript>` tags in `<body>`, `rbwebproxy` checks for `<meta http-equiv="refresh">` “enable JavaScript” redirect traps and drops that `<noscript>` subtree cleanly instead of unwrapping it into an infinite refresh loop, while continuing to unwrap genuine fallback `<noscript>` content.
 - Turning the helper **On** or **Off** takes effect **live** without restarting Mac OS or the browser. When turned **Off**, the `nftables` redirect table is removed and Mac OS connects directly to the internet.
 
 <img src="../images/manual/panel-web-helper.png" width="540" alt="Local panel Modern Web Helper window showing status, Page view, home page redirects toggle, Search page selector, Allow pages on the local network, and Whitelist button">

@@ -84,6 +84,35 @@ class OpticalDrives:
         """The first drive with a disc in it (None: no drive, or every drive is empty)."""
         return next((d for d in self.list(fresh) if d["disc"]), None)
 
+    def find(self, source: str, fresh: bool = False) -> dict | None:
+        """Look up a physical optical drive by ``drive:<id>``, ``<id>``, or ``drive:``/``drive:cd``."""
+        drives = self.list(fresh)
+        if not source:
+            return None
+        key = source[6:] if source.startswith("drive:") else source
+        if key in ("", "cd"):
+            return next((d for d in drives if d["disc"]), drives[0] if drives else None)
+        return next((d for d in drives if d["id"] == key or d["path"] == source), None)
+
+    def by_path(self, path: str | Path, fresh: bool = False) -> dict | None:
+        """Look up a physical optical drive by its device path (e.g. ``/dev/sr0``)."""
+        if not path:
+            return None
+        target = str(path)
+        try:
+            resolved = os.path.realpath(target)
+        except OSError:
+            resolved = target
+        for d in self.list(fresh):
+            if d["path"] == target:
+                return d
+            try:
+                if os.path.realpath(d["path"]) == resolved:
+                    return d
+            except OSError:
+                continue
+        return None
+
     def forget(self) -> None:
         self._cache = None
 

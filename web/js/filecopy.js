@@ -631,29 +631,41 @@ async function afterCopy(batch) {
   if (cd && batch.cdItem) await insertCd(batch.cdItem);
 }
 
-/** Put a media-library CD image in the CD-ROM drive (setting media.cd); Mac OS sees it when it starts. */
+/** Put a media-library CD image in the CD-ROM drive (live when running, else on next start). */
 export async function insertCd(item) {
   // ISO volume names are padded (hdiutil pads with NULs, others with spaces)
   const name = String(item.volume_name || '').replace(/[\u0000\s]+$/, '') || item.name;
+  const os = osName();
   const macOn = guestRunning();
-  let restart = false;
-  if (macOn) {
-    const v = await dialog({
-      title: `${q(name)} is ready for the CD-ROM drive`,
-      icon: 'cd',
-      message: ['Mac OS notices a new disc when it starts. Restart Mac OS now to put it in the drive?', 'Restart asks Mac OS to quit its applications first, like the Special menu does.'],
-      buttons: [
-        { label: 'Later', value: 'later' },
-        { label: 'Restart Mac OS', value: 'restart', variant: 'default', autofocus: true },
-      ],
-    });
-    restart = v === 'restart';
-  }
+  const tryChange = async (force = false) => post('/api/v1/media/cd/change', { cd: item.id, ...(force ? { force: true } : {}) });
   try {
-    const final = await setSetting('media.cd', item.id, { restart, label: restart ? `Restarting Mac OS with ${q(name)} in the CD-ROM drive` : 'Choosing the CD' });
-    if (final && final.state === 'failed') throw new ApiError(0, (final.error && final.error.code) || 'failed', (final.error && final.error.message) || final.message || 'The disc could not be chosen.');
-    toast(restart ? `${q(name)} is in the CD-ROM drive.` : macOn ? `${q(name)} goes in the CD-ROM drive the next time Mac OS starts.` : `${q(name)} is in the CD-ROM drive for the next Mac OS start.`, { level: 'ok', timeout: 7000 });
+    const res = await tryChange(false);
+    await refreshSettings().catch(() => {});
+    const live = res && res.cdrom && res.cdrom.live_supported && res.cdrom.guest_active;
+    toast(live || !macOn ? `${q(name)} is now in the CD-ROM drive.` : `${q(name)} goes in the CD-ROM drive the next time ${os} starts.`, { level: 'ok', timeout: 7000 });
   } catch (err) {
+    if (err && (err.code === 'tray-locked' || (err.status === 409 && err.body?.error?.tray_locked))) {
+      const choice = await dialog({
+        title: `${os} is using the current CD`,
+        icon: 'caution',
+        message: [
+          `${os} has the current disc mounted and locked the CD-ROM tray. Eject or put away the current disc inside ${os} first, or force-replace it with ${q(name)}.`,
+        ],
+        buttons: [
+          { label: 'Cancel', value: 'cancel' },
+          { label: 'Force Replace', value: 'force', variant: 'danger' },
+        ],
+      });
+      if (choice !== 'force') return;
+      try {
+        await tryChange(true);
+        await refreshSettings().catch(() => {});
+        toast(`${q(name)} is now in the CD-ROM drive.`, { level: 'ok', timeout: 7000 });
+      } catch (forceErr) {
+        toast(`${q(name)} was added to the media library but couldn't replace the current disc. ${friendlyMessage(forceErr)}`, { level: 'error', timeout: 10000 });
+      }
+      return;
+    }
     toast(`${q(name)} was added to the media library but couldn't be put in the drive. ${friendlyMessage(err)}`, { level: 'error', timeout: 10000 });
   }
 }

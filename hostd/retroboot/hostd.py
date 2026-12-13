@@ -39,9 +39,11 @@ from .guestrun import make_runner
 from .jobs import Job, JobFailed, JobManager
 from .laptop import Laptop
 from .lifecycle import LifecycleLog
-from .machines import (COMPACT_68K, FAMILIES, FAMILY_CHOICES, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800,
-                       QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, WINPC, MachineError, MachineRegistry, PackageCache,
-                       blank_sizes_gb, default_machine_settings, validate_machine_settings)
+from .machines import (COMPACT_68K, EXTRA_DISK_EXTENSIONS, EXTRA_DISK_NAME_RE, FAMILIES, FAMILY_CHOICES,
+                       MAX_EXTRA_DISKS, OLDWORLD_PPC, PIPPIN, POWERMAC, POWERMAC_G5, QUADRA800,
+                       QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, WINPC, ExtraDiskError, MachineError,
+                       MachineRegistry, PackageCache, blank_sizes_gb, default_machine_settings, disk_format,
+                       validate_extra_disks, validate_machine_settings)
 from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms
 from .display import M68K_FAMILIES
 from .media import MediaError, MediaLibrary
@@ -402,7 +404,7 @@ class Hostd:
     async def show_scene(self, scene: str, **kw) -> None:
         if scene == "guest":
             machine = self.supervisor.machine
-            kw["classic_guest"] = machine is not None and not machine.osx
+            kw["classic_guest"] = machine is not None and not machine.osx and not getattr(machine, "winpc", False)
             flags = pointer.scene_input_flags(
                 machine, usb_mouse=getattr(self.supervisor, "usb_mouse", None)
             )
@@ -1965,6 +1967,317 @@ class Hostd:
                 await sup.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
             return info
         return self.jobs.start("checkpoint.create", body, resources=("guest",))
+
+    def _cdrom_label(self, inserted: str | None) -> str | None:
+        if not inserted:
+            return None
+        if inserted.startswith("drive:"):
+            drv = self.optical.find(inserted)
+            return drv["label"] if drv else inserted
+        it = self.media.item(inserted)
+        return it["label"] if it else inserted
+
+    async def live_cd_state(self) -> dict:
+        state = await self.supervisor.cdrom_state()
+        state["label"] = self._cdrom_label(state.get("inserted"))
+        return state
+
+    def _sync_media_cd_setting(self, value: str) -> None:
+        self.settings.set_desired_and_applied({"media.cd": value}, self.validation_context())
+
+    async def live_cd_eject(self, *, force: bool = False, origin: str = "web") -> dict:
+        sup = self.supervisor
+        if sup.active:
+            cdrom = await sup.eject_cd(force=force)
+        else:
+            cdrom = await self.live_cd_state()
+        self._sync_media_cd_setting("none")
+        cdrom["label"] = None
+        self.lifecycle.event("media_cd_ejected", force=bool(force), live=bool(sup.active), origin=origin)
+        return {
+            "cd": {
+                "desired": self.settings.desired.get("media.cd", "none"),
+                "applied": self.settings.applied.get("media.cd", "none"),
+                "inserted": self.media.inserted if sup.active else None,
+            },
+            "cdrom": cdrom,
+        }
+
+    async def live_cd_change(self, cd: str, *, force: bool = False, origin: str = "web") -> dict:
+        if not isinstance(cd, str) or not cd.strip():
+            raise MediaError(422, "invalid", "Choose a CD image or physical drive, or none.")
+        cd = cd.strip()
+        if cd == "none":
+            return await self.live_cd_eject(force=force, origin=origin)
+        sup = self.supervisor
+        if cd.startswith("drive:"):
+            drv = await asyncio.to_thread(self.optical.find, cd, True)
+            if drv is None:
+                raise MediaError(404, "not_found", "That optical drive isn't connected.")
+            if not drv.get("disc"):
+                raise MediaError(409, "empty-drive", f"{drv.get('label') or 'The CD-ROM drive'} has no disc inserted.")
+            target_id = f"drive:{drv['id']}"
+            if sup.active:
+                cdrom = await sup.change_cd(Path(drv["path"]), is_drive=True, inserted_id=target_id, force=force)
+            else:
+                cdrom = await self.live_cd_state()
+            self._sync_media_cd_setting("none")
+            cdrom["label"] = drv.get("label") or target_id
+            self.lifecycle.event("media_cd_changed", cd=target_id, drive=True, force=bool(force),
+                                 live=bool(sup.active), origin=origin)
+            return {
+                "cd": {
+                    "desired": self.settings.desired.get("media.cd", "none"),
+                    "applied": self.settings.applied.get("media.cd", "none"),
+                    "inserted": self.media.inserted if sup.active else None,
+                },
+                "cdrom": cdrom,
+            }
+        if not self.media.valid_name(cd):
+            raise MediaError(422, "invalid", "Choose a disc image from the media library, or none.")
+        it = self.media.item(cd)
+        if it is None:
+            raise MediaError(404, "not_found", "That disc image is not in the media library.")
+        if not it.get("can_insert"):
+            raise MediaError(422, "invalid", "Only CD images can be inserted into the CD-ROM drive.")
+        path = self.media.path(cd)
+        if path is None:
+            raise MediaError(404, "not_found", "That disc image is not in the media library.")
+        if sup.active:
+            cdrom = await sup.change_cd(path, is_drive=False, inserted_id=cd, force=force)
+        else:
+            cdrom = await self.live_cd_state()
+        self._sync_media_cd_setting(cd)
+        cdrom["label"] = it.get("label") or cd
+        self.lifecycle.event("media_cd_changed", cd=cd, drive=False, force=bool(force),
+                             live=bool(sup.active), origin=origin)
+        return {
+            "cd": {
+                "desired": self.settings.desired.get("media.cd", "none"),
+                "applied": self.settings.applied.get("media.cd", "none"),
+                "inserted": self.media.inserted if sup.active else None,
+            },
+            "cdrom": cdrom,
+        }
+
+    async def live_cd_apply(self, cd: str) -> dict | None:
+        """Apply a ``media.cd`` setting change live when the guest is running."""
+        sup = self.supervisor
+        if not sup.active:
+            return None
+        if not cd or cd == "none":
+            return await sup.eject_cd(force=False)
+        path = self.media.path(cd)
+        it = self.media.item(cd)
+        if path is None or it is None or not it.get("can_insert"):
+            raise MediaError(404, "not_found", "That disc image is not in the media library.")
+        return await sup.change_cd(path, is_drive=False, inserted_id=cd, force=False)
+
+    def list_extra_disks(self, machine_id: str) -> dict:
+        m = self.machines.get(machine_id)
+        if m is None:
+            raise ExtraDiskError(404, "not_found", "That machine isn't installed on this RetroBoot.")
+        return {
+            "machine": m.id,
+            "family": m.family,
+            "supported": m.supports_extra_disks,
+            "max_disks": MAX_EXTRA_DISKS if m.supports_extra_disks else 0,
+            "extra_disks": m.extra_disks_info(),
+            "blank_sizes_gb": list(blank_sizes_gb(m.family)),
+        }
+
+    @staticmethod
+    def _validate_qcow2_safe(path: Path) -> None:
+        import struct
+        with open(path, "rb") as f:
+            head = f.read(72)
+        if len(head) < 20 or head[:4] != b"QFI\xfb":
+            raise ExtraDiskError(422, "invalid", "The .qcow2 file is not a valid QCOW2 disk image.")
+        version, backing_off, backing_sz = struct.unpack(">IQI", head[4:20])
+        if version not in (2, 3):
+            raise ExtraDiskError(422, "invalid", "Unsupported QCOW2 version.")
+        if backing_off != 0 or backing_sz != 0:
+            raise ExtraDiskError(422, "invalid", "QCOW2 images with backing files are not supported.")
+
+    @staticmethod
+    def _choose_extra_disk_name(machine, wanted: str | None, *, default_base: str,
+                                allowed_exts: tuple[str, ...], auto_dedupe: bool) -> str:
+        taken = {n.lower() for n in machine.extra_disk_names()}
+        taken.add(machine.disk.name.lower())
+        if wanted is not None:
+            if not isinstance(wanted, str) or not wanted.strip():
+                raise ExtraDiskError(422, "invalid", "Provide a valid disk image filename.")
+            name = wanted.strip()
+            if "/" in name or "\\" in name or ".." in name or name.startswith(".") \
+                    or any(c in name for c in (",", "\n", "\r", "\0")):
+                raise ExtraDiskError(422, "invalid", "Additional drive name cannot contain paths or special characters.")
+            if not Path(name).suffix:
+                name = name + ".img"
+            if not EXTRA_DISK_NAME_RE.fullmatch(name):
+                raise ExtraDiskError(422, "invalid", "Additional drive name contains unsupported characters.")
+            if Path(name).suffix.lower() not in allowed_exts:
+                raise ExtraDiskError(422, "invalid", f"Disk image must end with {', '.join(allowed_exts)}.")
+            if name.lower() in taken or (machine.dir / name).exists():
+                raise ExtraDiskError(422, "invalid", f"A disk named “{name}” is already attached to this machine.")
+            return name
+        base_path = Path(default_base)
+        stem = re.sub(r"[^A-Za-z0-9 ._()-]", "_", base_path.stem).strip(" .") or "extra"
+        ext = base_path.suffix.lower() if base_path.suffix.lower() in allowed_exts else ".img"
+        if not stem[0].isalnum():
+            stem = "d" + stem
+        stem = stem[:48]
+        candidate = f"{stem}{ext}"
+        if not auto_dedupe:
+            n = 1
+            while True:
+                cand = f"extra-{n}{ext}"
+                if cand.lower() not in taken and not (machine.dir / cand).exists():
+                    return cand
+                n += 1
+        n = 2
+        while candidate.lower() in taken or (machine.dir / candidate).exists():
+            candidate = f"{stem}-{n}{ext}"
+            n += 1
+        return candidate
+
+    async def add_extra_disk(self, machine_id: str, spec: dict, *, origin: str = "web") -> dict:
+        m = self.machines.get(machine_id)
+        if m is None:
+            raise ExtraDiskError(404, "not_found", "That machine isn't installed on this RetroBoot.")
+        if not m.supports_extra_disks:
+            raise ExtraDiskError(409, "not-supported",
+                                 "Additional hard drives are not supported for this machine family.")
+        sup = self.supervisor
+        if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == m.id:
+            raise ExtraDiskError(409, "guest-running",
+                                 "Shut down this machine before adding or removing hard drives.")
+        cur = m.extra_disk_names()
+        if len(cur) >= MAX_EXTRA_DISKS:
+            raise ExtraDiskError(409, "limit-reached",
+                                 f"At most {MAX_EXTRA_DISKS} additional hard drives can be attached per machine.")
+        if not isinstance(spec, dict):
+            raise ExtraDiskError(422, "invalid", "Provide extra disk details.")
+        mode = spec.get("mode")
+        if mode is None:
+            if "media" in spec:
+                mode = "media"
+            elif "path" in spec:
+                mode = "share"
+            elif "size_gb" in spec:
+                mode = "blank"
+        if mode not in ("blank", "media", "share"):
+            raise ExtraDiskError(422, "invalid", "Choose mode 'blank' or 'media'.")
+
+        wanted_name = spec.get("name")
+        if wanted_name is not None and not isinstance(wanted_name, str):
+            raise ExtraDiskError(422, "invalid", "Disk name must be text.")
+
+        if mode == "blank":
+            size_gb = spec.get("size_gb")
+            top_gb = max(blank_sizes_gb(m.family)) if m.family in (QUADRA800, WINPC) else 128
+            if type(size_gb) is not int or not 1 <= size_gb <= top_gb:
+                raise ExtraDiskError(422, "invalid", f"Choose a disk size from 1 GB to {top_gb} GB.")
+            name = self._choose_extra_disk_name(m, wanted_name, default_base="extra.img",
+                                                allowed_exts=(".img", ".dsk", ".raw"), auto_dedupe=False)
+            validate_extra_disks({**m.meta, "extra_disks": cur + [name]}, m.dir)
+            size_bytes = size_gb * 1024 ** 3
+            import tempfile
+            fd, tmp = tempfile.mkstemp(prefix=".extra-", dir=m.dir)
+            try:
+                os.fchmod(fd, 0o660)
+                os.ftruncate(fd, size_bytes)
+                os.close(fd)
+                fd = -1
+                os.replace(tmp, m.dir / name)
+            except BaseException:
+                if fd >= 0:
+                    os.close(fd)
+                Path(tmp).unlink(missing_ok=True)
+                raise
+        else:
+            if mode == "media":
+                media_name = spec.get("media")
+                if not isinstance(media_name, str) or not media_name.strip():
+                    raise ExtraDiskError(422, "invalid", "Choose a disk image from the media library.")
+                src = self.media.path(media_name.strip())
+                if src is None:
+                    raise ExtraDiskError(404, "not_found", "That file isn't in the media library.")
+                default_base = src.name
+            else:
+                rel = spec.get("path")
+                if not isinstance(rel, str) or not rel.strip():
+                    raise ExtraDiskError(422, "invalid", "Choose a disk image from RetroBoot Share.")
+                rel_clean = rel.strip().lstrip("/")
+                if ".." in Path(rel_clean).parts:
+                    raise ExtraDiskError(422, "invalid", "Invalid share path.")
+                share_root = self.paths.share.resolve()
+                cand = self.paths.share / rel_clean
+                try:
+                    st = cand.lstat()
+                except OSError:
+                    raise ExtraDiskError(404, "not_found", "That file isn't in RetroBoot Share.") from None
+                if os.path.islink(cand) or not cand.is_file() or cand.resolve().parent != share_root and share_root not in cand.resolve().parents:
+                    raise ExtraDiskError(404, "not_found", "That file isn't in RetroBoot Share.")
+                src = cand
+                default_base = src.name
+
+            if src.suffix.lower() not in EXTRA_DISK_EXTENSIONS:
+                raise ExtraDiskError(422, "invalid",
+                                     f"Additional hard drives must be {', '.join(EXTRA_DISK_EXTENSIONS)} images.")
+            src_size = src.stat().st_size
+            if src_size < 512:
+                raise ExtraDiskError(422, "invalid", "That disk image is empty or too small.")
+            if src.suffix.lower() == ".qcow2":
+                self._validate_qcow2_safe(src)
+            if shutil.disk_usage(m.dir).free < src_size + 64 * 1024 * 1024:
+                raise ExtraDiskError(507, "no-space", "There isn't enough free space for this disk image.")
+            name = self._choose_extra_disk_name(m, wanted_name, default_base=default_base,
+                                                allowed_exts=EXTRA_DISK_EXTENSIONS, auto_dedupe=True)
+            validate_extra_disks({**m.meta, "extra_disks": cur + [name]}, m.dir)
+            from .checkpoints import copy_disk
+            import tempfile
+            fd, tmp = tempfile.mkstemp(prefix=".extra-", dir=m.dir)
+            os.close(fd)
+            try:
+                await copy_disk(src, Path(tmp))
+                os.chmod(tmp, 0o660)
+                os.replace(tmp, m.dir / name)
+            except BaseException:
+                Path(tmp).unlink(missing_ok=True)
+                raise
+
+        updated = cur + [name]
+        m.update_meta(extra_disks=updated)
+        self.lifecycle.event("extra_disk_added", machine=m.id, name=name, mode=mode,
+                             format=disk_format(name), origin=origin)
+        disks = m.extra_disks_info()
+        created_info = next((d for d in disks if d["name"] == name), {"name": name, "format": disk_format(name)})
+        return {"machine": m.id, "disk": created_info, "extra_disks": disks}
+
+    def remove_extra_disk(self, machine_id: str, name: str, *, origin: str = "web") -> dict:
+        m = self.machines.get(machine_id)
+        if m is None:
+            raise ExtraDiskError(404, "not_found", "That machine isn't installed on this RetroBoot.")
+        sup = self.supervisor
+        if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == m.id:
+            raise ExtraDiskError(409, "guest-running",
+                                 "Shut down this machine before adding or removing hard drives.")
+        cur = m.extra_disk_names()
+        if name not in cur:
+            raise ExtraDiskError(404, "not_found", "That additional hard drive is not attached to this machine.")
+        remaining = [d for d in cur if d != name]
+        if remaining:
+            m.update_meta(extra_disks=remaining)
+        else:
+            m.drop_meta("extra_disks")
+        target = m.dir / name
+        try:
+            if os.path.lexists(target) and not os.path.islink(target) and target.is_file():
+                target.unlink()
+        except OSError as exc:
+            log.warning("Could not delete extra disk %s: %s", target, exc)
+        self.lifecycle.event("extra_disk_removed", machine=m.id, name=name, origin=origin)
+        return {"machine": m.id, "deleted": name, "extra_disks": m.extra_disks_info()}
 
     def media_install_job(self, name: str, dest: str | None, replace: bool, restart: bool,
                           origin: str = "web") -> Job:

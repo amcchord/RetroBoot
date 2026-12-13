@@ -22,6 +22,10 @@ RetroBoot-built components:
   Corresponding source: the Debian source package plus that patch.
 - The QEMU emulator packages (GPL-2.0-or-later) and other RetroBoot components carry
   their own notices under `/usr/lib/retroboot/`.
+- **PowerPC Mac (`qemu-system-ppc`, `qemu-system-ppc64`), ATI Radeon & WebProxy learnings:**
+  - **Jeroen Meijer (`@jm2`):** ATI Radeon texture alpha (`fix/ati-texture-alpha`, PR #27), ATI wait-until-idle / 2D sync / retire-tracking / lazy-readback optimizations (`perf/ati-readbacks`, PR #28), and PowerPC Fast-FPU / VMX FMA3 optimizations (`perf/ppc-fast-fpu`, PR #29).
+  - **[`amcchord/ClassicMac`](https://github.com/amcchord/ClassicMac) (5.5.0):** ATI Radeon R100/RV100 `>1,024` texture eviction fixes, Apple/Bandai Pippin TAOS VBL/GrandCentral/AppleJack/Red Book CD-DA SCSI emulation and catalog extraction, live CD-ROM hot-swap/eject, additional hard drives, and SLIRP port forwarding designs.
+  - **[`dadanobel/ptolemy`](https://github.com/dadanobel/ptolemy) (`GPL-2.0-or-later`):** ARM64 NEON AltiVec/VMX fast-FPU path (`epicycle/vmx_neon.h`), ATI R300/R350 rendering fixes (`RB3D_BLENDCNTL` discard gating and DXT1 1-bit alpha preservation), and WebProxy `<noscript><meta http-equiv="refresh">` redirect-trap filtering.
 - **Power Mac G5 runtime (`qemu-g5`, `qemu-system-ppc64` & `openbios-ppc64-g5`, GPL-2.0-or-later):** Built from **Howard Spoelstra (`@cat7`)**'s [`cat7/qemu`](https://github.com/cat7/qemu/tree/G5-openbios) (`G5-openbios` branch, commit `8aae3e17`) and [`cat7/openbios`](https://github.com/cat7/openbios/tree/G5-openbios) (`G5-openbios` branch, commit `de698b8e`), with RetroBoot's display backend and Linux DRM/EGL OpenGL 3.3 Core ATI Radeon 9800 adapter in `emulator/g5/`.
 
 Guest operating system software (Mac OS ROMs, disks, applications) is never part

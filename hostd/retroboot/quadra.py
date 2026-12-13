@@ -60,7 +60,8 @@ from typing import TYPE_CHECKING
 
 from .audio import qemu_audiodev
 from .display import guest_geometry, guest_limits
-from .machines import QUADRA800, MachineError, MachineUnavailable, safe_path
+from .guestnet import slirp_hostfwd_suffix
+from .machines import QUADRA800, MachineError, MachineUnavailable, disk_format, resolved_extra_disks, safe_path
 from .schema import QUADRA_RAM_CHOICES, QUADRA_RAM_DEFAULT
 from .util import read_json
 
@@ -603,6 +604,12 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
                  "-fsdev", f"local,id=share0,security_model=none,path={share_dir}"]
     args += ["-device", f"scsi-hd,scsi-id={SCSI_HD_ID},drive=hd0{scsi_props(SCSI_HD_IDENTITY)}",
              "-drive", f"file={disk},format=raw,if=none,id=hd0"]
+    quadra_extra_scsi_ids = (1, 2, 5, 6)
+    for i, ep in enumerate(resolved_extra_disks(machine)):
+        p_str = safe_path(ep, f"extra disk {ep.name}")
+        fmt = disk_format(ep)
+        args += ["-device", f"scsi-hd,scsi-id={quadra_extra_scsi_ids[i]},drive=extra{i}{scsi_props(SCSI_HD_IDENTITY)}",
+                 "-drive", f"file={p_str},media=disk,format={fmt},if=none,id=extra{i}"]
 
     def cd_medium(path: Path, drive: bool, label: str) -> str:
         if drive:   # this computer's CD-ROM drive: QEMU locks its door and ejects for Mac OS
@@ -618,7 +625,8 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         # The disc in this computer's CD-ROM drive, in the second CD-ROM drive.
         args += ["-device", f"scsi-cd,scsi-id={SCSI_CD2_ID},drive=cd1{scsi_props(SCSI_CD_IDENTITY)}",
                  "-drive", "if=none,id=cd1,media=cdrom,readonly=on" + cd_medium(options.cd_drive, True, "cd drive")]
-    args += ["-nic", "user,model=dp83932" if settings.get("network.guest", "nat") == "nat" else "none",
+    net_arg = f"user,model=dp83932{slirp_hostfwd_suffix(settings)}" if settings.get("network.guest", "nat") == "nat" else "none"
+    args += ["-nic", net_arg,
              "-name", name, "-audiodev", audio]
     if options.display_backend == "retroboot":
         args += ["-display", f"retroboot,socket={safe_path(paths.display_sock, 'display socket', 'output')}"]

@@ -10,13 +10,13 @@ RetroBoot **4.0.0** adds full **Apple / Bandai Pippin** (`-M pippin`) console em
 
 | Component | Pippin Specification in RetroBoot (`hostd/retroboot/pippin.py`) |
 | --- | --- |
-| **QEMU Machine** | `qemu-system-ppc -M pippin` (`pippin-runtime-1` feature in `/usr/lib/retroboot/qemu/`) |
-| **Processor** | PowerPC 603 (66 MHz class) |
+| **QEMU Machine** | `qemu-system-ppc -M pippin` (`pippin-runtime-1` and Red Book audio `pippin-cdda-1` features in `/usr/lib/retroboot/qemu/` `linux-ppc-r28`) |
+| **Processor** | PowerPC 603 (66 MHz class) with `-rtc base=localtime`, Taos `TAOS_INT_VBL_BIT` (`1U << 21`) VBL interrupt (`PlanB` IRQ), GrandCentral PIC latching, and `mos6522` T1/T2 IRQ latching |
 | **Video (`Taos`)** | `ntsc` (`640 × 480`, default), `pal` (`640 × 512`), or `vga` (`640 × 480`) |
 | **Memory (`pippin.ram_mb`)** | `13 MB` recommended/default; configurable to `5`, `6`, `8`, `13`, or `16 MB` |
 | **Boot Firmware** | User-supplied 4 MB (`4,194,304` B) **Kinka 1.3** boot ROM (`pippin.rom`) |
-| **Optical Drive** | SCSI CD-ROM (`mesh-scsi.0`, ID `3`, `SONY CD-ROM CDU-8003A 1.9a` with Apple vendor quirks) |
-| **Persistence Storage** | `flash.img` (`128 KiB` Save Flash, `pflash`), `nvram.img` (`8 KiB`, `mtd 0`), `pram.img` (`256 B`, `mtd 1`) |
+| **Optical Drive** | SCSI CD-ROM (`mesh-scsi.0`, ID `3`, `SONY CD-ROM CDU-8003A 1.9a` with Apple vendor quirks & Red Book CD-DA SCSI commands `READ_SUB_CHANNEL` / `PLAY_AUDIO_*` / `PAUSE_RESUME` / `STOP_PLAY_SCAN` driven by `.iso.cue` + `.iso.cdda`) |
+| **Persistence Storage** | `flash.img` (`128 KiB` Save Flash, `pflash`), `nvram.img` (`8 KiB`, `mtd 0`), `pram.img` (`256 B`, `mtd 1`). *(Additional hard drives are intentionally disabled for Pippin.)* |
 | **Supported Hosts** | **x86-64 PC**, **Intel Mac**, **Raspberry Pi 4 / 5 / 400 / CM4 / CM5**, and **Gemini PDA** *(not supported on 512 MB Pi Zero 2 W)* |
 
 > [!NOTE]
@@ -80,7 +80,7 @@ Configure your new console:
 
 ### Step 6 — Streaming Verification, ISO Extraction & Launch
 
-RetroBoot downloads selected Archive.org `.zip` archives with live speed/ETA progress, verifies Archive.org **SHA-1** digests when provided, and streams raw `2352`-byte `MODE1/2352` or `MODE2/2352` `.bin` tracks (guided by `.cue` sheets inside `.zip` or standalone `.bin`/`.cue`) directly into clean `2048`-byte `.iso` images stored in `/var/lib/retroboot/pippin/games/`. Once finished, your Pippin console launches into the **Pippin Game Chooser** or straight into your selected game.
+RetroBoot downloads selected Archive.org `.zip` archives with live speed/ETA progress, verifies Archive.org **SHA-1** digests when provided, and streams raw `2352`-byte `MODE1/2352` or `MODE2/2352` `.bin` tracks (guided by `.cue` sheets inside `.zip` or standalone `.bin`/`.cue`) directly into clean `2048`-byte `.iso` images stored in `/var/lib/retroboot/pippin/games/`. For **multi-track Red Book audio** titles (`pippin_catalog.py`), RetroBoot also preserves the companion `.iso.cdda` PCM audio track and `.iso.cue` track table so `scsi-cd` (`cue=<disc>.iso.cue` when `pippin-cdda-1` is present) plays genuine in-game soundtrack audio, and synchronizes `cuda-idle-irq-ms=50` and AppleJack `adb_input_activity` / SRQ / `0x01+0x46` `LISTEN R3` signaling with ClassicMac 5.5.0. Once finished, your Pippin console launches into the **Pippin Game Chooser** or straight into your selected game.
 
 ---
 

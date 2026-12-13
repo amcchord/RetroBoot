@@ -38,9 +38,20 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .schema import validate_port_forwards
+
 TABLE = "retroboot_guest"
 DEFAULT_CONFIG = "/etc/retroboot/hostd.json"
 DEFAULT_OVERLAY = "/var/lib/retroboot/config/hostd.local.json"
+
+
+def slirp_hostfwd_suffix(settings: dict | None) -> str:
+    """Return QEMU SLIRP `,hostfwd=...` option suffix for ``network.port_forwards``."""
+    raw = (settings or {}).get("network.port_forwards")
+    if not raw:
+        return ""
+    rules = validate_port_forwards(raw)
+    return "".join(f",hostfwd={r['proto']}::{r['host_port']}-:{r['guest_port']}" for r in rules)
 
 
 def ruleset(uid: int, helper_ports: tuple[int, ...] = (8080,), helper_dns_ports: tuple[int, ...] = (8053,),

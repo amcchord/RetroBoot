@@ -255,6 +255,7 @@ class Supervisor:
         self.cd_request: dict | None = None
         self.cd_session: dict | None = None       # this session's CDs: {boot, drive} (cd_plan)
         self.needs_cd: dict | None = None         # the last start refused for want of a CD
+        self._cd_tray_open: bool = False
         # The kind of Mac of this session (machines.FAMILIES): a 68k Mac (quadra.py) has no PMU,
         # AirPort, ATI or USB, and its Mac OS keeps the CPU busy unless RetroBoot Idle runs.
         self.family: str = POWERMAC
@@ -1351,6 +1352,7 @@ class Supervisor:
             self.app.graphics.launched("ati-radeon" if any("ati-vga" in a or a.startswith("ati-radeon") for a in argv)
                                        else "standard")
         self.cd_session = {"boot": boot, "drive": str(plan["drive"]) if plan["drive"] else None}
+        self._cd_tray_open = False
         if boot:
             self.log.event("guest_cd_start", session=session, machine=machine.id, why=plan["why"],
                            cd=boot["id"], drive=boot["drive"])
@@ -1415,6 +1417,151 @@ class Supervisor:
             self.boot_hold = False
             self._spawn(self._hold_after_launch(session), "boot-hold")
         return True
+
+    async def cdrom_state(self) -> dict:
+        """Live CD-ROM drive state (from QMP ``query-block`` when active)."""
+        if not self.active:
+            return {
+                "inserted": None,
+                "tray_open": False,
+                "tray_locked": False,
+                "live_supported": False,
+                "active_device": None,
+                "guest_active": False,
+                "paused": False,
+            }
+        if self.paused or self.qmp is None or not self.qmp.connected:
+            return {
+                "inserted": self.app.media.inserted,
+                "tray_open": bool(self._cd_tray_open),
+                "tray_locked": False,
+                "live_supported": False,
+                "active_device": None,
+                "guest_active": True,
+                "paused": bool(self.paused),
+            }
+        try:
+            info = await self.qmp.query_cdrom("cd0")
+        except QMPError:
+            info = None
+        if info is None or not info["removable"]:
+            return {
+                "inserted": self.app.media.inserted,
+                "tray_open": False,
+                "tray_locked": False,
+                "live_supported": False,
+                "active_device": None,
+                "guest_active": True,
+                "paused": False,
+            }
+        self._cd_tray_open = info["tray_open"]
+        inserted: str | None = None
+        if info["inserted"]:
+            f = info.get("file")
+            if f:
+                drv = await asyncio.to_thread(self.app.optical.by_path, f) if self.app.optical.present() else None
+                if drv is not None:
+                    inserted = f"drive:{drv['id']}"
+                else:
+                    inserted = self.app.media.name_for_path(f) or self.app.media.inserted or os.path.basename(f)
+            else:
+                inserted = self.app.media.inserted
+        self.app.media.inserted = inserted
+        return {
+            "inserted": inserted,
+            "tray_open": info["tray_open"],
+            "tray_locked": info["locked"],
+            "live_supported": True,
+            "active_device": "cd0",
+            "guest_active": True,
+            "paused": False,
+        }
+
+    async def _prepare_cd_change(self, force: bool, *, action_label: str) -> dict:
+        from .media import MediaError
+        if not self.active or self.qmp is None or not self.qmp.connected:
+            raise MediaError(409, "not-supported", "Live disc changes require a running guest.")
+        if self.paused:
+            raise MediaError(409, "guest-paused", "Resume the guest before changing CD-ROM media.")
+        try:
+            info = await self.qmp.query_cdrom("cd0")
+        except QMPError as exc:
+            raise MediaError(409, "not-supported", f"CD-ROM status unavailable: {exc}") from exc
+        if info is None or not info["removable"]:
+            raise MediaError(409, "not-supported", "This machine's CD-ROM drive applies disc changes at startup.")
+        if info["inserted"] and info["locked"] and not info["tray_open"] and not force:
+            try:
+                await self.qmp.open_tray("cd0", force=False)
+            except QMPError:
+                pass
+            for _ in range(4):
+                await asyncio.sleep(0.25)
+                if not self.active or self.paused or self.qmp is None or not self.qmp.connected:
+                    raise MediaError(409, "guest-paused", "The guest stopped or paused while updating CD-ROM media.")
+                try:
+                    polled = await self.qmp.query_cdrom("cd0")
+                except QMPError:
+                    break
+                if polled is None:
+                    break
+                info = polled
+                if not info["inserted"] or not info["locked"] or info["tray_open"]:
+                    break
+        if not force and info["inserted"] and info["locked"] and not info["tray_open"]:
+            raise MediaError(
+                409,
+                "tray-locked",
+                f"Mac OS is currently using this disc. Eject it from the desktop first, or choose {action_label}.",
+            )
+        return info
+
+    async def eject_cd(self, *, force: bool = False) -> dict:
+        from .media import MediaError
+        info = await self._prepare_cd_change(force, action_label="Force Eject")
+        prev_file = info.get("file")
+        if info["inserted"]:
+            try:
+                await self.qmp.eject_medium("cd0", force=bool(force or not info["locked"] or info["tray_open"]))
+            except QMPError as exc:
+                msg = str(exc)
+                if "locked" in msg.lower():
+                    raise MediaError(
+                        409,
+                        "tray-locked",
+                        "Mac OS is currently using this disc. Eject it from the desktop first, or choose Force Eject.",
+                    ) from exc
+                raise MediaError(500, "qmp-failed", f"Could not eject disc: {msg}") from exc
+            if prev_file and prev_file.startswith("/dev/"):
+                try:
+                    await asyncio.to_thread(self.app.optical.unlock, prev_file)
+                except Exception:  # noqa: BLE001
+                    pass
+        self.app.media.inserted = None
+        self._cd_tray_open = True
+        self.log.event("cd_ejected", session=self.session, force=bool(force), prev=prev_file)
+        return await self.cdrom_state()
+
+    async def change_cd(self, target_path: Path, *, is_drive: bool = False,
+                        inserted_id: str | None = None, force: bool = False) -> dict:
+        from .media import MediaError
+        info = await self._prepare_cd_change(force, action_label="Force Replace")
+        fmt = "host_cdrom" if is_drive else "raw"
+        use_force = bool(force or not info["locked"] or info["tray_open"])
+        try:
+            await self.qmp.change_medium("cd0", str(target_path), fmt=fmt, force=use_force, read_only=True)
+        except QMPError as exc:
+            msg = str(exc)
+            if "locked" in msg.lower():
+                raise MediaError(
+                    409,
+                    "tray-locked",
+                    "Mac OS is currently using the current disc. Eject it from the desktop first, or choose Force Replace.",
+                ) from exc
+            raise MediaError(500, "qmp-failed", f"Could not insert disc: {msg}") from exc
+        self.app.media.inserted = inserted_id
+        self._cd_tray_open = False
+        self.log.event("cd_changed", session=self.session, cd=inserted_id, drive=bool(is_drive), force=bool(force))
+        return await self.cdrom_state()
 
     async def _release_cd_drives(self) -> None:
         """QEMU locks a drive's door while Mac OS has its disc mounted; after QEMU the drive's
@@ -1500,8 +1647,21 @@ class Supervisor:
                 self.qmp = None
 
     def _on_qmp_event(self, session: str, msg: dict) -> None:
-        """hostd's own QMP connection sees SHUTDOWN before QEMU exits."""
-        if msg.get("event") != "SHUTDOWN" or session != self.session:
+        """hostd's own QMP connection sees SHUTDOWN and DEVICE_TRAY_MOVED events."""
+        if session != self.session:
+            return
+        event = msg.get("event")
+        if event == "DEVICE_TRAY_MOVED":
+            data = msg.get("data") or {}
+            dev = data.get("device") or data.get("id")
+            tray_open = bool(data.get("tray-open"))
+            self.log.event("cd_tray_moved", session=session, device=dev, tray_open=tray_open)
+            if dev == "cd0":
+                self._cd_tray_open = tray_open
+                if tray_open:
+                    self.app.media.inserted = None
+            return
+        if event != "SHUTDOWN":
             return
         reason = (msg.get("data") or {}).get("reason")
         if reason == "guest-shutdown" and self._restart_by_shutdown(session):
@@ -2536,9 +2696,10 @@ class Supervisor:
         if nudged:
             await asyncio.sleep(1.5)
         if session == self.session and self.guest_surface and list(self.guest_surface) != [tw, th]:
-            self.manual_resize_notice = (
-                "Mac OS kept a resolution picked in Monitors; restart Mac OS or switch back in Monitors to use host scaling."
-            )
+            if not getattr(self.machine, "winpc", False):
+                self.manual_resize_notice = (
+                    "Mac OS kept a resolution picked in Monitors; restart Mac OS or switch back in Monitors to use host scaling."
+                )
             self.log.event("display_resize_blocked", target=[tw, th], surface=self.guest_surface)
 
     async def _osx_power_state(self) -> str | None:

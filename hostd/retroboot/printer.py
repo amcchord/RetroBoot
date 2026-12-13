@@ -55,8 +55,26 @@ def _sanitize_job_name(raw: str) -> str:
 
 
 def _strip_eot(data: bytes) -> bytes:
-    """Strip leading/trailing LaserWriter EOT (0x04) framing bytes without mutating inner bytes."""
-    return data.strip(b"\x04")
+    """Strip LaserWriter EOT (0x04), HP UEL, and PJL framing around PostScript/PDF streams."""
+    cleaned = data.strip(b"\x04")
+    uel = b"\x1b%-12345X"
+    head = cleaned.lstrip()
+    if head.startswith(uel) or head.startswith(b"@PJL"):
+        for magic in (b"%!PS", b"%PDF-"):
+            idx = cleaned.find(magic)
+            if idx != -1:
+                cleaned = cleaned[idx:]
+                break
+        while True:
+            uel_end = cleaned.rfind(uel)
+            if uel_end == -1:
+                break
+            tail = cleaned[uel_end + len(uel):].strip()
+            if not tail or tail.startswith(b"@PJL"):
+                cleaned = cleaned[:uel_end]
+            else:
+                break
+    return cleaned.strip(b"\x04")
 
 
 def _extract_ps_title(data: bytes) -> str:
@@ -324,9 +342,18 @@ class PrintServer:
                 return "cups", cups_q
         return "pdf", None
 
-    def _save_pdf_atomic(self, src_pdf: Path, clean: str, *, copy_only: bool = False) -> tuple[Path, int]:
+    def _ensure_output_dir(self) -> Path:
         out_dir = self.output_dir
         out_dir.mkdir(parents=True, exist_ok=True)
+        for d in (self.share_root, out_dir):
+            try:
+                os.chmod(d, 0o775)
+            except OSError:
+                pass
+        return out_dir
+
+    def _save_pdf_atomic(self, src_pdf: Path, clean: str, *, copy_only: bool = False) -> tuple[Path, int]:
+        out_dir = self._ensure_output_dir()
         stamp = time.strftime("%Y-%m-%d %H.%M.%S", time.localtime())
         base = f"{stamp} - {clean}"
         dst = out_dir / f"{base}.pdf"
@@ -340,13 +367,13 @@ class PrintServer:
             copy_path = Path(tmp_copy)
             try:
                 shutil.copyfile(src_pdf, copy_path)
-                os.chmod(copy_path, 0o644)
+                os.chmod(copy_path, 0o664)
                 os.replace(copy_path, dst)
             except Exception:
                 copy_path.unlink(missing_ok=True)
                 raise
         else:
-            os.chmod(src_pdf, 0o644)
+            os.chmod(src_pdf, 0o664)
             os.replace(src_pdf, dst)
         return dst, dst.stat().st_size
 
@@ -380,8 +407,7 @@ class PrintServer:
         keep_pdf = self.should_keep_pdf()
         need_pdf_file = (dest_mode == "pdf") or keep_pdf
         if need_pdf_file:
-            self.output_dir.mkdir(parents=True, exist_ok=True)
-            tmp_dir = str(self.output_dir)
+            tmp_dir = str(self._ensure_output_dir())
         else:
             tmp_dir = None
 

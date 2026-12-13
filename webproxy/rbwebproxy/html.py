@@ -316,8 +316,11 @@ class Cleaner:
     def drop(self, el, tag: str) -> None:
         if tag == "noscript":
             # Scripts are gone, so the no-script fallback is what the page wants shown,
-            # except in <head> (styles, tracking pixels).
+            # except in <head> (styles, tracking pixels) or JS-required redirect traps
+            # that wrap <meta http-equiv="refresh">.
             if any(p.tag == "head" for p in el.iterancestors()):
+                el.drop_tree()
+            elif any((m.get("http-equiv") or "").strip().lower() == "refresh" for m in el.iter("meta")):
                 el.drop_tree()
             else:
                 el.drop_tag()              # its children come next in document order
@@ -633,7 +636,7 @@ def translate(raw: str, ctx: Context) -> Result:
         doc = lhtml.document_fromstring("<html><body><p>This page is empty.</p></body></html>")
     title = re.sub(r"\s+", " ", doc.findtext(".//title") or "").strip()
     refresh = None
-    for m in doc.xpath("//meta[translate(@http-equiv,'REFSH','refsh')='refresh']"):
+    for m in doc.xpath("//meta[translate(@http-equiv,'REFSH','refsh')='refresh' and not(ancestor::noscript)]"):
         refresh = m.get("content")
         break
     view = ctx.view

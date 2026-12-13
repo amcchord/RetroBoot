@@ -191,7 +191,7 @@ export function render() {
           disabled: busy,
           onchange: (e) => setEnabled(e.target.checked),
         }),
-        h('span', null, `Enable ${isWinTheme() ? 'Windows' : 'Mac'} printing`),
+        h('span', null, 'Enable printing'),
       ),
     );
 
@@ -228,12 +228,14 @@ export function render() {
         'div',
         { class: 'printer-toggles' },
         settingToggle('printer.keep_pdf', 'Also save a PDF copy in RetroBoot Share', v.keep_pdf),
-        settingToggle(
-          'printer.mac_auto_setup',
-          'Auto-configure Mac OS 9 Desktop Printer',
-          true,
-          'Creates “RetroBoot Printer” (Color LaserWriter 12/600 PS via TCP/IP LPR, keeping AppleTalk off for fast boot).',
-        ),
+        !isWinTheme()
+          ? settingToggle(
+              'printer.mac_auto_setup',
+              'Auto-configure Mac OS 9 Desktop Printer',
+              true,
+              'Creates “RetroBoot Printer” (Color LaserWriter 12/600 PS via TCP/IP LPR, keeping AppleTalk off for fast boot).',
+            )
+          : null,
       ),
       h(
         'div',
@@ -241,15 +243,15 @@ export function render() {
         h('h4', { class: 'sub-title' }, `How to print from ${osName()}`),
         h('p', { class: 'muted small' }, enabled
           ? (isWinTheme()
-            ? 'In Windows 95/98, open Printers → Add Printer and print via PostScript / LPR or IPP to RetroBoot Printer (shared to PDF or your physical printer).'
+            ? `Windows 98 SE comes pre-configured with “RetroBoot Print to PDF” (${guestIp}:${rawPort}, port RBTCP:) as the default printer — just choose File → Print. Windows 95 and 3.11 users can add a PostScript / AppSocket printer at ${guestIp}:${rawPort}.`
             : 'Mac OS 9 starts with “RetroBoot Printer” (Color LaserWriter 12/600 PS) already selected — just choose File → Print. AppleTalk stays off so startup stays fast.')
-          : `Turn on “Enable ${isWinTheme() ? 'Windows' : 'Mac'} printing” above to print from ${osName()} to PDF or a configured printer.`),
+          : `Turn on “Enable printing” above to print from ${osName()} to PDF or a configured printer.`),
         enabled && !isWinTheme() ? h('p', { class: 'muted small' }, `Mac OS X: Printer Setup Utility → Add → IP Printer → HP JetDirect - Socket (or IPP) at ${guestIp}, model Apple Color LaserWriter 12/600 PS.`) : null,
       ),
       h(
         'details',
         { class: 'disclosure' },
-        h('summary', null, 'Manual setup addresses & Desktop Printer Utility'),
+        h('summary', null, isWinTheme() ? 'Manual setup addresses (AppSocket, LPD, IPP)' : 'Manual setup addresses & Desktop Printer Utility'),
         h(
           'div',
           { class: 'disclosure-body' },
@@ -263,7 +265,9 @@ export function render() {
             ],
             'kv-compact',
           ),
-          h('p', { class: 'muted small' }, `If setting up manually in Mac OS 9: open Desktop Printer Utility → Printer (LPR), click Change under PostScript Printer Description (PPD) and pick LaserWriter Color 12/600 PS, then click Change under Internet Printer and enter ${guestIp} with queue ${queue}.`),
+          h('p', { class: 'muted small' }, isWinTheme()
+            ? `If setting up manually in Windows 95 or 3.11: add a Local PostScript printer (for example Apple Color LaserWriter 12/600 PS) targeting AppSocket ${guestIp}:${rawPort} or LPD ${guestIp} (queue ${queue}).`
+            : `If setting up manually in Mac OS 9: open Desktop Printer Utility → Printer (LPR), click Change under PostScript Printer Description (PPD) and pick LaserWriter Color 12/600 PS, then click Change under Internet Printer and enter ${guestIp} with queue ${queue}.`),
         ),
       ),
     );

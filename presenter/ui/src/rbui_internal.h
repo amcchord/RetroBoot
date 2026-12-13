@@ -95,6 +95,7 @@ const char *icon_name(int index);
 /* dim: 0 normal, 1 disabled (50% toward the dialog gray), ICON_SELECTED (the Finder's
  * selected icon, as Mac OS 9 darkens it: largest channel halved, the others quartered). */
 #define ICON_SELECTED 2
+#define ICON_SELECTED_WIN98 3
 void icon_draw(rb_gfx *g, int index, int size, int x, int y, int dim);
 void icon_draw_themed(rb_gfx *g, int index, int size, int x, int y, int dim, int theme);
 void icon_draw_named(rb_gfx *g, const char *name, int size, int x, int y, int dim);   /* any table icon */
@@ -171,6 +172,7 @@ int w98_bar_arrow(rb_rect bar, int y);
 void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font *f);
 void w98_progress(rb_gfx *g, rb_rect r, double v, int indeterminate, int phase, int disabled);
 void w98_focus_ring(rb_gfx *g, rb_rect r);
+void w98_focus_ring_xor(rb_gfx *g, rb_rect r);
 void w98_menu(rb_gfx *g, rb_rect r);
 void w98_menu_row(rb_gfx *g, rb_rect row);
 void w98_menu_check(rb_gfx *g, int x, int baseline, uint32_t c, const rbf_font *f);
@@ -178,6 +180,7 @@ void w98_checkmark(rb_gfx *g, int x, int y, uint32_t c);
 void w98_signal(rb_gfx *g, int x, int y, int bars, int dim);
 void w98_arrow(rb_gfx *g, int cx, int y, int down, uint32_t c);
 void w98_bevel(rb_gfx *g, rb_rect r, int pressed);
+void w98_tab(rb_gfx *g, rb_rect r, const char *label, int icon, int active, int disabled, const rbf_font *f);
 void w98_slider(rb_gfx *g, rb_rect track, int thumb_x, int thumb_y, int pressed, int disabled);
 int w98_check_text_dx(void);
 int w98_field_text_dx(void);
@@ -413,7 +416,8 @@ void field_fix_scroll(rbui *ui, rb_node *n);
 int field_x_to_offset(rbui *ui, rb_node *n, int x);
 int field_offset_x(rbui *ui, rb_node *n, int off);   /* x of offset within the text */
 rb_rect radio_opt_rect(const rbui *ui, const rb_node *n, int i);
-rb_rect bevel_rect(const rb_node *n, int i);                   /* layout.c */
+rb_rect bevel_rect(const rbui *ui, const rb_node *n, int i);                   /* layout.c */
+int w98_tab_width(const rbui *ui, const rb_opt *o);                           /* win98.c */
 typedef struct { int label_x, lo_x, hi_x, thumb_x; rb_rect track; } slider_parts;
 slider_parts slider_geom(const rbui *ui, const rb_node *n);   /* layout.c */
 double slider_value_at(const rbui *ui, const rb_node *n, int thumb_left);
@@ -438,6 +442,17 @@ void activate_button(rbui *ui, rb_node *b, int flash);
 #define RB_MARGIN 12
 #define RB_BUTTON_H 20
 #define RB_BUTTON_MIN_W 59
+#define W98_BUTTON_H 23
+#define W98_BUTTON_MIN_W 75
+#define W98_TAB_H 26
+static inline int ui_button_h(const rbui *ui)
+{
+    return (ui && ui->theme == RBUI_THEME_WIN98) ? W98_BUTTON_H : RB_BUTTON_H;
+}
+static inline int ui_button_min_w(const rbui *ui)
+{
+    return (ui && ui->theme == RBUI_THEME_WIN98) ? W98_BUTTON_MIN_W : RB_BUTTON_MIN_W;
+}
 #define RB_FIELD_H 22
 #define RB_POPUP_H 20
 #define RB_CTL_ROW_H 18

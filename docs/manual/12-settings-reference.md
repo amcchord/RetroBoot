@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 75 Keys)
+## Settings Schema Reference (All 76 Keys)
 
-Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 75 settings keys (`71` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 76 settings keys (`72` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -94,6 +94,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | --- | --- | --- | --- | --- | --- |
 | `network.guest` | Mac OS networking | `"nat"` | `"nat"` (Share this computer's connection), `"none"` (No network) | Mac OS Restart | Controls whether QEMU exposes a user-mode NAT network interface to Mac OS. |
 | `network.guest_adapter` | Mac OS network adapter | `"ethernet"` | `"ethernet"`, `"airport"` | Mac OS Restart | Requires `airport` capability; PowerPC Classic (`powermac`, `classic`) only (Mac OS X and 68k always use Ethernet). |
+| `network.port_forwards` | Port forwarding | `[]` | List of up to `16` `{proto, host_port, guest_port}` (`tcp`/`udp`, host `1024–65535` excluding `631`/`5353`/`8443`, guest `1–65535`, unique `(proto, host_port)`) | Guest Restart | Forwards TCP or UDP ports from the host into the guest via QEMU SLIRP `hostfwd`. |
 | `network.web_proxy` | Modern Web Helper | `"on"` | `"on"`, `"off"` | Live | Requires `web_proxy` capability; intercepts guest HTTP/DNS transparently via `rbwebproxy`. |
 | `network.web_proxy_view` | Page view | `"auto"` | `"auto"`, `"simplified"`, `"full"` | Live | Requires `web_proxy` capability; controls article simplification vs. script/CSS-stripped full layout. |
 | `network.web_proxy_homepages` | Send old home pages to new ones | `true` | `true`, `false` | Live | Requires `web_proxy` capability; rewrites retired Apple/MSN/Netscape start & search URLs. |
@@ -106,10 +107,10 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
-| `media.cd` | CD-ROM drive | `"none"` | `"none"` or registered Media Library disc image name | Mac OS Restart | Mounts the chosen ISO/disc image into Mac OS's CD-ROM drive on next start. |
+| `media.cd` | CD-ROM drive | `"none"` | `"none"`, registered Media Library disc image name, or `drive:<id>` | **Live** | Changes apply immediately without restarting the guest (or at next startup if shut down) via QMP `blockdev-change-medium` / `eject` (inline **Force Eject / Force Replace** if guest locks the tray). |
 | `share.enabled` | Shared volume | `true` | `true`, `false` | Mac OS Restart | Exposes **RetroBoot Share** via `virtio-9p`; unavailable on Mac OS X. |
 | `share.volume_name` | Shared volume name | `"RetroBoot Share"` | 1–27 chars (`^[A-Za-z0-9 _-]{1,27}$`) | Mac OS Restart | Volume label shown on the Mac OS desktop; unavailable on Mac OS X. |
-| `printer.enabled` | Enable Mac printing | `false` | `true`, `false` | Live | Enables RetroBoot's virtual PostScript printer (`LPD 515`, `IPP 631`, `AppSocket 9100`). |
+| `printer.enabled` | Enable printing | `true` | `true`, `false` | Live | Enables RetroBoot's virtual PostScript printer (`LPD 515`, `IPP 631`, `AppSocket 9100`) out of the box. |
 | `printer.target` | Mac printer output | `"pdf"` | `"pdf"` or `cups:<queue-name>` (`^(pdf\|cups:[A-Za-z0-9][A-Za-z0-9_-]{0,47})$`) | Live | Routes Mac OS print jobs to `RetroBoot Share/Printed PDFs` or a configured CUPS queue. |
 | `printer.keep_pdf` | Also save a PDF copy in RetroBoot Share | `false` | `true`, `false` | Live | When printing to a CUPS queue, also archives a PDF in `RetroBoot Share/Printed PDFs`. |
 | `printer.mac_auto_setup` | Automatically set up Mac OS 9 Desktop Printer | `true` | `true`, `false` | Mac OS Restart | Provisions *RetroBoot Printer* (LPR `10.0.2.2`, queue `retroboot`, AppleTalk off) on Mac OS 9 startup. |

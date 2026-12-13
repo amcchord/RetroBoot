@@ -103,7 +103,7 @@ def load_mode() -> dict:
 
 def parse(argv: list[str]) -> dict:
     out = {"qmp": [], "display": None, "serial": None, "width": 1024, "height": 768, "args": argv,
-           "disk": None, "chardevs": {}, "pmu_chardev": None, "battery": False}
+           "disk": None, "chardevs": {}, "pmu_chardev": None, "battery": False, "cd0_file": None}
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -116,6 +116,11 @@ def parse(argv: list[str]) -> dict:
                     out["display"] = part[7:]
         elif a == "-serial" and v.startswith("file:"):
             out["serial"] = v[5:]
+        elif a == "-drive" and ("id=cd0" in v or "media=cdrom" in v) and out["cd0_file"] is None:
+            for part in v.split(","):
+                if part.startswith("file="):
+                    out["cd0_file"] = part[5:]
+                    break
         elif a == "-drive" and v.startswith("file=") and out["disk"] is None and ",if=mtd" not in v:
             out["disk"] = v[5:].split(",")[0]       # the q800's PRAM (if=mtd) is not the disk
         elif a == "-g":
@@ -216,6 +221,9 @@ class Guest:
         self.alert_s = conf.get("alert_s")
         self.switch_s = conf.get("switch_s")
         self.switch_size = tuple(int(v) for v in str(conf.get("switch_size") or "800x600").split("x"))
+        self.cd_file: str | None = args.get("cd0_file")
+        self.cd_tray_open = False
+        self.cd_locked = False
         threading.Thread(target=self._tcg, name="tcg", daemon=True).start()
 
     def _tcg(self) -> None:
@@ -390,6 +398,34 @@ class Guest:
             return None, "capabilities negotiation required"
         if cmd == "query-status":
             return {"status": "paused" if self.paused else "running", "running": not self.paused}, None
+        if cmd == "query-block":
+            blk: dict = {"device": "cd0", "removable": True, "tray_open": self.cd_tray_open, "locked": self.cd_locked}
+            if self.cd_file:
+                blk["inserted"] = {"file": self.cd_file, "ro": True}
+            return [blk], None
+        if cmd == "blockdev-open-tray":
+            if self.cd_locked and not args.get("force"):
+                return None, "Tray is locked"
+            self.cd_tray_open = True
+            self.cd_locked = False
+            self.event("DEVICE_TRAY_MOVED", {"device": args.get("device") or "cd0", "tray-open": True})
+            return {}, None
+        if cmd == "eject":
+            if self.cd_locked and not args.get("force"):
+                return None, "Tray is locked"
+            self.cd_file = None
+            self.cd_tray_open = True
+            self.cd_locked = False
+            self.event("DEVICE_TRAY_MOVED", {"device": args.get("device") or "cd0", "tray-open": True})
+            return {}, None
+        if cmd == "blockdev-change-medium":
+            if self.cd_locked and not args.get("force"):
+                return None, "Tray is locked"
+            self.cd_file = args.get("filename")
+            self.cd_tray_open = False
+            self.cd_locked = False
+            self.event("DEVICE_TRAY_MOVED", {"device": args.get("device") or "cd0", "tray-open": False})
+            return {}, None
         if cmd == "stop":
             if not self.paused:
                 self.paused = True

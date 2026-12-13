@@ -199,7 +199,6 @@ struct presenter {
     int resize_attempts;
     uint64_t damage_seq;        /* DAMAGE messages this connection */
     uint64_t last_damage_mono;
-    bool pointer_sent;          /* a POINTER_ABS went to this guest connection */
     struct rb_timer *nudge_timer;
     int nudge_x, nudge_y;
     int nudge_rel; /* relative nudge: the move back (pixels on x), 0 for an absolute nudge */
@@ -223,29 +222,13 @@ struct presenter {
     struct rb_input *input;
     bool swap;
     int chord_key; /* recovery chord: trigger key | RB_CHORD_* modifiers (keymap.h) */
-    double speed;
     uint8_t phys[KEYBITS], fwd[KEYBITS], suppress[KEYBITS];
-    double gx, gy;
-    bool pointer_dirty;
-    bool relative_pointer; /* negotiated by QEMU; old backends retain absolute input */
-    bool relative_supported;
-    bool classic_guest, legacy_mouse;
-    bool relative_only; /* hostd: the guest has no absolute pointer (Mac OS X 10.2 / Classic relative Macs) */
+    struct rb_pointer_router ptr;
     bool scroll_supported;
     bool ctrl_right_click;
     bool ctrl_right_active;
     bool ctrl_right_key_held;
     bool tap_to_click;
-    bool native_cursor; /* guest owns its position until the next absolute report */
-    int mouse_dpi;
-    struct rb_pointer_delta relative_remainder;
-    struct rb_pointer_delta mouse_remainder;
-    /* relative_pointer only: where the moves sent so far left the guest's cursor
-     * (guest pixels), so absolute positions can become moves (pointer.h) */
-    struct rb_pointer_delta rel_at;
-    /* abs_as_relative: pixels still to move, sent one USB report at a time, and
-     * the buttons that wait for that move (so a click lands where it points) */
-    struct rb_pointer_delta rel_pending, rel_frac;
     struct rb_timer *rel_timer;
     uint8_t rel_buttons[16]; /* button << 1 | down */
     int rel_nbuttons;
@@ -627,7 +610,7 @@ static void guest_fill(struct presenter *p, cJSON *g)
     else
         cJSON_AddNullToObject(g, "last_damage_ms");
     if (conn && p->guest.px) {
-        int pt[2] = {(int)lround(p->gx), (int)lround(p->gy)};
+        int pt[2] = {(int)lround(p->ptr.gx), (int)lround(p->ptr.gy)};
         cJSON_AddItemToObject(g, "pointer", int_array(2, pt));
     }
 }
@@ -1455,14 +1438,14 @@ static void trace_submitted_buffer(struct presenter *p)
     uint64_t full = 1469598103934665603ULL, content = full;
     rb_rect viewport = p->layout.dst;
     rb_rect roi = {viewport.x + 64, viewport.y + 64, viewport.w - 128, viewport.h - 128};
-    int cx = viewport.x + (int)p->gx, cy = viewport.y + (int)p->gy;
+    int cx = viewport.x + (int)p->ptr.gx, cy = viewport.y + (int)p->ptr.gy;
     bool qualified = p->view == VIEW_GUEST && p->scene == RB_SCENE_GUEST &&
         o->xf.identity && p->layout_ok && p->layout.mode == RB_SCALING_INTEGER && p->layout.k == 1 &&
         viewport.x >= 0 && viewport.y >= 0 && viewport.x + viewport.w <= o->w &&
         viewport.y + viewport.h <= o->h && roi.w > 0 && roi.h > 0 &&
         viewport.w == p->guest.width && viewport.h == p->guest.height &&
         p->trace_pointer_seen && p->trace_last_input == p->input_events &&
-        p->trace_last_gx == p->gx && p->trace_last_gy == p->gy;
+        p->trace_last_gx == p->ptr.gx && p->trace_last_gy == p->ptr.gy;
     for (int y = 0; y < o->h; y++) {
         const uint8_t *row = fb->map + fb->offset + (uint64_t)y * fb->pitch;
         for (int x = 0; x < o->w; x++) {
@@ -1484,8 +1467,8 @@ static void trace_submitted_buffer(struct presenter *p)
             viewport.x, viewport.y, viewport.w, viewport.h, roi.x, roi.y, roi.w, roi.h,
             cx, cy, (unsigned long long)p->input_events, (unsigned long long)(rb_mono_us() - started));
     p->trace_last_input = p->input_events;
-    p->trace_last_gx = p->gx;
-    p->trace_last_gy = p->gy;
+    p->trace_last_gx = p->ptr.gx;
+    p->trace_last_gy = p->ptr.gy;
     p->trace_pointer_seen = true;
     if (rb_mono_us() - started > 1000) {
         p->trace_hash_disabled = true;
@@ -1543,14 +1526,14 @@ static void trace_submitted_row(struct presenter *p)
     uint64_t hash = 1469598103934665603ULL;
     for (int i = 0; i < row.count; i++) {
         int x = p->trace_row.x + p->trace_row.step * i;
-        if (x >= p->gx - 64 && x < p->gx + 64 &&
-            p->trace_row.y >= p->gy - 64 && p->trace_row.y < p->gy + 64)
+        if (x >= p->ptr.gx - 64 && x < p->ptr.gx + 64 &&
+            p->trace_row.y >= p->ptr.gy - 64 && p->trace_row.y < p->ptr.gy + 64)
             overlap = true;
         hash = (hash ^ pixels[i]) * 1099511628211ULL;
     }
     bool stable = p->trace_row_seen && p->trace_row_last_pid == p->guest.pid &&
         p->trace_row_last_input == p->input_events;
-    bool qualified = p->pointer_sent && !overlap && stable;
+    bool qualified = p->ptr.pointer_sent && !overlap && stable;
     char line[4096];
     int used = snprintf(line, sizeof line,
         "{\"stage\":\"submitted-samples\",\"us\":%llu,\"presenter_epoch_ms\":%llu,\"output_epoch_ms\":%llu,\"present\":%llu,\"crtc\":%u,\"guest_pid\":%u,\"seq\":%u,\"fb\":%d,\"flip_expected\":%s,\"format\":\"XRGB8888\",\"geometry_qualified\":true,\"qualified\":%s,\"viewport\":[%d,%d,%d,%d],\"native_row\":[%d,%d,%d,%d],\"frame_row\":[%d,%d,%d,%d],\"pointer_sent\":%s,\"cursor_overlap\":%s,\"input_stable\":%s,\"cursor\":[%d,%d],\"input_events\":%llu,\"read_us\":%llu,\"hash\":\"%016llx\",\"rgb\":[",
@@ -1559,8 +1542,8 @@ static void trace_submitted_row(struct presenter *p)
         o->crtc_id, p->guest.pid, p->guest.last_seq, index, o->pending >= 0 ? "true" : "false",
         qualified ? "true" : "false", p->layout.dst.x, p->layout.dst.y, p->layout.dst.w, p->layout.dst.h,
         p->trace_row.x, p->trace_row.y, p->trace_row.step, p->trace_row.count,
-        row.x, row.y, row.step, row.count, p->pointer_sent ? "true" : "false",
-        overlap ? "true" : "false", stable ? "true" : "false", (int)p->gx, (int)p->gy,
+        row.x, row.y, row.step, row.count, p->ptr.pointer_sent ? "true" : "false",
+        overlap ? "true" : "false", stable ? "true" : "false", (int)p->ptr.gx, (int)p->ptr.gy,
         (unsigned long long)p->input_events, (unsigned long long)read_us, (unsigned long long)hash);
     for (int i = 0; i < row.count && used >= 0 && (size_t)used < sizeof line; i++) {
         int n = snprintf(line + used, sizeof line - (size_t)used, "%s\"%06x\"", i ? "," : "", pixels[i]);
@@ -1648,7 +1631,7 @@ static void present(struct presenter *p)
  * (Mac OS 9's USB Overdrive mouse), so hostd's word and QEMU's must agree. */
 static bool abs_as_relative(const struct presenter *p)
 {
-    return p->relative_only && p->relative_pointer;
+    return rb_pointer_abs_as_relative(&p->ptr);
 }
 
 /* One report's worth of the pending move per REL_REPORT_MS: Mac OS X polls its
@@ -1658,7 +1641,7 @@ static bool abs_as_relative(const struct presenter *p)
 
 static void rel_reset(struct presenter *p)
 {
-    p->rel_pending = p->rel_frac = (struct rb_pointer_delta){0};
+    p->ptr.rel_pending = p->ptr.rel_frac = (struct rb_pointer_delta){0};
     p->rel_nbuttons = 0;
     if (p->rel_timer)
         rb_timer_arm(p->rel_timer, 0);
@@ -1698,14 +1681,14 @@ static void rel_report(struct presenter *p)
         rel_reset(p);
         return;
     }
-    bool sent = p->classic_guest
-        ? rb_pointer_rel_step(&p->rel_pending, &p->rel_frac, RB_OSX_REPORT_MAX, &x, &y)
-        : rb_osx_next_report(&p->rel_pending, &p->rel_frac, &x, &y);
+    bool sent = p->ptr.classic_guest
+        ? rb_pointer_rel_step(&p->ptr.rel_pending, &p->ptr.rel_frac, RB_OSX_REPORT_MAX, &x, &y)
+        : rb_osx_next_report(&p->ptr.rel_pending, &p->ptr.rel_frac, &x, &y);
     if (sent)
         rb_guest_send_relative(&p->guest, x, y);
-    struct rb_pointer_delta left = p->rel_pending, frac = p->rel_frac;
+    struct rb_pointer_delta left = p->ptr.rel_pending, frac = p->ptr.rel_frac;
     int32_t nx, ny;
-    bool more = p->classic_guest
+    bool more = p->ptr.classic_guest
         ? rb_pointer_rel_step(&left, &frac, RB_OSX_REPORT_MAX, &nx, &ny)
         : rb_osx_next_report(&left, &frac, &nx, &ny);
     if (!more)
@@ -1759,27 +1742,11 @@ static void guest_button(struct presenter *p, uint32_t b, bool down)
 
 static void send_pointer(struct presenter *p)
 {
-    if (!p->pointer_dirty)
-        return;
-    p->pointer_dirty = false;
-    p->relative_remainder = (struct rb_pointer_delta){0};
-    if (p->scene == RB_SCENE_GUEST && rb_guest_connected(&p->guest) && p->guest.px && p->guest_input) {
-        if (abs_as_relative(p)) {
-            struct rb_pointer_delta move;
-            if (rb_pointer_abs_to_rel(&p->rel_at, p->gx, p->gy, p->guest.width, p->guest.height, p->speed,
-                                      &move)) {
-                p->rel_pending.x += move.x;
-                p->rel_pending.y += move.y;
-                if (!rb_timer_armed(p->rel_timer))
-                    rel_report(p);
-            }
-        } else {
-            rb_guest_send_pointer(&p->guest, (uint32_t)p->gx, (uint32_t)p->gy);
-        }
-        p->native_cursor = false;
-        p->mouse_remainder = (struct rb_pointer_delta){0};
-        p->pointer_sent = true;
-    }
+    bool can_send = p->scene == RB_SCENE_GUEST && rb_guest_connected(&p->guest) && p->guest.px && p->guest_input;
+    bool need_rel = false;
+    rb_pointer_router_send(&p->ptr, &p->guest, can_send, p->guest.width, p->guest.height, &need_rel);
+    if (need_rel && !rb_timer_armed(p->rel_timer))
+        rel_report(p);
 }
 
 static void badge_update(struct presenter *p);
@@ -3157,13 +3124,13 @@ static void guest_connected(void *data)
     p->resize_attempts = 0;
     p->damage_seq = 0;
     p->last_damage_mono = 0;
-    p->pointer_sent = false;
-    p->pointer_dirty = false;
-    p->relative_pointer = false;
-    p->relative_supported = false;
-    p->native_cursor = false;
-    p->relative_remainder = (struct rb_pointer_delta){0};
-    p->mouse_remainder = (struct rb_pointer_delta){0};
+    p->ptr.pointer_sent = false;
+    p->ptr.pointer_dirty = false;
+    p->ptr.relative_pointer = false;
+    p->ptr.relative_supported = false;
+    p->ptr.native_cursor = false;
+    p->ptr.relative_remainder = (struct rb_pointer_delta){0};
+    p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
     p->surface_seen = false;
     p->retarget_pending = false;
     p->osx_desktop = false;
@@ -3172,9 +3139,9 @@ static void guest_connected(void *data)
     /* Mac OS starts with its cursor at (16,16) (observed with the virtio
      * tablet before any input); relative motion and pointer nudges start
      * from there instead of wherever the previous session left it. */
-    p->gx = 16;
-    p->gy = 16;
-    p->rel_at = (struct rb_pointer_delta){p->gx, p->gy};
+    p->ptr.gx = 16;
+    p->ptr.gy = 16;
+    p->ptr.rel_at = (struct rb_pointer_delta){p->ptr.gx, p->ptr.gy};
     rel_reset(p);
     clear_forwarded(p);
     update_view(p);
@@ -3197,8 +3164,8 @@ static void guest_disconnected(void *data, const char *reason)
 {
     struct presenter *p = data;
     rel_reset(p);
-    p->relative_pointer = false;
-    p->relative_remainder = (struct rb_pointer_delta){0};
+    p->ptr.relative_pointer = false;
+    p->ptr.relative_remainder = (struct rb_pointer_delta){0};
     rb_timer_arm(p->content_timer, 0);
     rb_timer_arm(p->resize_timer, 0);
     rb_timer_arm(p->nudge_timer, 0);
@@ -3307,14 +3274,14 @@ static void guest_surface(void *data)
     } else {
         end_switch_hold(p, "new surface");
     }
-    if (p->gx >= p->guest.width)
-        p->gx = p->guest.width - 1;
-    if (p->gy >= p->guest.height)
-        p->gy = p->guest.height - 1;
-    if (isfinite(p->rel_at.x) && p->rel_at.x >= p->guest.width)
-        p->rel_at.x = p->guest.width - 1;
-    if (isfinite(p->rel_at.y) && p->rel_at.y >= p->guest.height)
-        p->rel_at.y = p->guest.height - 1;
+    if (p->ptr.gx >= p->guest.width)
+        p->ptr.gx = p->guest.width - 1;
+    if (p->ptr.gy >= p->guest.height)
+        p->ptr.gy = p->guest.height - 1;
+    if (isfinite(p->ptr.rel_at.x) && p->ptr.rel_at.x >= p->guest.width)
+        p->ptr.rel_at.x = p->guest.width - 1;
+    if (isfinite(p->ptr.rel_at.y) && p->ptr.rel_at.y >= p->guest.height)
+        p->ptr.rel_at.y = p->guest.height - 1;
     if (p->layout_ok && p->layout.dst.w > 0 && p->layout.dst.h > 0 && p->scene != RB_SCENE_PANEL) {
         rb_rect d = p->layout.dst;
         if (p->px < d.x)
@@ -3392,13 +3359,13 @@ static void guest_event(void *data, const char *json, size_t len)
     const cJSON *event = cJSON_GetObjectItemCaseSensitive(obj, "event");
     const cJSON *relative = cJSON_GetObjectItemCaseSensitive(obj, "relative");
     if (cJSON_IsString(event) && !strcmp(event->valuestring, "pointer-mode") && cJSON_IsBool(relative)) {
-        p->relative_supported = true;
-        if (p->relative_pointer != cJSON_IsTrue(relative))
-            p->mouse_remainder = (struct rb_pointer_delta){0};
-        if (!p->relative_pointer && cJSON_IsTrue(relative))
-            p->rel_at = (struct rb_pointer_delta){p->gx, p->gy}; /* the last absolute position */
-        p->relative_pointer = cJSON_IsTrue(relative);
-        p->relative_remainder = (struct rb_pointer_delta){0};
+        p->ptr.relative_supported = true;
+        if (p->ptr.relative_pointer != cJSON_IsTrue(relative))
+            p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
+        if (!p->ptr.relative_pointer && cJSON_IsTrue(relative))
+            p->ptr.rel_at = (struct rb_pointer_delta){p->ptr.gx, p->ptr.gy}; /* the last absolute position */
+        p->ptr.relative_pointer = cJSON_IsTrue(relative);
+        p->ptr.relative_remainder = (struct rb_pointer_delta){0};
     }
     char *s = cJSON_PrintUnformatted(obj);
     tl_add(p, "guest_event", "%.100s", s ? s : "?");
@@ -4086,11 +4053,7 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
 
 static void clamp_guest_pointer(struct presenter *p)
 {
-    double maxx = p->guest.px ? p->guest.width - 1 : 0, maxy = p->guest.px ? p->guest.height - 1 : 0;
-    if (p->gx < 0) p->gx = 0;
-    if (p->gy < 0) p->gy = 0;
-    if (p->gx > maxx) p->gx = maxx;
-    if (p->gy > maxy) p->gy = maxy;
+    rb_pointer_router_clamp(&p->ptr, p->guest.width, p->guest.height, p->guest.px != NULL);
 }
 
 static void panel_pointer(struct presenter *p)
@@ -4115,42 +4078,11 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
     if (p->py > p->H - 1) p->py = p->H - 1;
     if (p->layout_ok) {
         double ratio = rb_layout_ratio(&p->layout);
-        bool guest = guest_routing(p) && p->guest.px;
-        bool native = guest && mouse && p->legacy_mouse && p->classic_guest && p->relative_supported;
-        if (native) {
-            send_pointer(p);
-            int32_t x, y;
-            if (rb_pointer_native(&p->mouse_remainder, mouse, p->mouse_dpi, p->speed, &x, &y)) {
-                p->native_cursor = true;
-                p->pointer_sent = false;
-                rb_guest_send_relative(&p->guest, x, y);
-            }
-        } else {
-            /* Once native motion has moved the cursor, even a second local
-             * pointing device must use deltas until a real absolute input
-             * supplies a new position. Never warp back to the old anchor. */
-            if (!p->native_cursor) {
-                p->gx += dx * p->speed / ratio;
-                p->gy += dy * p->speed / ratio;
-                clamp_guest_pointer(p);
-            }
-            if (guest && (abs_as_relative(p) || p->native_cursor)) {
-                send_pointer(p);
-                int32_t x, y;
-                if (rb_pointer_relative(&p->relative_remainder, dx, dy, p->speed, ratio, &x, &y)) {
-                    rb_guest_send_relative(&p->guest, x, y);
-                    if (abs_as_relative(p)) {
-                        double mx = x, my = y;
-                        if (!p->classic_guest) /* where Mac OS X 10.2's acceleration puts it */
-                            rb_osx_report_move(x, y, &mx, &my);
-                        rb_pointer_rel_track(&p->rel_at, mx, my, p->guest.width, p->guest.height);
-                    }
-                }
-            } else if (!p->native_cursor) {
-                p->relative_remainder = (struct rb_pointer_delta){0};
-                p->pointer_dirty = true;
-            }
-        }
+        bool need_rel = false;
+        rb_pointer_router_motion(&p->ptr, &p->guest, guest_routing(p), p->guest.px != NULL,
+                                 p->guest.width, p->guest.height, dx, dy, ratio, mouse, &need_rel);
+        if (need_rel && !rb_timer_armed(p->rel_timer))
+            rel_report(p);
     }
     panel_pointer(p);
 }
@@ -4167,12 +4099,10 @@ static void on_motion_abs(void *data, double x, double y)
     y = round(y);
     p->px = x < 0 ? 0 : (x > p->W - 1 ? p->W - 1 : x);
     p->py = y < 0 ? 0 : (y > p->H - 1 ? p->H - 1 : y);
-    if (p->layout_ok && (!p->native_cursor || guest_routing(p))) {
+    if (p->layout_ok && (!p->ptr.native_cursor || guest_routing(p))) {
         int gx, gy;
         rb_layout_screen_to_src(&p->layout, (int)lround(p->px), (int)lround(p->py), &gx, &gy);
-        p->gx = gx;
-        p->gy = gy;
-        p->pointer_dirty = true;
+        rb_pointer_router_motion_abs(&p->ptr, true, gx, gy);
     }
     panel_pointer(p);
 }
@@ -4609,7 +4539,7 @@ static cJSON *input_json(struct presenter *p)
     cJSON_AddNumberToObject(in, "touchscreens", nt);
     cJSON_AddNumberToObject(in, "pens", np);
     cJSON *ptr = cJSON_AddObjectToObject(in, "pointer");
-    cJSON_AddBoolToObject(ptr, "relative_mode", p->relative_pointer);
+    cJSON_AddBoolToObject(ptr, "relative_mode", p->ptr.relative_pointer);
     cJSON_AddBoolToObject(ptr, "absolute_as_moves", abs_as_relative(p));
     cJSON_AddBoolToObject(in, "touch_gestures", p->touch_gestures);
     if (p->touch_transform) {
@@ -4821,10 +4751,10 @@ static void remote_pointer(void *data, enum rb_remote_kind kind, int x, int y)
     if (kind == RB_REMOTE_GUEST) {
         if (!guest_routing(p) || !p->guest.px)
             return;
-        p->gx = x;
-        p->gy = y;
+        p->ptr.gx = x;
+        p->ptr.gy = y;
         clamp_guest_pointer(p);
-        p->pointer_dirty = true;
+        p->ptr.pointer_dirty = true;
     } else if (kind == RB_REMOTE_FRAME && p->scene == RB_SCENE_PANEL) {
         p->px = (double)x * p->s + p->s / 2;
         p->py = (double)y * p->s + p->s / 2;
@@ -5080,36 +5010,27 @@ static const char *pointer_nudge(struct presenter *p)
 {
     if (!rb_guest_connected(&p->guest) || !p->guest.px)
         return "no guest surface";
-    if (p->native_cursor)
-        return "guest owns the cursor position";
     if (rb_timer_armed(p->nudge_timer))
         return "nudge in progress";
-    int x = (int)lround(p->gx), y = (int)lround(p->gy);
+    p->nudge_mono = rb_mono_ms();
+    int x = (int)lround(p->ptr.gx), y = (int)lround(p->ptr.gy);
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (x >= p->guest.width) x = p->guest.width - 1;
     if (y >= p->guest.height) y = p->guest.height - 1;
-    int nx = x + 1 < p->guest.width ? x + 1 : (x > 0 ? x - 1 : x);
-    p->nudge_x = x;
-    p->nudge_y = y;
-    p->nudge_mono = rb_mono_ms();
-    p->nudge_rel = 0;
-    if (abs_as_relative(p)) {
-        /* A relative-only guest drops positions: a move and its way back */
-        p->nudge_x = (int)lround(p->rel_at.x);
-        p->nudge_y = (int)lround(p->rel_at.y);
-        int step = p->nudge_x + NUDGE_REL_PX < p->guest.width ? NUDGE_REL_PX : -NUDGE_REL_PX;
-        p->nudge_rel = -step;
-        rb_guest_send_relative(&p->guest, step, 0);
-        rb_timer_arm(p->nudge_timer, NUDGE_RESTORE_MS);
-        tl_add(p, "pointer_nudge", "relative %+d,0 at %d,%d and back (damage_seq %llu)", step, p->nudge_x,
-               p->nudge_y, (unsigned long long)p->damage_seq);
-        return NULL;
-    }
-    rb_guest_send_pointer(&p->guest, (uint32_t)nx, (uint32_t)y);
+    const char *err = rb_pointer_router_nudge(&p->ptr, &p->guest, p->guest.width, p->guest.height,
+                                              &p->nudge_x, &p->nudge_y, &p->nudge_rel);
+    if (err)
+        return err;
     rb_timer_arm(p->nudge_timer, NUDGE_RESTORE_MS);
-    tl_add(p, "pointer_nudge", "%d,%d -> %d,%d and back (damage_seq %llu)", x, y, nx, y,
-           (unsigned long long)p->damage_seq);
+    if (p->nudge_rel) {
+        tl_add(p, "pointer_nudge", "relative %+d,0 at %d,%d and back (damage_seq %llu)", -p->nudge_rel, p->nudge_x,
+               p->nudge_y, (unsigned long long)p->damage_seq);
+    } else {
+        int nx = x + 1 < p->guest.width ? x + 1 : (x > 0 ? x - 1 : x);
+        tl_add(p, "pointer_nudge", "%d,%d -> %d,%d and back (damage_seq %llu)", x, y, nx, y,
+               (unsigned long long)p->damage_seq);
+    }
     return NULL;
 }
 
@@ -5120,7 +5041,7 @@ static void nudge_timer_fn(void *data)
         return;
     int back = p->nudge_rel;
     p->nudge_rel = 0;
-    if (p->native_cursor || p->last_input_mono > p->nudge_mono)
+    if (p->ptr.native_cursor || p->last_input_mono > p->nudge_mono)
         return; /* the user moved since; their position wins */
     if (back) {
         if (abs_as_relative(p))
@@ -5128,7 +5049,7 @@ static void nudge_timer_fn(void *data)
         return;
     }
     rb_guest_send_pointer(&p->guest, (uint32_t)p->nudge_x, (uint32_t)p->nudge_y);
-    p->pointer_sent = true;
+    p->ptr.pointer_sent = true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -5300,9 +5221,9 @@ static cJSON *status_json(struct presenter *p, const cJSON *id)
     }
     cJSON_AddBoolToObject(cfg, "swap_command_option", p->swap);
     cJSON_AddStringToObject(cfg, "recovery_chord", rb_chord_name(p->chord_key));
-    cJSON_AddNumberToObject(cfg, "pointer_speed", p->speed);
-    cJSON_AddBoolToObject(cfg, "legacy_mouse", p->legacy_mouse);
-    cJSON_AddNumberToObject(cfg, "mouse_dpi", p->mouse_dpi);
+    cJSON_AddNumberToObject(cfg, "pointer_speed", p->ptr.speed);
+    cJSON_AddBoolToObject(cfg, "legacy_mouse", p->ptr.legacy_mouse);
+    cJSON_AddNumberToObject(cfg, "mouse_dpi", p->ptr.mouse_dpi);
     cJSON_AddBoolToObject(cfg, "tap_to_click", p->tap_to_click);
     cJSON_AddBoolToObject(cfg, "guest_input", p->guest_input);
     cJSON_AddItemToObject(r, "remote", remote_json(p));
@@ -5527,9 +5448,9 @@ static void on_request(void *data, const cJSON *req)
             return;
         }
         p->fallback = false;
-        p->classic_guest = s.classic_guest;
+        rb_pointer_router_set_classic(&p->ptr, s.classic_guest);
         if (s.scene == RB_SCENE_GUEST) { /* kept while the panel is over that guest */
-            p->relative_only = s.relative_only;
+            p->ptr.relative_only = s.relative_only;
             p->scroll_supported = s.scroll_supported;
             p->ctrl_right_click = s.ctrl_right_click;
             if (!p->scroll_supported) {
@@ -5631,14 +5552,18 @@ static void on_request(void *data, const cJSON *req)
         if (in.has_chord)
             p->chord_key = in.chord;
         if (in.has_speed)
-            p->speed = in.speed;
+            p->ptr.speed = in.speed;
         if (in.has_legacy_mouse) {
-            p->legacy_mouse = in.legacy_mouse;
-            rb_input_set_legacy_mouse(p->input, p->legacy_mouse);
+            rb_pointer_router_set_legacy_mouse(&p->ptr, in.legacy_mouse);
+            rb_input_set_legacy_mouse(p->input, p->ptr.legacy_mouse);
         }
-        if (in.has_mouse_dpi && in.mouse_dpi != p->mouse_dpi) {
-            p->mouse_dpi = in.mouse_dpi;
-            p->mouse_remainder = (struct rb_pointer_delta){0};
+        if (in.has_mouse_dpi && in.mouse_dpi != p->ptr.mouse_dpi) {
+            p->ptr.mouse_dpi = in.mouse_dpi;
+            p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
+        }
+        if (!p->ptr.classic_guest) {
+            p->ptr.native_cursor = false;
+            p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
         }
         if (in.has_touch_gestures && in.touch_gestures != p->touch_gestures) {
             p->touch_gestures = in.touch_gestures;
@@ -5652,7 +5577,7 @@ static void on_request(void *data, const cJSON *req)
         apply_common_config(p, in.has_gamepad_mode, in.gamepad_mode, in.has_natural_scroll, in.natural_scroll, false,
                             false);
         tl_add(p, "input_config", "swap %d chord %s speed %.2f touch gestures %s", p->swap, rb_chord_name(p->chord_key),
-               p->speed, p->touch_gestures ? "on" : "off");
+               p->ptr.speed, p->touch_gestures ? "on" : "off");
         reply_ok(p, reply_new(id, true));
     } else if (!strcmp(cmd, "set_config")) {
         struct rb_set_config_req cfg;
@@ -6009,7 +5934,7 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->start_mono_ms = rb_mono_ms();
     p->diag_start_ms = rb_boot_ms();
     p->hostd_absent_since = p->start_mono_ms;
-    p->speed = 1.0;
+    p->ptr.speed = 1.0;
     p->chord_key = rb_chord_parse("ctrl+alt+delete");
     p->scaling = RB_SCALING_INTEGER;
     /* GRUB's checkerboard was drawn at the configured pixel scale; start with

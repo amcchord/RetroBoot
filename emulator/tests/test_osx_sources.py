@@ -61,11 +61,22 @@ class OSXSourceContract(unittest.TestCase):
         self.assertEqual(qemu['debian_patch_sha256'], qemu['archives'][2]['sha256'])
         self.assertEqual(qemu['debian_dsc_sha256'], qemu['archives'][0]['sha256'])
         self.assertTrue(all(x['bytes'] > 0 and x['url'].startswith('https://deb.debian.org/debian/pool/main/q/qemu/') for x in qemu['archives']))
-        self.assertTrue({'macosx-runtime-1', 'macosx-qemu-10.0-1', 'macosx-nvram-flash-1'} <= set(LOCK['features']))
+        self.assertEqual(LOCK.get('package_revision'), 'c18')
+        self.assertTrue({'macosx-runtime-1', 'macosx-qemu-10.0-1', 'macosx-nvram-flash-1', 'macosx-ati-texture-eviction-1'} <= set(LOCK['features']))
         classic = (ROOT / 'emulator/scripts/package_manifest.py').read_text()
         self.assertNotIn('macosx-runtime-1', classic)
         shared = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
         self.assertEqual(LOCK['firmware']['sha256'], shared['firmware_build']['openbios']['osx']['staged_sha256'])
+
+    def test_layered_eviction_patch_and_qtest(self) -> None:
+        patches = LOCK.get('patches', [])
+        self.assertEqual([p['path'] for p in patches], ['emulator/osx/classicmac-texture-eviction-qemu10.patch'])
+        patch_path = ROOT / patches[0]['path']
+        self.assertTrue(patch_path.exists())
+        self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), patches[0]['sha256'])
+        self.assertEqual(hashlib.sha256((ROOT / 'emulator/osx/retroboot-qemu10.patch').read_bytes()).hexdigest(), LOCK['port']['sha256'])
+        self.assertTrue((ROOT / 'emulator/tests/qtest_radeon_texture_eviction.py').exists())
+        self.assertIn('qtest_radeon_texture_eviction.py', (ROOT / 'emulator/scripts/verify_osx_package.py').read_text())
 
 
 if __name__ == '__main__':
