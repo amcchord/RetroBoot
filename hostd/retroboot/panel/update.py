@@ -10,10 +10,15 @@ from typing import TYPE_CHECKING
 
 from ..jobs import SUCCEEDED, Job
 from . import ui
-from .controller import Screen
+from .controller import Screen, _guest_noun
 
 if TYPE_CHECKING:  # pragma: no cover
     from .controller import Panel
+
+
+_CLEAN_LABEL = "Clean Update (erase all machines and settings, keep Wi-Fi)"
+_ERASE_WARNING = ("This erases all machines, disk images, shared files, checkpoints and settings. "
+                  "Saved Wi-Fi networks are kept.")
 
 
 def _when(at: str, zone: str | None) -> str:
@@ -127,11 +132,10 @@ class SoftwareUpdate(Screen):
             if st.get("notes"):
                 items.append(ui.text(_short(st["notes"], 300), "small"))
             items.append(ui.text(
-                "Mac OS shuts down first. All Macs, disk images, shared files, checkpoints, and settings "
-                "will be erased (Wi-Fi networks are kept), and RetroBoot will start fresh." if clean_mode else
-                "Mac OS shuts down first, as if you chose Shut Down. Your Macs, documents and settings are kept.",
+                _ERASE_WARNING if clean_mode else
+                f"{_guest_noun(self.app)} shuts down first. Your machines, documents and settings are kept.",
                 "small"))
-            items.append(ui.checkbox("clean", "Clean Update (erase all Macs and settings; keep Wi-Fi)", clean_mode))
+            items.append(ui.checkbox("clean", _CLEAN_LABEL, clean_mode))
             discard = ui.btn("discard", "Don't Install", align="left")
             if clean_mode:
                 label = "Try Clean Update Again" if again else "Restart for Clean Update"
@@ -144,14 +148,14 @@ class SoftwareUpdate(Screen):
             items.append(ui.text(f"RetroBoot {found['version']} is available.", "emphasis"))
             if found.get("notes"):
                 items.append(ui.text(_short(found["notes"], 300), "small"))
-            items.append(ui.text(f"The download ({ui.human_bytes(found.get('bytes'))}) runs while Mac OS keeps "
-                                 "running; then RetroBoot asks to restart.", "small"))
-            items.append(ui.checkbox("clean", "Clean Update (erase all Macs and settings; keep Wi-Fi)", self.clean))
+            items.append(ui.text(f"You can use {_guest_noun(self.app)} during the download "
+                                 f"({ui.human_bytes(found.get('bytes'))}). RetroBoot then asks to restart.", "small"))
+            items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
             action = ui.btn("download", "Download Clean Update" if self.clean else "Download and Install", default=True)
         elif usb:
             b = usb[0]
             items.append(ui.text(f"RetroBoot {b['label']} is on {b.get('disk', 'a USB disk')}.", "emphasis"))
-            items.append(ui.checkbox("clean", "Clean Update (erase all Macs and settings; keep Wi-Fi)", self.clean))
+            items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
             action = ui.btn("usb", "Clean Install from USB" if self.clean else "Install from USB Disk", default=True)
         elif p.get("url"):
             failed = self.check is not None and self.check.state == "failed"
@@ -167,8 +171,7 @@ class SoftwareUpdate(Screen):
             action = ui.btn("check", "Check Again" if check.get("at") or failed else "Check for Updates")
             if not failed and latest:
                 items.append(ui.sep())
-                items.append(ui.text(f"Start fresh with RetroBoot {latest['version']}: erases all Macs, disk "
-                                     "images and settings (Wi-Fi is kept).", "small"))
+                items.append(ui.text(_ERASE_WARNING, "small"))
                 items.append(ui.buttons(ui.btn("clean-reinstall", f"Clean Update ({latest['version']})…")))
         elif self.scanning:
             items.append(ui.text("Looking for updates on USB disks…"))
@@ -255,15 +258,13 @@ class ConfirmRestartUpdate(Screen):
     def doc(self):
         if self.clean:
             return ui.alert(self.doc_id, "caution", f"Clean Update to RetroBoot {self.label}?",
-                            "Mac OS shuts down first, then RetroBoot restarts with that version. All Macs, disk "
-                            "images, shared files, checkpoints, and settings (except Wi-Fi) will be erased for a "
-                            "fresh RetroBoot setup. This cannot be undone.",
+                            f"{_guest_noun(self.app)} shuts down first. {_ERASE_WARNING} This cannot be undone.",
                             ui.buttons(ui.btn("cancel", "Cancel", default=True),
                                        ui.btn("restart", "Erase and Update")),
                             width=480)
         return ui.alert(self.doc_id, "note", f"Restart to install RetroBoot {self.label}?",
-                        "Mac OS shuts down first, as if you chose Shut Down from the Special menu. "
-                        "Applications can ask you to save your documents. Your Mac, documents and settings are kept.",
+                        f"{_guest_noun(self.app)} shuts down first. Applications may ask you to save your work. "
+                        "Your machines, documents and settings are kept.",
                         ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("restart", "Restart to Update", default=True)),
                         width=460)
 
@@ -296,7 +297,7 @@ class ConfirmGoBack(Screen):
             extra.append(ui.text(f"RetroBoot {v} can't install updates itself. To update again later, use the "
                                  "RetroBoot installer USB disk.", "small"))
         return ui.alert(self.doc_id, "caution", f"{word} RetroBoot {v}?",
-                        "Mac OS shuts down first, then RetroBoot restarts with that version. Your Mac, documents "
+                        f"{_guest_noun(self.app)} shuts down first. RetroBoot restarts with that version. Your machines, documents "
                         "and settings are kept.",
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("goback", f"{word} {v}")),
                         extra=extra, width=460)

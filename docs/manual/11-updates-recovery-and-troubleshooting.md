@@ -114,13 +114,17 @@ stateDiagram-v2
 
 ## Clean Update (3.3.0+)
 
-If you want a factory-fresh RetroBoot setup while upgrading—or while reinstalling your current release—select **Clean Update** (tick **Clean Update** in **Ctrl+Alt+Delete → Software Update…** or on the web **Software Update** page before installing or restarting, or click **Clean Update (\<version\>)…** when already up to date).
+**Clean Update deletes every installed machine**, including Windows, Mac and Pippin disks. It also removes checkpoints, shared files, settings and browser pairings. RetroBoot keeps saved Wi-Fi networks and returns to Setup. Older versions may refer only to Macs in this warning. Leave **Clean Update** unchecked to keep your machines and data.
 
-Clean Update intentionally wipes user Macs and appliance configuration while preserving network connectivity so the device comes right back online into first-time Setup. The exact behavior comes from `clean_reset_data` and `carry_state` in `hostd/retroboot/update/writer.py`:
+Back up important files to another device before erasing. In **Software Update**, select **Clean Update** before downloading or restarting. To reinstall the current version, choose **Clean Update (version)…**. Confirm with **Erase and Update** only if you want to start over.
+
+| Normal restart in Windows | Clean Update in Windows |
+| --- | --- |
+| <img src="../images/manual/win98-panel-restart.png" width="400" alt="Restart to Update keeps all machines, documents and settings"> | <img src="../images/manual/win98-panel-erase.png" width="400" alt="Erase and Update warns about all machines and defaults to Cancel"> |
 
 | Category | Erased by Clean Update | Preserved by Clean Update |
 | --- | --- | --- |
-| **Macs & Disks** | `/var/lib/retroboot/machines/*`, `/var/lib/retroboot/checkpoints/*`, `/var/lib/retroboot/roms/*` | — |
+| **Machines & Disks** | `/var/lib/retroboot/machines/*`, `/var/lib/retroboot/checkpoints/*`, `/var/lib/retroboot/roms/*` | — |
 | **Shared Files & Media** | `/var/lib/retroboot/share/*`, `/var/lib/retroboot/media/*`, `/var/lib/retroboot/downloads/*`, `/var/lib/retroboot/assets/*`, `/var/lib/retroboot/cache/*` | — |
 | **Settings & Pairing** | `config/settings.json`, `config/settings.json.bak`, `state/known-good.json`, pairing secrets & TLS cert (`state/*`), `bluetooth/*`, `cups/*`, `update/settings/*`, `update/incoming/*` | `config/lab-auth.env`, `config/hostd.local.json`, `config/hostd.local.migrated`, `state/growdata.done`, `state/microcode.json`, `state/boot-network.json`, `update/state.json` (history) |
 | **Wi-Fi & Host Identity** | `etc/machine-info`, `var/lib/alsa/asound.state`, `var/lib/systemd/backlight`, `var/lib/systemd/rfkill`; resets `hostname` to `retroboot` and `timezone` to `Etc/UTC` | **Saved Wi-Fi networks** (`/var/lib/retroboot/network/connections` & NetworkManager keyfiles), `etc/machine-id`, `etc/ssh/ssh_host_*`, `root/.ssh`, `var/lib/systemd/random-seed`, `var/lib/systemd/timesync/clock` |

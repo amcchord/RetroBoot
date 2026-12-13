@@ -1466,6 +1466,37 @@ class CleanUpdateTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue((rb / "slots.env").is_file())
         self.assertTrue((rb / "slot-a.cfg").is_file())
 
+    async def test_update_prompts_account_for_windows_and_all_disks(self):
+        from retroboot.panel.update import ConfirmGoBack, ConfirmRestartUpdate, SoftwareUpdate
+        from unittest.mock import patch
+        app = await self.make_app()
+        for theme, noun in (("win98", "Windows"), ("platinum", "Mac OS")):
+            with self.subTest(theme=theme), patch.object(app, "active_ui_theme", return_value=theme):
+                prev = ConfirmGoBack(app.panel, {"version": "3.1.0"})
+                restart = ConfirmRestartUpdate(app.panel, "3.2.1")
+                erase = ConfirmRestartUpdate(app.panel, "3.2.1", clean=True)
+                for prompt in (prev, restart, erase):
+                    text = json.dumps(prompt.doc())
+                    self.assertIn(f"{noun} shuts down first", text)
+                    self.assertNotIn("Special menu", text)
+                    if theme == "win98":
+                        self.assertNotIn("Mac", text)
+                for clean in (False, True):
+                    state = dict(app.updates.public(), staged={"status": "ready", "version": "3.2.1",
+                                                              "clean": clean})
+                    with patch.object(app.updates, "public", return_value=state):
+                        doc = json.dumps(SoftwareUpdate(app.panel).doc())
+                    self.assertIn("erase all machines", doc)
+                    self.assertIn("Wi-Fi", doc)
+                    self.assertNotIn("all Macs", doc)
+                    if clean:
+                        for msg in (doc, json.dumps(erase.doc())):
+                            self.assertIn("all machines, disk images, shared files, checkpoints", msg)
+                            self.assertIn("Wi-Fi networks are kept", msg)
+                    else:
+                        self.assertIn(f"{noun} shuts down first", doc)
+                        self.assertIn("are kept", doc)
+
     async def test_same_version_clean_update_flow_and_panel(self):
         from retroboot.panel.update import ConfirmRestartUpdate, SoftwareUpdate
         app = await self.make_app()

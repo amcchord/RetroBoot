@@ -1,5 +1,7 @@
 # Upgrade to RetroBoot 7.1.3
 
+Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
+
 Choose the method for the computer running RetroBoot. Shut down your guests cleanly before moving storage or updating the system.
 
 | Computer | Upgrade path | Recovery |

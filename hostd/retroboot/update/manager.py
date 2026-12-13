@@ -329,7 +329,7 @@ class UpdateManager:
                 else:
                     self._panel_since = None
                 if sup.failure is not None and sup.state in ("stopped", "failed") and not sup.active:
-                    await self.go_back_after_failure(sup.failure.get("message") or "Mac OS could not start.")
+                    await self.go_back_after_failure(sup.failure.get("message") or "The selected system could not start.")
                     return
         except asyncio.CancelledError:
             pass
@@ -381,7 +381,7 @@ class UpdateManager:
         self.app.lifecycle.event("update_trial_failed", why=why, slot=self.boot.get("slot"))
         prev = (self.state.get("armed") or {}).get("from") or {}
         name = f"RetroBoot {prev.get('version')}" if prev.get("version") else "the previous version"
-        await self.app.panel.show_update_progress("RetroBoot couldn't start Mac OS with this update.",
+        await self.app.panel.show_update_progress("RetroBoot couldn't start the selected system with this update.",
                                                   f"Going back to {name}…", None)
         await asyncio.sleep(3.0)
         await self.app.supervisor.reboot_host("update trial failed")
@@ -411,7 +411,7 @@ class UpdateManager:
         self._history(kind="update", result="failed", version=staged.get("version"), build_id=staged.get("build_id"),
                       slot=failed,
                       message=f"RetroBoot {version} didn't finish starting, so this computer went back to "
-                              f"RetroBoot {cur}. Mac OS and your documents were not changed.")
+                              f"RetroBoot {cur}. Your machines and documents were kept.")
         restored = await asyncio.to_thread(self.restore_settings_if_newer)
         self.app.lifecycle.event("update_fell_back", failed_slot=failed, staged=staged.get("build_id"),
                                  armed_boot=armed.get("boot_id"), settings_restored=restored)
@@ -522,8 +522,8 @@ class UpdateManager:
             out.append({"id": "update-failed", "level": "warning", "message": last.get("message")})
         st = self.staged()
         if st and st.get("status") == "ready":
-            msg = (f"RetroBoot {st.get('version')} is ready for a Clean Update. Restart to erase Macs and "
-                   "settings and install.") if st.get("clean") else (
+            msg = (f"RetroBoot {st.get('version')} is ready for a Clean Update. Restart to erase all machines "
+                   "and settings except saved Wi-Fi networks.") if st.get("clean") else (
                 f"RetroBoot {st.get('version')} is ready to install. Restart to update.")
             out.append({"id": "update-ready", "level": "info", "message": msg})
         return out
@@ -629,8 +629,8 @@ class UpdateManager:
                                  build=manifest["build_id"], seconds=round(time.monotonic() - t0, 1),
                                  carried=len(res["carried"]), converted_grub=res["converted_grub"],
                                  clean=bool(clean))
-        job.outcome = (f"RetroBoot {manifest['version']} is ready for a Clean Update. Restart to erase Macs "
-                       "and settings and install.") if clean else (
+        job.outcome = (f"RetroBoot {manifest['version']} is ready for a Clean Update. Restart to erase all machines "
+                       "and settings except saved Wi-Fi networks.") if clean else (
             f"RetroBoot {manifest['version']} is ready. Restart to update.")
         return {"staged": self.public()["staged"], "restart_required": True}
 
@@ -645,7 +645,7 @@ class UpdateManager:
             target = st["slot"]
             sup = self.app.supervisor
             if sup.active:
-                job.update(0.1, "Shutting down Mac OS…")
+                job.update(0.1, "Shutting down the current system…")
                 # An application that holds Mac OS's Shut Down past the wait fails this job;
                 # when Mac OS finishes it, Restart to Update goes on (supervisor late_stop).
                 await sup.job_clean(job, "shutdown", poweroff=False, purpose="host-reboot",
@@ -701,7 +701,7 @@ class UpdateManager:
             target = other["slot"]
             sup = self.app.supervisor
             if sup.active:
-                job.update(0.1, "Shutting down Mac OS…")
+                job.update(0.1, "Shutting down the current system…")
                 await sup.job_clean(job, "shutdown", poweroff=False, purpose="host-reboot",
                                     resume=lambda: self.rollback_job(origin))
             job.update(0.8, f"Switching to RetroBoot {other['version']}…")

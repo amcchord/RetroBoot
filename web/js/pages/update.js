@@ -1,5 +1,5 @@
 // Software Update (GET/POST /api/v1/update…; docs/ARCHITECTURE.md section 13).
-// Install a newer RetroBoot while Mac OS keeps running, restart once to finish,
+// Install a newer RetroBoot while the guest keeps running, restart once to finish,
 // or go back to the version that was installed before.
 
 import { post, csrf, asJob, friendlyMessage, ApiError } from '../api.js';
@@ -10,15 +10,18 @@ import { track, activeJobs, jobOutcome } from '../jobs.js';
 import { trackUntilGone } from '../actions.js';
 import { settingsPanels } from '../settings.js';
 import { hw } from '../words.js';
-import { isWinTheme, osName, osMenuPhrase } from '../theme.js';
+import { isWinTheme, osName } from '../theme.js';
 
 export const meta = { title: 'Software Update', icon: 'update' };
 
 const u = () => (store.status && store.status.update) || null;
 const updateJob = () => activeJobs('update.')[0] || null;
 
-function onSave() {
-  return `Applications can ask to save open documents; answer those questions on ${hw().the}.`;
+const cleanLabel = 'Clean Update (erase all machines and settings, keep saved Wi-Fi networks)';
+const cleanWarning = 'A Clean Update erases all machines, disk images, shared files, checkpoints, pairings and settings. Saved Wi-Fi networks are kept.';
+
+function shutdownNotice() {
+  return `${osName()} shuts down first. If an application asks you to save a document, respond on ${hw().the}.`;
 }
 
 async function followInstall(job) {
@@ -39,10 +42,11 @@ async function restartToUpdate(clean = false) {
       title: `Clean Update to RetroBoot ${st.version}?`,
       icon: 'caution',
       danger: true,
-      acknowledge: `I understand all ${isWinTheme() ? 'machines' : 'Macs'}, disk images, shared files, and settings (except Wi-Fi) will be erased.`,
+      acknowledge: 'I understand this erases all machines and keeps saved Wi-Fi networks.',
       message: [
-        `${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`,
-        `Then ${hw().the} restarts with a fresh RetroBoot ${st.version} setup. Your saved Wi-Fi networks are kept; all ${isWinTheme() ? 'machines' : 'Macs'}, disk images, and settings are erased.`,
+        cleanWarning,
+        `Back up any files you want to keep on another device before continuing. ${osName()} shuts down first.`,
+        `Then ${hw().the} restarts with RetroBoot ${st.version}. You’ll need to set it up and pair this browser again.`,
       ],
       confirmLabel: 'Erase and Update',
     });
@@ -56,7 +60,7 @@ async function restartToUpdate(clean = false) {
   const ok = await confirm({
     title: `Restart to Install RetroBoot ${st.version}?`,
     icon: 'note',
-    message: [`${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${st.version}. Your ${isWinTheme() ? 'machines' : 'Mac'}, documents and settings are kept. This page reconnects by itself.`],
+    message: [shutdownNotice(), `Then ${hw().the} restarts with RetroBoot ${st.version}. All machines, files and settings are kept. This page reconnects by itself.`],
     confirmLabel: 'Restart to Update',
   });
   if (!ok) return;
@@ -67,7 +71,7 @@ async function goBack() {
   const prev = (u() || {}).previous;
   if (!prev) return;
   const word = prev.newer ? 'Switch to' : 'Go Back to';
-  const message = [`${osName()} shuts down first, the same as choosing Shut Down from ${osMenuPhrase()}. ${onSave()}`, `Then ${hw().the} restarts with RetroBoot ${prev.label}. Your ${isWinTheme() ? 'machines' : 'Mac'}, documents and settings are kept.`];
+  const message = [shutdownNotice(), `Then ${hw().the} restarts with RetroBoot ${prev.label}. All machines and files are kept. Older versions may use earlier settings.`];
   if (prev.update_capable === false) message.push(`RetroBoot ${prev.version} can’t install updates itself. To update again later, use the RetroBoot installer USB disk.`);
   const ok = await confirm({ title: `${word} RetroBoot ${prev.version}?`, icon: 'caution', message, confirmLabel: `${word} ${prev.version}` });
   if (!ok) return;
@@ -149,13 +153,13 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
     h('p', null, h('strong', null, failed ? `RetroBoot ${st.label} didn’t finish starting last time.` : (isClean ? `RetroBoot ${st.label} is ready for a Clean Update.` : `RetroBoot ${st.label} is ready to install.`))),
     st.notes ? h('p', { class: 'muted' }, st.notes) : null,
     isClean
-      ? notice({ level: 'warning', title: 'Clean Update selected', message: 'Restarting will erase all Macs, disk images, shared files, checkpoints, and settings (Wi-Fi networks are kept) and start fresh.' })
-      : h('p', { class: 'muted small' }, `Installing restarts RetroBoot once. ${osName()} shuts down cleanly first.`),
+      ? notice({ level: 'warning', title: 'Clean Update selected', message: cleanWarning })
+      : h('p', { class: 'muted small' }, `${osName()} shuts down before the restart. All machines, files and settings are kept.`),
     h(
       'label',
       { class: 'check' },
       h('input', { type: 'checkbox', checked: isClean, disabled: !!job, onchange: (e) => onToggleClean(e.target.checked) }),
-      h('span', null, 'Clean Update (erase all Macs, disk images, and settings; keep Wi-Fi)'),
+      h('span', null, cleanLabel),
     ),
     h(
       'div',
@@ -266,7 +270,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('update', 'Software Update', `Install a newer RetroBoot, or go back to the version you had before. ${osName()} keeps running while an update installs; RetroBoot restarts once at the end.`),
+    pageHeader('update', 'Software Update', `Install an update or return to a previous version. ${osName()} keeps running while RetroBoot prepares the update. Restart when you’re ready.`),
     h(
       'div',
       { class: 'two-col' },
@@ -312,8 +316,9 @@ export function render() {
       uploading
         ? [h('p', null, formatTransferText(`Uploading ${uploading.name}…`, uploading)), progressBar(uploading.fraction, 'Uploading the update')]
         : [
-            h('p', null, 'Choose a RetroBoot update file (.rbu) on this device. RetroBoot checks its signature before installing it.'),
-            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: uploadClean, disabled: busy, onchange: (e) => { uploadClean = e.target.checked; paint(); } }), h('span', null, 'Clean Update (allows reinstalling the same version; erases all Macs and settings except Wi-Fi)')),
+            h('p', null, 'Choose a RetroBoot update file (.rbu) on this device. RetroBoot checks its signature. A Clean Update can reinstall the same version.'),
+            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: uploadClean, disabled: busy, onchange: (e) => { uploadClean = e.target.checked; paint(); } }), h('span', null, cleanLabel)),
+            uploadClean ? h('p', { class: 'muted small' }, cleanWarning) : null,
             h('div', { class: 'row-actions' }, button('Choose Update File…', { icon: 'download', onClick: () => fileInput.click(), disabled: busy })),
           ],
     );
@@ -321,6 +326,7 @@ export function render() {
       const list = info.usb || [];
       return [
         list.length ? h('ul', { class: 'change-list' }, ...list.map((b) => h('li', null, h('strong', null, `RetroBoot ${b.label}`), ` on ${b.disk} (${formatBytes(b.bytes)}) `, button('Install', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id }), disabled: busy }), ' ', button('Clean Update', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id, clean: true }), disabled: busy })))) : h('p', { class: 'muted' }, `No update files found. Copy a .rbu file to a USB disk and connect it to ${hw().the}.`),
+        list.length ? h('p', { class: 'muted small' }, cleanWarning) : null,
         h('div', { class: 'row-actions' }, button('Look Again', { icon: 'refresh', onClick: lookUsb, disabled: busy })),
       ];
     });
@@ -331,7 +337,7 @@ export function render() {
       return [
         found ? h('p', null, h('strong', null, `RetroBoot ${found.label} is available`), ` (${formatBytes(found.bytes)}).`) : h('p', null, info.check ? `RetroBoot is up to date (checked ${fmtDateTime(info.check.at)}).` : 'Not checked yet.'),
         found && found.notes ? h('p', { class: 'muted' }, found.notes) : null,
-        !found && latest ? h('p', { class: 'muted small' }, `Start fresh with RetroBoot ${latest.version}: erases all Macs, disk images and settings (Wi-Fi is kept).`) : null,
+        found || latest ? h('p', { class: 'muted small' }, cleanWarning) : null,
         h(
           'div',
           { class: 'row-actions' },

@@ -396,7 +396,7 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.1.3-20261213T185409Z-4eda6428"
+CURRENT_BUILD = "7.1.3-20261213T192525Z-a5d344f9"
 PREVIOUS_BUILD = "7.1.2-20261213T174308Z-5262038f"
 
 
@@ -1579,7 +1579,7 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup")
+GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "restart", "erase")
 
 
 async def generate_group_e_docs(doc_dir: Path) -> None:
@@ -1591,6 +1591,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     from test_310_panel import _FakeApp, _FakeMachine
     from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
     from retroboot.panel.win_oobe import WinWelcomeScreen
+    from retroboot.panel.update import ConfirmRestartUpdate
 
     machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
     machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
@@ -1620,6 +1621,8 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
         "keyboard": DisplaySound(panel, page="keyboard"),
         "bundle": printers,
         "setup": WinWelcomeScreen(panel),
+        "restart": ConfirmRestartUpdate(panel, manual_update_status()["current"]["label"]),
+        "erase": ConfirmRestartUpdate(panel, manual_update_status()["current"]["label"], clean=True),
     }
     with (patch("retroboot.panel.controller.hostinfo.processor_name", return_value="Intel Core"),
           patch("retroboot.panel.controller.os.cpu_count", return_value=4),
@@ -1679,7 +1682,7 @@ def verify_all(include_windows: bool = True) -> None:
     if include_windows:
         expected += [f"win98-panel-{name}.png" for name in GROUP_E_PANELS]
         expected += ["win98-feedback-osd.png"] + [name for name, *_ in GROUP_F_SHOTS]
-    count = 61 if include_windows else 47
+    count = 63 if include_windows else 47
     assert len(expected) == count, f"Expected {count} outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name

@@ -132,6 +132,54 @@ class CDP {
   }
 }
 
+// Exercise the real update page and dialogs without submitting a restart.
+async function updatePrompts(cdp, check, os) {
+  await cdp.eval(() => { location.hash = '#/update'; });
+  await cdp.waitFor(() => !!document.querySelector('.page-window-update .page'));
+  const results = await cdp.eval(async (os) => {
+    const { store, emit } = await import('/js/store.js');
+    const page = document.querySelector('.page-window-update');
+    const original = store.status.update;
+    const staged = { version: '2.0', label: '2.0', status: 'ready', build_id: 'test' };
+    const warns = (text) => /all machines/i.test(text) && /saved Wi-Fi networks/i.test(text);
+    const prompt = (label) => {
+      [...page.querySelectorAll('button')].find(b => b.innerText.trim() === label).click();
+      const dialog = document.querySelector('dialog[open]');
+      const text = dialog.innerText;
+      const ack = dialog.querySelector('.ack');
+      const guarded = ack && warns(ack.innerText) && dialog.querySelector('[value="ok"]').disabled;
+      dialog.close('cancel');
+      return { text, guarded };
+    };
+    try {
+      store.status.update = {
+        available: true, can_install: true, staged, previous: { version: '1.0', label: '1.0' },
+        usb: [{ ...staged, disk: 'USB', bytes: 500 }], url: '/mock', check: { latest: staged },
+      };
+      emit('status', store.status);
+      const normal = prompt('Restart to Update…').text;
+      const rollback = prompt('Go Back to 1.0…').text;
+      const labels = [...page.querySelectorAll('label.check')].filter(l => l.innerText.includes('Clean Update'));
+      const upload = labels.find(l => l.closest('.win-body').querySelector('input[type=file]'));
+      upload.querySelector('input').click();
+      const stage = labels.find(l => l !== upload);
+      stage.querySelector('input').click();
+      const clean = prompt('Restart for Clean Update…');
+      return {
+        shutdown: [normal, rollback, clean.text].every(t => t.includes(os + ' shuts down first') && !t.includes('Shut Down from Shut Down')),
+        kept: [normal, rollback].every(t => /all machines/i.test(t) && /kept/i.test(t)),
+        scope: labels.length === 2 && labels.every(l => warns(l.textContent)) && !/\bMacs\b/.test(page.innerText),
+        guarded: clean.guarded && warns(clean.text) && clean.text.includes('checkpoints'),
+        sources: (page.innerText.match(/A Clean Update erases all machines/g) || []).length === 4,
+      };
+    } finally {
+      store.status.update = original;
+      emit('status', store.status);
+    }
+  }, os);
+  check(`${os} Software Update explains all machines and saved Wi-Fi`, Object.values(results).every(Boolean), JSON.stringify(results));
+}
+
 async function run() {
   const chromeBin = findChrome();
   const mockPort = await freePort();
@@ -260,8 +308,7 @@ async function run() {
     check('#38 devices.js mentions Ctrl+Alt+Delete and Network & Web Access (not Recovery)',
       devText.includes('Ctrl+Alt+Delete') && !devText.includes('open RetroBoot Recovery'));
 
-    await cdp.eval(() => { location.hash = '#/update'; });
-    await cdp.waitFor(() => !!document.querySelector('.page'));
+    await updatePrompts(cdp, check, 'Mac OS');
     const updText = await cdp.eval(() => document.body.innerText);
     check('#38 update.js removes stale downloads sign-in wording', !/signed in to RetroBoot downloads/i.test(updText));
 
@@ -1176,6 +1223,8 @@ async function run() {
     check('7.1.0 Win98 Printers shows RetroBoot Print to PDF (RBTCP:) and hides Mac-only Desktop Printer setup',
       winPrintersOk.hasPreconfigured && winPrintersOk.noMacAutoSetup && winPrintersOk.noDpuSummary && winPrintersOk.hasEnableLabel,
       JSON.stringify(winPrintersOk));
+
+    await updatePrompts(cdp, check, 'Windows');
 
     // Win98 mobile (390x844) responsive checks across key pages
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
