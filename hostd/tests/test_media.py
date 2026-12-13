@@ -456,6 +456,15 @@ class LiveCdQmpAndApiTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+        # A guest restart closes the socket from QEMU's end first.
+        writer_ref[0].write_eof()
+        await writer_ref[0].drain()
+        await asyncio.wait_for(qmp.closed.wait(), 2)
+        self.assertTrue(qmp.writer.is_closing())
+        self.assertFalse(qmp.connected)
+        writer_ref[0].close()
+        await writer_ref[0].wait_closed()
+
     async def test_live_cd_api_eject_change_and_tray_locked_409(self):
         from retroboot.qmp import QMPError
 

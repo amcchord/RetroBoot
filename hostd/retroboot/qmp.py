@@ -98,6 +98,10 @@ class QMPClient:
         except (ConnectionError, asyncio.IncompleteReadError, OSError):
             pass
         finally:
+            # The supervisor can drop the last client reference as soon as
+            # closed is set. Close our end on this loop even on peer EOF.
+            if self.writer is not None:
+                self.writer.close()
             self.closed.set()
             for fut in self._pending.values():
                 if not fut.done():
