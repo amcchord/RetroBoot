@@ -32,11 +32,13 @@ import stat
 import subprocess
 import sys
 import time
+from collections.abc import Generator
+from contextlib import closing
 from pathlib import Path
 from typing import Callable
 
 from . import slotenv
-from .bundle import Bundle, BundleError
+from .bundle import Bundle, BundleError, sha256_file
 
 Progress = Callable[[float | None, str], None]
 
@@ -566,6 +568,19 @@ def _rpi_root_only(clean: str) -> bool:
     return False
 
 
+RPI_BOOT_CHUNK = 128 * 1024
+
+
+def _verified_boot_chunks(src: Path, name: str, digest: str) -> Generator[bytes, None, None]:
+    h = hashlib.sha256()
+    with src.open("rb") as f:
+        while chunk := f.read(RPI_BOOT_CHUNK):
+            h.update(chunk)
+            yield chunk
+    if h.hexdigest() != digest:
+        raise WriteError(f"The startup file {name} doesn't match its checksum.", "boot-payload")
+
+
 def sync_rpi_slot(esp: Path, slot: str, boot_root: Path, cmdline: str, version: str = "", build_id: str = "",
                   root_arg: str | None = None) -> list[str]:
     """Verify bootfs files shipped inside ``boot_root`` and stage them under ``retroboot/slot-<slot>/``."""
@@ -575,7 +590,6 @@ def sync_rpi_slot(esp: Path, slot: str, boot_root: Path, cmdline: str, version: 
     staged: set[str] = set()
     dest_dir = Path(esp) / "retroboot" / f"slot-{slot}"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    import hashlib
     for rel, digest in sorted(files_map.items()):
         clean = rel[4:] if rel.startswith("esp/") else (rel[7:] if rel.startswith("bootfs/") else rel)
         if not clean or clean.startswith("/") or ".." in Path(clean).parts:
@@ -585,18 +599,21 @@ def sync_rpi_slot(esp: Path, slot: str, boot_root: Path, cmdline: str, version: 
         src = _resolve_rpi_src(base, rel)
         if src is None:
             continue
-        data = src.read_bytes()
-        if hashlib.sha256(data).hexdigest() != digest:
-            raise WriteError(f"The startup file {clean} doesn't match its checksum.", "boot-payload")
-        staged.add(clean)
         dst = dest_dir / clean
         try:
-            if dst.read_bytes() == data:
-                continue
+            unchanged = sha256_file(dst, chunk=RPI_BOOT_CHUNK) == digest
         except OSError:
-            pass
-        slotenv.write_file_atomic(dst, data)
-        copied.append(clean)
+            unchanged = False
+        # Close the source before unmount even when a FAT write fails mid-stream.
+        with closing(_verified_boot_chunks(src, clean, digest)) as chunks:
+            if unchanged:
+                # Verify the signed source even if the FAT file can stay in place.
+                for _ in chunks:
+                    pass
+            else:
+                slotenv.write_chunks_atomic(dst, chunks)
+                copied.append(clean)
+        staged.add(clean)
     if not {"kernel8.img", "initramfs8"} <= staged:
         raise WriteError("The update is missing Raspberry Pi startup files.", "boot-payload")
     cfg_src = _resolve_rpi_src(base, "config.txt") or (Path(esp) / "config.txt")
@@ -1015,9 +1032,10 @@ class SlotWriter:
             new_root_boot = self.work / "boot"
             if new_root_boot.exists():
                 shutil.rmtree(new_root_boot)
-            shutil.copytree(Path(slot_mnt) / "usr/lib/retroboot/boot", new_root_boot / "usr/lib/retroboot/boot")
-            shutil.copy2(Path(slot_mnt) / "usr/lib/retroboot/release.json",
-                         new_root_boot / "usr/lib/retroboot/release.json")
+            if self.mode != "rpi":
+                shutil.copytree(Path(slot_mnt) / "usr/lib/retroboot/boot", new_root_boot / "usr/lib/retroboot/boot")
+                shutil.copy2(Path(slot_mnt) / "usr/lib/retroboot/release.json",
+                             new_root_boot / "usr/lib/retroboot/release.json")
             self.ops.umount(slot_mnt)
             mounted.remove(slot_mnt)
             self.ops.sync()
@@ -1028,9 +1046,15 @@ class SlotWriter:
                 except Exception as exc:  # noqa: BLE001 - best effort cleanup
                     _log(f"cleanup umount {p}: {exc}")
         if self.mode == "rpi":
-            converted = convert_legacy_rpi(self.esp, self.running_root, self.lay.get("current") or "a")
-            sync_rpi_slot(self.esp, target, new_root_boot, cmdline, version, build_id,
-                          root_arg=_rpi_root_arg(dev, target, self.lay))
+            # The Zero's /run is a small tmpfs. Read the verified files directly
+            # from the clean slot instead of duplicating the entire boot tree there.
+            self.ops.mount(dev, slot_mnt, ro=True)
+            try:
+                converted = convert_legacy_rpi(self.esp, self.running_root, self.lay.get("current") or "a")
+                sync_rpi_slot(self.esp, target, Path(slot_mnt), cmdline, version, build_id,
+                              root_arg=_rpi_root_arg(dev, target, self.lay))
+            finally:
+                self.ops.umount(slot_mnt)
         else:
             slotenv.write_slot_cfg(self.esp, target, cmdline, version, build_id)
             converted = convert_legacy(self.esp, self.running_root, new_root_boot)

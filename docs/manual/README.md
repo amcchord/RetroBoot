@@ -1,6 +1,6 @@
-# RetroBoot 7.1.2 User Manual
+# RetroBoot 7.1.3 User Manual
 
-Welcome to the complete **RetroBoot 7.1.2** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.1.3** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -58,7 +58,15 @@ flowchart LR
 
 ---
 
-## What's new in RetroBoot 7.1.2
+## What's new in RetroBoot 7.1.3
+
+Windows 98 SE could stop responding after a period of inactivity. RetroBoot now hides the guest’s unsupported Stand by option. Shut Down, Restart, battery status and monitor power settings remain available. The fix applies to existing Windows 98 disks.
+
+**Windows 3.11 Deluxe v2** fixes pause and resume in SkiFree and starts Prince of Persia with EGA graphics and AdLib sound. Install it separately from **Download a System**. See [Windows games](14-windows-311-95-98.md) for the DOS power setting.
+
+**Raspberry Pi** guests start with HDMI unplugged. You can listen in the paired browser’s **Screen** view. Updates also use less memory when writing Pi boot files.
+
+## Changes in RetroBoot 7.1.2
 
 - **ThinkPad TrackPoint** and other pointing sticks keep their acceleration when Legacy mouse tracking is on. Mouse DPI still applies to a separate mouse.
 - **Raspberry Pi Zero 2 W** recognizes its single HDMI audio port. Connect a display that advertises audio support and choose **Automatic** in Sound.

@@ -23,6 +23,8 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
 
 ENV_SIZE = 1024
@@ -131,6 +133,15 @@ def read_env(esp: Path, env_name: str | None = None) -> tuple[dict, str]:
     return dict(DEFAULTS), "none"
 
 
+def _write_all(fd: int, data: bytes) -> None:
+    remaining = memoryview(data)
+    while remaining:
+        written = os.write(fd, remaining)
+        if written <= 0:
+            raise OSError("Could not finish writing the startup file.")
+        remaining = remaining[written:]
+
+
 def _write_in_place(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # In place when the file exists at full size: GRUB's own save_env writes the same
@@ -143,7 +154,7 @@ def _write_in_place(path: Path, data: bytes) -> None:
         flags |= os.O_CREAT | os.O_TRUNC
     fd = os.open(str(path), flags, 0o644)
     try:
-        os.write(fd, data)
+        _write_all(fd, data)
         os.fsync(fd)
     finally:
         os.close(fd)
@@ -179,16 +190,27 @@ def fsync_dir(path: Path) -> None:
 
 
 def write_file_atomic(path: Path, data: bytes, mode: int = 0o644) -> None:
+    write_chunks_atomic(path, (data,), mode)
+
+
+def write_chunks_atomic(path: Path, chunks: Iterable[bytes], mode: int = 0o644) -> None:
+    """Publish only after the whole stream (including any final checksum) succeeds."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".new")
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.replace(tmp, path)
+        try:
+            for chunk in chunks:
+                _write_all(fd, chunk)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(OSError):
+            tmp.unlink()
+        raise
     fsync_dir(path.parent)
 
 

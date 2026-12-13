@@ -367,6 +367,10 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         "-bios", bios,
         "-vga", spec["vga"],
     ]
+    if profile == "win98":
+        # Windows 98 SE hangs in 720x400 text mode on S3 resume, including
+        # after idle standby. Keep ACPI shutdown and battery reporting.
+        args += ["-global", "PIIX4_PM.disable_s3=1"]
     if spec["vga"] == "std":
         args += ["-global", "VGA.vgamem_mb=32"]
 

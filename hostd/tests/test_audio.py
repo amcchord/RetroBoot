@@ -525,8 +525,26 @@ class PiAudioTests(unittest.TestCase):
     def test_zero2w_unplugged_hdmi_falls_back_to_usb(self):
         asound, drm = make_pi_tree(self.root, cards=ZERO2W_CARDS, usb=True)
         kw = dict(driving=["HDMI-A-1"], drm=drm, pcms={"default:CARD=vc4hdmi"})
-        self.assertEqual(audio.choose(asound, prefer="pi", **kw)["kind"], "usb")
+        for setting in ("auto", "hdmi", "card:vc4hdmi:0"):
+            out = audio.choose(asound, prefer="pi", output=setting, **kw)
+            self.assertEqual(out["kind"], "usb")
+            self.assertEqual(audio.guest_pcm(out, raspberry_pi=True), out["alsa"])
         self.assertNotIn("hdmi", [o["kind"] for o in audio.list_outputs(asound, **kw)])
+
+    def test_zero2w_cold_boot_and_reconnect_select_pcm_per_launch(self):
+        asound, drm = make_pi_tree(self.root, cards=ZERO2W_CARDS)
+        kw = dict(root=asound, prefer="pi", drm=drm, pcms={"default:CARD=vc4hdmi"})
+        self.assertIsNone(audio.guest_pcm(None, raspberry_pi=False))
+        for setting in ("auto", "hdmi", "card:vc4hdmi:0"):
+            out = audio.choose(output=setting, **kw)
+            self.assertIsNone(out)
+            self.assertEqual(audio.guest_pcm(out, raspberry_pi=True), "null")
+            self.assertFalse(audio.test_sound(setting, popen=self.fail, **kw)["ok"])
+        self.assertFalse(audio.test_sound(audio_out=audio.configured("null"), popen=self.fail, **kw)["ok"])
+        port = drm / "card1-HDMI-A-1"
+        (port / "status").write_text("connected\n")
+        (port / "edid").write_bytes(edid())
+        self.assertEqual(audio.guest_pcm(audio.choose(**kw), raspberry_pi=True), "default:CARD=vc4hdmi")
 
     def test_second_port(self):
         out = self.choose(["HDMI-A-2"], displays={"HDMI-A-2": edid()})

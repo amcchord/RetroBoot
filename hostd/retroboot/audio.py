@@ -929,6 +929,9 @@ def choose(root: Path = ASOUND, prefer: str = "hdmi", driving: list[str] | None 
     ``bluetooth``, or a card/device selector)."""
     outputs, bt = _prepared_outputs(root, driving, drm, pcms, sys_root, bluetooth_sinks)
     out = _match_output(outputs, output, prefer, fallback=True, bluetooth_sinks=bt)
+    if prefer == "pi" and out and out.get("vc4") and out.get("connected") is False:
+        # An explicit card ID can refer to a port whose cable was removed.
+        out = pick_output(outputs, prefer)
     if out is None:
         return None
     if out.get("kind") == "bluetooth":
@@ -1139,6 +1142,10 @@ def test_sound(output: str = "auto", *, audio_out: dict | None = None,
     if muted or (volume is not None and volume <= 0):
         return {"ok": False, "output": req, "device": (out or {}).get("alsa") or (out or {}).get("pw_sink"),
                 "player": None, "error": "Sound is muted."}
+    if prefer == "pi" and (not out or out.get("alsa") == "null" or
+                           (out.get("vc4") and out.get("connected") is False)):
+        return {"ok": False, "output": req, "device": None, "player": None,
+                "error": "No audio output is connected."}
     wav = chime_path(family, "auto" if chime_setting == "off" else chime_setting, chimes_dir)
     if wav is None and family != "winpc":
         croot = resolve_chimes_dir(chimes_dir)
@@ -1243,6 +1250,18 @@ def screamer_args(options: dict | None) -> list[str]:
             raise ValueError(f"screamer {key} must be 0-1000 ms")
         args += ["-global", f"screamer.{key}={value}"]
     return args
+
+
+def guest_pcm(output: dict | None, *, raspberry_pi: bool) -> str | None:
+    """Choose the guest PCM at each launch, independently of Test Sound.
+
+    A Pi with only disconnected HDMI still advertises a sound card. Its ALSA
+    default can abort guest startup. The null PCM keeps QEMU's audio stream
+    available to Screen until a launch with a usable local output.
+    """
+    if output is not None:
+        return output["alsa"]
+    return "null" if raspberry_pi else None
 
 
 def qemu_audiodev(device: str | None) -> str:

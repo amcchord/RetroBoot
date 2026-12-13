@@ -863,6 +863,8 @@ class Supervisor:
         muted = bool(getattr(getattr(self.app, "laptop", None), "muted", False)
                      or getattr(getattr(self.app, "mixer", None), "muted", False))
         prefer = "analog" if getattr(self.app.platform, "is_laptop", False) else "hdmi"
+        if getattr(self.app.platform, "is_raspberry_pi", False):
+            prefer = "pi"
         out = None
         if hasattr(self.app, "choose_audio_output"):
             if output is None:
@@ -1274,11 +1276,12 @@ class Supervisor:
             airport_sock = ((getattr(self.app.airport, "socket_path", None) or (self.paths.run / "airport.sock"))
                             if winpc_m and self.app.airport.capable() else None)
             cd_image = Path(pippin_once_disc) if pippin_once_disc else self.app.media.cd_for_launch(settings, self.log.event)
+            audio_device = hostaudio.guest_pcm(audio_out, raspberry_pi=getattr(self.app.platform, "is_raspberry_pi", False))
             argv = build_argv(machine, settings, self.paths, display,
                               LaunchOptions(display_backend=self.cfg.display_backend,
                                             audio_capable=audio_capable,
                                             osx_48k_output=osx_48k,
-                                            audio_device=audio_out["alsa"] if audio_out else None,
+                                            audio_device=audio_device,
                                             ndrv_dir=Path(ndrv["dir"]) if ndrv else None,
                                             loader_dir=Path(loader["dir"]) if loader else None,
                                             lab_qmp=lab_qmp,

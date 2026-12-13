@@ -175,6 +175,9 @@ class WinpcBackendTests(unittest.TestCase):
                     self.assertIn(f"voodoo2,gl={want_gl},addr=0x3", argv)
                 else:
                     self.assertFalse(any("voodoo2" in a for a in argv))
+                s3 = [arg for option, arg in zip(argv, argv[1:])
+                      if option == "-global" and arg.startswith("PIIX4_PM.disable_s3=")]
+                self.assertEqual(s3, ["PIIX4_PM.disable_s3=1"] if prof == "win98" else [])
                 if prof == "win98":
                     self.assertIn("pc,acpi=on,vmport=off", argv)
                     self.assertIn("usb-tablet", argv)

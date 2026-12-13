@@ -13,6 +13,7 @@ import shutil
 import tarfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -119,7 +120,7 @@ class FakeOps:
         os.makedirs(dev)
 
     def mount(self, dev, path, ro=False):
-        self.calls.append(("mount", dev, path))
+        self.calls.append(("mount", dev, path, ro))
         if os.path.islink(path):
             os.unlink(path)
         elif os.path.isdir(path):
@@ -163,6 +164,31 @@ class SlotEnvTests(unittest.TestCase):
         self.td, self.root = helpers.scratch()
         self.addCleanup(self.td.cleanup)
         self.esp = self.root / "esp"
+
+    def test_short_writes_finish_both_environment_copies_and_atomic_files(self):
+        write = os.write
+        path = self.esp / "kernel8.img"
+        with patch.object(os, "write", lambda fd, data: write(fd, data[:17])):
+            env = slotenv.write_env(self.esp, dict(rb_active="b"))
+            slotenv.write_chunks_atomic(path, (b"x" * 513, b"", b"y" * 509))
+        for suffix in ("", ".bak"):
+            self.assertEqual((self.esp / (slotenv.ENV_NAME + suffix)).read_bytes(), slotenv.format_env(env))
+        self.assertEqual(path.read_bytes(), b"x" * 513 + b"y" * 509)
+
+    def test_incomplete_atomic_file_is_never_published(self):
+        path = self.esp / "initramfs8"
+        slotenv.write_file_atomic(path, b"previous")
+
+        def interrupted():
+            yield b"incomplete"
+            raise asyncio.CancelledError
+
+        with self.assertRaises(asyncio.CancelledError):
+            slotenv.write_chunks_atomic(path, interrupted())
+        with patch.object(os, "write", return_value=0), self.assertRaises(OSError):
+            slotenv.write_file_atomic(path, b"replacement")
+        self.assertEqual(path.read_bytes(), b"previous")
+        self.assertFalse((self.esp / "initramfs8.new").exists())
 
     def test_env_roundtrip_and_torn_write(self):
         v = slotenv.write_env(self.esp, {"rb_active": "b", "rb_next": "a", "rb_tries": "1", "rb_other_ok": "1"})
@@ -643,7 +669,6 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
     async def test_feed_check_reads_fragmented_response_and_bounds_size(self):
         """An early network fragment is not the whole update list (as for catalogs); keep the bound."""
         import ssl
-        from unittest.mock import patch
         from aiohttp import web
         from retroboot.update import manager as manager_mod
         from test_units import lab_ca_and_server_cert
@@ -1074,6 +1099,72 @@ class RpiTrybootTests(unittest.IsolatedAsyncioTestCase):
         await app.updates.start()
         self.addAsyncCleanup(app.updates.stop)
         return app
+
+    def test_boot_payload_is_streamed_and_verified_even_if_unchanged(self):
+        base = self.new / "usr/lib/retroboot/boot"
+        src = base / "bootfs/initramfs8"
+        src.write_bytes(b"r" * (2 * 1024 * 1024 + 17))
+        meta = json.loads((base / "boot.json").read_text())
+        digest = B.sha256_file(src)
+        meta["bootfs_files_sha256"][src.name] = digest
+        (base / "boot.json").write_text(json.dumps(meta))
+        dst = self.esp / "retroboot/slot-b/initramfs8"
+        read_bytes = Path.read_bytes
+
+        def no_whole_image(path):
+            self.assertNotIn(path.name, ("kernel8.img", "initramfs8"))
+            return read_bytes(path)
+
+        with patch.object(Path, "read_bytes", no_whole_image):
+            self.assertIn(src.name, sync_rpi_slot(self.esp, "b", self.new, "quiet"))
+            self.assertEqual(sync_rpi_slot(self.esp, "b", self.new, "quiet"), [])
+        self.assertEqual(B.sha256_file(dst), digest)
+        src.write_bytes(b"corrupt")
+        with self.assertRaises(WriteError):
+            sync_rpi_slot(self.esp, "b", self.new, "quiet")
+        self.assertEqual(B.sha256_file(dst), digest)
+        dst.write_bytes(b"older")
+        with self.assertRaises(WriteError):
+            sync_rpi_slot(self.esp, "b", self.new, "quiet")
+        self.assertEqual(dst.read_bytes(), b"older")
+        self.assertFalse(dst.with_name("initramfs8.new").exists())
+
+    async def test_failed_boot_copy_unmounts_verified_slot_and_leaves_fallback(self):
+        app = await self.make_rpi_app()
+        u = app.updates
+        incoming = u.new_incoming()
+        shutil.copy(self.bundle, incoming)
+        write = slotenv.write_chunks_atomic
+        opened = []
+        open_path = Path.open
+
+        def track_source(path, *args, **kwargs):
+            f = open_path(path, *args, **kwargs)
+            if path.name == "initramfs8" and f.mode == "rb" and u.work / "slot" in path.parents:
+                opened.append(f)
+            return f
+
+        def fail_during_copy(path, chunks, mode=0o644):
+            if path.name == "initramfs8":
+                next(chunks)
+                raise WriteError("interrupted")
+            write(path, chunks, mode)
+
+        with patch.object(slotenv, "write_chunks_atomic", fail_during_copy), patch.object(Path, "open", track_source):
+            job = u.install_job({"kind": "file", "path": str(incoming)})
+            await job.done.wait()
+        self.assertEqual(job.state, "failed")
+        self.assertTrue(opened and all(f.closed for f in opened))
+        self.assertFalse((u.work / "boot").exists())
+        slot = str(u.work / "slot")
+        self.assertEqual(u.ops.calls[-2:], [("mount", str(self.slots["b"]), slot, True), ("umount", slot)])
+        self.assertFalse(os.path.lexists(slot))
+        self.assertIsNone(u.staged())
+        env, _ = slotenv.read_env(self.esp)
+        self.assertEqual((env["rb_active"], env["rb_next"], env["rb_other_ok"]), ("a", "", "0"))
+        self.assertEqual((self.esp / "config.txt").read_text(), self.base_cfg)
+        self.assertFalse((self.esp / "tryboot.txt").exists())
+        self.assertEqual((self.esp / "retroboot/installer-config.txt").read_text(), "# installer config\n")
 
     async def test_rpi_tryboot_install_arm_commit_and_rollback(self):
         # Legacy 3-partition Zero 2 W SD card shows clear one-time reflash message.

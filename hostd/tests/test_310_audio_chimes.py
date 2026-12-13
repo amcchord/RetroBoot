@@ -238,6 +238,32 @@ class StartupChimeTests(unittest.TestCase):
 
 
 class Supervisor310IntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pi_no_output_keeps_remote_audio_and_honors_sound_off(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled), helpers.scratch()[0] as td:
+                root = Path(td).resolve()
+                helpers.make_package(root)
+                helpers.make_machine(root)
+                paths = Paths(root)
+                m = MachineRegistry(paths).get("mac-os-9")
+                settings = {"audio.enabled": enabled, "remote.screen": "view", "audio.startup_chime": "off"}
+                app, _, _, _ = _fake_supervisor_app(root, m, audio_out=None, settings_vals=settings)
+                app.platform.is_raspberry_pi = True
+                app.platform.is_laptop = False
+                app.presenter.display = None
+                app.supervisor = sup = Supervisor(app)
+                sup.prepare_disk = AsyncMock(return_value=None)
+                sup.mac_cities = AsyncMock(return_value=None)
+                sup.usb_pointer = AsyncMock(return_value=(False, None))
+                app.runner = SimpleNamespace(start=AsyncMock(side_effect=RuntimeError("stop at launch")))
+                await sup._start_locked("boot")
+                spec = json.loads(paths.argv_json.read_text())
+                self.assertIn("alsa,id=snd0,out.dev=null" if enabled else "none,id=snd0", spec["argv"])
+                self.assertEqual("guest_audio" in spec, enabled)
+                app.choose_audio_output = Mock(return_value=None)
+                with patch("retroboot.audio._prepared_outputs", return_value=([], [])):
+                    self.assertFalse((await sup.test_sound("auto"))["ok"])
+
     async def test_selected_bluetooth_sink_reaches_only_the_guest_process(self):
         with helpers.scratch()[0] as td:
             root = Path(td).resolve()

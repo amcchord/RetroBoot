@@ -26,10 +26,17 @@ RetroBoot is built so that neither an update nor a frozen Mac OS can strand your
 
 Open **Screen** in a browser that was paired before startup. Choose **Recovery…** to check the guest state. If the browser needs a pairing code, reconnect a display and open **Network & Web Access** on the computer.
 
+### Windows 98 shows a blinking cursor after sitting idle
+
+On older versions, Windows 98 SE can enter standby and fail to wake. If you can still use Windows, save your work and install RetroBoot 7.1.3 or later from **Software Update**. On a frozen desktop, press **Ctrl+Alt+Delete** to open RetroBoot. Try a normal restart first. Force Restart can lose unsaved changes.
+
+The update removes **Stand by** from the Windows shutdown dialog. You can still set monitor and hard disk timeouts under **Control Panel → Power Management**. The host computer’s own power settings are unchanged.
+
 ### Laptop and Pi checks
 
 - If the fan runs while a classic Mac is idle, move the pointer to dismiss the animated screen saver. Compare fan noise after a minute at the Finder. To reduce sustained CPU use, change the screen saver in the guest.
 - For a slow TrackPoint, use **Keyboard & Mouse → Pointer speed**. Adjust **Mouse DPI** only for a separate mouse.
+- If an older Pi stops at startup with HDMI unplugged, connect an audio-capable display or a USB audio device. Update to 7.1.3 or later. The guest can then start without a local audio device. Listen through **Screen** in the paired browser.
 - On a Pi Zero 2 W, select **Automatic** in Sound and use **Test Sound**. Check the display volume and that the mini-HDMI cable reaches a display that supports audio. If the display has no speakers, try USB audio.
 
 ## Software Updates
@@ -45,7 +52,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.1.2-product.rbu` (x86-64 PC), `retroboot-update-7.1.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.1.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.1.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.1.3-product.rbu` (x86-64 PC), `retroboot-update-7.1.3-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.1.3-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.1.3-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
