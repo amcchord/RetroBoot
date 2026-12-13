@@ -3,6 +3,20 @@
  * remains 100% untouched and pixel-identical.
  */
 
+@font-face {
+  font-family: "RetroBoot Dialog";
+  src: url("../assets/fonts/RetroBoot-Dialog-11.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "RetroBoot Dialog";
+  src: url("../assets/fonts/RetroBoot-Dialog-11-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
 html.win98 {
   --w98-face: #c0c0c0;
   --w98-light: #dfdfdf;
@@ -12,7 +26,7 @@ html.win98 {
   --w98-navy: #000080;
   --w98-blue: #1084d0;
   --w98-teal: #008080;
-  --w98-font: "MS Sans Serif", "Microsoft Sans Serif", "Tahoma", "RetroBoot Small", "Segoe UI", system-ui, sans-serif;
+  --w98-font: "RetroBoot Dialog", "MS Sans Serif", "Microsoft Sans Serif", "Tahoma", "Segoe UI", system-ui, sans-serif;
   --w98-mono: "Fixedsys", "Courier New", "RetroBoot System", ui-monospace, "SFMono-Regular", Consolas, monospace;
   --face: #c0c0c0;
   --pane: #c0c0c0;
@@ -72,15 +86,15 @@ html.win98 .muted.small {
   color: #404040;
 }
 
-html.win98 a {
+html.win98 a:where(:not(.win98-start-item, .win98-taskbtn, .win98-tray-status, .win98-ql-btn, .win98-tray-icon)) {
   color: #000080;
 }
 
-html.win98 a:hover {
+html.win98 a:where(:not(.win98-start-item, .win98-taskbtn, .win98-tray-status, .win98-ql-btn, .win98-tray-icon)):hover {
   color: #1084d0;
 }
 
-html.win98 :focus-visible {
+html.win98 :focus-visible:not(.page-title) {
   outline: 1px dotted #000000;
   outline-offset: -3px;
 }
@@ -224,9 +238,10 @@ html.win98 .noscript {
 
 .win98-taskbtn {
   display: inline-flex;
+  flex: 0 1 160px;
   align-items: center;
   gap: 4px;
-  max-width: 220px;
+  max-width: 160px;
   min-width: 0;
   height: 22px;
   padding: 0 8px 0 5px;
@@ -305,6 +320,7 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
   z-index: 70;
   display: flex;
   align-items: stretch;
+  padding: 2px;
   min-width: 224px;
   max-width: calc(100vw - 4px);
   max-height: calc(100vh - 38px);
@@ -330,7 +346,7 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
 .win98-start-banner-text {
   writing-mode: vertical-rl;
   transform: rotate(180deg);
-  font: bold 15px/20px var(--w98-font);
+  font: bold 18px/20px Arial, sans-serif;
   letter-spacing: 0.4px;
   white-space: nowrap;
   color: #ffffff;
@@ -344,7 +360,7 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
 .win98-start-items {
   flex: 1 1 auto;
   min-width: 196px;
-  padding: 2px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
@@ -368,6 +384,17 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
   white-space: nowrap;
 }
 
+.win98-start-items > .win98-start-item,
+.win98-start-subwrap > .win98-start-item {
+  min-height: 36px;
+  padding: 2px 8px 2px 4px;
+}
+
+.win98-start-item > span:first-child {
+  display: inline-flex;
+  align-items: center;
+}
+
 .win98-start-item:hover:not([aria-disabled="true"]),
 .win98-start-item:focus-visible:not([aria-disabled="true"]),
 .win98-start-subwrap.is-open > .win98-start-item {
@@ -383,7 +410,10 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
 
 .win98-start-item .win98-start-arrow {
   margin-left: auto;
-  font-size: 9px;
+  width: 0;
+  height: 0;
+  border-block: 4px solid transparent;
+  border-left: 4px solid currentColor;
 }
 
 .win98-start-item .win98-start-check {
@@ -419,7 +449,7 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
   display: flex;
 }
 
-@media (min-width: 620px) {
+@media (min-width: 620px) and (min-height: 550px) {
   .win98-start-menu {
     overflow: visible;
   }
@@ -429,14 +459,22 @@ html.mac-narrow .win98-quicklaunch + .win98-taskbar-sep {
   .win98-start-submenu {
     position: absolute;
     left: calc(100% - 2px);
-    bottom: -2px;
+    top: -2px;
     min-width: 196px;
     z-index: 75;
   }
 }
 
-html.mac-narrow .win98-start-submenu,
-@media (max-width: 619px) {
+@media (max-width: 619px), (max-height: 549px) {
+  .win98-start-items {
+    display: block;
+    overscroll-behavior: contain;
+  }
+
+  .win98-start-subwrap.is-open .win98-start-arrow {
+    transform: rotate(90deg);
+  }
+
   .win98-start-submenu {
     position: static;
     margin: 2px 4px 4px 18px;
@@ -579,9 +617,11 @@ html.win98 .doc-title {
   pointer-events: auto;
 }
 
+html.win98 .nav-window:not(:focus-within) .doc-title,
+html.win98 .layout:has(.nav-window:focus-within) .page-window .doc-title,
 html.win98 .doc.is-inactive .doc-title {
   background: linear-gradient(90deg, #808080 0%, #b5b5b5 100%);
-  color: #d4d0c8;
+  color: #c0c0c0;
 }
 
 html.win98 .doc-stripes {
@@ -598,7 +638,7 @@ html.win98 .doc-title-text {
   padding: 0 2px;
   gap: 4px;
   background: transparent;
-  color: #ffffff;
+  color: inherit;
   font: bold 11px/16px var(--w98-font);
   font-palette: normal;
 }
@@ -619,7 +659,7 @@ html.win98 .doc-title-text h2 {
 
 html.win98 .doc.is-inactive .doc-title-text {
   background: transparent;
-  color: #d4d0c8;
+  color: #c0c0c0;
   font-palette: normal;
 }
 
@@ -637,7 +677,7 @@ html.win98 .title-box {
   flex: none;
   width: 16px;
   height: 14px;
-  margin-left: 2px;
+  margin-left: 0;
   padding: 0;
   border: 1px solid;
   border-color: #ffffff #000000 #000000 #ffffff;
@@ -655,11 +695,12 @@ html.win98 .title-box:active {
 
 html.win98 .title-box.collapse {
   order: 1;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M1 6h6v1H1z'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='8' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 6h6v2H0z'/%3E%3C/svg%3E");
 }
 
 html.win98 .title-box.zoom {
   order: 2;
+  margin-left: -2px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='9' height='9' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M0 0h9v2H0zM0 2h1v6H0zM8 2h1v6H8zM0 8h9v1H0z'/%3E%3C/svg%3E");
 }
 
@@ -794,8 +835,8 @@ html.win98 .win .shade-box {
 /* ---- Buttons ---- */
 
 html.win98 .btn {
-  min-width: 64px;
-  height: 22px;
+  min-width: 75px;
+  height: 23px;
   padding: 0 12px;
   border: 1px solid;
   border-color: #ffffff #000000 #000000 #ffffff;
@@ -812,7 +853,7 @@ html.win98 .btn .btn-label {
 }
 
 html.win98 .btn:hover:not(:disabled) {
-  background: #c8c8c8;
+  background: #c0c0c0;
   color: #000000;
 }
 
@@ -838,7 +879,6 @@ html.win98 .btn:focus-visible {
 html.win98 .btn-default {
   border: 1px solid #000000;
   box-shadow: inset 1px 1px 0 #ffffff, inset -1px -1px 0 #000000, inset 2px 2px 0 #dfdfdf, inset -2px -2px 0 #808080;
-  outline: none;
 }
 
 html.win98 .btn:disabled,
@@ -851,8 +891,8 @@ html.win98 .btn[aria-disabled="true"] {
   font-palette: normal;
 }
 
-html.win98 .btn-danger {
-  color: #800000;
+html.win98 .btn-danger:not(:disabled) {
+  color: #000000;
 }
 
 html.win98 .btn-small {
@@ -1074,7 +1114,7 @@ html.win98 .copy-items {
   box-shadow: inset 1px 1px 0 #000000, inset -1px -1px 0 #dfdfdf;
 }
 
-html.win98 .is-active,
+html.win98 .is-active:not(.win98-taskbtn),
 html.win98 .is-current {
   background: #000080;
   color: #ffffff;

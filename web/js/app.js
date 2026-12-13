@@ -264,6 +264,7 @@ function buildShell() {
       visibleNavItems: () => NAV.flatMap((g) => visibleNavItems(g.items)).map((id) => ({ id, label: PAGES[id].meta.title })),
       currentPage,
       getViewItems: viewSizeItems,
+      getVersion: () => store.status?.host?.version,
       getGuestItems: () => {
         const a = lifecycleAvailability(store.status);
         return [

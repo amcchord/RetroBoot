@@ -6,6 +6,7 @@
 #ifndef RBUI_NAMES_H
 #define RBUI_NAMES_H
 
+#define dismiss_button rbui__dismiss_button
 #define activate_button rbui__activate_button
 #define assets_auto rbui__assets_auto
 #define assets_font rbui__assets_font

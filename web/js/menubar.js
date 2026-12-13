@@ -177,6 +177,7 @@ export function win98Taskbar({
   visibleNavItems,
   currentPage,
   getViewItems,
+  getVersion,
   getGuestItems,
   getHostItems,
   onAbout,
@@ -264,7 +265,7 @@ export function win98Taskbar({
     h(
       'div',
       { class: 'win98-start-banner', 'aria-hidden': 'true' },
-      h('span', { class: 'win98-start-banner-text' }, 'RetroBoot ', h('span', { class: 'win98-start-banner-ver' }, '7.0')),
+      h('span', { class: 'win98-start-banner-text' }, 'RetroBoot ', h('span', { class: 'win98-start-banner-ver' }, '')),
     ),
     startItemsBox,
   );
@@ -296,7 +297,14 @@ export function win98Taskbar({
     if (focusStart) startBtn.focus();
   }
 
-  function buildItem(item) {
+  function closeSub() {
+    if (!openSub) return;
+    openSub.classList.remove('is-open');
+    openSub.firstElementChild.setAttribute('aria-expanded', 'false');
+    openSub = null;
+  }
+
+  function buildItem(item, topLevel = false) {
     if (item === 'separator') {
       return h('div', { class: 'win98-start-sep', role: 'separator' });
     }
@@ -311,9 +319,9 @@ export function win98Taskbar({
           'aria-haspopup': 'menu',
           'aria-expanded': 'false',
         },
-        item.icon ? h('span', { html: pixelIcon(item.icon, 16) }) : null,
+        item.icon ? h('span', { html: pixelIcon(item.icon, topLevel ? 32 : 16) }) : null,
         h('span', {}, item.label),
-        h('span', { class: 'win98-start-arrow', 'aria-hidden': 'true' }, '▸'),
+        h('span', { class: 'win98-start-arrow', 'aria-hidden': 'true' }),
       );
       const subMenu = h(
         'div',
@@ -321,24 +329,25 @@ export function win98Taskbar({
         ...item.children.map((c) => buildItem(c)),
       );
       const openThisSub = () => {
-        if (openSub && openSub !== subWrap) {
-          openSub.classList.remove('is-open');
-          openSub.firstElementChild?.setAttribute('aria-expanded', 'false');
-        }
+        if (openSub === subWrap) return;
+        closeSub();
         openSub = subWrap;
         subWrap.classList.add('is-open');
         trigger.setAttribute('aria-expanded', 'true');
+        // A tall flyout must clear both the bottom of the screen and the taskbar.
+        if (getComputedStyle(subMenu).position === 'absolute') {
+          subMenu.style.top = '-2px';
+          const overflow = subMenu.getBoundingClientRect().bottom - bar.getBoundingClientRect().top;
+          if (overflow > 0) subMenu.style.top = `-${Math.ceil(overflow) + 2}px`;
+        }
       };
-      subWrap.addEventListener('mouseenter', openThisSub);
+      subWrap.addEventListener('pointerenter', (ev) => {
+        if (ev.pointerType === 'mouse') openThisSub();
+      });
       trigger.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        if (subWrap.classList.contains('is-open')) {
-          subWrap.classList.remove('is-open');
-          trigger.setAttribute('aria-expanded', 'false');
-          openSub = null;
-        } else {
-          openThisSub();
-        }
+        openThisSub();
+        if (ev.detail === 0) subMenu.querySelector('[role="menuitem"]:not(:disabled)')?.focus();
       });
       subWrap.append(trigger, subMenu);
       return subWrap;
@@ -360,8 +369,9 @@ export function win98Taskbar({
     const check = item.checked !== undefined
       ? h('span', { class: 'win98-start-check', 'aria-hidden': 'true' }, item.checked ? '✓' : '')
       : null;
-    const iconEl = item.icon ? h('span', { html: pixelIcon(item.icon, 16) }) : null;
+    const iconEl = item.icon ? h('span', { html: pixelIcon(item.icon, topLevel ? 32 : 16) }) : null;
     const el = h(tag, attrs, check, iconEl, h('span', {}, item.label));
+    if (topLevel) el.addEventListener('pointerenter', closeSub);
     el.addEventListener('click', (ev) => {
       if (dis) {
         ev.preventDefault();
@@ -409,34 +419,73 @@ export function win98Taskbar({
       for (const gi of guestItems) items.push(gi);
     }
 
-    startItemsBox.replaceChildren(...items.map((it) => buildItem(it)));
+    startMenu.querySelector('.win98-start-banner-ver').textContent = getVersion?.() || '';
+    startItemsBox.replaceChildren(...items.map((it) => buildItem(it, true)));
+  }
+
+  function menuChoices(menu) {
+    return [...menu.querySelectorAll('[role="menuitem"]:not(:disabled)')]
+      .filter((el) => el.closest('[role="menu"]') === menu);
+  }
+
+  function openMenu(direction = 0) {
+    if (!isOpen) {
+      populateStartMenu();
+      isOpen = true;
+      startMenu.hidden = false;
+      startBtn.setAttribute('aria-expanded', 'true');
+      startItemsBox.scrollTop = 0;
+    }
+    if (direction) menuChoices(startMenu).at(direction < 0 ? -1 : 0)?.focus();
   }
 
   startBtn.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    if (isOpen) {
+    if (isOpen) closeMenu({ focusStart: true });
+    else openMenu(ev.detail === 0 ? 1 : 0);
+  });
+
+  bar.addEventListener('keydown', (ev) => {
+    if (ev.target === startBtn && ['ArrowUp', 'ArrowDown'].includes(ev.key)) {
+      ev.preventDefault();
+      openMenu(ev.key === 'ArrowUp' ? -1 : 1);
+      return;
+    }
+    if (!isOpen) return;
+    if (ev.key === 'Tab') {
       closeMenu({ focusStart: true });
       return;
     }
-    populateStartMenu();
-    isOpen = true;
-    startMenu.hidden = false;
-    startBtn.setAttribute('aria-expanded', 'true');
-  });
-
-  startMenu.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') {
+    const menu = ev.target.closest('[role="menu"]');
+    if (ev.key === 'Escape' || ev.key === 'ArrowLeft') {
       ev.preventDefault();
-      closeMenu({ focusStart: true });
+      if (menu && menu !== startMenu && openSub) {
+        openSub.firstElementChild.focus();
+        closeSub();
+      } else if (ev.key === 'Escape') closeMenu({ focusStart: true });
+      return;
+    }
+    if (!menu) return;
+    if (ev.key === 'ArrowRight' && ev.target.hasAttribute('aria-haspopup')) {
+      ev.preventDefault();
+      ev.target.click();
+    } else if (['Home', 'End', 'ArrowUp', 'ArrowDown'].includes(ev.key)) {
+      ev.preventDefault();
+      if (menu === startMenu) closeSub();
+      const choices = menuChoices(menu);
+      const index = choices.indexOf(ev.target) + (ev.key === 'ArrowUp' ? -1 : 1);
+      choices[ev.key === 'Home' ? 0 : ev.key === 'End' ? choices.length - 1
+        : (index + choices.length) % choices.length]?.focus();
     }
   });
 
   const onDoc = (ev) => {
-    if (isOpen && !bar.contains(ev.target)) closeMenu();
+    if (isOpen && !startMenu.contains(ev.target) && !startBtn.contains(ev.target)) closeMenu();
   };
   document.addEventListener('mousedown', onDoc);
 
   bar.setPage = (title, icon) => {
+    closeMenu();
     const id = (currentPage && currentPage()) || 'overview';
     taskBtn.href = `#/${id}`;
     taskBtnIcon.innerHTML = pixelIcon(icon || 'overview', 16);

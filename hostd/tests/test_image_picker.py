@@ -1,4 +1,4 @@
-"""The installer's "Choose Macs to Install": several Macs from the disc, RetroBoot downloads
+"""The installer's "Choose Systems to Install": several Macs from the disc, RetroBoot downloads
 (lab catalog over HTTPS with Basic auth, a local test server), the Internet catalog and USB;
 downloads straight onto the new disk, Try Again / Skip, Sign In, the space check, and the
 installed system's seed.  install-to-disk and list-disks are fakes; the new disk's RBDATA
@@ -283,10 +283,36 @@ class PickerTests(PickerBase):
             self.fp.click("macs", {"macs": key})
             await helpers.wait_for(lambda k=key: not self.rows()[k]["checked"])
         await self.to_install(button="host-only")
-        await self.doc("installer-done", "No Mac OS system was installed")
+        await self.doc("installer-done", "Choose a system when RetroBoot starts")
         seed = self.seed()
         self.assertEqual(seed["catalog.urls"], [custom])
         self.assertNotIn("machine.active", seed)
+
+    async def test_mixed_windows_plan_requires_confirmation(self):
+        await self.to_macs()
+        key = "catalog:mac-os-9"
+        await self.doc("installer-macs", key)
+        panel = self.app.panel
+        picker_screen = panel.screen
+        choice = picker_screen.ps.get(key)
+        choice.entry["machineFamily"] = "windowsPC"
+        choice.entry["guestOS"] = "win98"
+        self.fp.click("macs", {"macs": key})
+        await helpers.wait_for(lambda: key in picker_screen.ps.checked)
+        self.fp.click("continue")
+        await self.doc("win-oobe-welcome", "Confirm the Windows download")
+        self.assertFalse(panel.st.plan)
+        await panel.screen.action("continue", {})
+        self.assertEqual(panel.screen.doc_id, "win-oobe-welcome")
+        self.fp.click("cancel")
+        await self.doc("installer-macs")
+        self.assertIn(key, picker_screen.ps.checked)
+        self.fp.click("continue")
+        await self.doc("win-oobe-welcome")
+        self.fp.click("continue", {"copyright_accepted": True})
+        await self.doc("installer-display")
+        self.assertIn(key, [m["key"] for m in panel.st.plan])
+        self.assertFalse(panel.win_oobe_active)
 
     async def test_two_embedded_and_one_download(self):
         await self.to_macs()
@@ -316,7 +342,7 @@ class PickerTests(PickerBase):
         # A click checks a download; Starts first: that download.
         self.fp.click("macs", {"macs": "lab:os921-full-v4"})
         await helpers.wait_for(lambda: self.rows()["lab:os921-full-v4"]["checked"], 5, what="checked")
-        self.assertIn("3 Macs", json.dumps(self.fp.doc, ensure_ascii=False))
+        self.assertIn("3 systems", json.dumps(self.fp.doc, ensure_ascii=False))
         self.assertIn("to download during installation", json.dumps(self.fp.doc, ensure_ascii=False))
         ready = await self.to_install({"startup": "lab:os921-full-v4"})
         self.assertIn("downloaded onto the disk", ready)
@@ -453,7 +479,7 @@ class PickerSpaceTests(PickerBase):
         await self.doc("installer-macs", "Big Mac")
         self.assertFalse(self.button("continue").get("disabled"))
         self.fp.click("macs", {"macs": "lab:big-v1"})
-        await self.doc("installer-macs", "Uncheck a Mac or choose a larger disk")
+        await self.doc("installer-macs", "Uncheck a system or choose a larger disk")
         self.assertTrue(self.button("continue")["disabled"])
         self.fp.click("continue")                         # refused
         await asyncio.sleep(0.3)
@@ -467,7 +493,7 @@ class PickerSpaceTests(PickerBase):
         for key in ("disc:os922-deluxe-v4", "disc:os922-full-v5"):
             self.fp.click("macs", {"macs": key})
             await helpers.wait_for(lambda k=key: not self.rows()[k]["checked"], 5, what="unchecked")
-        await self.doc("installer-macs", "Choose a Mac now, or add one after installing RetroBoot.")
+        await self.doc("installer-macs", "Choose a system now, or add one after installing RetroBoot.")
         self.assertTrue(self.button("continue")["disabled"])
 
 
@@ -501,7 +527,7 @@ class PickerRecommendedTests(PickerBase):
         self.fp.click("macs", {"macs": "lab:os921-full-v4"})
         await helpers.wait_for(lambda: self.rows()["lab:os921-full-v4"]["checked"], 5, what="checked")
         await self.to_install(button="host-only")
-        await self.doc("installer-done", "No Mac OS system was installed")
+        await self.doc("installer-done", "Choose a system when RetroBoot starts")
         self.assertNotIn("machine.active", self.seed())
 
 

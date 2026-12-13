@@ -37,7 +37,8 @@ def main():
     output = WEB / "assets/fonts"
     license_text = (fonts / "LICENSE-fonts.txt").read_text().split("MIT License\n\n", 1)[1].strip()
     output.mkdir(parents=True, exist_ok=True)
-    for name in ("RetroBoot-System-12", "RetroBoot-Small-10"):
+    for name in ("RetroBoot-System-12", "RetroBoot-Small-10",
+                 "RetroBoot-Dialog-11", "RetroBoot-Dialog-11-Bold"):
         target = output / f"{name}.ttf"
         data = build(fonts / f"{name}.bdf", license_text)
         if args.check:

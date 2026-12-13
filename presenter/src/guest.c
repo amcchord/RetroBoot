@@ -647,14 +647,14 @@ void rb_cursor_compose(const rb_layout *l, uint32_t *dst, int dst_stride, const 
     int gx0 = gr.x, gy0 = gr.y;
     int cw = (int)g->cursor_w, ch = (int)g->cursor_h;
     for (int y = r.y; y < r.y + r.h; y++) {
-        int gy = int_mode ? (y - l->dst.y) / l->k : (int)(((long)(y - l->dst.y) * l->src_h) / l->dst.h);
+        int gy = int_mode ? (y - l->dst.y) / l->k : rb_layout_axis_to_src(y - l->dst.y, l->dst.h, l->src_h);
         int cy = gy - gy0;
         if (cy < 0 || cy >= ch)
             continue;
         const uint32_t *crow = g->cursor_px + (size_t)cy * (size_t)cw;
         uint32_t *d = dst + (size_t)y * dst_stride;
         for (int x = r.x; x < r.x + r.w; x++) {
-            int gx = int_mode ? (x - l->dst.x) / l->k : (int)(((long)(x - l->dst.x) * l->src_w) / l->dst.w);
+            int gx = int_mode ? (x - l->dst.x) / l->k : rb_layout_axis_to_src(x - l->dst.x, l->dst.w, l->src_w);
             int cx = gx - gx0;
             if (cx < 0 || cx >= cw)
                 continue;

@@ -172,6 +172,11 @@ void ui_set_focus(rbui *ui, rb_node *n) { ui_set_focus_ex(ui, n, 1); }
 void ui_set_focus_ex(rbui *ui, rb_node *n, int reveal)
 {
     if (ui->focus == n) return;
+    /* Enter follows the focused push button on Windows. The old default
+     * may be a different widget than either end of the focus change. */
+    if (ui->theme == RBUI_THEME_WIN98 &&
+        ((ui->focus && ui->focus->type == N_BUTTON) || (n && n->type == N_BUTTON)))
+        ui_damage(ui, ui->frame);
     ui_damage_node(ui, ui->focus);
     ui->focus = n;
     if (n) {
@@ -214,16 +219,26 @@ static rb_node *focusable_by_id(rbui *ui, const char *id)
 
 /* ---- Lifetime ------------------------------------------------------------------- */
 
-rbui *rbui_new(void)
+static void select_fonts(rbui *ui)
 {
-    rbui *ui = calloc(1, sizeof(*ui));
-    if (!ui) return NULL;
-    assets_auto();
+    if (ui->theme == RBUI_THEME_WIN98) {
+        ui->f_sys = rbf_get("dialog11b");
+        ui->f_reg = ui->f_small = ui->f_tiny = rbf_get("dialog11");
+        return;
+    }
     ui->f_sys = rbf_get("system12");
     ui->f_reg = rbf_get("regular12");
     ui->f_small = rbf_get("small10");
     ui->f_tiny = assets_font("small9");
     if (!ui->f_tiny) ui->f_tiny = ui->f_small;
+}
+
+rbui *rbui_new(void)
+{
+    rbui *ui = calloc(1, sizeof(*ui));
+    if (!ui) return NULL;
+    assets_auto();
+    select_fonts(ui);
     ui->cw = 960;
     ui->ch = 540;
     ui->px = ui->cw / 2;
@@ -255,6 +270,10 @@ void rbui_set_theme(rbui *ui, int theme)
     int norm = (theme == RBUI_THEME_WIN98) ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
     if (ui->theme == norm) return;
     ui->theme = norm;
+    select_fonts(ui);
+    menu_close(ui);
+    ui->track = TR_NONE;
+    ui->tnode = NULL;
     if (ui->have_doc) {
         layout_doc(ui);
         if (ui->focus) ui_reveal(ui, ui->focus);
@@ -350,11 +369,7 @@ int rbui_set_doc(rbui *ui, const char *json, size_t len, char *err, size_t errle
     }
     if (assets_refresh()) {
         /* hostd built a newer bundle (a new rbplatinum): its fonts, icons and controls now. */
-        ui->f_sys = rbf_get("system12");
-        ui->f_reg = rbf_get("regular12");
-        ui->f_small = rbf_get("small10");
-        ui->f_tiny = assets_font("small9");
-        if (!ui->f_tiny) ui->f_tiny = ui->f_small;
+        select_fonts(ui);
         ui_damage_all(ui);
     }
     rb_doc nd;
@@ -382,6 +397,12 @@ int rbui_set_doc(rbui *ui, const char *json, size_t len, char *err, size_t errle
     ui->have_doc = 1;
     int prev_theme = ui->theme;
     if (nd.theme >= 0) ui->theme = nd.theme;
+    if (ui->theme != prev_theme) {
+        select_fonts(ui);
+        old_track = TR_NONE;
+        free(menu_id);
+        menu_id = NULL;
+    }
     ui->focus = ui->tnode = ui->flash = ui->click_node = NULL;
     layout_doc(ui);
     {

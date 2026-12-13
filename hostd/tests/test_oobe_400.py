@@ -443,7 +443,7 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             panel = Panel(app)
             sd = StartupDisk(panel, back=lambda: None)
             doc = sd.doc()
-            self.assertTrue(any(b.get("label") == "Set Up Mac or Pippin…" for b in _buttons(doc)))
+            self.assertTrue(any(b.get("label") == "Set Up a System…" for b in _buttons(doc)))
             await sd.action("setup-system", {})
             self.assertIsInstance(panel.screen, ChooseSystemScreen)
 
@@ -477,7 +477,7 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             st.picker = picker
             cm = ChooseMacs(panel)
             cm_doc = cm.doc()
-            self.assertTrue(any(b.get("id") == "pippin-oobe" and b.get("label") == "Set Up Mac or Pippin…" for b in _buttons(cm_doc)))
+            self.assertTrue(any(b.get("id") == "host-only" and b.get("label") == "Install RetroBoot Only…" for b in _buttons(cm_doc)))
 
             with mock.patch("retroboot.panel.installer.DisplayCheck") as fake_dc:
                 fake_dc.side_effect = lambda p: cm

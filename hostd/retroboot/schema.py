@@ -126,6 +126,38 @@ G5_ONLY = ("powermac-g5",)
 PIPPIN_ONLY = ("pippin",)
 WINPC_ONLY = ("winpc",)
 
+# Keep the underlying settings across Startup Disk changes. Only the applicable
+# controls and explanatory text are exposed to the current guest.
+WINPC_HIDDEN = frozenset({
+    "audio.startup_chime", "input.swap_command_option", "input.legacy_mouse", "input.mouse_dpi",
+    "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map",
+    "printer.mac_auto_setup",
+})
+WINPC_LABELS = {
+    "startup.autostart": "Start Windows automatically",
+    "network.guest": "Windows networking",
+    "printer.target": "Printer output",
+}
+WINPC_HELP = {
+    "machine.active": "Choose which installed system starts when RetroBoot turns on.",
+    "machine.cpu_limit": "Limit processor use during games to reduce heat and battery drain.",
+    "system.timezone": "Windows reads the local clock when it starts.",
+    "startup.autostart": "Turn this off to open startup options instead of starting Windows.",
+    "startup.progress_indicator": "Show startup progress until the Windows startup screen appears.",
+    "display.primary": "Choose the display to use for sizing. Other displays mirror it.",
+    "display.rotation": "Rotate the picture on the main display. Automatic follows the tilt sensor when available.",
+    "input.recovery_chord": "Open RetroBoot with these keys. Windows will not receive the shortcut.",
+    "input.gamepad_mode": "Use the arrow keys or WASD for Windows games that support keyboard controls.",
+    "bluetooth.offer_keyboard_setup": "Offer to pair a Bluetooth keyboard when one is missing.",
+    "network.guest": "Connect Windows through this computer.",
+    "network.web_proxy": "Adapt web pages for older Windows browsers. Turn this off to connect directly.",
+    "network.web_proxy_homepages": "Redirect discontinued home pages and search pages to working sites.",
+    "network.web_proxy_lan": "Allow the browser to reach local devices. RetroBoot management remains blocked.",
+    "share.enabled": "Make RetroBoot Share available as a network drive in Windows.",
+    "remote.screen": "Let paired browsers see the Windows screen. Choose View and control to allow keyboard and mouse input.",
+}
+
+
 _TZ_CACHE: set[str] | None = None
 
 
@@ -216,6 +248,7 @@ class ValidationContext:
     # The family of the Mac whose screen the display settings shape (the applied startup
     # Mac: the running one, else the next); None = machine_families of values["machine.active"].
     display_family: str | None = None
+    winpc_resize_note: str | None = None  # Windows manages its own desktop resolution on this image
 
 
 @dataclass(frozen=True)
@@ -301,6 +334,18 @@ class Setting:
             d["available"] = True
         if self.key in DISPLAY_NOTES:
             DISPLAY_NOTES[self.key](d, ctx)
+        if ctx is not None and display_family(ctx) == "winpc":
+            d["label"] = WINPC_LABELS.get(self.key, d["label"])
+            d["help"] = WINPC_HELP.get(self.key, d["help"])
+            if self.key == "audio.enabled":
+                d["help"] = "Play Windows sound through this computer."
+            elif self.key == "audio.output":
+                d["help"] = "Change the sound output for Windows on its next start."
+            elif self.key == "display.scaling":
+                d["help"] = "Scale the Windows screen using whole pixels or smooth scaling."
+            elif self.key == "display.winpc_3d" and (ctx.machine_guest_os or {}).get(
+                    (ctx.values or {}).get("machine.active")) == "win311":
+                d.update(available=False, unavailable_reason="3dfx Voodoo2 requires Windows 95 or 98.")
         if ctx is not None and (ctx.machine_guest_os or {}).get((ctx.values or {}).get("machine.active"),
                                                                "classic").startswith("macosx-"):
             if self.key == "display.guest_size":
@@ -672,8 +717,12 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     out = []
     for v in PIXEL_SCALES:
         c: dict[str, Any] = {"value": v, "label": pixel_scale_label(v, mode, family)}
+        if family == "winpc":
+            # The desktop driver or a full-screen game can choose another resolution.
+            c["label"] = "Automatic" if v == "auto" else f"{v}×"
         if v == "auto":
-            c["help"] = "The largest pixels that keep the Mac screen at least 720 × 540."
+            c["help"] = ("Choose a scale for this display." if family == "winpc"
+                         else "The largest pixels that keep the Mac screen at least 720 × 540.")
         elif mode:
             s = int(v)
             gw, gh = dpolicy.scaled_guest_size(mode[0], mode[1], s)
@@ -707,6 +756,8 @@ def fixed_size_note(values: dict, mode: tuple[int, int] | None, pixel_scale: str
     pixel_scale = pixel_scale or values.get("display.pixel_scale", "auto")
     guest_size = guest_size or values.get("display.guest_size", "auto")
     if guest_size == dpolicy.SIZE_68K and not dpolicy.is_68k(family):
+        if family == "winpc":
+            return "Windows uses 640 × 480 for the 68k Mac setting of 512 × 384."
         return "512 × 384 is for 68k Macs, so this Mac uses 640 × 480."
     if not mode or guest_size == "auto" or values.get("display.scaling") == "fit":
         return None
@@ -728,6 +779,9 @@ def _note_pixel_scale(d: dict, ctx: "ValidationContext | None") -> None:
         return
     mode = ctx.display_mode
     family = display_family(ctx)
+    if family == "winpc":
+        d["help"] = "Choose the size of each Windows pixel. Sharp uses whole pixels when they fit."
+        return
     note = fixed_size_note(ctx.values, mode, family=family)
     if note:
         d["help"] = PIXEL_SCALE_HELP + " " + note
@@ -760,7 +814,14 @@ def _note_guest_size(d: dict, ctx: "ValidationContext | None") -> None:
             c["label"] = "512 × 384 (68k Macs)"
             if not dpolicy.is_68k(family):
                 c["disabled"] = True
-                c["reason"] = c["help"] = "512 × 384 is for 68k Macs; this Mac uses 640 × 480."
+                c["reason"] = c["help"] = ("Windows uses 640 × 480 instead." if family == "winpc" else
+                                            "512 × 384 is for 68k Macs; this Mac uses 640 × 480.")
+    if family == "winpc":
+        d["label"] = "Windows screen size"
+        d["help"] = "Live resizing needs RBDISP9X in Windows. Full-screen games can keep their own resolution."
+        if ctx.winpc_resize_note:
+            d.update(available=False, unavailable_reason=ctx.winpc_resize_note, help=ctx.winpc_resize_note)
+        return
     if dpolicy.is_68k(family):
         d["help"] = d["help"] + " A 68k Mac can also use 512 × 384, the Macintosh 12\" RGB display's size."
     if ctx is None or ctx.values is None:
@@ -1268,6 +1329,8 @@ def describe(ctx: ValidationContext | None = None) -> list[dict]:
         active = (ctx.values or {}).get("machine.active")
         profile = (ctx.machine_guest_os or {}).get(active, "classic") if isinstance(active, str) else "classic"
         hidden.add("machine.ram_mb" if profile.startswith("macosx-") else "machine.osx_ram_mb")
+        if display_family(ctx) == "winpc":
+            hidden.update(WINPC_HIDDEN)
     return [s.describe(ctx) for s in SETTINGS if s.key not in hidden and not s.hidden]
 
 

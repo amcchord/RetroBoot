@@ -1,0 +1,60 @@
+diff --git a/hw/audio/es1370.c b/hw/audio/es1370.c
+--- a/hw/audio/es1370.c
++++ b/hw/audio/es1370.c
+@@ -28,6 +28,7 @@
+ #include "qemu/osdep.h"
+ #include "hw/audio/model.h"
+ #include "qemu/audio.h"
++#include "qemu/bitops.h"
+ #include "hw/pci/pci_device.h"
+ #include "migration/vmstate.h"
+ #include "qemu/cutils.h"
+@@ -463,7 +464,18 @@
+     ES1370State *s = opaque;
+     struct chan *d = &s->chan[0];
+
+-    addr = es1370_fixup (s, addr);
++    unsigned shift = (addr & 3) * 8;
++
++    addr = es1370_fixup(s, addr & ~3);
++    /* AudioPCI drivers update the clock divider and channel enables with
++     * independent word and byte writes. A zero-extended low byte used to
++     * erase PCLKDIV and make the second DAC run at 705600 Hz. */
++    if (size < 4) {
++        uint32_t old = addr == ES1370_REG_CONTROL ? s->ctl :
++                       addr == ES1370_REG_SERIAL_CONTROL ? s->sctl : 0;
++
++        val = deposit32(old, shift, size * 8, val);
++    }
+
+     switch (addr) {
+     case ES1370_REG_CONTROL:
+@@ -533,7 +545,9 @@
+     uint32_t val;
+     struct chan *d = &s->chan[0];
+
+-    addr = es1370_fixup (s, addr);
++    unsigned shift = (addr & 3) * 8;
++
++    addr = es1370_fixup(s, addr & ~3);
+
+     switch (addr) {
+     case ES1370_REG_CONTROL:
+@@ -598,7 +612,7 @@
+         lwarn("readl 0x%" PRIx64 " -> 0x%x", addr, val);
+         break;
+     }
+-    return val;
++    return extract32(val, shift, size * 8);
+ }
+
+ static void es1370_transfer_audio (ES1370State *s, struct chan *d, int loop_sel,
+@@ -755,7 +769,7 @@
+         .max_access_size = 4,
+     },
+     .impl = {
+-        .min_access_size = 4,
++        .min_access_size = 1,
+         .max_access_size = 4,
+     },
+     .endianness = DEVICE_LITTLE_ENDIAN,

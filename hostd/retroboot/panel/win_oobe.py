@@ -15,20 +15,15 @@ Flow:
 """
 from __future__ import annotations
 
-import asyncio
 import inspect
-import logging
 from typing import Any, Awaitable, Callable
 
 from .. import catalogs as _catalogs
 from ..catalog import download_of
-from ..jobs import FAILED, SUCCEEDED
+from ..jobs import Busy, FAILED, SUCCEEDED
 from ..machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError
-from ..util import TransferMeter, format_transfer_progress
 from . import ui
 from .controller import Screen
-
-log = logging.getLogger("retroboot.panel")
 
 
 class WinWizardState:
@@ -50,9 +45,11 @@ class WinWelcomeScreen(Screen):
     guest_background_ok = False
 
     def __init__(self, panel, back: Callable[[], Awaitable[None]] | None = None,
-                 wiz: WinWizardState | None = None):
+                 wiz: WinWizardState | None = None, *,
+                 on_accepted: Callable[[], Awaitable[None]] | None = None):
         super().__init__(panel)
         self.back = back
+        self.on_accepted = on_accepted
         is_zero = bool(getattr(getattr(self.app, "platform", None), "is_zero2w", False))
         self.wiz = wiz or WinWizardState(is_zero2w=is_zero)
         self.error: str | None = None
@@ -65,7 +62,8 @@ class WinWelcomeScreen(Screen):
                 ui.icon("winpc", 32),
                 ui.stack(
                     ui.text("Set Up Classic Windows PC", "emphasis"),
-                    ui.text("Step 1 of 2 · Welcome & Software License Notice", "small"),
+                    ui.text("Confirm the Windows download" if self.on_accepted else
+                            "Step 1 of 2 · Welcome & Software License Notice", "small"),
                 ),
             ),
             ui.text(
@@ -135,6 +133,10 @@ class WinWelcomeScreen(Screen):
             if not self.wiz.copyright_accepted:
                 self.error = "Please accept the Copyright & Software License Notice to continue."
                 await self.panel.refresh()
+                return
+            if self.on_accepted:
+                self.panel.win_oobe_active = False
+                await self.on_accepted()
                 return
             await self.panel.show(
                 WinEditionPickerScreen(self.panel, back=lambda: self.panel.show(self), wiz=self.wiz)
@@ -257,7 +259,7 @@ class WinEditionPickerScreen(Screen):
         rows.append(ui.row(
             self.BLANK_KEY,
             "Blank Windows PC Disk…",
-            "Create an empty disk and install Windows from your own CD or ISO",
+            "Install from your own CD or ISO",
             "disk",
             checked=(self.selected == self.BLANK_KEY),
         ))
@@ -384,35 +386,43 @@ class WinEditionPickerScreen(Screen):
             }
             title = f"Installing {it.entry['name']}"
 
-        await self.panel.show(
-            WinInstallProgressScreen(
-                self.panel,
-                spec=spec,
-                title=title,
-                back=lambda: self.panel.show(self),
-                on_done=self._on_import_done,
+        self.error = None
+        try:
+            progress = WinInstallProgressScreen(
+                self.panel, spec=spec, title=title,
+                back=lambda: self.panel.show(self), on_done=self._on_import_done,
             )
-        )
+        except Busy:
+            self.error = "RetroBoot is busy. Wait for the current operation to finish, then try again."
+            await self.panel.refresh()
+            return
+        await self.panel.show(progress)
 
     async def _on_import_done(self, job) -> None:
-        if job.state == SUCCEEDED and isinstance(job.result, dict) and job.result.get("machine"):
-            mid = job.result["machine"]["id"]
+        mid = job.result.get("machine") if isinstance(job.result, dict) else None
+        if job.state == SUCCEEDED and isinstance(mid, str) and mid:
             await self._activate_and_finish(mid, blank=False)
         else:
-            self.error = job.error or "Windows installation did not complete."
+            self.error = job.message or "Windows installation did not complete."
             await self.panel.show(self)
 
     async def _activate_and_finish(self, machine_id: str, *, blank: bool) -> None:
         app = self.app
+        from .controller import StartFromCD, StartupDisk
+
+        if app.supervisor.active:
+            # Installing a second PC leaves the current guest and startup choice
+            # alone. Startup Disk offers Use This PC and an explicit restart.
+            self.panel.win_oobe_active = False
+            await self.panel.show(StartupDisk(self.panel, back=self.panel.show_recovery, selected=machine_id))
+            return
         ctx = app.validation_context()
-        if not app.supervisor.active:
-            app.settings.set_desired_and_applied({"machine.active": machine_id}, ctx)
-            await app.apply_engine.apply_restart_keys(["machine.active"])
+        app.settings.set_desired_and_applied({"machine.active": machine_id}, ctx)
+        await app.apply_engine.apply_restart_keys(["machine.active"])
         if callable(getattr(app, "complete_oobe", None)):
             app.complete_oobe()
         self.panel.win_oobe_active = False
         if blank:
-            from .controller import StartFromCD, StartupDisk
             sd = StartupDisk(self.panel, back=self.panel.show_recovery, selected=machine_id)
             await self.panel.show(StartFromCD(self.panel, machine_id, sd))
             return
@@ -426,11 +436,11 @@ class WinEditionPickerScreen(Screen):
         if job.state == SUCCEEDED:
             await self.panel.close(to_guest=True)
         elif job.state == FAILED:
-            await self.panel.show_recovery(job.error or "Windows could not start.")
+            await self.panel.message("stop", "Windows could not start.", job.message, then=self.panel.show_recovery)
 
 
 class WinInstallProgressScreen(Screen):
-    """Download & extraction screen using ``TransferMeter`` for Windows OOBE."""
+    """Show the import job’s download and extraction progress, including the catalog transfer rate."""
 
     doc_id = "win-oobe-install"
     ui_theme = "win98"
@@ -445,15 +455,13 @@ class WinInstallProgressScreen(Screen):
         self.title = title
         self.back = back
         self.on_done = on_done
-        self.meter = TransferMeter()
         self.job = self.app.import_job(spec, origin="panel")
-        self.status_text = "Starting download…"
         self._handled = False
         self.panel.win_oobe_active = True
 
     def doc(self) -> dict:
-        prog = float(getattr(self.job, "progress", 0.0) or 0.0)
-        msg = getattr(self.job, "message", None) or self.status_text
+        prog = self.job.progress
+        msg = ui.format_job_status(prog, self.job.message or "Starting installation…")
         items = [
             ui.columns(
                 ui.icon("winpc", 32),
@@ -463,26 +471,20 @@ class WinInstallProgressScreen(Screen):
                 ),
             ),
             ui.progress(prog),
-            ui.buttons(ui.btn("cancel", "Cancel", disabled=not getattr(self.job, "cancellable", False))),
+            ui.buttons(ui.btn("cancel", "Cancel", disabled=not self.job.cancellable)),
         ]
         return ui.window(self.doc_id, self.title, items, width=480)
 
     async def on_tick(self) -> None:
         if self._handled:
             return
-        if self.job.done:
+        if self.job.done.is_set():
             self._handled = True
             await self.on_done(self.job)
             return
-        # Update rate/ETA summary when bytes progress is attached to job
-        done_b = getattr(self.job, "bytes_done", None)
-        total_b = getattr(self.job, "bytes_total", None)
-        if isinstance(done_b, int) and isinstance(total_b, int) and total_b > 0:
-            rate = self.meter.update(done_b)
-            self.status_text = format_transfer_progress(done_b, total_b, rate)
         await self.panel.refresh()
 
     async def action(self, id: str, values: dict) -> None:
-        if id == "cancel" and getattr(self.job, "cancellable", False):
-            self.job.cancel()
+        if id == "cancel" and not self._handled and self.app.jobs.cancel(self.job, "Windows download stopped."):
+            self._handled = True
             await self.back()

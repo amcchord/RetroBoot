@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "x86",
   "package": "linux-x86",
-  "package_revision": "r3",
+  "package_revision": "r4",
   "target_list": "i386-softmmu",
   "binary": "qemu-system-i386",
   "note": "x86 PC (i440FX/PIIX4 & Q35) emulator package for Windows 3.11/95/98 SE. Uses pinned QEMU 11.0.2 and ClassicMac pins with RetroBoot display backend, TCG hot-data/notdirty fast paths, 3dfx Voodoo 2 PCI (121a:0002, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux), rb-wifi-pci (ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873), rb-battery (0x5300 I/O + power.sock), quiet SeaBIOS (APM 1.2), and ACPI SSDT.",
@@ -152,6 +152,15 @@
         "include/hw/misc/rb_display.h",
         "ui/retroboot.c"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-es1370.patch",
+      "sha256": "a71dc94b8c18adf22d01792177a4c9af2202d5fa96e8f935e67a44838787a458",
+      "shared_with_ppc": false,
+      "purpose": "Preserve ES1370 sample-rate and interrupt settings across Windows AudioPCI byte and word register writes",
+      "files": [
+        "hw/audio/es1370.c"
+      ]
     }
   ],
   "firmware": {
@@ -216,6 +225,7 @@
     "x86-battery-1",
     "x86-seabios-quiet-apm-1",
     "x86-acpi-battery-1",
-    "rb-display-1"
+    "rb-display-1",
+    "x86-es1370-subword-1"
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate and verify all 47 user-manual screenshots under docs/images/manual/.
+"""Generate and verify user-manual screenshots under docs/images/manual/.
 
 Sources:
   - Group A (19 images): live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
@@ -15,6 +15,9 @@ Sources:
     presenter/ui/build-make/rbui-render (Apple Platinum + Iconfactory Copland via
     RBUI_ASSETS when --platinum-bundle is present, 960x540, checkerboard,
     --no-cursor) cropped to window bounds + 32 px checkerboard padding.
+  - Groups E and F (7 images each): local Windows panels/feedback and browser
+    captures with synthetic guest data and the private Windows 98 icon bundle.
+    Build the renderer with make -C presenter/ui before capturing group E.
 
 Run from the worktree root:
     python3 docs/manual/scripts/capture_manual_shots.py
@@ -226,15 +229,15 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "3.4.2/qa-350-step1.png"),
+    ("installer-welcome.png", "7.1.1/audit/vm360-ship-welcome.png"),
     ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
     ("installer-disk.png", "3.4.2/qa-350-disk.png"),
-    ("installer-erase.png", "3.4.2/qa-350-erase.png"),
-    ("installer-macs.png", "3.4.2/qa-350-macs.png"),
-    ("installer-display.png", "3.4.0/qa-348-tz-actual.png"),
-    ("installer-timezone.png", "3.4.0/qa-348-tz-screen.png"),
-    ("installer-progress.png", "3.4.2/qa-350-inst-dl.png"),
-    ("installer-done.png", "3.4.2/qa-350-inst2.png"),
+    ("installer-erase.png", "7.1.1/audit/vm360-ship-erase.png"),
+    ("installer-macs.png", "7.1.1/audit/vm360-ship-systems.png"),
+    ("installer-display.png", "7.1.1/audit/vm360-ship-display.png"),
+    ("installer-timezone.png", "7.1.1/audit/vm360-ship-timezone.png"),
+    ("installer-progress.png", "7.1.1/audit/vm360-ship-progress.png"),
+    ("installer-done.png", "7.1.1/audit/vm360-ship-check.png"),
     ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
@@ -317,6 +320,14 @@ GROUP_C_SHOTS = [
     ("web-phone-overview.png", "/#/overview", (390, 844), 2, True),
 ]
 
+GROUP_F_SHOTS = [
+    (f"web-win98-{page}.png", f"/#/{page}", (1280, 820), 2, True)
+    for page in ("overview", "machine", "network", "storage", "display")
+] + [
+    ("web-win98-mobile.png", "/#/overview", (390, 844), 2, True),
+    ("web-win98-pairing.png", "/#/overview", (1280, 820), 2, False),
+]
+
 HEADLESS_SHELL_GLOBS = [
     "~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-*/headless_shell",
     "~/.cache/ms-playwright/chromium_headless_shell-*/chrome-*/headless_shell",
@@ -364,13 +375,27 @@ def resolve_platinum_bundle(cli_arg: str | None = None) -> Path | None:
     return None
 
 
+def resolve_win98_bundle(cli_arg: str | None = None) -> Path | None:
+    candidates = [Path(cli_arg)] if cli_arg else [
+        *(Path(os.environ[k]) for k in ("RB_WIN98_BUNDLE", "RBUI_WIN98_ASSETS") if os.environ.get(k)),
+        MAIN_REPO / "private" / "win98-bundle",
+        WORKTREE / "private" / "win98-bundle",
+    ]
+    for candidate in candidates:
+        if (candidate / "manifest.json").is_file() and (candidate / "icons").is_dir():
+            return candidate.resolve()
+    if cli_arg:
+        raise SystemExit(f"--win98-bundle directory missing manifest.json or icons: {cli_arg}")
+    return None
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
 
-def build_manual_mock(platinum_bundle: Path | None = None):
+def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | None = None):
     sys.path.insert(0, str(WORKTREE / "web" / "dev"))
     import mock_server  # noqa: E402
     from retroboot import schema as hschema  # noqa: E402
@@ -382,6 +407,41 @@ def build_manual_mock(platinum_bundle: Path | None = None):
         "--quiet",
     ])
     args.platinum = str(platinum_bundle) if platinum_bundle else None
+    if win98_bundle:
+        from retroboot import __version__
+
+        # The existing public desktop screenshot contains no device or account data.
+        desktop = (WORKTREE / "docs" / "images" / "manual" / "win98-deluxe-desktop.png").read_bytes()
+
+        class ManualPC(mock_server.Mock):
+            def screenshot(self, what):
+                return desktop
+
+            def status_json(self):
+                status = super().status_json()
+                status["host"]["version"] = status["versions"]["RetroBoot"] = __version__
+                return status
+
+            def network_json(self):
+                status = super().network_json()
+                status["guest"]["adapter"] = "AMD PCnet"
+                return status
+
+        args.theme, args.win98 = "win98", str(win98_bundle)
+        m = ManualPC(args)
+        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v3")
+        m.desired["display.guest_size"] = m.applied["display.guest_size"] = "1024x768"
+        m.catalog = [e for e in m.catalog if e.get("machine_family") == "winpc"]
+        for entry in m.catalog:
+            entry["name"] = entry["name"].removesuffix(" (mock)")
+            if entry.get("machine") == "win98se":
+                entry["id"] = "win-98-deluxe-v3"
+
+        class ManualPCHandler(mock_server.Handler):
+            mock = m
+
+        return mock_server, m, ManualPCHandler
+
     m = mock_server.Mock(args)
 
     now = mock_server.now()
@@ -862,12 +922,13 @@ def capture_web(chrome: str, url: str, out: Path, size: tuple[int, int], scale: 
         subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
 
 
-def build_group_c(platinum_bundle: Path | None = None) -> None:
-    label = f"Platinum bundle: {platinum_bundle}" if platinum_bundle else "built-in Platinum fallback"
-    print(f"=== Group C: 6.2.0 Web Management UI Screenshots ({label}) ===")
+def capture_web_group(platinum_bundle: Path | None = None, win98_bundle: Path | None = None) -> None:
+    group, shots = ("F", GROUP_F_SHOTS) if win98_bundle else ("C", GROUP_C_SHOTS)
+    label = win98_bundle or platinum_bundle or "built-in Platinum fallback"
+    print(f"=== Group {group}: Web Management UI Screenshots ({label}) ===")
     chrome = find_chrome()
     print(f"  Using browser: {chrome}")
-    mock_server, m, handler_cls = build_manual_mock(platinum_bundle=platinum_bundle)
+    mock_server, m, handler_cls = build_manual_mock(platinum_bundle, win98_bundle)
     port = free_port()
 
     with tempfile.TemporaryDirectory(prefix="rb-manual-tls-") as td:
@@ -889,20 +950,21 @@ def build_group_c(platinum_bundle: Path | None = None) -> None:
                 except OSError:
                     time.sleep(0.1)
 
-            for out_name, route, size, scale, paired in GROUP_C_SHOTS:
-                # Highlight Power Mac G5 + ATI Radeon 9800 on Machine & Display captures
-                active_for_shot = "osx-tiger" if out_name in ("web-machine.png", "web-display.png") else "os922-mega-deluxe-v7"
-                m.desired["machine.active"] = active_for_shot
-                m.applied["machine.active"] = active_for_shot
+            for out_name, route, size, scale, paired in shots:
+                if not win98_bundle:
+                    # Highlight Power Mac G5 + ATI Radeon 9800 on Machine & Display captures
+                    active = "osx-tiger" if out_name in ("web-machine.png", "web-display.png") else "os922-mega-deluxe-v7"
+                    m.desired["machine.active"] = m.applied["machine.active"] = active
+                login = "__mock/login?name=Desk%20PC&" if win98_bundle else "__mock/login?"
                 url = (
-                    f"{base}/__mock/login?next={urllib.parse.quote(route, safe='')}"
+                    f"{base}/{login}next={urllib.parse.quote(route, safe='')}"
                     if paired
                     else f"{base}{route}"
                 )
                 dst = OUT_DIR / out_name
                 capture_web(chrome, url, dst, size, scale)
                 w, h = verify_png(dst)
-                print(f"  [C-web ] {out_name:34s} <- {route:15s} ({w}x{h}, scale={scale})")
+                print(f"  [{group}-web ] {out_name:34s} <- {route:15s} ({w}x{h}, scale={scale})")
         finally:
             httpd.shutdown()
             httpd.server_close()
@@ -1574,7 +1636,83 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-def verify_all() -> None:
+GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup")
+
+
+async def generate_group_e_docs(doc_dir: Path) -> None:
+    """Real panel documents on a synthetic PC. No guest or host identifiers."""
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    sys.path[:0] = [str(WORKTREE / "hostd"), str(WORKTREE / "hostd" / "tests")]
+    from test_310_panel import _FakeApp, _FakeMachine
+    from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
+    from retroboot.panel.win_oobe import WinWelcomeScreen
+
+    machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
+    machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
+    machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v3"}
+    app = _FakeApp(doc_dir / "hostd", machines=[machine])
+    app.active_ui_theme = lambda: "win98"
+    app.platform.model = "RetroBoot PC"
+    app.bluetooth.capable = lambda: True
+    app.laptop = SimpleNamespace(can_mute=True, muted=False)
+    app.settings.set_desired_and_applied({"machine.active": machine.id, "printer.enabled": True})
+    sup = app.supervisor
+    sup.machine, sup.family, sup.active, sup.state = machine, machine.family, True, "running"
+    sup.failure = None
+    sup.guest_surface = (800, 600)
+    sup._guest_load = lambda: SimpleNamespace(busy=lambda *_: 0.12)
+
+    panel = Panel(app)
+    home = RetroBootWindow(panel)
+    home.selected = "disk"
+    home.cpu.sample = lambda: 0.41
+    printers = Printers(panel)
+    printers.cups_available = True
+    screens = {
+        "dialog": home,
+        "display": DisplaySound(panel),
+        "sound": DisplaySound(panel, page="sound"),
+        "keyboard": DisplaySound(panel, page="keyboard"),
+        "bundle": printers,
+        "setup": WinWelcomeScreen(panel),
+    }
+    with (patch("retroboot.panel.controller.hostinfo.processor_name", return_value="Intel Core"),
+          patch("retroboot.panel.controller.os.cpu_count", return_value=4),
+          patch("retroboot.panel.controller.hostinfo.memory_text", return_value="4 GB")):
+        for name in GROUP_E_PANELS:
+            doc = screens[name].doc()
+            doc["theme"] = panel._doc_theme(screens[name])
+            (doc_dir / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+
+
+def build_group_e(platinum_bundle: Path | None, win98_bundle: Path) -> None:
+    print(f"=== Group E: Local Windows Panel Renders ({win98_bundle}) ===")
+    if not RBUI_RENDER.is_file():
+        raise SystemExit(f"Missing rbui-render binary: {RBUI_RENDER}")
+    env = dict(os.environ, RBUI_WIN98_ASSETS=str(win98_bundle))
+    if platinum_bundle:
+        env["RBUI_ASSETS"] = str(platinum_bundle)
+    with tempfile.TemporaryDirectory(prefix="rb-manual-win98-") as td:
+        doc_dir = Path(td)
+        asyncio.run(generate_group_e_docs(doc_dir))
+        for name in GROUP_E_PANELS:
+            dst = OUT_DIR / f"win98-panel-{name}.png"
+            desc = json.loads(subprocess.check_output([
+                str(RBUI_RENDER), str(doc_dir / f"{name}.json"), str(dst),
+                "--size", "640x480", "--no-cursor", "--describe",
+            ], env=env, text=True))
+            x, y, w, h = desc["window"]
+            if verify_png(dst) != (640, 480) or x < 0 or y < 0 or x + w > 640 or y + h > 480:
+                raise SystemExit(f"Panel does not fit at 640x480: {name}")
+            print(f"  [E-rbui] {dst.name:34s} window={w}x{h}")
+        dst = OUT_DIR / "win98-feedback-osd.png"
+        subprocess.run([str(RBUI_RENDER), "volume:70", str(dst), "--theme", "win98"], env=env, check=True)
+        print(f"  [E-rbui] {dst.name:34s} volume={verify_png(dst)}")
+
+
+def verify_all(include_windows: bool = True) -> None:
     expected = (
         [name for name, _ in GROUP_A_DIALOGS]
         + [name for name, _ in GROUP_A_FULL]
@@ -1595,7 +1733,11 @@ def verify_all() -> None:
             "pippin-applejack-buttons.png",
         ]
     )
-    assert len(expected) == 47, f"Expected 47 outputs, got {len(expected)}"
+    if include_windows:
+        expected += [f"win98-panel-{name}.png" for name in GROUP_E_PANELS]
+        expected += ["win98-feedback-osd.png"] + [name for name, *_ in GROUP_F_SHOTS]
+    count = 61 if include_windows else 47
+    assert len(expected) == count, f"Expected {count} outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name
         if not p.is_file():
@@ -1608,23 +1750,33 @@ def verify_all() -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--group", choices=["a", "c", "d"], help="Run only one group (default: all)")
+    ap.add_argument("--group", choices=["a", "c", "d", "e", "f"], help="Run only one group (default: all)")
     ap.add_argument(
         "--platinum-bundle",
         help="Path to Apple Platinum + Iconfactory Copland bundle (default: RB_PLATINUM_BUNDLE / RBUI_ASSETS / private/platinum-bundle)",
     )
+    ap.add_argument("--win98-bundle", help="Windows icon bundle (RB_WIN98_BUNDLE / RBUI_WIN98_ASSETS / private/win98-bundle)")
     args = ap.parse_args()
     platinum_bundle = resolve_platinum_bundle(args.platinum_bundle)
+    win98_bundle = resolve_win98_bundle(args.win98_bundle)
+    if not win98_bundle and args.group in ("e", "f"):
+        raise SystemExit("Windows captures need --win98-bundle or private/win98-bundle")
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.group in (None, "a"):
         build_group_a()
     if args.group in (None, "c"):
-        build_group_c(platinum_bundle=platinum_bundle)
+        capture_web_group(platinum_bundle)
     if args.group in (None, "d"):
         build_group_d(platinum_bundle=platinum_bundle)
+    if win98_bundle and args.group in (None, "e"):
+        build_group_e(platinum_bundle, win98_bundle)
+    if win98_bundle and args.group in (None, "f"):
+        capture_web_group(platinum_bundle, win98_bundle)
     if args.group is None:
-        verify_all()
+        if not win98_bundle:
+            print("Skipping Windows screenshots because the private icon bundle is unavailable.")
+        verify_all(include_windows=bool(win98_bundle))
 
 
 if __name__ == "__main__":

@@ -35,8 +35,8 @@ void rb_osx_report_move(int32_t cx, int32_t cy, double *px, double *py);
  * moves for them taken off `pending`; `frac` keeps the fractional counts.
  * False (nothing to send) while less than half a pixel is pending. */
 bool rb_osx_next_report(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t *cx, int32_t *cy);
-/* Direct (1:1 pixel, uncurved) relative step toward `pending` for Classic relative
- * guests (ADB / quadrature / Pippin), bounded to [-max_step, max_step] per report. */
+/* Direct relative step for ADB, quadrature and PS/2. The residual of at
+ * most half a pixel per axis carries over until the next input. */
 bool rb_pointer_rel_step(struct rb_pointer_delta *pending, struct rb_pointer_delta *frac, int32_t max_step,
                          int32_t *cx, int32_t *cy);
 
@@ -59,6 +59,7 @@ struct rb_guest;
 /* Guest pointer routing state shared between presenter.c and unit tests. */
 struct rb_pointer_router {
     bool classic_guest;
+    bool winpc; /* PS/2 fallback on Win3.11/95, never the Jaguar transfer curve */
     bool legacy_mouse;
     bool relative_supported;
     bool relative_pointer;
@@ -81,6 +82,9 @@ static inline bool rb_pointer_abs_as_relative(const struct rb_pointer_router *r)
     return r->relative_only && r->relative_pointer;
 }
 
+void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative);
+bool rb_pointer_router_report(const struct rb_pointer_router *r, struct rb_pointer_delta *pending,
+                              struct rb_pointer_delta *frac, int32_t *x, int32_t *y);
 void rb_pointer_router_set_classic(struct rb_pointer_router *r, bool classic_guest);
 void rb_pointer_router_set_legacy_mouse(struct rb_pointer_router *r, bool legacy_mouse);
 void rb_pointer_router_clamp(struct rb_pointer_router *r, int guest_w, int guest_h, bool has_surface);

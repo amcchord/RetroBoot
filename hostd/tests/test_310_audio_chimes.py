@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import helpers
 from retroboot import audio, graphics, pointer, schema
 from retroboot.config import Config, Paths
+from retroboot.launcher import Launcher
 from retroboot.machines import MachineRegistry
 from retroboot.network import AudioMixer
 from retroboot.supervisor import Supervisor
@@ -197,7 +199,7 @@ class StartupChimeTests(unittest.TestCase):
                 chimes_dir=root / "empty-chimes",
                 run_dir=root / "run",
                 run=lambda *a, **kw: SimpleNamespace(returncode=1, stdout=""),
-                popen=lambda cmd, **kw: spawned.append(cmd) or SimpleNamespace(pid=1),
+                popen=lambda cmd, **kw: spawned.append(cmd) or SimpleNamespace(pid=1, wait=lambda timeout: 0),
             )
             self.assertTrue(res["ok"])
             self.assertEqual(res["player"], "aplay")
@@ -209,8 +211,79 @@ class StartupChimeTests(unittest.TestCase):
             self.assertFalse(bad["ok"])
             self.assertIn("not available", bad["error"])
 
+    def test_sound_reports_busy_player_timeout_and_muted_output(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "os9.wav").write_bytes(b"Mac chime fixture")
+            player = Mock()
+            spawn = Mock(return_value=player)
+            args = dict(audio_out={"kind": "bluetooth", "pw_sink": "bluez_output.AA.1"},
+                        chimes_dir=root, run_dir=root, popen=spawn, which=lambda name: name)
+            player.wait.return_value = 0
+            result = audio.test_sound(family="winpc", **args)
+            self.assertTrue(result["ok"])
+            self.assertEqual(Path(result["file"]).read_bytes(), audio._test_beep_wav())
+            self.assertIsNone(audio.resolve_chime_name("winpc", "os9"))
+            player.wait.return_value = 1
+            self.assertFalse(audio.test_sound(**args)["ok"])
+            self.assertEqual(spawn.call_args.args[0][-1], str(root / "os9.wav"))
+            player.wait.side_effect = [subprocess.TimeoutExpired("player", 6), -9]
+            self.assertFalse(audio.test_sound(**args)["ok"])
+            player.kill.assert_called_once()
+            player.wait.assert_called_with(timeout=1)
+            spawn.reset_mock()
+            self.assertFalse(audio.test_sound(volume=0, **args)["ok"])
+            self.assertFalse(audio.test_sound(muted=True, **args)["ok"])
+            spawn.assert_not_called()
+
 
 class Supervisor310IntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selected_bluetooth_sink_reaches_only_the_guest_process(self):
+        with helpers.scratch()[0] as td:
+            root = Path(td).resolve()
+            helpers.make_package(root)
+            helpers.make_machine(root)
+            paths = Paths(root)
+            paths.ensure()
+            m = MachineRegistry(paths).get("mac-os-9")
+            sink = "bluez_output.AA_BB_CC_DD_EE_FF.1"
+            out = {"kind": "bluetooth", "pw_sink": sink, "alsa": "pulse", "device": None, "card_id": None}
+            app, _, _, _ = _fake_supervisor_app(root, m, audio_out=out, settings_vals={"audio.startup_chime": "off"})
+            sup = Supervisor(app)
+            app.supervisor = sup
+            sup.prepare_disk = AsyncMock(return_value=None)
+            sup.mac_cities = AsyncMock(return_value=None)
+            sup.usb_pointer = AsyncMock(return_value=(False, None))
+            app.runner = SimpleNamespace(start=AsyncMock(side_effect=RuntimeError("stop at launch")))
+            await sup._start_locked("boot")
+            spec = json.loads(paths.argv_json.read_text())
+            self.assertEqual(spec["audio_pulse_sink"], sink)
+            self.assertIn("alsa,id=snd0,out.dev=pulse", spec["argv"])
+            spec["run_as"] = None
+            for value, expect in ((sink, sink), ("bluez_sink.12_34.a2dp_sink", "bluez_sink.12_34.a2dp_sink"),
+                                  ("bluez_output.bad\nname", None), ("other", None), (None, None)):
+                with self.subTest(sink=value), patch("retroboot.launcher.asyncio.create_subprocess_exec",
+                        new=AsyncMock(side_effect=OSError("stop at Popen"))) as spawn:
+                    launcher = Launcher(dict(spec, audio_pulse_sink=value), app.lifecycle, verify=False)
+                    await launcher.run()
+                    self.assertEqual(spawn.call_args.kwargs["env"].get("PULSE_SINK"), expect)
+
+    async def test_automatic_sound_test_uses_guest_selection_and_mute(self):
+        with helpers.scratch()[0] as td:
+            root = Path(td).resolve()
+            helpers.make_machine(root)
+            m = MachineRegistry(Paths(root)).get("mac-os-9")
+            app, _, _, _ = _fake_supervisor_app(root, m)
+            sup = Supervisor(app)
+            out = {"alsa": "plughw:CARD=USB,DEV=1"}
+            app.choose_audio_output = Mock(return_value=out)
+            app.mixer.muted = True
+            with patch("retroboot.audio.test_sound", return_value={"ok": False}) as test:
+                await sup.test_sound("auto")
+                app.choose_audio_output.assert_called_once_with("auto")
+                self.assertEqual(test.call_args.kwargs["audio_out"], out)
+                self.assertTrue(test.call_args.kwargs["muted"])
+
     async def test_x86_mixer_reprobes_on_output_change_and_passes_osx_48k(self):
         with helpers.scratch()[0] as td:
             root = Path(td).resolve()
@@ -247,7 +320,7 @@ class Supervisor310IntegrationTests(unittest.IsolatedAsyncioTestCase):
 
             def stop_at_spec(machine, argv, *a, **kw):
                 launched.append(argv)
-                return {"session": "s1", "argv": argv}
+                return {"session": "s1", "argv": argv, "sockets": []}
 
             with patch("retroboot.supervisor.launch_spec", side_effect=stop_at_spec):
                 await sup._start_locked("test")

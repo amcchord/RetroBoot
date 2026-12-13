@@ -168,7 +168,7 @@ class ReplaceTests(PiInstallerBase):
         self.assertEqual(self.rows()["/dev/mmcblk0#free-space"]["detail"], "25 GB with RetroBoot, after the installer")
         self.fp.click("continue", {"disk": "/dev/mmcblk0#free-space"})
         await self.doc("installer-erase", "Replace RetroBoot on this SD card?")
-        self.assertIn("permanently erased, with its Macs, documents and settings", self.text())
+        self.assertIn("permanently erased, with its systems, documents and settings", self.text())
         self.assertIn("Erase and Continue", self.text())
 
 

@@ -197,6 +197,13 @@ static void test_display_messages(void)
     CHECK_EQ(fb[3 * 16 + 5], 0x00aabbccu);
     CHECK_EQ(fb[4 * 16 + 4], 0x00ffffffu); /* (2,2) opaque white */
     CHECK(fb[4 * 16 + 2] != 0x00406080u && fb[4 * 16 + 2] != 0x00ffffffu); /* (1,2) alpha=0x80 blended */
+    /* A one-pixel hotspot requested at the bottom-right screen edge
+     * must still be visible when the guest is wider than the display. */
+    CHECK_EQ(rb_layout_compute(&l, 16, 16, 32, 32, RB_SCALING_FIT), 0);
+    rb_layout_screen_to_src(&l, 15, 15, &g.mouse_x, &g.mouse_y);
+    CHECK(g.mouse_x == 31 && g.mouse_y == 31);
+    rb_cursor_compose(&l, fb, 16, &g, l.dst);
+    CHECK_EQ(fb[15 * 16 + 15], 0x00aabbccu);
     rb_layout_free(&l);
 
     uint8_t out[16];

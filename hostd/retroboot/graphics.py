@@ -514,6 +514,7 @@ class Graphics:
         self.app = app
         self._probe_task: asyncio.Task | None = None
         self.running: str | None = None          # the card of the running session
+        self.running_winpc_gl = False
         self.running_g5: dict | None = None      # resolved G5 card/GL state of the running session
         self._pushed_startup: tuple | None = None
 
@@ -764,8 +765,8 @@ class Graphics:
         """display_config guest_size override: ATI's startup mode while the card is the
         one Mac OS starts (or runs) with; None keeps the standard target."""
         m = self.app.supervisor.active_machine()
-        if getattr(m, "osx", False) or getattr(m, "pippin", False):
-            return None    # Native OS X / Pippin owns its display mode; no classic 640×480 handoff.
+        if getattr(m, "osx", False) or getattr(m, "pippin", False) or getattr(m, "winpc", False):
+            return None    # These guests skip the classic Mac ATI handoff.
         card = self.running if self.app.supervisor.active and self.running else self.next_card()
         return list(STARTUP_SIZE) if card == ATI else None
 
@@ -862,18 +863,23 @@ class Graphics:
                 is_zero2w=is_zero,
                 pkg_features=winpc.package_features(x86_pkg) or None,
             )
-            running_card = self.running if self.app.supervisor.active else None
+            running_card = self.running if self.app.supervisor.active and self.running in ("cirrus", "std", "voodoo2") else None
+            card = running_card or r3d["card"]
+            use_gl = self.running_winpc_gl if running_card else r3d["gl"]
+            renderer = {"cirrus": "Cirrus GD5446", "std": "Standard VGA",
+                        "voodoo2": "3dfx Voodoo2 (OpenGL requested)" if use_gl else "3dfx Voodoo2 (Software)"}[card]
             return {
                 "capable": winpc.package_capable(x86_pkg),
                 "family": "winpc",
                 "mode": r3d["requested"],
                 "requested": r3d["requested"],
                 "effective": r3d["card"],
-                "card": r3d["card"],
+                "card": card,
                 "running": running_card,
-                "voodoo2_enabled": bool(r3d["enabled"]),
+                "voodoo2_enabled": card == "voodoo2",
+                "voodoo2_gl": use_gl,  # launch request, not proof of offload
                 "gl_available": bool(gl.get("ok")),
-                "renderer": gl.get("renderer") or r3d["renderer"],
+                "renderer": renderer,
                 "reason": r3d["reason"],
                 "available": winpc.PROFILES[winpc.profile_of(m)]["supports_3d"],
                 "unavailable_reason": None if winpc.PROFILES[winpc.profile_of(m)]["supports_3d"] else "win311",
@@ -1000,7 +1006,7 @@ class Graphics:
                     "level": "warning",
                     "message": f"{card_name} runs without 3D acceleration because {detail}.",
                 })
-        elif not getattr(m, "pippin", False):
+        elif not getattr(m, "pippin", False) and not getattr(m, "winpc", False):
             pkg = self._pkg_for(m)
             settings = machine_settings(self.app.settings.applied, m, pkg)
             why = why_not(settings, m, pkg)
@@ -1089,6 +1095,17 @@ class Graphics:
     def launched(self, card: str, *, g5_state: dict | None = None) -> None:
         self.running = card
         self.running_g5 = g5_state
+        self.running_winpc_gl = False
+
+    def launched_winpc(self, argv: list[str]) -> None:
+        """Retain the running configuration while edits await the next boot."""
+        for option, value in zip(argv, argv[1:]):
+            if option == "-device" and value.split(",", 1)[0] == "voodoo2":
+                self.launched("voodoo2")
+                self.running_winpc_gl = "gl=on" in value.split(",")
+                return
+        self.launched(next((value for option, value in zip(argv, argv[1:])
+                            if option == "-vga" and value in ("std", "cirrus")), "std"))
 
     # --- installing ATI's software (rbguestprep.ati) ---------------------------------
     def _ati_module(self):

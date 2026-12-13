@@ -285,6 +285,11 @@ class Paths:
         return self.run / "vnc.sock"
 
     @property
+    def guest_audio_sock(self) -> Path:
+        # Local QEMU audio extension, separate from the development display.
+        return self.run / "guest-audio.sock"
+
+    @property
     def lab_qmp(self) -> Path:
         return self.run / "qmp-lab.sock"
 

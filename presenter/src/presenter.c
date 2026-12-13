@@ -1625,10 +1625,9 @@ static void present(struct presenter *p)
     }
 }
 
-/* Mac OS X 10.2 has only a relative USB mouse: QEMU drops absolute positions
- * (POINTER_ABS), so they become moves from where earlier ones left its cursor.
- * Other guests keep their tablet even while QEMU's relative mode is active
- * (Mac OS 9's USB Overdrive mouse), so hostd's word and QEMU's must agree. */
+/* ADB, Jaguar and a PC without an active VMMouse driver need relative
+ * moves. Mac OS 9 with USB Overdrive and Win98 with a USB tablet keep
+ * absolute input even in relative mode, so hostd and QEMU must agree. */
 static bool abs_as_relative(const struct presenter *p)
 {
     return rb_pointer_abs_as_relative(&p->ptr);
@@ -1681,16 +1680,12 @@ static void rel_report(struct presenter *p)
         rel_reset(p);
         return;
     }
-    bool sent = p->ptr.classic_guest
-        ? rb_pointer_rel_step(&p->ptr.rel_pending, &p->ptr.rel_frac, RB_OSX_REPORT_MAX, &x, &y)
-        : rb_osx_next_report(&p->ptr.rel_pending, &p->ptr.rel_frac, &x, &y);
+    bool sent = rb_pointer_router_report(&p->ptr, &p->ptr.rel_pending, &p->ptr.rel_frac, &x, &y);
     if (sent)
         rb_guest_send_relative(&p->guest, x, y);
     struct rb_pointer_delta left = p->ptr.rel_pending, frac = p->ptr.rel_frac;
     int32_t nx, ny;
-    bool more = p->ptr.classic_guest
-        ? rb_pointer_rel_step(&left, &frac, RB_OSX_REPORT_MAX, &nx, &ny)
-        : rb_osx_next_report(&left, &frac, &nx, &ny);
+    bool more = rb_pointer_router_report(&p->ptr, &left, &frac, &nx, &ny);
     if (!more)
         rel_flush_buttons(p); /* QEMU keeps the order: the move, then the clicks */
     if (sent || p->rel_nbuttons > 0)
@@ -1704,7 +1699,7 @@ static void rel_timer_fn(void *data)
 
 static void guest_button_send(struct presenter *p, uint32_t b, bool down)
 {
-    if (abs_as_relative(p) && rb_timer_armed(p->rel_timer) && b < 128) {
+    if ((abs_as_relative(p) || p->rel_nbuttons) && rb_timer_armed(p->rel_timer) && b < 128) {
         if (p->rel_nbuttons == (int)sizeof p->rel_buttons) {
             rb_guest_send_button(&p->guest, p->rel_buttons[0] >> 1, p->rel_buttons[0] & 1);
             memmove(p->rel_buttons, p->rel_buttons + 1, sizeof p->rel_buttons - 1);
@@ -3359,13 +3354,7 @@ static void guest_event(void *data, const char *json, size_t len)
     const cJSON *event = cJSON_GetObjectItemCaseSensitive(obj, "event");
     const cJSON *relative = cJSON_GetObjectItemCaseSensitive(obj, "relative");
     if (cJSON_IsString(event) && !strcmp(event->valuestring, "pointer-mode") && cJSON_IsBool(relative)) {
-        p->ptr.relative_supported = true;
-        if (p->ptr.relative_pointer != cJSON_IsTrue(relative))
-            p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
-        if (!p->ptr.relative_pointer && cJSON_IsTrue(relative))
-            p->ptr.rel_at = (struct rb_pointer_delta){p->ptr.gx, p->ptr.gy}; /* the last absolute position */
-        p->ptr.relative_pointer = cJSON_IsTrue(relative);
-        p->ptr.relative_remainder = (struct rb_pointer_delta){0};
+        rb_pointer_router_mode(&p->ptr, cJSON_IsTrue(relative));
     }
     char *s = cJSON_PrintUnformatted(obj);
     tl_add(p, "guest_event", "%.100s", s ? s : "?");
@@ -5310,6 +5299,7 @@ static void apply_pippin_config(struct presenter *p, const struct rb_set_config_
     if (cfg->has_guest_family && cfg->guest_family != p->guest_family) {
         int prev_style = effective_startup_style(p);
         p->guest_family = cfg->guest_family;
+        p->ptr.winpc = p->guest_family == RB_FAMILY_WINPC;
         if (p->gamepad_mode != RB_GAMEPAD_PIPPIN && p->guest_family != RB_FAMILY_PIPPIN && p->pippin_kbd_mask) {
             memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
             p->pippin_kbd_mask = 0;

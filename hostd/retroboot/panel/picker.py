@@ -1,4 +1,4 @@
-"""Installer: "Choose Macs to Install" (ARCHITECTURE section 8).
+"""Installer: "Choose Systems to Install" (ARCHITECTURE section 8).
 
 One checkable list of every Mac the installer can put on the disk, by source:
 
@@ -612,8 +612,8 @@ class ChooseMacs(Screen):
                 for c in vis]
         rows += self.status_rows()
         if not rows:
-            rows = [ui.row("status:none", "Looking for Macs…" if ps.status["disc"]["state"] == "loading"
-                           else "No Macs found", None, "mac", checked=False, disabled=True)]
+            rows = [ui.row("status:none", "Looking for systems…" if ps.status["disc"]["state"] == "loading"
+                           else "No systems found", None, "mac", checked=False, disabled=True)]
         if not ps.get(self.selected) or not any(c.key == self.selected for c in vis):
             self.selected = (ps.recommended if (ps.get(ps.recommended) and any(c.key == ps.recommended for c in vis))
                              else (vis[0].key if vis else None))
@@ -638,7 +638,7 @@ class ChooseMacs(Screen):
                 ui.text(b_desc + ui.human_bytes(base.size), "small"),
             ]))
             lib_n = len(ps.all())
-            items.append(ui.checkbox("library", f"Browse all {lib_n} Library Macs", show_lib))
+            items.append(ui.checkbox("library", f"Browse all {lib_n} systems", show_lib))
 
         if show_lib:
             if has_os_filter:
@@ -648,10 +648,10 @@ class ChooseMacs(Screen):
                 ]
                 total_sel = len(chosen)
                 os_options.append(("all", f"All Versions ({total_sel} selected)" if total_sel else "All Versions"))
-                items.append(ui.text("Choose the Macs to install. Switch OS versions below, then click any Mac to check or uncheck it."))
+                items.append(ui.text("Choose an operating system, then select the editions to install."))
                 items.append(ui.popup("os_group", "OS Version:", os_options, self.os_filter))
             else:
-                items.append(ui.text("Choose the Macs to install. Click a Mac or press Space to check or uncheck it."))
+                items.append(ui.text("Click a system or press Space to select it for installation."))
             items.append(ui.lst("macs", rows, sel, rows=5 if hero_shown else 6, activate="click"))
             if ps.has_older():
                 items.append(ui.checkbox("older", "Show older versions", ps.show_older))
@@ -665,24 +665,21 @@ class ChooseMacs(Screen):
         room = room_for_macs(d)
         need = ps.needed()
         if not chosen:
-            items.append(ui.text("Choose a Mac now, or add one after installing RetroBoot."))
+            items.append(ui.text("Choose a system now, or add one after installing RetroBoot."))
         elif need > room:
-            items.append(ui.text(f"These Macs need {ui.human_bytes(need)}, but “{d['model']}” has room for "
-                                 f"{ui.human_bytes(room)}. Uncheck a Mac or choose a larger disk.", "emphasis"))
+            items.append(ui.text(f"These systems need {ui.human_bytes(need)}, but “{d['model']}” has room for "
+                                 f"{ui.human_bytes(room)}. Uncheck a system or choose a larger disk.", "emphasis"))
         else:
             n = len(chosen)
             dl = ps.download_bytes()
-            items.append(ui.text(f"{n} Mac{'s' if n != 1 else ''}: {ui.human_bytes(need)} of "
+            items.append(ui.text(f"{n} system{'s' if n != 1 else ''}: {ui.human_bytes(need)} of "
                                  f"{ui.human_bytes(room)} available on “{d['model']}”"
                                  + (f", {ui.human_bytes(dl)} to download during installation." if dl else "."),
                                  "small"))
         for note in self.notes():
             items.append(ui.text(note, "small"))
-        from .oobe import pippin_supported
-        pip_ok, _ = pippin_supported(self.app)
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
-                                ui.btn("host-only", "Install RetroBoot Only…"),
-                                ui.btn("pippin-oobe", "Set Up Mac or Pippin…") if pip_ok else None))
+                                ui.btn("host-only", "Install RetroBoot Only…")))
         sel_c = ps.get(sel)
         buttons = []
         if show_lib and sel_c is not None:
@@ -695,7 +692,7 @@ class ChooseMacs(Screen):
         buttons += [ui.btn("back", "Back"),
                     ui.btn("continue", "Continue", default=True, disabled=not chosen or need > room)]
         items.append(ui.buttons(*buttons))
-        return ui.window(self.doc_id, "Choose Macs to Install", items, width=540)
+        return ui.window(self.doc_id, "Choose Systems to Install", items, width=540)
 
     async def on_tick(self):
         if self._online_check or "offline" not in (self.ps.status["lab"]["state"], self.ps.status["catalog"]["state"]):
@@ -760,15 +757,7 @@ class ChooseMacs(Screen):
                 await p.show(self)
                 await ps.load_hosted()
             await p.show(ImageServers(p, back))
-        elif id == "host-only":
-            ps.checked.clear()          # RetroBoot alone: the Mac comes later (first-time setup)
-            ps.touched = True
-            ps._fix_startup()
-            self.st.plan = []
-            self.st.host_only = True
-            self.st.oobe_after_install = True
-            await p.show(DisplayCheck(p))
-        elif id == "pippin-oobe":
+        elif id in ("host-only", "pippin-oobe"):
             ps.checked.clear()
             ps.touched = True
             ps._fix_startup()
@@ -785,47 +774,62 @@ class ChooseMacs(Screen):
             if not chosen or not self.fits():
                 await p.refresh()
                 return
-            self.st.host_only = False
-            self.st.oobe_after_install = False
-            self.st.plan = plan_install(ps, self.app)
-            self.app.lifecycle.event("installer_macs_chosen", count=len(chosen),
-                                     sources=sorted({c.source for c in chosen}),
-                                     startup=next((m["id"] for m in self.st.plan if m["startup"]), None),
-                                     needed_bytes=ps.needed(), room_bytes=room_for_macs(self.st.target))
-            from .g5_oobe import G5HardwareGraphicsScreen, g5_wizard_eligible
-            osx_item = next(
-                (m for m in self.st.plan if g5_wizard_eligible(
-                    self.app,
-                    entry_id=m["choice"].machine_id,
-                    name=m["name"],
-                    os_version=m["choice"].os_version,
-                    guest_os=(m["choice"].entry or {}).get("guestOS") if isinstance(m["choice"].entry, dict) else None,
-                )),
-                None,
-            )
-            if osx_item is not None:
-                async def on_g5_selected(fam: str, g5_settings: dict) -> None:
-                    for item in self.st.plan:
-                        if g5_wizard_eligible(
-                            self.app,
-                            entry_id=item["choice"].machine_id,
-                            name=item["name"],
-                            os_version=item["choice"].os_version,
-                            guest_os=(item["choice"].entry or {}).get("guestOS") if isinstance(item["choice"].entry, dict) else None,
-                        ):
-                            item["family"] = fam
-                            item["settings"] = dict(g5_settings)
-                    await p.show(DisplayCheck(p))
-
-                await p.show(G5HardwareGraphicsScreen(
-                    p,
-                    osx_item["name"],
-                    back=lambda: p.show(self),
-                    on_selected=on_g5_selected,
-                    os_version=osx_item["choice"].os_version,
-                ))
+            from ..machines import WINPC
+            if any(c.kind == "catalog" and entry_family(c.entry or {}) == WINPC for c in chosen):
+                from .win_oobe import WinWelcomeScreen
+                # Confirm this exact selection, including mixed Mac and Windows plans.
+                await p.show(WinWelcomeScreen(p, back=lambda: p.show(self),
+                                              on_accepted=lambda: self._continue(chosen)))
                 return
-            await p.show(DisplayCheck(p))
+            await self._continue(chosen)
+
+    async def _continue(self, chosen: list[Choice]) -> None:
+        from .installer import DisplayCheck
+        p, ps = self.panel, self.ps
+        if chosen != ps.chosen() or not self.fits():
+            await p.show(self)
+            return
+        self.st.host_only = False
+        self.st.oobe_after_install = False
+        self.st.plan = plan_install(ps, self.app)
+        self.app.lifecycle.event("installer_macs_chosen", count=len(chosen),
+                                 sources=sorted({c.source for c in chosen}),
+                                 startup=next((m["id"] for m in self.st.plan if m["startup"]), None),
+                                 needed_bytes=ps.needed(), room_bytes=room_for_macs(self.st.target))
+        from .g5_oobe import G5HardwareGraphicsScreen, g5_wizard_eligible
+        osx_item = next(
+            (m for m in self.st.plan if g5_wizard_eligible(
+                self.app,
+                entry_id=m["choice"].machine_id,
+                name=m["name"],
+                os_version=m["choice"].os_version,
+                guest_os=(m["choice"].entry or {}).get("guestOS") if isinstance(m["choice"].entry, dict) else None,
+            )),
+            None,
+        )
+        if osx_item is not None:
+            async def on_g5_selected(fam: str, g5_settings: dict) -> None:
+                for item in self.st.plan:
+                    if g5_wizard_eligible(
+                        self.app,
+                        entry_id=item["choice"].machine_id,
+                        name=item["name"],
+                        os_version=item["choice"].os_version,
+                        guest_os=(item["choice"].entry or {}).get("guestOS") if isinstance(item["choice"].entry, dict) else None,
+                    ):
+                        item["family"] = fam
+                        item["settings"] = dict(g5_settings)
+                await p.show(DisplayCheck(p))
+
+            await p.show(G5HardwareGraphicsScreen(
+                p,
+                osx_item["name"],
+                back=lambda: p.show(self),
+                on_selected=on_g5_selected,
+                os_version=osx_item["choice"].os_version,
+            ))
+            return
+        await p.show(DisplayCheck(p))
 
 
 def recommended_detail(detail: str) -> str:

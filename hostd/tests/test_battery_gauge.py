@@ -12,6 +12,7 @@ import pytest
 
 import helpers  # noqa: F401  (sys.path)
 from retroboot import battery as bat
+from retroboot.config import Config
 from retroboot.jobs import FAILED, SUCCEEDED
 from retroboot.laptop import DrainEstimate, Laptop
 from test_laptop import FakeApp, _w, make_battery
@@ -136,6 +137,9 @@ def test_n5105_discharge_shuts_down_cleanly_before_the_4_percent_death(tmp_path,
 
 def test_a_fast_drain_starts_the_critical_shutdown_above_the_threshold(tmp_path, monkeypatch):
     app, lp, gauge, clock = _laptop(tmp_path, monkeypatch)
+    # Clock is simulated. Use the normal cadence, since FakeApp polls every 10 ms
+    # for tests that wait in real time and would fit thousands of redundant samples.
+    lp.poll_s = Config().battery_poll_s
     gauge.rate = lambda: 3.5                       # a heavier load than the N5105's idle Finder
     gauge.pct = 30.0
     gauge.write()

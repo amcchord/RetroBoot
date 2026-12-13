@@ -21,7 +21,10 @@ from retroboot.panel.controller import (
     MacOptions,
     NetworkWeb,
     Panel,
+    RestartForMac,
+    RetroBootWindow,
     SetupWelcome,
+    SpeedLimit,
     StartupDisk,
 )
 from retroboot.panel.installer import DisplayCheck, HardwareCheck, InstallProgress, InstallerPanel, NetworkStep, _dedupe_model
@@ -345,6 +348,131 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    async def test_windows_panel_settings_and_install_while_running(self):
+        from retroboot.panel.win_oobe import WinEditionPickerScreen, WinWelcomeScreen
+
+        machines = [_FakeMachine(v, name, os_version=v, guest_os=v)
+                    for v, name in (("win98", "Windows 98 SE"), ("win95", "Windows 95"))]
+        for m in machines:
+            m.winpc = True
+            m.family = "winpc"
+        app = _FakeApp(self.root, machines=machines)
+        app.active_ui_theme = lambda: "win98"
+        app.settings.set_desired_and_applied({"machine.active": "win98"})
+        app.supervisor.active = True
+        app.supervisor.state = "running"
+        app.supervisor.machine = machines[0]
+        app.supervisor.family = "winpc"
+        app.supervisor.failure = None
+        panel = Panel(app)
+        ds = DisplaySound(panel, page="keyboard")
+        await panel.show(ds)
+        self.assertIsNone(_find_id(ds.doc(), "input.swap_command_option"))
+        self.assertIsNotNone(_find_id(ds.doc(), "input.pointer_speed"))
+        self.assertTrue(_find_id(ds.doc(), "apply")["disabled"])
+        await ds.change("input.recovery_chord", "f12")
+        self.assertIn("Windows no longer receives F12.", _all_text(ds.doc()))
+        self.assertNotIn("Windows+Q", _all_text(ds.doc()))
+        self.assertFalse(_find_id(ds.doc(), "apply").get("disabled"))
+        self.assertNotIn("Mac OS", _all_text(SpeedLimit(panel).doc()))
+        await RetroBootWindow(panel).open("download")
+        self.assertIsInstance(panel.screen, WinWelcomeScreen)
+        self.assertTrue(_find_id(panel.last_doc, "continue")["disabled"])
+        await panel.screen.action("cancel", {})
+        self.assertFalse(panel.win_oobe_active)
+        self.assertIsInstance(panel.screen, RetroBootWindow)
+        disk = StartupDisk(panel, back=panel.show_recovery)
+        await disk.action("download", {})
+        self.assertIsInstance(panel.screen, WinWelcomeScreen)
+        await panel.screen.action("cancel", {})
+        self.assertIsInstance(panel.screen, StartupDisk)
+        for blank in (False, True):
+            await WinEditionPickerScreen(panel)._activate_and_finish("win95", blank=blank)
+            self.assertIsInstance(panel.screen, StartupDisk)
+            self.assertEqual(panel.screen.selected, "win95")
+            self.assertEqual(app.settings.desired["machine.active"], "win98")
+            self.assertEqual(app.settings.applied["machine.active"], "win98")
+            self.assertFalse(panel.win_oobe_active)
+            self.assertIn("Restart Windows now?", _all_text(RestartForMac(panel, "Windows 95", disk).doc()))
+        panel.forget()
+
+    async def test_windows_diagnostics_use_x86_manifest_and_pc_labels(self):
+        from retroboot.panel.controller import Diagnostics, TimeZone, WebHelper
+
+        pc = _FakeMachine("win95", "Windows 95", os_version="95", guest_os="win95")
+        pc.winpc = True
+        app = _FakeApp(self.root, machines=[pc])
+        app.settings.set_desired_and_applied({"machine.active": "win95"})
+        app.supervisor.active = True
+        app.supervisor.machine = pc
+        app.supervisor.state = "running"
+        app.supervisor.timeline = lambda: [{"event": "guest_content", "t": 4.0}]
+        app.computer_rows = lambda: {}
+        app.diagnostics = SimpleNamespace(last_evidence=None)
+        app.presenter.hello = {}
+        app.paths.qemu_x86_package = self.root / "x86"
+        app.paths.qemu_x86_package.mkdir()
+        (app.paths.qemu_x86_package / "manifest.json").write_text(json.dumps({
+            "sources": {"qemu": {"tag": "v11"}},
+            "files": {"bin/qemu-system-i386": {"sha256": "b" * 64}},
+        }))
+        panel = Panel(app)
+        info = _all_text(Diagnostics(panel).doc())
+        self.assertIn("Emulator: QEMU v11 (bbbbbbbbbbbb)", info)
+        self.assertIn("PC: Windows 95", info)
+        self.assertIn("Windows screen at 4.0 s", info)
+        for screen in (NetworkWeb(panel), WebHelper(panel), TimeZone(panel, panel.show_recovery)):
+            self.assertNotIn("Mac", _all_text(screen.doc()))
+
+    async def test_windows_installer_waits_for_import_and_handles_cancellation(self):
+        from retroboot.jobs import JobFailed, JobManager
+        from retroboot.panel.win_oobe import WinEditionPickerScreen, WinInstallProgressScreen
+
+        pc = _FakeMachine("win95", "Windows 95", os_version="95", guest_os="win95")
+        pc.winpc = True
+        app = _FakeApp(self.root, machines=[pc])
+        app.jobs = JobManager()
+        app.supervisor.active = True
+        panel = Panel(app)
+        picker = WinEditionPickerScreen(panel)
+        picker.wiz.copyright_accepted = True
+        release = asyncio.Event()
+
+        async def importing(job):
+            job.cancellable = True
+            job.update(0.1, "Downloading…")
+            await release.wait()
+            if fail:
+                raise JobFailed("The disk is full.")
+            return {"machine": "win95", "prep": "ok"}
+
+        app.import_job = lambda spec, origin: app.jobs.start("machines.import", importing)
+        for cancel, fail in ((True, False), (False, True), (False, False)):
+            release.clear()
+            await picker.action("install", {"edition": "archive:test"})
+            progress = panel.screen
+            self.assertIsInstance(progress, WinInstallProgressScreen)
+            await asyncio.sleep(0)
+            await progress.on_tick()
+            self.assertIs(panel.screen, progress)
+            self.assertFalse(_find_id(panel.last_doc, "cancel").get("disabled"))
+            if cancel:
+                await progress.action("cancel", {})
+                self.assertTrue(progress.job.done.is_set())
+                self.assertIs(panel.screen, picker)
+                self.assertIsNone(picker.error)
+            else:
+                release.set()
+                await progress.job.done.wait()
+                await progress.on_tick()
+                if fail:
+                    self.assertIs(panel.screen, picker)
+                    self.assertIn("The disk is full.", _all_text(panel.last_doc))
+                else:
+                    self.assertIsInstance(panel.screen, StartupDisk)
+                    self.assertEqual(panel.screen.selected, "win95")
+        panel.forget()
 
     async def test_pairing_visibility_contract(self):
         app = _FakeApp(self.root)
@@ -674,7 +802,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Mega Deluxe", _all_text(doc))
         self.assertIn("Kid Pix Studio Deluxe", _all_text(doc))
         self.assertIn("Classic Clean", _all_text(doc))
-        self.assertIn("Browse all 15 Library Macs", _all_text(doc))
+        self.assertIn("Browse all 15 systems", _all_text(doc))
         self.assertIn("host-only", _all_buttons(doc))
         # No mysteriously greyed-out Add button on hero screen.
         self.assertNotIn("toggle", _all_buttons(doc))

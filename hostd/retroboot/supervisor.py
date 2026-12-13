@@ -46,7 +46,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx, power_winpc
+from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx, power_winpc, winpc
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
 from .jobs import Job, JobFailed
@@ -482,9 +482,14 @@ class Supervisor:
             self.family = OLDWORLD_PPC
         elif m68k_in_argv(argv):
             self.family = QUADRA800
+        elif winpc.in_argv(argv):
+            self.family = WINPC
+            self.boot_speed = "realtime"
+            self.app.graphics.launched_winpc(argv)
         else:
             self.family = self.machine.family if self.machine is not None and not argv else POWERMAC
-        self.app.battery.launched(session, pmu_in_argv(argv), adopted=True)
+        pc_battery = self.family == WINPC and "rb-battery,chardev=power0" in argv
+        self.app.battery.launched(session, pc_battery or pmu_in_argv(argv), adopted=True)
         self.app.keys.launched(session, buttons_in_argv(argv), ndrv)
 
     # -- disk preparation --------------------------------------------------------
@@ -855,11 +860,17 @@ class Supervisor:
         family = getattr(m, "family", POWERMAC) if m is not None else POWERMAC
         chime_setting = str(settings.get("audio.startup_chime", "auto") or "auto")
         req_output = output if output is not None else str(settings.get("audio.output", "auto") or "auto")
-        muted = bool(getattr(getattr(self.app, "laptop", None), "muted", False))
+        muted = bool(getattr(getattr(self.app, "laptop", None), "muted", False)
+                     or getattr(getattr(self.app, "mixer", None), "muted", False))
         prefer = "analog" if getattr(self.app.platform, "is_laptop", False) else "hdmi"
         out = None
-        if output is None and hasattr(self.app, "choose_audio_output"):
-            out = await asyncio.to_thread(self.app.choose_audio_output)
+        if hasattr(self.app, "choose_audio_output"):
+            if output is None:
+                out = await asyncio.to_thread(self.app.choose_audio_output)
+            elif output == "auto":
+                # Match the guest's display and board-specific selection even
+                # when the user is previewing Automatic before applying it.
+                out = await asyncio.to_thread(self.app.choose_audio_output, "auto")
         return await asyncio.to_thread(
             hostaudio.test_sound,
             req_output,
@@ -868,6 +879,7 @@ class Supervisor:
             chime_setting=chime_setting,
             family=family,
             muted=muted,
+            volume=settings.get("audio.volume", 70),
             run_dir=getattr(self.paths, "run", None),
         )
 
@@ -1304,6 +1316,14 @@ class Supervisor:
         spec = launch_spec(machine, argv, self.paths, session, settings,
                            self.cfg.run_as_user, self.cfg.display_backend, ndrv=ndrv, lab_qmp=lab_qmp,
                            loader=loader)
+        if self.cfg.display_backend == "retroboot":
+            from .remote.hub import add_guest_audio
+            add_guest_audio(spec, self.paths.guest_audio_sock, settings)
+        # The ALSA pulse plugin would otherwise open the default sink even
+        # when Test Sound and the mixer target a different Bluetooth output.
+        if (audio_out and audio_out.get("kind") == "bluetooth" and audio_out.get("alsa") == "pulse"
+                and audio_out.get("pw_sink") and settings.get("audio.enabled", True)):
+            spec["audio_pulse_sink"] = audio_out["pw_sink"]
         if machine.id == self.cfg.osx_fast_cores_machine and spec.get("egl_render_node") and \
                 (spec.get("guest_os"), spec.get("os_build")) == ("macosx-10.4", "8S165") and \
                 not self.app.cpuplace.plan.enabled:
@@ -1348,6 +1368,8 @@ class Supervisor:
                 "ati-radeon" if g5_gfx["card"] != g5_mod.STANDARD else "standard",
                 g5_state={k: v for k, v in g5_gfx.items() if k != "rom"},
             )
+        elif winpc_m:
+            self.app.graphics.launched_winpc(argv)
         else:
             self.app.graphics.launched("ati-radeon" if any("ati-vga" in a or a.startswith("ati-radeon") for a in argv)
                                        else "standard")
@@ -1365,8 +1387,8 @@ class Supervisor:
         self.guest_surface = None
         self.finder_timeout_logged = False
         self.handoff = None
-        # The accelerated boot (icount) is a Power Mac std-VGA feature: never on 68k, OS X, or Pippin.
-        self.boot_speed = "realtime" if quadra or machine.osx or pippin_m else settings["machine.boot_speed"]
+        # The accelerated boot (icount) is a Power Mac std-VGA feature.
+        self.boot_speed = "realtime" if quadra or machine.osx or pippin_m or winpc_m else settings["machine.boot_speed"]
         self.exit_event = asyncio.Event()
         self.content_event = asyncio.Event()
         self.finder_event = asyncio.Event()
@@ -2650,6 +2672,19 @@ class Supervisor:
             return False
         if width < 512 or height < 384:
             return False
+        if getattr(self.machine, "winpc", False):
+            # rb-display increments the request serial on every write. A Mac-style
+            # height + 1 detour would ask Windows to select an unsupported mode.
+            if winpc.resize_note(self.machine):
+                return False
+            path = "/machine/peripheral/rbdisp"
+            try:
+                await qmp.execute("qom-set", {"path": path, "property": "host-resize-request",
+                                              "value": f"{width}x{height}"})
+            except Exception:
+                return False
+            self.log.event("host_resize_nudged", path=path, size=[width, height])
+            return True
         for parent in ("/machine/peripheral-anon", "/machine/peripheral", "/machine/unattached"):
             try:
                 nodes = await qmp.execute("qom-list", {"path": parent})
@@ -2680,7 +2715,7 @@ class Supervisor:
         if (not self.active or self.machine is None or getattr(self.machine, "osx", False)
                 or self.family == COMPACT_68K or getattr(self.machine, "pippin", False)):
             return
-        if self.app.graphics.running == "ati-radeon":
+        if self.app.graphics.running == "ati-radeon" or winpc.resize_note(self.machine):
             return
         display = getattr(self.app.presenter, "display", None)
         if not display or not display.get("mode"):

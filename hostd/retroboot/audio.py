@@ -38,8 +38,12 @@ opening was audible. For such cards the guest plays through ``rb_keepalive``
 (``/etc/alsa/conf.d/50-retroboot.conf``: plug -> dmix -> hw), which keeps the
 hardware stream running while QEMU has the device open.
 
-HD Audio cards on non-Intel controllers (AMD, ATI, NVIDIA, VIA...) play through
-``rb_keepalive`` too.  snd_hda_intel rounds their period and buffer sizes to 128
+PCI HD Audio outputs use ``rb_keepalive`` too. With direct plughw, the guest
+can hold the only playback stream open. Test Sound and other panel sounds
+then fail until the guest exits. Share the hardware PCM even on Intel HDA
+controllers that do not require alignment. On non-Intel controllers (AMD,
+ATI, NVIDIA, VIA...) there is also a buffer alignment requirement.
+snd_hda_intel rounds their period and buffer sizes to 128
 bytes (32 stereo 16-bit frames; Intel's controllers are exempt,
 ``AZX_DCAPS_NO_ALIGN_BUFSIZE``), and QEMU asks for its stream at 44.1 kHz with a
 92 880 us buffer.  When the codec has no 44.1 kHz, ``plughw`` resamples to 48 kHz
@@ -185,6 +189,10 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _hda_vendor(card: int, sys_root: Path) -> str:
+    return _read(sys_root / "class" / "sound" / f"card{card}" / "device" / "vendor").strip().lower()
+
+
 def hda_aligned(card: int, sys_root: Path) -> bool:
     """Does snd_hda_intel round this HD Audio card's period and buffer sizes to 128
     bytes?  ``align_buffer_size`` when set (0 or 1; -1 is automatic), otherwise every
@@ -195,7 +203,7 @@ def hda_aligned(card: int, sys_root: Path) -> bool:
         param = -1
     if param >= 0:
         return param > 0
-    vendor = _read(sys_root / "class" / "sound" / f"card{card}" / "device" / "vendor").strip().lower()
+    vendor = _hda_vendor(card, sys_root)
     return bool(vendor) and vendor != INTEL_PCI_VENDOR
 
 
@@ -265,9 +273,13 @@ def playback_outputs(root: Path = ASOUND, sys_root: Path | None = None) -> list[
                 out["asoc"] = True
             if card["driver"] in KEEPALIVE_DRIVERS and out["kind"] == "analog":
                 out["keepalive"] = True
-            if (card["driver"].startswith("HDA") and out["kind"] in ("analog", "hdmi") and sys_root is not None
-                    and hda_aligned(index, sys_root)):
-                out["aligned"] = out["keepalive"] = True
+            if card["driver"].startswith("HDA") and out["kind"] in ("analog", "hdmi") and sys_root is not None:
+                if hda_aligned(index, sys_root):
+                    out["aligned"] = out["keepalive"] = True
+                elif _hda_vendor(index, sys_root) == INTEL_PCI_VENDOR:
+                    # QEMU holds plughw even while idle. Mix panel audio into the
+                    # same output without marking the Intel controller as aligned.
+                    out["keepalive"] = True
             outputs.append(out)
     return outputs
 
@@ -965,7 +977,7 @@ def resolve_chimes_dir(override: Path | str | None = None) -> Path:
 def resolve_chime_name(family: str = "powermac", chime_setting: str = "auto") -> str | None:
     """Map ``audio.startup_chime`` and Mac family to the runtime WAV stem (or None)."""
     setting = (chime_setting or "auto").strip().lower()
-    if setting in ("off", "none", ""):
+    if family == "winpc" or setting in ("off", "none", ""):
         return None
     if setting == "auto":
         return "quadra" if family in ("quadra800", "68k", "m68k") else "os9"
@@ -1087,7 +1099,7 @@ def play_startup_chime(family: str = "powermac", chime_setting: str = "auto", *,
 
 
 def _test_beep_wav(rate: int = 48000) -> bytes:
-    """Plain 440 Hz diagnostic test beep WAV (used only by Test Sound when chimes WAVs are absent)."""
+    """440 Hz diagnostic tone for PCs and Macs with no startup sound installed."""
     n = int(rate * 0.25)
     frames = bytearray()
     for i in range(n):
@@ -1106,7 +1118,7 @@ def test_sound(output: str = "auto", *, audio_out: dict | None = None,
                muted: bool = False, run=subprocess.run, popen=subprocess.Popen,
                warm_up_fn=warm_up, which=shutil.which,
                bluetooth_sinks: list[dict] | None = None,
-               run_dir: Path | None = None) -> dict:
+               run_dir: Path | None = None, volume: int | None = None) -> dict:
     """Play a short test sound on the selected output (Sound UI Test Sound button)."""
     req = (output or "auto").strip() or "auto"
     out = audio_out
@@ -1120,11 +1132,11 @@ def test_sound(output: str = "auto", *, audio_out: dict | None = None,
         elif out.get("kind") not in ("bluetooth", "configured"):
             names = (pcms() if callable(pcms) else pcms) if out.get("vc4") else None
             out = _with_alsa(out, names, root=root)
-    if muted:
+    if muted or (volume is not None and volume <= 0):
         return {"ok": False, "output": req, "device": (out or {}).get("alsa") or (out or {}).get("pw_sink"),
                 "player": None, "error": "Sound is muted."}
     wav = chime_path(family, "auto" if chime_setting == "off" else chime_setting, chimes_dir)
-    if wav is None:
+    if wav is None and family != "winpc":
         croot = resolve_chimes_dir(chimes_dir)
         for name in CHIME_NAMES:
             candidate = croot / f"{name}.wav"
@@ -1141,7 +1153,19 @@ def test_sound(output: str = "auto", *, audio_out: dict | None = None,
     cmd = playback_command(wav, out, which=which)
     device = (out or {}).get("pw_sink") or (out or {}).get("alsa")
     try:
-        popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        # Opening an unavailable or busy PCM fails after spawn. The web and
+        # panel callers already run this check off the event loop.
+        proc = popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            status = proc.wait(timeout=6)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=1)
+            return {"ok": False, "output": req, "device": device, "player": cmd[0],
+                    "error": "The test sound timed out. Check the selected output."}
+        if status:
+            return {"ok": False, "output": req, "device": device, "player": cmd[0],
+                    "error": "The test sound could not play on the selected output."}
         return {"ok": True, "output": req, "device": device, "player": cmd[0], "file": str(wav), "error": None}
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "output": req, "device": device, "player": cmd[0], "error": str(exc)}

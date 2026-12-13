@@ -87,7 +87,10 @@ export function render() {
   let displayDown = false;
   let extraNote = null;
   let pinchScale = null;
-  let audioOn = false;
+  let audioOn = false; // Only a positive host reply can turn the indicator on.
+  let enablingAudio = false;
+  let mutePending = false;
+  let audioIssue = '';
   let gameBarOpen = pref(GAMEBAR_KEY, touchDevice() ? 'true' : 'false') === 'true';
 
   const os = osName();
@@ -110,6 +113,10 @@ export function render() {
     source: 'composed',
     onState: (state, detail) => {
       streamState = state;
+      if (state !== 'live') {
+        audioOn = false;
+        mutePending = false;
+      }
       if (state === 'refused') overlay = refusedOverlay(detail);
       else if (state === 'insecure') overlay = insecureOverlay();
       else if (state === 'live') overlay = null;
@@ -117,7 +124,7 @@ export function render() {
     },
     onMessage: (msg) => onMessage(msg),
     onFrame: (frame, at) => input.frameDrawn(frame, at),
-    onAudio: (frame) => audioSink.feed(frame),
+    onAudio: (frame) => { if (audioOn) audioSink.feed(frame); },
     onResize: () => layout(),
   });
   const swapPref = pref(SWAP_KEY, null);
@@ -145,20 +152,39 @@ export function render() {
   const kbdBtn = button('Keyboard', { className: 'btn-small', onClick: () => sink.focus({ preventScroll: true }) });
   const soundBtn = button('Sound: Off', {
     className: 'btn-small',
-    title: `Play ${os} sound in this browser`,
-    onClick: () => toggleAudio(),
+    onClick: () => stream.audioWanted ? stopAudio() : enableAudio(),
   });
-  soundBtn.setAttribute('aria-pressed', 'false');
-  async function toggleAudio() {
-    audioOn = !audioOn;
-    soundBtn.setAttribute('aria-pressed', String(audioOn));
-    soundBtn.classList.toggle('is-pressed', audioOn);
-    const lbl = soundBtn.querySelector('.btn-label');
-    if (lbl) lbl.textContent = audioOn ? 'Sound: On' : 'Sound: Off';
-    if (audioOn) await audioSink.enable();
-    else audioSink.disable();
-    stream.setAudio(audioOn);
+  const soundLabel = soundBtn.querySelector('.btn-label');
+
+  async function enableAudio(resume = false) {
+    enablingAudio = true;
+    audioIssue = '';
+    update();
+    const ready = await audioSink.enable().catch(() => false);
+    enablingAudio = false;
+    if (!ready) {
+      stopAudio('This browser could not start sound.');
+      return;
+    }
+    // ScreenStream repeats an existing request when the socket reconnects.
+    if (!resume) {
+      if (stream.open) stream.setAudio(true);
+      else audioSink.disable(); // The page closed while the browser enabled audio.
+    }
+    update();
   }
+
+  function stopAudio(issue = '') {
+    audioOn = false;
+    audioIssue = issue;
+    audioSink.disable();
+    if (stream.audioWanted) {
+      mutePending = stream.open;
+      stream.setAudio(false);
+    }
+    update();
+  }
+
   const gameBtn = button('Game Keys', {
     className: 'btn-small',
     title: 'Show or hide touch arrow and game keys',
@@ -324,6 +350,22 @@ export function render() {
         altBox.checked = !!msg.swap;
         if (msg.source) sourcePopup.select.value = stream.source = msg.source;
         break;
+      case 'audio':
+        // A quick retry can start before the preceding mute is acknowledged.
+        if (!msg.on && mutePending) {
+          mutePending = false;
+          break;
+        }
+        if (!stream.audioWanted) break;
+        if (msg.on !== true || msg.available !== true) {
+          // Older hosts can leave the subscription enabled despite having no audio.
+          // Only send a mute request if the host still thinks we are subscribed.
+          if (!msg.on) stream.audioWanted = false;
+          stopAudio(`${os} sound is unavailable.`);
+          return;
+        }
+        audioOn = true;
+        break;
       case 'mode':
         mode = msg.mode;
         if (mode !== 'control') input.releaseAll();
@@ -413,6 +455,7 @@ export function render() {
     } else if (extraNote) {
       bits.push(h('span', null, extraNote));
     }
+    if (audioIssue) bits.push(h('span', null, audioIssue));
     if (others.length) bits.push(h('span', { class: 'kvm-viewers' }, `Also here: ${others.map((v) => `${v.name}${v.mode === 'view' ? ' (watching)' : ''}`).join(', ')}`));
     extra.replaceChildren(...bits);
     // Overlay over the picture.
@@ -441,7 +484,15 @@ export function render() {
     canvas.classList.toggle('is-control', control);
     keybar.hidden = mode === 'view';
     gamebar.hidden = mode === 'view' || !gameBarOpen;
-    soundBtn.disabled = streamState !== 'live';
+    const playing = audioOn && !enablingAudio;
+    const requested = enablingAudio || stream.audioWanted;
+    soundBtn.disabled = streamState !== 'live' || enablingAudio;
+    soundBtn.setAttribute('aria-pressed', String(playing));
+    soundBtn.classList.toggle('is-pressed', playing);
+    soundLabel.textContent = playing ? 'Sound: On' : audioIssue ? 'Sound: Retry'
+      : requested ? 'Sound: Starting…' : 'Sound: Off';
+    soundBtn.title = audioIssue ? `${audioIssue} Try again.`
+      : requested ? 'Mute browser sound' : `Play ${os} sound in this browser`;
     pasteBtn.disabled = !control;
     kbdBtn.disabled = !control;
     gameBtn.disabled = !control;
@@ -587,7 +638,7 @@ export function render() {
       audioSink.disable();
       stream.stop('paused');
     } else {
-      if (audioOn) audioSink.enable();
+      if (stream.audioWanted) enableAudio(true);
       stream.start();
     }
   };

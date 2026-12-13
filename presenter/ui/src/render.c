@@ -24,6 +24,8 @@ static void draw_label(rbui *ui, rb_gfx *g, const rb_node *n, int baseline, int 
     int tw = tx_width(f, 1, n->text, strlen(n->text));
     int maxw = n->label_w > 0 ? n->label_w : tw;
     int x = n->r.x + (tw < maxw ? maxw - tw : 0);
+    if (disabled && ui->theme == RBUI_THEME_WIN98)
+        tx_draw_fit(g, f, x + 1, baseline + 1, maxw, n->text, W98_HILITE);
     tx_draw_fit(g, f, x, baseline, maxw, n->text, fg(ui, disabled));
 }
 
@@ -38,7 +40,9 @@ static void draw_text(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
         int w = tx_width(f, scale, s, len), x = n->r.x;
         if (n->align == AL_CENTER) x += (n->r.w - w) / 2;
         else if (n->align == AL_RIGHT) x += n->r.w - w;
-        tx_draw(g, f, scale, x, n->r.y + i * lh + f->ascent * scale, s, len, fg(ui, disabled));
+        int base = n->r.y + i * lh + f->ascent * scale;
+        if (disabled && ui->theme == RBUI_THEME_WIN98) tx_draw(g, f, scale, x + 1, base + 1, s, len, W98_HILITE);
+        tx_draw(g, f, scale, x, base, s, len, fg(ui, disabled));
     }
 }
 
@@ -48,11 +52,9 @@ static void draw_button(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     int state = disabled ? PT_DISABLED : pressed ? PT_PRESSED : PT_NORMAL;
     const rbf_font *f = ui_ctrl_font(ui);
     if (ui->theme == RBUI_THEME_WIN98) {
-        w98_button(g, n->ctl, n->text, state, n->is_default, f);
-        if (ui->focus == n && !disabled) {
-            rb_rect inner = n->is_default ? r_out(n->ctl, -1) : n->ctl;
-            w98_focus_ring(g, r_out(inner, -3));
-        }
+        int def = !disabled && (ui->focus && ui->focus->type == N_BUTTON ? ui->focus == n : n->is_default);
+        w98_button(g, n->ctl, n->text, state, def, f);
+        if (ui->focus == n && !disabled) w98_focus_ring(g, r_out(n->ctl, -4));
     } else {
         pt_button(g, n->ctl, n->text, state, n->is_default, f);
         if (ui->focus == n && !disabled) pt_focus_ring(g, n->is_default ? r_out(n->ctl, 3) : n->ctl);
@@ -69,6 +71,8 @@ static void draw_checkbox(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     const rbf_font *f = ui_ctrl_font(ui);
     if (w98) w98_checkbox(g, bx, by, n->checked, state);
     else pt_checkbox(g, bx, by, n->checked, state);
+    if (w98 && disabled && n->text)
+        tx_draw_fit(g, f, bx + dx + 1, n->ctl.y + 14, n->ctl.w - 22, n->text, W98_HILITE);
     if (n->text) tx_draw_fit(g, f, bx + dx, n->ctl.y + 13, n->ctl.w - 22, n->text, fg(ui, disabled));
     if (ui->focus == n && !disabled) {
         if (w98) {
@@ -94,6 +98,8 @@ static void draw_radio(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
         int state = dis ? PT_DISABLED : pressed ? PT_PRESSED : PT_NORMAL;
         if (w98) w98_radio(g, o.x + 2, o.y + 3, n->sel == i, state);
         else pt_radio(g, o.x + 2, o.y + 3, n->sel == i, state);
+        if (w98 && dis)
+            tx_draw_fit(g, f, o.x + 3 + dx, o.y + 14, o.w - 22, n->opts[i].label, W98_HILITE);
         tx_draw_fit(g, f, o.x + 2 + dx, o.y + 13, o.w - 22, n->opts[i].label, fg(ui, dis));
         if (ui->focus == n && !disabled && i == ui->focus_opt) {
             if (w98) w98_focus_ring(g, rr(o.x + dx, o.y + 1, o.w - dx, o.h - 2));
@@ -109,12 +115,9 @@ static void draw_popup(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     const char *cur = n->sel >= 0 && n->sel < n->nopts ? n->opts[n->sel].label : "";
     int state = disabled ? PT_DISABLED : (ui->menu == n ? PT_PRESSED : PT_NORMAL);
     int w98 = ui->theme == RBUI_THEME_WIN98;
-    if (w98) w98_popup(g, n->ctl, cur, state, f);
+    if (w98) w98_popup(g, n->ctl, cur, state, ui->focus == n, f);
     else pt_popup(g, n->ctl, cur, state, f);
-    if (ui->focus == n && !disabled && ui->menu != n) {
-        if (w98) w98_focus_ring(g, rr(n->ctl.x + 3, n->ctl.y + 3, n->ctl.w - 22, n->ctl.h - 6));
-        else pt_focus_ring(g, n->ctl);
-    }
+    if (!w98 && ui->focus == n && !disabled && ui->menu != n) pt_focus_ring(g, n->ctl);
 }
 
 static void draw_field_text(rb_gfx *g, rb_node *n, const rbf_font *f, int tx, int baseline, uint32_t col)
@@ -190,7 +193,7 @@ static void draw_list(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
         rb_rect row = rr(rows.x, rows.y + i * rh, rows.w, rh);
         int dis = disabled || o->disabled;
         int selected = idx == n->sel;
-        if (selected) g_fillr(g, row, disabled ? pal->hilite_off : pal->hilite);
+        if (selected && !(w98 && dis)) g_fillr(g, row, disabled ? pal->hilite_off : pal->hilite);
         int hi_txt = w98 && selected && !dis;
         uint32_t row_fg = hi_txt ? C_WHITE : fg(ui, dis);
         uint32_t row_dim = hi_txt ? C_WHITE : (dis ? pal->dim_disabled : pal->dim);
@@ -228,8 +231,8 @@ static void draw_list(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
             right -= dw + 10;
         }
         tx_draw_fit(g, f, x, row.y + 13, right - x, o->label, row_fg);
-        if (w98 && selected && ui->focus == n && !disabled)
-            w98_focus_ring(g, row);
+        if (w98 && selected && ui->focus == n && !dis)
+            w98_focus_ring_xor(g, row);
     }
     g->clip = old;
     if (list_has_bar(n)) {
@@ -265,20 +268,21 @@ static void draw_icons(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     g_fillr(g, in, C_WHITE);
     if (n->header) {
         if (w98) {
-            g_fill(g, in.x, in.y, in.w, 20, W98_FACE);
-            g_hline(g, in.x, in.y, in.w, W98_HILITE);
-            g_hline(g, in.x, in.y + 19, in.w, W98_SHADOW);
-            g_hline(g, in.x, in.y + 20, in.w, W98_DKSHADOW);
+            int y = in.y + in.h - ICON_HEADER_H;
+            g_fill(g, in.x, y, in.w, ICON_HEADER_H, W98_FACE);
+            g_hline(g, in.x, y, in.w, W98_SHADOW);
+            g_hline(g, in.x, y + 1, in.w, W98_HILITE);
+            tx_draw_fit(g, f, in.x + 5, y + 15, in.w - 10, n->header, fg(ui, disabled));
         } else {
             g_fill(g, in.x, in.y + 1, in.w, 18, 0xDDDDDDu);
             g_hline(g, in.x, in.y, in.w, C_WHITE);
             g_vline(g, in.x, in.y, 19, C_WHITE);
             g_hline(g, in.x, in.y + 19, in.w, 0xAAAAAAu);
             g_hline(g, in.x, in.y + 20, in.w, C_BLACK);
+            int tw = tx_width(f, 1, n->header, strlen(n->header));
+            if (tw > in.w - 8) tw = in.w - 8;
+            tx_draw_fit(g, f, in.x + (in.w - tw) / 2, in.y + 14, tw, n->header, disabled ? pal->disabled : pal->text);
         }
-        int tw = tx_width(f, 1, n->header, strlen(n->header));
-        if (tw > in.w - 8) tw = in.w - 8;
-        tx_draw_fit(g, f, in.x + (in.w - tw) / 2, in.y + 14, tw, n->header, disabled ? pal->disabled : pal->text);
     }
     for (int i = 0; i < n->nopts; ++i) {
         const rb_opt *o = &n->opts[i];
@@ -286,7 +290,7 @@ static void draw_icons(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
         int sel = i == n->sel && !disabled, dis = disabled || o->disabled;
         int icon_dim = sel ? (w98 ? ICON_SELECTED_WIN98 : ICON_SELECTED) : dis;
         if (o->icon >= 0) icon_draw_themed(g, o->icon, 32, ic.x, ic.y, icon_dim, ui->theme);
-        int maxw = ICON_CELL_W - 8, tw = tx_width(f, 1, o->label, strlen(o->label));
+        int maxw = n->icon_pitch - 8, tw = tx_width(f, 1, o->label, strlen(o->label));
         if (tw > maxw) tw = maxw;
         int tx = ic.x + 16 - (tw + 1) / 2, baseline = ic.y + 42;
         rb_rect lbox = rr(tx - 2, baseline - 10, tw + 4, 13);
@@ -528,7 +532,7 @@ static void draw_menu(rbui *ui, rb_gfx *g)
     rb_rect m = ui->menu_r;
     if (w98) w98_menu(g, m);
     else pt_menu(g, m);
-    int y = m.y + 3, rows = ui->menu_rows, first = ui->menu_first;
+    int y = m.y + menu_inset(ui), rows = ui->menu_rows, first = ui->menu_first;
     if (ui->menu_arrows) {
         if (first > 0) {
             if (w98) w98_arrow(g, m.x + m.w / 2, y + 7, 0, C_BLACK);
@@ -548,12 +552,9 @@ static void draw_menu(rbui *ui, rb_gfx *g)
             else pt_menu_row(g, row);
             col = C_WHITE;
         }
-        if (idx == n->sel) {
-            if (w98) w98_menu_check(g, row.x + 2, row.y + 13, col, f);
-            else pt_menu_check(g, row.x + 2, row.y + 13, col, f);
-        }
-        int tx = w98 ? 20 : (pt_v9() ? 20 : 19);   /* 9.2.1: the web menu's 20-pixel indent */
-        tx_draw_fit(g, f, row.x + tx, row.y + 13, row.w - tx - 12, n->opts[idx].label, col);
+        if (!w98 && idx == n->sel) pt_menu_check(g, row.x + 2, row.y + 13, col, f);
+        int tx = w98 ? 3 : (pt_v9() ? 20 : 19);
+        tx_draw_fit(g, f, row.x + tx, row.y + 13, row.w - tx - (w98 ? 3 : 12), n->opts[idx].label, col);
     }
     if (ui->menu_arrows && first + rows < n->nopts) {
         if (w98) w98_arrow(g, m.x + m.w / 2, y + rows * RB_MENU_ITEM_H + 7, 1, C_BLACK);
@@ -567,8 +568,11 @@ void render_doc(rbui *ui, rb_gfx *g)
     rb_doc *d = &ui->doc;
     int w98 = ui->theme == RBUI_THEME_WIN98;
     int titled = d->kind == 0 || (d->title && d->title[0]);
-    if (w98) w98_window(g, ui->frame, d->title, titled, 1, ui->f_sys);
-    else pt_window(g, ui->frame, d->title, titled, ui->f_sys);
+    if (w98) {
+        int close_state = dismiss_button(ui) ? W98_CLOSE : W98_NO_CLOSE;
+        if (close_state && ui->track == TR_CLOSE && ui->track_inside) close_state = W98_CLOSE_DOWN;
+        w98_window(g, ui->frame, d->title && *d->title ? d->title : "RetroBoot", 1, close_state, ui->f_sys);
+    } else pt_window(g, ui->frame, d->title, titled, ui->f_sys);
 
     /* Scrolled viewport: everything but the pinned button row. */
     rb_gfx v = *g;

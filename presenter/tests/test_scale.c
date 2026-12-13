@@ -108,6 +108,24 @@ static void test_layout_geometry(void)
     rb_layout_screen_to_src(&l, 320 + 2 * 100 + 1, 60 + 2 * 50, &gx, &gy);
     CHECK_EQ(gx, 100);
     CHECK_EQ(gy, 50);
+    /* Enter and leave a game at different resolutions on a small panel.
+     * The bottom and right borders must remain reachable inside the image. */
+    const int modes[][2] = {{1920, 1080}, {640, 480}, {1024, 768}, {3840, 2160}};
+    for (size_t i = 0; i < sizeof modes / sizeof modes[0]; i++) {
+        int w = modes[i][0], h = modes[i][1];
+        CHECK_EQ(rb_layout_compute(&l, 800, 480, w, h, RB_SCALING_FIT), 0);
+        rb_layout_screen_to_src(&l, l.dst.x, l.dst.y, &gx, &gy);
+        CHECK(gx == 0 && gy == 0);
+        rb_layout_screen_to_src(&l, l.dst.x + l.dst.w - 1, l.dst.y + l.dst.h - 1, &gx, &gy);
+        CHECK(gx == w - 1 && gy == h - 1);
+        bool aligned = true;
+        for (int x = 1; x + 1 < l.dst.w; x++) {
+            rb_layout_screen_to_src(&l, l.dst.x + x, l.dst.y, &gx, &gy);
+            if (gx != (int)((x + 0.5) * w / l.dst.w))
+                aligned = false;
+        }
+        CHECK(aligned);
+    }
     rb_layout_free(&l);
 }
 
@@ -263,13 +281,13 @@ static void test_render(void)
 }
 
 /* Integer scaling of random rectangles (odd offsets start on the right half of a
- * Mac pixel at 2x) equals the per-pixel definition: k = 1..4, the 2x row path
+ * Mac pixel at 2x) equals the per-pixel definition: k = 1..6, the 2x row path
  * (NEON on arm64) included, with the Gemini PDA's 1080x540 Mac screen on its
  * 2160x1080 frame. */
 static void test_integer_rects(void)
 {
     static const int cases[][4] = {{2160, 1080, 1080, 540}, {100, 80, 50, 40}, {101, 81, 50, 40}, {91, 61, 30, 20},
-                                   {120, 90, 30, 22}, {7, 5, 3, 2}};
+                                   {120, 90, 30, 22}, {7, 5, 3, 2}, {153, 111, 30, 22}, {181, 133, 30, 22}};
     int bad = 0;
     for (size_t c = 0; c < sizeof cases / sizeof cases[0]; c++) {
         int sw = cases[c][0], sh = cases[c][1], gw = cases[c][2], gh = cases[c][3];
@@ -301,6 +319,32 @@ static void test_integer_rects(void)
         rb_layout_free(&l);
     }
     CHECK_EQ(bad, 0);
+}
+
+/* Repaint part of the panel on an odd-sized display. Both strides have
+ * padding and clipping cuts through the last replicated row and column. */
+static void test_panel_rects(void)
+{
+    enum { W = 99, H = 67, DS = W + 3, SS = W + 5 };
+    uint32_t src[SS * H], dst[DS * H];
+    fill_random(src, SS * H);
+    for (int k = 1; k <= 6; k++) {
+        int errors = 0;
+        rb_rect regions[] = {{-1, -1, 4, 5}, {1, 2, 3, 4}, {2, 1, W, H}, {W + 1, H, 2, 1}};
+        for (size_t i = 0; i < sizeof regions / sizeof regions[0]; i++) {
+            rb_rect r = regions[i];
+            memset(dst, 0xff, sizeof dst);
+            rb_upscale_rect(dst, DS, W, H, src, SS, r, k);
+            for (int y = 0; y < H; y++)
+                for (int x = 0; x < DS; x++) {
+                    int sx = x / k, sy = y / k;
+                    bool in = x < W && sx >= r.x && sx < r.x + r.w && sy >= r.y && sy < r.y + r.h;
+                    if (dst[y * DS + x] != (in ? src[sy * SS + sx] : UINT32_MAX))
+                        errors++;
+                }
+        }
+        CHECK_EQ(errors, 0);
+    }
 }
 
 /* display.pixel_scale (4.5): offered scales and their Mac screens. */
@@ -679,6 +723,7 @@ int main(void)
     check_fit_pixels(47, 29, 121, 81);
     check_fit_pixels(192, 108, 128, 80);
     test_integer_rects();
+    test_panel_rects();
     test_pixel_scale();
     test_pixel_scale_layouts();
     test_logical_layout();

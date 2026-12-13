@@ -23,14 +23,16 @@ import asyncio
 import collections
 import logging
 import secrets
-import shutil
+import stat
 import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import encode, keymap, paste as typer
 from .tap import Surface, TapClient, TapClosed
+from .guest_audio import guest_audio
 
 if TYPE_CHECKING:
     from ..hostd import Hostd
@@ -48,6 +50,27 @@ IDLE_WAIT_MS = 250
 LINGER_S = 5.0          # keep the presenter tap this long after the last viewer leaves (page reloads)
 MOVE_DEFER_S = 0.02     # a rate-limited pointer move is sent this much later (only the newest)
 DROP_LIMIT = 3000.0     # decaying count of rate-limited messages (half-life 10 s) that ends a stream
+
+
+def add_guest_audio(spec: dict, path: Path, settings: dict) -> None:
+    """Expose only a local endpoint for hostd, never an IP listener.
+
+    Use the same run directory, guest-launcher umask (0007) and cleanup
+    contract as QMP. The presenter is still the only source of screen frames.
+    """
+    if (not settings.get("audio.enabled", True) or
+            settings.get("remote.screen", "control") not in ("control", "view")):
+        return
+    argv = spec["argv"]
+    if "-vnc" in argv or not any(a == "-audiodev" and "id=snd0" in argv[n + 1].split(",")
+                                 for n, a in enumerate(argv[:-1])):
+        return
+    # A long development path or special characters must never prevent boot.
+    if (not path.is_absolute() or len(bytes(path)) >= 108
+            or any(c in str(path) for c in (",", "\n", "\r", "\0"))):
+        return
+    spec["guest_audio"] = str(path)
+    spec["sockets"].append(str(path))
 
 
 def mono() -> float:
@@ -107,6 +130,7 @@ class Viewer:
         self.ending = False            # told why and being closed: no more input
         self.private_sent: bool | None = None
         self.audio_on = False
+        self.audio_pending = 0
 
     @property
     def holder(self) -> str:
@@ -231,6 +255,7 @@ class RemoteScreen:
         mode = self.setting()
         if mode == "off":
             await self.disconnect_all("remote-screen-off", "The remote screen was turned off in Settings.")
+            self._sync_audio_loop()
             return
         for v in self.viewers.values():
             new = "control" if mode == "control" else "view"
@@ -607,9 +632,10 @@ class RemoteScreen:
             await self._panel_back(v)
             return
         if t == "audio":
-            v.audio_on = bool(msg.get("on"))
+            available = self._audio_available()
+            v.audio_on = msg.get("on") is True and available
             self._sync_audio_loop()
-            await v.send_json({"t": "audio", "on": v.audio_on, "available": self._audio_available()})
+            await v.send_json({"t": "audio", "on": v.audio_on, "available": available})
             return
         if t not in ("move", "button", "wheel", "key", "caps", "combo", "type", "cancel"):
             return
@@ -826,80 +852,84 @@ class RemoteScreen:
             self.app.lifecycle.event("remote_screen_panel_back", viewer=v.id, doc=getattr(screen, "doc_id", None))
             await screen.action("cancel", {})
 
+    def _audio_allowed(self) -> bool:
+        return self.setting() != "off" and self.app.settings.applied.get("audio.enabled", True)
+
     def _audio_available(self) -> bool:
-        return bool(self.audio_provider is not None or shutil.which("pw-record") or shutil.which("parec"))
+        if not self._audio_allowed():
+            return False
+        if self.audio_provider is not None:
+            return True
+        try:
+            mode = self.app.paths.guest_audio_sock.lstat().st_mode
+            return stat.S_ISSOCK(mode) and not mode & stat.S_IWOTH
+        except OSError:
+            return False
+
+    def _audio_wanted(self) -> bool:
+        return not self._closing and any(
+            v.audio_on and not v.closed and not v.ending for v in self.viewers.values())
 
     def _sync_audio_loop(self) -> None:
-        want = not self._closing and any(v.audio_on and not v.closed for v in self.viewers.values())
-        if want and (self._audio_task is None or self._audio_task.done()):
-            self._audio_task = asyncio.get_running_loop().create_task(self._run_audio(), name="remote-audio")
-        elif not want and self._audio_task is not None and not self._audio_task.done():
+        if self._audio_wanted() and self._audio_allowed():
+            if self._audio_task is None or self._audio_task.done():
+                self._audio_task = asyncio.create_task(self._run_audio(), name="remote-audio")
+        elif self._audio_task is not None:
             self._audio_task.cancel()
+            self._audio_task = None
 
     def _broadcast_audio(self, rate: int, channels: int, pcm: bytes) -> None:
-        if not pcm or self._private():
+        if not pcm or not self._audio_allowed() or self._private() or self.app._is_audio_muted():
             return
         pkt = struct.pack(">cIB", b"A", rate, channels) + pcm
+        # A single socket read may contain several small PCM packets. Bound
+        # each browser's queue by time rather than dropping every other packet.
+        limit = rate * channels * 2 // 8  # 125 ms of 16-bit samples
         for v in list(self.viewers.values()):
-            if v.audio_on and not v.closed and not getattr(v, "_audio_sending", False):
-                v._audio_sending = True
-                fut = v.post(pkt)
-                fut.add_done_callback(lambda _f, viewer=v: setattr(viewer, "_audio_sending", False))
+            if not v.audio_on or v.closed or v.ending or v.audio_pending >= limit:
+                continue
+            if v.transport is not None and v.transport.get_write_buffer_size() > SEND_BUFFER:
+                continue
+            v.audio_pending += len(pcm)
+            def sent(_task, viewer=v, n=len(pcm)):
+                viewer.audio_pending -= n
+            v.post(pkt).add_done_callback(sent)
 
     async def _run_audio(self) -> None:
-        proc = None
+        # Only emulator output, never a workstation's default recording device.
+        # One capture serves all subscribed, paired browsers.
         try:
             if self.audio_provider is not None:
                 async for rate, ch, pcm in self.audio_provider():
-                    if not any(v.audio_on and not v.closed for v in self.viewers.values()):
-                        break
-                    self._broadcast_audio(int(rate), int(ch), bytes(pcm))
+                    if not self._audio_wanted():
+                        return
+                    self._broadcast_audio(rate, ch, pcm)
                 return
-            rate, ch = 44100, 2
-            cmd: list[str] | None = None
-            if shutil.which("pw-record"):
-                cmd = ["pw-record", "--format=s16", f"--rate={rate}", f"--channels={ch}", "--raw", "-"]
-            elif shutil.which("parec"):
-                cmd = ["parec", "--format=s16le", f"--rate={rate}", f"--channels={ch}", "--latency-msec=40"]
-                if shutil.which("pactl"):
-                    try:
-                        p = await asyncio.create_subprocess_exec(
-                            "pactl", "get-default-sink",
-                            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-                        out, _ = await asyncio.wait_for(p.communicate(), timeout=2)
-                        sink = out.decode().strip()
-                        if sink:
-                            cmd += ["--device", f"{sink}.monitor"]
-                    except Exception:
-                        pass
-            if cmd is None:
-                return
-            proc = await asyncio.create_subprocess_exec(
-                *cmd, stdin=asyncio.subprocess.DEVNULL,
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            assert proc.stdout is not None
-            chunk_bytes = 3528  # ~20 ms stereo 44.1 kHz s16le
-            while any(v.audio_on and not v.closed for v in self.viewers.values()):
-                pcm = await proc.stdout.read(chunk_bytes)
-                if not pcm:
-                    break
-                self._broadcast_audio(rate, ch, pcm)
+            failures = 0
+            while self._audio_wanted() and self._audio_available() and failures < 3:
+                try:
+                    async for rate, ch, pcm in guest_audio(self.app.paths.guest_audio_sock):
+                        failures = 0
+                        self._broadcast_audio(rate, ch, pcm)
+                except (OSError, asyncio.TimeoutError):
+                    log.debug("Guest audio interrupted", exc_info=True)
+                failures += 1
+                await asyncio.sleep(0.25 * failures)
         except asyncio.CancelledError:
             raise
         except Exception:
-            log.debug("remote audio stream stopped", exc_info=True)
-        finally:
-            if proc is not None and proc.returncode is None:
-                proc.terminate()
-                try:
-                    await asyncio.wait_for(proc.wait(), timeout=2)
-                except (asyncio.TimeoutError, OSError):
-                    proc.kill()
+            log.debug("Remote audio stopped", exc_info=True)
+        if not self._closing:
+            for v in list(self.viewers.values()):
+                if v.audio_on and not v.closed and not v.ending:
+                    v.audio_on = False
+                    v.post({"t": "audio", "on": False, "available": False})
 
     async def close(self) -> None:
         self._closing = True
         if self._audio_task and not self._audio_task.done():
             self._audio_task.cancel()
+            await asyncio.gather(self._audio_task, return_exceptions=True)
         if self._task:
             self._task.cancel()
         for v in list(self.viewers.values()):

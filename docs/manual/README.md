@@ -1,6 +1,6 @@
-# RetroBoot 7.1.0 User Manual
+# RetroBoot 7.1.1 User Manual
 
-Welcome to the complete **RetroBoot 7.1.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.1.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -57,6 +57,18 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## What's new in RetroBoot 7.1.1
+
+- **Windows 95** uses the PCI slots expected by the Base and Deluxe disks. New v2 downloads use Windows Logon and can change desktop resolution while running. Updating RetroBoot leaves existing disks in place.
+- **Windows 98** plays AudioPCI sound at the intended sample rate. Deluxe v4 adds game audio fixes for LEGO Island, Quake II Test and Need for Speed II SE, plus eight Entertainment Pack shortcuts.
+- **Windows 95 and 98 Deluxe** include **Start → Programs → Install Encarta**. Use your Encarta 97 CD on Windows 95 or your Encarta 98 CD on Windows 98. Encarta media is separate.
+- **Windows 3.11 and 95** now have AdLib FM music alongside Sound Blaster 16 effects. Muting the host keeps the guest sound devices connected. The pointer follows changes between relative and absolute input. Display settings report the current game or desktop resolution.
+- **Mac and PC display** scaling uses less CPU when enlarging whole pixels. Fit mode maps clicks to the pixels on screen, including at the edges.
+- **Remote Screen** streams guest audio directly to paired browsers. The player shows whether sound started and offers a retry if it failed.
+- **Control Panel and browser** use matching Windows dialog lettering, focus indicators and button sizes. The browser Start menu supports arrow keys and Escape.
+
+See [Windows setup and games](14-windows-311-95-98.md) for the upgrade requirements and controls.
 
 ## What's New in RetroBoot 7.1.0
 

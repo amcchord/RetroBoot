@@ -42,6 +42,7 @@ Source format (UTF-8 text):
 """
 
 import argparse
+import copy
 import os
 import re
 import struct
@@ -508,6 +509,20 @@ def main():
         os.path.join(UI_DIR, 'assets', 'fonts', 'src', f)
         for f in os.listdir(os.path.join(UI_DIR, 'assets', 'fonts', 'src')) if f.endswith('.glyphs'))
     fonts = [FontSource(p) for p in sources]
+    # The dialog caption uses a one-pixel heavier strike with its own
+    # advances. Generate it from the same glyph art so wrapping and drawing
+    # always measure exactly the same pixels.
+    for f in list(fonts):
+        if f.props['cname'] != 'dialog11':
+            continue
+        bold = copy.deepcopy(f)
+        bold.props.update(font='RetroBoot-Dialog-11-Bold', weight='Bold', cname='dialog11b')
+        for key, g in f.named.items():
+            ink = g.pixels()
+            if ink:
+                bold.named[key] = glyph_from_pixels(
+                    ink | {(x + 1, y) for x, y in ink}, g.width + 1, f.advance(g) + 1)
+        fonts.append(bold)
     errors = []
     for f in fonts:
         f.validate()

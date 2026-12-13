@@ -107,6 +107,30 @@ def profile_of(machine: "Machine | None") -> str:
     return "win98"
 
 
+# Win95's image builder enumerates the network adapter before the Voodoo2.
+# Preserve the original layout for PCs that installed drivers under hostd.
+WIN95_NETWORK_FIRST = ("win-95-base-v1", "win-95-deluxe-v1", "win-95-base-v2", "win-95-deluxe-v2")
+
+
+def _factory_template_id(machine: "Machine") -> str | None:
+    source = (getattr(machine, "meta", None) or {}).get("source")
+    if isinstance(source, dict) and source.get("type") == "catalog" and source.get("catalog") in (None, "lab", "internet"):
+        return source.get("template_id")
+    return None
+
+
+def resize_note(machine: "Machine | None") -> str | None:
+    """Guidance for PCs without the desktop helper. Custom 9x disks may supply it."""
+    if not getattr(machine, "winpc", False):
+        return None
+    if profile_of(machine) == "win311":
+        return "Choose the display driver and resolution in Windows Setup."
+    if _factory_template_id(machine) in ("win-95-base-v1", "win-95-deluxe-v1", "win-98-base-v1",
+                                          "win-98-deluxe-v1", "win-98-deluxe-v2"):
+        return "Choose the resolution in Windows Display Properties."
+    return None
+
+
 def package_features(package_root: Path | None) -> set[str]:
     """Read optional ``manifest.json`` features for the x86 package."""
     if package_root is None:
@@ -353,9 +377,11 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
             settings.get("display.pixel_scale", "auto"),
             WINPC,
         )
-        args += ["-device", f"rb-display,width={gw},height={gh}"]
+        args += ["-device", f"rb-display,id=rbdisp,width={gw},height={gh}"]
 
     slots = spec["pci_slots"]
+    if profile == "win95" and _factory_template_id(machine) in WIN95_NETWORK_FIRST:
+        slots = {**slots, "nic": "0x3", "voodoo2": "0x4"}
     if r3d["enabled"]:
         gl_flag = "on" if r3d["gl"] else "off"
         args += ["-device", f"voodoo2,gl={gl_flag},addr={slots['voodoo2']}"]
@@ -400,16 +426,20 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         if flp.is_file():
             args += ["-drive", f"file={safe_path(flp, flp_name)},format=raw,if=floppy,index={idx}"]
 
-    # Audio
+    # Keep the same sound card when the host is silent. DOS startup scripts
+    # configure the SB16 and games expect its IRQ/DMA to keep ticking. Removing
+    # the ES1370 also makes Win98 re-enumerate hardware between boots.
     audio_on = bool(settings.get("audio.enabled", True)) and options.audio_capable
     audio = qemu_audiodev(options.audio_device) if audio_on else "none,id=snd0"
     args += ["-audiodev", audio]
-    if audio_on:
-        audio_dev = spec["audio"]
-        if "audio" in slots:
-            args += ["-device", f"{audio_dev},audiodev=snd0,addr={slots['audio']}"]
-        else:
-            args += ["-device", f"{audio_dev},audiodev=snd0"]
+    audio_dev = f"{spec['audio']},audiodev=snd0"
+    if "audio" in slots:
+        audio_dev += f",addr={slots['audio']}"
+    args += ["-device", audio_dev]
+    if spec["audio"] == "sb16":
+        # QEMU's SB16 handles PCM only. The Creative FM driver and DOS games
+        # also need an OPL synthesizer, including when host playback is muted.
+        args += ["-device", "adlib,audiodev=snd0"]
 
     # Pointer / USB (-M pc auto-attaches vmmouse when vmport=on; explicit -device vmmouse fails)
     if spec["supports_usb"]:

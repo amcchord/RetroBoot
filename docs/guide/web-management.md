@@ -1,5 +1,7 @@
 # Web management
 
+For a Windows startup disk, use **Start** to open a settings window. Use the arrow keys and Enter to select a command, or Esc to dismiss the menu. See [Windows controls](../manual/14-windows-311-95-98.md) for display and sound settings.
+
 Every RetroBoot serves its own management page. Open it from a phone or another computer on the same network. You don't need a cloud account, an internet connection or even a working Mac OS: the page keeps working while Mac OS is frozen, because it doesn't run inside the emulator.
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
@@ -39,8 +41,8 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | Page | What it's for |
 | --- | --- |
 | **Overview** | Whether Mac OS is running, its startup timeline, a live picture, the address and version |
-| **[Screen](screen.md)** | Seeing, hearing, and controlling Mac OS from a browser |
-| **[Files](files.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
+| **[Screen](../manual/09-web-management-and-remote-screen.md)** | View or control the active guest. Click **Sound: Off** to listen, or **Sound: Retry** if the connection failed. |
+| **[Files](../manual/08-files-usb-and-printing.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
 | **Machine & Startup** | Default Mac, Pippin, or Windows PC, per-machine memory & G4/G5 switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit**, **Send Ctrl+Alt+Delete to Windows**, time zone, battery display, automatic start and startup indicator |
 | **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration or **3dfx Voodoo2 3D** for Win95/98), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
@@ -105,9 +107,9 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 
 *Storage & Media* lists your Macs, Windows PCs, Pippin consoles, and their checkpoints. It imports machines from the RetroBoot library (checked by SHA-256), from RetroBoot downloads when installed with a sign-in (earlier versions appear under **Show older versions**), or from an archive file you choose (**Import from a File**), manages **Additional Hard Drives** (up to 4 extra `.img`/`.dsk`/`.raw`/`.qcow2` drives on supported machine families while stopped), swaps or ejects **CD-ROM** discs live without rebooting, and turns the shared folder on or off. A checkpoint can only be taken while the guest is shut down, so the copy is never half-written.
 
-**Remove…** deletes a Mac with its disk and checkpoints, after a warning that names it and the space it frees; tick the box to confirm. It can't be undone, and the shared folder isn't touched. RetroBoot refuses to remove the Mac that is running, the one chosen to start, or your only Mac, and says why. A power cut during a removal leaves nothing half-deleted: RetroBoot finishes the cleanup at its next start. From 1.6.0 the computer's own Startup Disk window offers the same removal as **Delete…** ([polish](../../hostd/reports/polish-2026-10-13.md#1-remove-a-mac-delete-apiv1machinesid); on the test machines the refusal for the running Mac was checked, and nothing was removed: [fleet7](../../image/reports/fleet7-2026-10-13.md)).
+**Remove…** deletes a machine, its disk and its checkpoints. Check the name and size in the warning before confirming. RetroBoot keeps the shared folder and prevents removal of the running, default or only machine. In the local **Startup Disk** window, choose **Delete…**.
 
-**New Blank Disk…** (under the list) makes a Mac with an empty disk, and **Start Up from CD…** on a Mac starts it once from a disc in a CD-ROM drive connected to the RetroBoot computer or from a CD image, the way Mac OS is installed on a blank disk. Both are the same actions as in the computer's [Startup Disk window](recovery.md#new-blank-disks-deleting-macs-and-starting-up-from-a-cd).
+**New Blank Disk…** (under the list) makes a Mac with an empty disk, and **Start Up from CD…** on a Mac starts it once from a disc in a CD-ROM drive connected to the RetroBoot computer or from a CD image, the way Mac OS is installed on a blank disk. Both are the same actions as in the computer's [Startup Disk window](../manual/04-first-start-and-mac-library.md#switching-macs-downloading--checkpoints-startup-disk).
 
 ## Diagnostics
 
@@ -127,4 +129,4 @@ On Product builds, RetroBoot keeps Linux invisible and keeps SSH disabled (`ssh.
 - Wi-Fi passwords go to the computer's network manager and are never shown, logged or given to Mac OS.
 - Mac OS itself can't reach this page or any other service on the computer.
 
-<sub>Screenshots on this page are rendered from RetroBoot 7.0.0's Platinum and Windows 98 Web UI and local panels. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>
+<sub>Screenshots on this page are rendered with RetroBoot’s Platinum and Windows 98 themes. See [Conventions and Screenshot Provenance](../manual/README.md#conventions-and-screenshot-provenance) for details.</sub>

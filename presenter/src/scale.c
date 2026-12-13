@@ -358,10 +358,34 @@ static void double_row(uint32_t *d, const uint32_t *s, int n)
         d[2 * j] = d[2 * j + 1] = s[j];
 }
 
+/* Expand complete source pixels between the two clipped ends of a row.
+ * Fixed-width loops let the compiler vectorize common game and panel scales. */
+static void repeat_row(uint32_t *d, const uint32_t *s, int n, int k)
+{
+    if (k == 2) {
+        double_row(d, s, n);
+    } else if (k == 3) {
+        for (int j = 0; j < n; j++)
+            d[j * 3] = d[j * 3 + 1] = d[j * 3 + 2] = s[j];
+    } else if (k == 4) {
+        for (int j = 0; j < n; j++)
+            d[j * 4] = d[j * 4 + 1] = d[j * 4 + 2] = d[j * 4 + 3] = s[j];
+    } else {
+        for (int j = 0; j < n; j++)
+            for (int i = 0; i < k; i++)
+                d[j * k + i] = s[j];
+    }
+}
+
 static void render_integer(const rb_layout *l, uint32_t *dst, int dst_stride, const uint32_t *src, int src_stride,
                            rb_rect r)
 {
-    int k = l->k;
+    int k = l->k, rel = r.x - l->dst.x;
+    int offset = rel / k, phase = rel % k;
+    int lead = phase ? k - phase : 0;
+    if (lead > r.w)
+        lead = r.w;
+    int n = (r.w - lead) / k;
     int prev_sy = -1;
     for (int y = r.y; y < r.y + r.h; y++) {
         int sy = (y - l->dst.y) / k;
@@ -371,34 +395,19 @@ static void render_integer(const rb_layout *l, uint32_t *dst, int dst_stride, co
             continue;
         }
         prev_sy = sy;
-        const uint32_t *s = src + (size_t)sy * src_stride;
-        int rel = r.x - l->dst.x;
+        const uint32_t *s = src + (size_t)sy * src_stride + offset;
         if (k == 1) {
-            memcpy(d, s + rel, (size_t)r.w * 4);
+            memcpy(d, s, (size_t)r.w * 4);
             continue;
         }
-        int sx = rel / k, phase = rel % k, i = 0;
-        if (k == 2) {
-            if (phase) /* the rect starts on the right half of a Mac pixel */
-                d[i++] = s[sx++];
-            int n = (r.w - i) / 2;
-            double_row(d + i, s + sx, n);
-            i += 2 * n;
-            sx += n;
-            if (i < r.w)
-                d[i] = s[sx];
-            continue;
+        if (lead) {
+            for (int i = 0; i < lead; i++)
+                d[i] = *s;
+            s++;
         }
-        while (i < r.w) {
-            uint32_t p = s[sx++];
-            int run = k - phase;
-            phase = 0;
-            if (run > r.w - i)
-                run = r.w - i;
-            for (int j = 0; j < run; j++)
-                d[i + j] = p;
-            i += run;
-        }
+        repeat_row(d + lead, s, n, k);
+        for (int i = lead + k * n; i < r.w; i++)
+            d[i] = s[n];
     }
 }
 
@@ -540,22 +549,8 @@ void rb_layout_render(const rb_layout *l, uint32_t *dst, int dst_stride, const u
 
 void rb_layout_screen_to_src(const rb_layout *l, int sx, int sy, int *gx, int *gy)
 {
-    long x = l->dst.w > 0 ? ((long)(sx - l->dst.x) * l->src_w) / l->dst.w : 0;
-    long y = l->dst.h > 0 ? ((long)(sy - l->dst.y) * l->src_h) / l->dst.h : 0;
-    if (sx < l->dst.x)
-        x = 0;
-    if (sy < l->dst.y)
-        y = 0;
-    if (x >= l->src_w)
-        x = l->src_w - 1;
-    if (y >= l->src_h)
-        y = l->src_h - 1;
-    if (x < 0)
-        x = 0;
-    if (y < 0)
-        y = 0;
-    *gx = (int)x;
-    *gy = (int)y;
+    *gx = rb_layout_axis_to_src(sx - l->dst.x, l->dst.w, l->src_w);
+    *gy = rb_layout_axis_to_src(sy - l->dst.y, l->dst.h, l->src_h);
 }
 
 double rb_layout_ratio(const rb_layout *l)
@@ -573,21 +568,6 @@ void rb_upscale_rect(uint32_t *dst, int dst_stride, int dst_w, int dst_h, const 
     rb_rect pr = {lr.x * s, lr.y * s, lr.w * s, lr.h * s};
     if (!rb_rect_intersect(pr, (rb_rect){0, 0, dst_w, dst_h}, &pr))
         return;
-    int prev_ly = -1;
-    for (int y = pr.y; y < pr.y + pr.h; y++) {
-        int ly = y / s;
-        uint32_t *d = dst + (size_t)y * dst_stride + pr.x;
-        if (ly == prev_ly) {
-            memcpy(d, d - dst_stride, (size_t)pr.w * 4);
-            continue;
-        }
-        prev_ly = ly;
-        const uint32_t *row = src + (size_t)ly * src_stride;
-        if (s == 1) {
-            memcpy(d, row + pr.x, (size_t)pr.w * 4);
-            continue;
-        }
-        for (int i = 0; i < pr.w; i++)
-            d[i] = row[(pr.x + i) / s];
-    }
+    rb_layout layout = {.k = s, .dst = {0, 0, dst_w, dst_h}};
+    render_integer(&layout, dst, dst_stride, src, src_stride, pr);
 }

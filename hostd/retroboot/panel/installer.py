@@ -114,10 +114,10 @@ class InstallerState:
         return None
 
     def names(self) -> str:
-        """"Mac OS 9.2.2 Deluxe v4", or "3 Macs"."""
+        """"Mac OS 9.2.2 Deluxe v4", or "3 systems"."""
         if len(self.plan) == 1:
             return self.plan[0]["name"]
-        return f"{len(self.plan)} Macs" if self.plan else "Mac OS"
+        return f"{len(self.plan)} systems" if self.plan else "a system"
 
 
 class InstallerPanel(Panel):
@@ -318,12 +318,11 @@ class Welcome(IScreen):
     doc_id = "installer-welcome"
 
     def doc(self):
-        text = ("This installer sets up RetroBoot and Mac OS on this computer, or updates RetroBoot on a "
-                "disk that already has it. You choose the disk; nothing is erased until you confirm.")
+        text = ("Install RetroBoot or update an existing installation. You can choose a Mac or "
+                "Windows PC during setup. Nothing is erased until you confirm.")
         if self.panel.board == "rpi":      # no updates in place on a Pi; its own card can hold RetroBoot
-            text = ("This installer sets up RetroBoot and Mac OS on this computer: in the free space on the "
-                    "installer’s own card or stick, or on another disk. You choose; nothing is erased until "
-                    "you confirm.")
+            text = ("Install RetroBoot in the free space on the installer’s own card or USB drive, or choose "
+                    "another disk. Nothing is erased until you confirm.")
         return ui.window(self.doc_id, "RetroBoot Installer", [
             ui.text("Welcome to RetroBoot", "emphasis"),
             ui.text(text),
@@ -515,7 +514,7 @@ class UpdateOrErase(IScreen):
         from .. import __version__
         return ui.window(self.doc_id, "RetroBoot Is Installed", [
             ui.text(f"“{d['model']}” already has RetroBoot.", "emphasis"),
-            ui.text(f"Update it to RetroBoot {self.app.updates.release.get('version') or __version__}. Mac OS, "
+            ui.text(f"Update it to RetroBoot {self.app.updates.release.get('version') or __version__}. Your systems, "
                     "your documents and your settings are kept, and the version it has now stays on the disk: "
                     "if the new one doesn't start, the computer goes back to it by itself."),
             ui.text("Or erase the disk and install RetroBoot from the beginning.", "small"),
@@ -589,7 +588,7 @@ class Updated(IScreen):
 
     def doc(self):
         return ui.alert(self.doc_id, "note", "RetroBoot is updated.",
-                        f"Remove the {self.st.medium_name}, then click Restart. Mac OS starts as before.",
+                        f"Remove the {self.st.medium_name}, then click Restart. Your startup disk stays the same.",
                         ui.buttons(ui.btn("restart", "Restart", default=True)))
 
     async def action(self, id, values):
@@ -618,7 +617,7 @@ class EraseConfirm(IScreen):
         if d.get("existing") == "RetroBoot":
             return ui.alert(self.doc_id, "caution", f"Replace RetroBoot on this {name}?",
                             f"The RetroBoot installed after the installer on this {name} will be "
-                            f"permanently erased, with its Macs, documents and settings, and installed again in the "
+                            f"permanently erased, with its systems, documents and settings, and installed again in the "
                             f"same {size}. The installer stays on the {name}. This cannot be undone.",
                             ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("erase", "Erase and Continue")))
         return ui.alert(self.doc_id, "caution", f"Install in the free space on this {name}?",
@@ -690,7 +689,7 @@ class DisplayCheck(IScreen):
             ui.text(f"Current mode: {mode[0]} × {mode[1]} at {mode[2]} Hz, scale {d.get('scale') or d.get('suggested_scale', 1)}×."
                     if mode else "The display mode could not be read."),
             ui.popup("display.host_mode", "Resolution:", mode_opts, cur_mode, disabled=not modes),
-            ui.popup("display.guest_size", "Mac screen:", [(s, "Best for this display" if s == "auto" else
+            ui.popup("display.guest_size", "Guest screen:", [(s, "Best for this display" if s == "auto" else
                                                             s.replace("x", " × ")) for s in fitting], cur_size),
             ui.buttons(ui.btn("back", "Back"), ui.btn("apply", "Try Resolution", disabled=not modes),
                        ui.btn("continue", "Continue", default=True)),
@@ -750,8 +749,8 @@ class NetworkStep(IScreen):
 
     def doc(self):
         items = [ui.text("Network and web access (optional)", "emphasis"),
-                 ui.text("RetroBoot uses a network to download Macs and updates, and shares it with Mac OS. "
-                         "Mac OS also works without one. To join Wi-Fi later, press Control-Alt-Delete and "
+                 ui.text("Connect to download systems and updates. Installed systems also work offline. "
+                         "To join Wi-Fi later, press Control-Alt-Delete and "
                          "open Network & Web Access.")]
         url = self.app.web.url_for(self.primary)
         if url:
@@ -894,12 +893,12 @@ class DownloadProblem(IScreen):
         failed = failed_macs(st)
         done = [m["name"] for m in st.plan if st.results.get(m["key"], {}).get("state") == "installed"]
         msg = (f"“{failed[0]['name']}” could not be installed." if len(failed) == 1
-               else f"{len(failed)} Macs could not be installed.")
+               else f"{len(failed)} systems could not be installed.")
         lines = [ui.text(f"{m['name']}: {st.results[m['key']].get('error') or 'It could not be installed.'}", "small")
                  for m in failed[:4]]
         detail = ("RetroBoot is installed" + (f" with {join_names(done)}" if done else "") +
                   ". Try again, or skip " + ("it" if len(failed) == 1 else "them") +
-                  " and add " + ("it" if len(failed) == 1 else "them") + " later with Download a Mac.")
+                  " and add " + ("it" if len(failed) == 1 else "them") + " later with Download a System.")
         return ui.alert(self.doc_id, "caution", msg, detail,
                         ui.buttons(ui.btn("wifi", "Wi-Fi…", align="left"), ui.btn("skip", "Skip"),
                                    ui.btn("retry", "Try Again", default=True)), extra=lines, width=460)
@@ -908,7 +907,7 @@ class DownloadProblem(IScreen):
         p = self.panel
         if id == "retry":
             self.app.lifecycle.event("installer_downloads_retry", macs=len(failed_macs(self.st)))
-            await run_install(p, lambda: downloads_job(self.app, self.st), "Installing Mac OS")
+            await run_install(p, lambda: downloads_job(self.app, self.st), "Installing systems")
         elif id == "skip":
             self.app.lifecycle.event("installer_downloads_skipped", macs=len(failed_macs(self.st)))
             await run_install(p, lambda: downloads_job(self.app, self.st, skip=True), "Finishing")
@@ -1124,7 +1123,7 @@ async def target_pass(app, st: InstallerState, job: Job, lo: float, hi: float, s
         rc, _, err = await _run_tool(app, [tool, "--target", target, *extra, "--unmount-data", str(mnt)], job, hi, hi)
         if rc != 0:
             log.warning("closing the new disk failed: %s", (err or [""])[-1][:200])
-    job.update(hi, "Mac OS is installed." if not failed_macs(st) else "Some Macs could not be installed.")
+    job.update(hi, "Installation finished." if not failed_macs(st) else "Some systems could not be installed.")
 
 
 async def install_remote(app, st: InstallerState, m: dict, data: Path, progress) -> str:
@@ -1290,9 +1289,9 @@ class Done(IScreen):
             detail, button, extra = self.pi_finish()
         if missing and installed:
             extra.append(ui.text(f"{join_names(missing)} {'was' if len(missing) == 1 else 'were'} not installed. "
-                                 "You can add Macs later with Download a Mac (Control-Alt-Delete).", "small"))
+                                 "You can add systems later with Download a System (Control-Alt-Delete).", "small"))
         elif missing or st.host_only:
-            extra.append(ui.text("No Mac OS system was installed. RetroBoot asks for one when it starts.", "small"))
+            extra.append(ui.text("Choose a system when RetroBoot starts.", "small"))
         return ui.alert(self.doc_id, "note", "RetroBoot is installed.", detail, ui.buttons(button), extra=extra)
 
     def pi_finish(self):

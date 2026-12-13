@@ -4,7 +4,7 @@ import { pageHeader, notice, button, toast } from '../ui.js';
 import { store, subscribe } from '../store.js';
 import { settingsPanels, currentValue } from '../settings.js';
 import { hw } from '../words.js';
-import { osName } from '../theme.js';
+import { osName, isWinTheme } from '../theme.js';
 
 export const meta = { title: 'Sound', icon: 'sound' };
 
@@ -56,7 +56,7 @@ export function render() {
       extras: {
         Sound: () => {
           testBtn = button('Test Sound', { icon: 'play', className: 'btn-small', focusKey: 'sound-test', onClick: testSound });
-          const row = h('div', { class: 'row-actions' }, testBtn, h('span', { class: 'muted small' }, `Plays the selected startup chime through ${hw().sound}.`));
+          const row = h('div', { class: 'row-actions' }, testBtn, h('span', { class: 'muted small' }, `Plays ${isWinTheme() ? "a test tone" : "the selected startup chime"} through ${hw().sound}.`));
           syncTestBtn();
           return { el: row, update: syncTestBtn };
         },

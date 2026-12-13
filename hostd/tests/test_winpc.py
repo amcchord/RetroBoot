@@ -200,6 +200,38 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertEqual(bios["has_3d"], exp_3d)
                 self.assertIn("Windows", bios["os_label"])
 
+    def test_win95_factory_pci_slots_match_preinstalled_drivers(self):
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root)
+            paths = Paths(root)
+            paths.ensure()
+            m = _make_win_machine(root, "windows95", "win95", size_mb=16)
+            opts = LaunchOptions(display_backend="retroboot", winpc_gl=False, airport_socket=paths.run / "airport.sock")
+            for fn in ("d1.img", "d2.img"):
+                (m.dir / fn).write_bytes(bytes(512))
+            m.update_meta(extra_disks=["d1.img", "d2.img"])
+            for source, factory in (
+                ({"type": "catalog", "catalog": "internet", "template_id": "win-95-base-v1"}, True),
+                ({"type": "catalog", "catalog": "lab", "template_id": "win-95-deluxe-v1"}, True),
+                ({"type": "catalog", "template_id": "win-95-base-v2"}, True),
+                ({"type": "catalog", "template_id": "win-95-deluxe-v2"}, True),
+                ({"type": "catalog", "catalog": "custom", "template_id": "win-95-base-v1"}, False),
+                ({"type": "blank"}, False),
+            ):
+                nic, v2 = ("0x3", "0x4") if factory else ("0x4", "0x3")
+                for mode, adapter in (("auto", "ethernet"), ("off", "airport")):
+                    with self.subTest(source=source, mode=mode):
+                        m.update_meta(source=source, settings={"winpc_3d": mode, "guest_adapter": adapter})
+                        argv = build_argv(m, schema.defaults(), paths, None, opts)
+                        self.assertIn("ich9-ahci,id=ahci0,addr=0x5", argv)
+                        if mode == "off":
+                            self.assertFalse(any(a.startswith("voodoo2,") for a in argv))
+                            self.assertIn(f"rb-wifi-pci,netdev=wifi0,chardev=airport0,addr={nic}", argv)
+                        else:
+                            self.assertIn(f"pcnet,netdev=net0,addr={nic}", argv)
+                            self.assertIn(f"voodoo2,gl=off,addr={v2}", argv)
+
     def test_win98_pci_slots_pinned_across_audio_3d_and_extra_disks(self):
         td, root = helpers.scratch()
         with td:
@@ -234,14 +266,41 @@ class WinpcBackendTests(unittest.TestCase):
                 })
                 argv = build_argv(m, settings, paths, None, opts)
                 self.assertIn("pcnet,netdev=net0,addr=0x5", argv)
+                self.assertIn("ES1370,audiodev=snd0,addr=0x4", argv)
                 if idx != 0:
                     self.assertIn("voodoo2,gl=off,addr=0x3", argv)
-                    self.assertIn("ES1370,audiodev=snd0,addr=0x4", argv)
                 else:
                     self.assertFalse(any("voodoo2" in a for a in argv))
-                    self.assertFalse(any("ES1370" in a for a in argv))
+                    self.assertIn("none,id=snd0", argv)
                 if len(extra) > 1:
                     self.assertIn("ich9-ahci,id=ahci0,addr=0x6", argv)
+
+    def test_audio_output_never_changes_guest_hardware(self):
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root)
+            paths = Paths(root)
+            paths.ensure()
+            for profile, card in (("win311", "sb16,audiodev=snd0"),
+                                  ("win95", "sb16,audiodev=snd0"),
+                                  ("win98", "ES1370,audiodev=snd0,addr=0x4")):
+                machine = _make_win_machine(root, profile, profile, size_mb=16)
+                baseline = None
+                for enabled, capable in ((True, True), (True, False), (False, True), (False, False)):
+                    with self.subTest(profile=profile, enabled=enabled, capable=capable):
+                        opts = LaunchOptions(audio_capable=capable, audio_device="plughw:1,0")
+                        settings = {**schema.defaults(), "audio.enabled": enabled}
+                        argv = build_argv(machine, settings, paths, None, opts)
+                        self.assertEqual(argv.count(card), 1)
+                        self.assertEqual(argv.count("adlib,audiodev=snd0"),
+                                         1 if profile in ("win311", "win95") else 0)
+                        self.assertEqual(argv.count("-audiodev"), 1)
+                        output = argv.pop(argv.index("-audiodev") + 1)
+                        self.assertEqual(output, "alsa,id=snd0,out.dev=plughw:1,,0"
+                                         if enabled and capable else "none,id=snd0")
+                        if baseline is None:
+                            baseline = argv
+                        self.assertEqual(argv, baseline)
 
     def test_pointer_flags_and_usb_overdrive_disabled(self):
         td, root = helpers.scratch()
@@ -252,7 +311,32 @@ class WinpcBackendTests(unittest.TestCase):
             self.assertEqual(pointer.scene_input_flags(m98),
                              {"absolute_pointer": True, "scroll_supported": True, "ctrl_right_click": False})
             self.assertEqual(pointer.scene_input_flags(m311),
-                             {"absolute_pointer": True, "scroll_supported": False, "ctrl_right_click": False})
+                             {"absolute_pointer": False, "scroll_supported": False, "ctrl_right_click": False})
+            m95 = _make_win_machine(root, "w95", "win95")
+            self.assertEqual(pointer.scene_input_flags(m95),
+                             {"absolute_pointer": False, "scroll_supported": True, "ctrl_right_click": False})
+
+    def test_presenter_gets_windows_family_and_profile_pointer_policy(self):
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root)
+                app = Hostd(Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False))
+                app.paths.ensure()
+                app.store.load()
+                app.presenter.try_request = mock.AsyncMock(return_value={})
+                for profile in ("win311", "win95", "win98"):
+                    machine = _make_win_machine(root, profile, profile, size_mb=16)
+                    app.settings.set_desired_and_applied({"machine.active": machine.id}, app.validation_context())
+                    app.supervisor.machine = machine
+                    await app.apply_engine.push_set_config()
+                    self.assertEqual(app.presenter.try_request.await_args.kwargs["guest_family"], "winpc")
+                    await app.show_scene("guest")
+                    scene = app.presenter.try_request.await_args.kwargs
+                    self.assertFalse(scene["classic_guest"])
+                    self.assertEqual(scene.get("absolute_pointer", True), profile == "win98")
+                    self.assertEqual(scene.get("scroll_supported", True), profile != "win311")
+        asyncio.run(run())
 
     def test_schema_and_zero2w_filtering_and_ram_cap(self):
         self.assertIn(WIN_SCHEMA, machines.SCHEMA_VERSIONS)
@@ -893,6 +977,105 @@ class WinpcBackendTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_adopt_running_pc_preserves_video_battery_and_resize_protocol(self):
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root, features=["rb-display-1"])
+                app = Hostd(Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False))
+                app.paths.ensure()
+                app.store.load()
+                sup = app.supervisor
+                for profile, mode, gl, card in (("win311", "auto", True, "cirrus"),
+                                                ("win95", "off", False, "std"),
+                                                ("win98", "auto", False, "voodoo2"),
+                                                ("win98", "on", True, "voodoo2")):
+                    with self.subTest(profile=profile, mode=mode):
+                        m = _make_win_machine(root, profile, profile, size_mb=16, settings={"winpc_3d": mode})
+                        app.settings.set_desired_and_applied({"machine.active": m.id}, app.validation_context())
+                        opts = LaunchOptions(display_backend="retroboot", power_socket=app.paths.run / "power.sock",
+                                             winpc_gl=gl)
+                        argv = build_argv(m, schema.defaults(), app.paths, None, opts)
+                        app.paths.argv_json.write_text(json.dumps({"session": "s1", "argv": argv}))
+                        sup.machine = m
+                        sup.state = "running"
+                        sup._adopt_hardware("s1")
+                        self.assertEqual(sup.family, WINPC)
+                        self.assertEqual(sup.boot_speed, "realtime")
+                        self.assertEqual(app.battery.session_pmu, "s1")
+                        # Editing 3D after startup must not relabel the running card.
+                        m.update_meta(settings={"winpc_3d": "off" if card == "voodoo2" else "on"})
+                        status = app.graphics.public()
+                        self.assertEqual(status["running"], card)
+                        self.assertEqual(status["card"], card)
+                        self.assertEqual(status["voodoo2_enabled"], card == "voodoo2")
+                        self.assertEqual(status["voodoo2_gl"], gl and card == "voodoo2")
+                        sup.qmp = mock.AsyncMock()
+                        if profile == "win95":
+                            m.update_meta(source={"type": "catalog", "template_id": "win-95-base-v1"})
+                        self.assertEqual(await sup._nudge_host_resize(1024, 768), profile == "win98")
+                        if profile == "win98":
+                            sup.qmp.execute.assert_awaited_once_with("qom-set", {
+                                "path": "/machine/peripheral/rbdisp", "property": "host-resize-request",
+                                "value": "1024x768"})
+                        else:
+                            sup.qmp.execute.assert_not_awaited()
+
+        asyncio.run(run())
+
+    def test_windows_display_controls_and_observed_game_resolution(self):
+        from retroboot.panel.controller import DisplaySound
+
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root, features=["rb-display-1"])
+                app = Hostd(Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False))
+                app.paths.ensure()
+                app.store.load()
+                app.loop = asyncio.get_running_loop()
+                app.presenter.display = {"mode": [1920, 1080, 60]}
+                for profile, template, catalog, can_request in (
+                    ("win311", "win-311-deluxe-v1", "internet", False),
+                    ("win95", "win-95-base-v1", "lab", False),
+                    ("win95", "win-95-deluxe-v1", "internet", False),
+                    ("win98", "win-98-deluxe-v2", "internet", False),
+                    ("win98", "win-98-base-v2", "internet", True),
+                    ("win98", "win-98-deluxe-v3", "lab", True),
+                    ("win95", "win-95-base-v1", "custom-test", True),
+                ):
+                    with self.subTest(template=template, catalog=catalog):
+                        m = _make_win_machine(root, template, profile, size_mb=16)
+                        m.update_meta(source={"type": "catalog", "catalog": catalog, "template_id": template})
+                        app.settings.set_desired_and_applied(
+                            {"machine.active": m.id, "display.guest_size": "1024x768"}, app.validation_context())
+                        app.supervisor.machine = m
+                        app.supervisor.state = "running"
+                        await app.supervisor.on_presenter_event({"event": "guest_surface", "size": [640, 480]})
+                        display = (await app.status())["display"]
+                        self.assertEqual(display["guest_size"], [640, 480])
+                        self.assertEqual(display["target_size"], [1024, 768] if can_request else None)
+                        ctx = app.validation_context()
+                        defs = {d["key"]: d for d in schema.describe(ctx)}
+                        self.assertEqual(defs["display.guest_size"]["available"], can_request)
+                        self.assertEqual(defs["display.winpc_3d"]["available"], profile != "win311")
+                        self.assertNotIn("audio.startup_chime", defs)
+                        doc = json.dumps(DisplaySound(app.panel).doc(), ensure_ascii=False)
+                        self.assertEqual("display.guest_size" in doc, can_request)
+                        self.assertIn("640 × 480", doc)
+                        self.assertIn("display.scaling", doc)
+                        self.assertIn("display.pixel_scale", doc)
+                        if not can_request:
+                            self.assertIn(defs["display.guest_size"]["unavailable_reason"], doc)
+                        sound = json.dumps(DisplaySound(app.panel, page="sound").doc())
+                        self.assertNotIn("audio.startup_chime", sound)
+                        self.assertIn("audio.output", sound)
+                        self.assertEqual(app.settings.applied["display.guest_size"], "1024x768")
+                        app.supervisor.state = "stopped"
+                        self.assertIsNone((await app.status())["display"]["guest_size"])
+
+        asyncio.run(run())
+
     def test_winpc_vgamem_and_rb_display_device(self):
         td, root = helpers.scratch()
         with td:
@@ -905,11 +1088,11 @@ class WinpcBackendTests(unittest.TestCase):
 
             argv98 = build_argv(m98, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())
             self.assertIn("VGA.vgamem_mb=32", argv98)
-            self.assertIn("rb-display,width=1280,height=720", argv98)
+            self.assertIn("rb-display,id=rbdisp,width=1280,height=720", argv98)
 
             # Auto geometry uses presenter display mode
             argv_auto = build_argv(m98, schema.defaults(), paths, {"mode": [1920, 1080]}, LaunchOptions())
-            self.assertIn("rb-display,width=960,height=540", argv_auto)
+            self.assertIn("rb-display,id=rbdisp,width=960,height=540", argv_auto)
 
             # win311 does not attach rb-display
             argv311 = build_argv(m311, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())

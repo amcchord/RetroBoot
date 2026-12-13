@@ -165,20 +165,11 @@ bool rb_pointer_rel_step(struct rb_pointer_delta *pending, struct rb_pointer_del
         return false;
     }
     *frac = (struct rb_pointer_delta){0};
-    if (fabs(pending->x) < 0.5 && fabs(pending->y) < 0.5)
-        return false;
-    long long sx = fabs(pending->x) >= 0.5 ? llround(pending->x) : 0;
-    long long sy = fabs(pending->y) >= 0.5 ? llround(pending->y) : 0;
-    if (sx > max_step)
-        sx = max_step;
-    else if (sx < -max_step)
-        sx = -max_step;
-    if (sy > max_step)
-        sy = max_step;
-    else if (sy < -max_step)
-        sy = -max_step;
-    *cx = (int32_t)sx;
-    *cy = (int32_t)sy;
+    /* Keep exact half pixels for the next input. Otherwise rounding +0.5
+     * to 1 leaves -0.5, then -1 leaves +0.5 forever. The presenter waits
+     * for this queue to drain before sending any pending clicks. */
+    *cx = fabs(pending->x) > 0.5 ? (int32_t)lround(fmax(-max_step, fmin(max_step, pending->x))) : 0;
+    *cy = fabs(pending->y) > 0.5 ? (int32_t)lround(fmax(-max_step, fmin(max_step, pending->y))) : 0;
     if (!*cx && !*cy)
         return false;
     pending->x -= *cx;
@@ -207,6 +198,28 @@ bool rb_pointer_native(struct rb_pointer_delta *remainder, const struct rb_mouse
      * owns acceleration, so this conversion uses neither velocity nor screen fit. */
     double dpi = override_dpi ? override_dpi : mouse->dpi;
     return rb_pointer_relative(remainder, mouse->dx, mouse->dy, gain, dpi / 200, x, y);
+}
+
+void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative)
+{
+    r->relative_supported = true;
+    if (r->relative_pointer == relative)
+        return;
+    r->relative_pointer = relative;
+    r->mouse_remainder = r->relative_remainder = (struct rb_pointer_delta){0};
+    /* Do not deliver stale PS/2 deltas after VMMouse starts. Leave queued
+     * buttons on the report timer so a release can still reach the guest. */
+    r->rel_pending = r->rel_frac = (struct rb_pointer_delta){0};
+    if (relative)
+        r->rel_at = (struct rb_pointer_delta){r->gx, r->gy};
+}
+
+bool rb_pointer_router_report(const struct rb_pointer_router *r, struct rb_pointer_delta *pending,
+                              struct rb_pointer_delta *frac, int32_t *x, int32_t *y)
+{
+    if (r->classic_guest || r->winpc)
+        return rb_pointer_rel_step(pending, frac, RB_OSX_REPORT_MAX, x, y);
+    return rb_osx_next_report(pending, frac, x, y);
 }
 
 void rb_pointer_router_set_classic(struct rb_pointer_router *r, bool classic_guest)
@@ -285,6 +298,10 @@ void rb_pointer_router_motion(struct rb_pointer_router *r, struct rb_guest *gues
             r->native_cursor = true;
             r->pointer_sent = false;
             rb_guest_send_relative(guest, x, y);
+            /* A following tablet or web click must start from the latest
+             * position on Macs with no absolute pointer device. */
+            if (rb_pointer_abs_as_relative(r))
+                rb_pointer_rel_track(&r->rel_at, x, y, guest_w, guest_h);
         }
     } else {
         if (!r->native_cursor) {
@@ -299,7 +316,7 @@ void rb_pointer_router_motion(struct rb_pointer_router *r, struct rb_guest *gues
                 rb_guest_send_relative(guest, x, y);
                 if (rb_pointer_abs_as_relative(r)) {
                     double mx = x, my = y;
-                    if (!r->classic_guest)
+                    if (!r->classic_guest && !r->winpc)
                         rb_osx_report_move(x, y, &mx, &my);
                     rb_pointer_rel_track(&r->rel_at, mx, my, guest_w, guest_h);
                 }

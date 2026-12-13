@@ -150,10 +150,21 @@ int pt_field_text_dx(void);   /* edit field frame left edge to its text (8.1: 5,
 #define W98_DKSHADOW 0x000000u
 #define W98_NAVY 0x000080u
 #define W98_TITLE_HI 0x1084D0u
-#define W98_TITLE_H 26
-#define W98_FRAME 4
+#define W98_FRAME 3
+#define W98_CAPTION_H 18
+#define W98_TITLE_H (W98_FRAME + W98_CAPTION_H + 2)
+#define W98_CLOSE_W 16
+#define W98_CLOSE_H 14
 
-void w98_window(rb_gfx *g, rb_rect frame, const char *title, int titled, int has_close, const rbf_font *f);
+static inline rb_rect w98_close_rect(rb_rect frame)
+{
+    return rr(frame.x + frame.w - W98_FRAME - 2 - W98_CLOSE_W,
+              frame.y + W98_FRAME + 2, W98_CLOSE_W, W98_CLOSE_H);
+}
+
+enum { W98_NO_CLOSE, W98_CLOSE, W98_CLOSE_DOWN };
+
+void w98_window(rb_gfx *g, rb_rect frame, const char *title, int titled, int close_state, const rbf_font *f);
 rb_rect w98_window_content(rb_rect frame, int titled);
 int w98_window_extra_h(int titled);
 void w98_button(rb_gfx *g, rb_rect r, const char *label, int state, int is_default, const rbf_font *f);
@@ -169,7 +180,7 @@ int w98_thumb_h(rb_rect bar, int total, int visible);
 int w98_thumb_pos(rb_rect r, int total, int visible, int first);
 void w98_bar_track(rb_rect bar, int *y, int *h);
 int w98_bar_arrow(rb_rect bar, int y);
-void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font *f);
+void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, int focused, const rbf_font *f);
 void w98_progress(rb_gfx *g, rb_rect r, double v, int indeterminate, int phase, int disabled);
 void w98_focus_ring(rb_gfx *g, rb_rect r);
 void w98_focus_ring_xor(rb_gfx *g, rb_rect r);
@@ -248,6 +259,8 @@ struct rb_node {
     rb_rect r;             /* whole item */
     rb_rect ctl;           /* the control: field box, list frame, popup, check box hit area, button */
     int label_w;           /* label column width (0 = no label) */
+    int icon_pitch, icon_row_h;    /* drawing and hit testing share the grid */
+    int list_inset;        /* one pixel for Platinum, two for a Windows sunken edge */
     int label_h;           /* list title height */
     int run_w;             /* popup: shared width of its label column run */
     int nlines;
@@ -287,7 +300,7 @@ static inline int field_masked(const rb_node *n)
 }
 
 /* ---- The UI object ------------------------------------------------------- */
-enum { TR_NONE, TR_BUTTON, TR_CHECK, TR_RADIO, TR_LIST, TR_LISTBAR, TR_FIELD, TR_MENU, TR_VBAR, TR_SLIDER };
+enum { TR_NONE, TR_CLOSE, TR_BUTTON, TR_CHECK, TR_RADIO, TR_LIST, TR_LISTBAR, TR_FIELD, TR_MENU, TR_VBAR, TR_SLIDER };
 enum { SB_NONE = 0, SB_UP = 1, SB_DOWN = 2, SB_PAGEUP = 3, SB_PAGEDOWN = 4, SB_THUMB = 5 };
 
 struct rbui {
@@ -387,6 +400,7 @@ void list_reveal(rb_node *n, int row);
  * cells of a 32-pixel icon with its name 3 pixels below in Geneva 10, under a header strip. */
 #define ICON_CELL_W 128
 #define ICON_CELL_H 64
+#define W98_ICON_CELL_H 56
 /* About This Computer (Mac OS 9.2.2): "facts" rows of a Geneva 10 bold label and its value,
  * 16 px apart; "meters", its list of rows 19 px apart (a white line between them), each a
  * 16 px icon, a name, a figure and a 185 px progress bar 9 px from the right. */
@@ -437,6 +451,7 @@ void input_tick(rbui *ui);
 void input_wheel(rbui *ui, int dy);
 void menu_open(rbui *ui, rb_node *n, int sticky);
 void menu_close(rbui *ui);
+rb_node *dismiss_button(rbui *ui);
 void activate_button(rbui *ui, rb_node *b, int flash);
 
 #define RB_MARGIN 12
@@ -444,7 +459,7 @@ void activate_button(rbui *ui, rb_node *b, int flash);
 #define RB_BUTTON_MIN_W 59
 #define W98_BUTTON_H 23
 #define W98_BUTTON_MIN_W 75
-#define W98_TAB_H 26
+#define W98_TAB_H 23
 static inline int ui_button_h(const rbui *ui)
 {
     return (ui && ui->theme == RBUI_THEME_WIN98) ? W98_BUTTON_H : RB_BUTTON_H;
@@ -458,6 +473,10 @@ static inline int ui_button_min_w(const rbui *ui)
 #define RB_CTL_ROW_H 18
 #define RB_SCROLLBAR_W 16
 #define RB_MENU_ITEM_H 18
+static inline int menu_inset(const rbui *ui)
+{
+    return ui->theme == RBUI_THEME_WIN98 ? 1 : 3;
+}
 #define RB_CARET_MS 530
 #define RB_FLASH_MS 140
 #define RB_DOUBLE_MS 500

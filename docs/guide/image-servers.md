@@ -4,8 +4,8 @@ An image server publishes a small JSON catalog and downloadable machine archives
 
 ## Add a server
 
-- **On RetroBoot** — press **Ctrl+Alt+Delete**, open **Download a Mac** and choose **Image Servers…**. Add your catalog’s full HTTPS URL and choose **Save**.
-- **In the PC installer** — choose **Image Servers…** from **Choose Macs to Install**. The installer carries the saved URLs to the installed system. Choose **Install RetroBoot Only…** if you want to add a guest after installing.
+- **On RetroBoot** — press **Ctrl+Alt+Delete**, open **Download a System** and choose **Image Servers…**. Add your catalog’s full HTTPS URL and choose **Save**.
+- **In the PC installer** — choose **Image Servers…** from **Choose Systems to Install**. The installer carries the saved URLs to the installed system. Choose **Install RetroBoot Only…** if you want to add a guest after installing.
 - **In a paired browser** — open **Storage & Media → Image Servers**, enter one URL per line, then apply the settings.
 
 ![The Image Servers panel shows the public RetroBoot catalog URL](../images/image-servers.png)

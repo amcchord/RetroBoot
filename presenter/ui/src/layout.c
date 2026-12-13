@@ -25,7 +25,7 @@ const rbf_font *style_font(const rbui *ui, int style, int *scale)
     case ST_EMPHASIS: return ui->f_sys;
     case ST_SMALL: return ui->f_small;
     case ST_LARGE: {
-        const rbf_font *big = assets_font("large24");   /* the bundle's Charcoal 24 */
+        const rbf_font *big = ui->theme == RBUI_THEME_WIN98 ? NULL : assets_font("large24");   /* the bundle's Charcoal 24 */
         if (big) return big;
         *scale = 2;
         return ui->f_sys;
@@ -121,7 +121,7 @@ int list_row_h(void) { return LIST_ROW_H; }
 
 int list_visible_rows(const rb_node *n)
 {
-    int v = (n->ctl.h - 2) / LIST_ROW_H;
+    int v = (n->ctl.h - 2 * n->list_inset) / LIST_ROW_H;
     return v < 1 ? 1 : v;
 }
 
@@ -129,13 +129,16 @@ int list_has_bar(const rb_node *n) { return n->scrollbar || n->nopts > list_visi
 
 rb_rect list_bar_rect(const rb_node *n)
 {
-    return rr(n->ctl.x + n->ctl.w - RB_SCROLLBAR_W, n->ctl.y, RB_SCROLLBAR_W, n->ctl.h);
+    int inset = n->list_inset == 2 ? 2 : 0;
+    return rr(n->ctl.x + n->ctl.w - RB_SCROLLBAR_W - inset, n->ctl.y + inset,
+              RB_SCROLLBAR_W, n->ctl.h - 2 * inset);
 }
 
 rb_rect list_rows_rect(const rb_node *n)
 {
-    int bar = list_has_bar(n) ? RB_SCROLLBAR_W - 1 : 0;
-    return rr(n->ctl.x + 1, n->ctl.y + 1, n->ctl.w - 2 - bar, n->ctl.h - 2);
+    rb_rect rows = r_out(n->ctl, -n->list_inset);
+    if (list_has_bar(n)) rows.w = list_bar_rect(n).x - rows.x;
+    return rows;
 }
 
 void list_clamp_scroll(rb_node *n)
@@ -165,7 +168,11 @@ int icons_rows(const rb_node *n)
 rb_rect icons_area(const rb_node *n)
 {
     int hh = n->header ? ICON_HEADER_H : 0;
-    return rr(n->ctl.x + 1, n->ctl.y + 1 + hh, n->ctl.w - 2, n->ctl.h - 2 - hh);
+    rb_rect area = r_out(n->ctl, -n->list_inset);
+    /* Windows uses a status strip below the icons. */
+    if (n->list_inset != 2) area.y += hh;
+    area.h -= hh;
+    return area;
 }
 
 rb_rect icons_icon_rect(const rb_node *n, int i)
@@ -175,8 +182,8 @@ rb_rect icons_icon_rect(const rb_node *n, int i)
     int c = n->columns > 0 ? n->columns : 4;
     rb_rect a = icons_area(n);
     int col = i % c, row = i / c;
-    int cx2 = a.w + (2 * col - (c - 1)) * ICON_CELL_W;   /* twice the centre, from a.x */
-    return rr(a.x + cx2 / 2 - 16, a.y + 4 + row * ICON_CELL_H, 32, 32);
+    int cx2 = a.w + (2 * col - (c - 1)) * n->icon_pitch;   /* twice the centre, from a.x */
+    return rr(a.x + cx2 / 2 - 16, a.y + 4 + row * n->icon_row_h, 32, 32);
 }
 
 int icons_index_at(const rb_node *n, int x, int y)
@@ -184,7 +191,7 @@ int icons_index_at(const rb_node *n, int x, int y)
     /* The icon, or the line of its name below it (the Finder selects on either). */
     for (int i = 0; i < n->nopts; ++i) {
         rb_rect ic = icons_icon_rect(n, i);
-        if (r_has(ic, x, y) || r_has(rr(ic.x + 16 - (ICON_CELL_W - 8) / 2, ic.y + 32, ICON_CELL_W - 8, 13), x, y))
+        if (r_has(ic, x, y) || r_has(rr(ic.x + 16 - (n->icon_pitch - 8) / 2, ic.y + 32, n->icon_pitch - 8, 13), x, y))
             return i;
     }
     return -1;
@@ -414,18 +421,19 @@ static int lay_stack(rbui *ui, rb_node **kids, int nkids, int x, int y, int w)
 static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
 {
     int bh = ui_button_h(ui);
+    int gap = ui->theme == RBUI_THEME_WIN98 ? 6 : BUTTON_GAP;
     int left_w = 0, right_w = 0, nleft = 0, nright = 0;
     for (int i = 0; i < n->nkids; ++i) {
         int bw = button_width(ui, n->kids[i]);
         if (n->kids[i]->align == AL_LEFT) {
-            left_w += (nleft ? BUTTON_GAP : 0) + bw;
+            left_w += (nleft ? gap : 0) + bw;
             nleft++;
         } else {
-            right_w += (nright ? BUTTON_GAP : 0) + bw;
+            right_w += (nright ? gap : 0) + bw;
             nright++;
         }
     }
-    int need = left_w + (nleft && nright ? BUTTON_GAP : 0) + right_w;
+    int need = left_w + (nleft && nright ? gap : 0) + right_w;
     if (need <= w) {
         int right = x + w, left = x;
         /* Left-aligned buttons from the left edge, the rest right-aligned. */
@@ -434,7 +442,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             if (b->align != AL_LEFT) continue;
             int bw = button_width(ui, b);
             b->r = b->ctl = rr(left, y, bw, bh);
-            left += bw + BUTTON_GAP;
+            left += bw + gap;
         }
         for (int i = n->nkids - 1; i >= 0; --i) {
             rb_node *b = n->kids[i];
@@ -442,7 +450,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             int bw = button_width(ui, b);
             right -= bw;
             b->r = b->ctl = rr(right, y, bw, bh);
-            right -= BUTTON_GAP;
+            right -= gap;
         }
         return bh;
     }
@@ -460,7 +468,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
                 row_cnt = 0;
             }
             b->r = b->ctl = rr(cx, cy, bw, bh);
-            cx += bw + BUTTON_GAP;
+            cx += bw + gap;
             row_cnt++;
         }
         if (nright > 0) cy += bh + row_gap;
@@ -474,7 +482,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
             for (int j = i; j < n->nkids; ++j) {
                 if (n->kids[j]->align == AL_LEFT) continue;
                 int bw = button_width(ui, n->kids[j]);
-                int add = (cnt ? BUTTON_GAP : 0) + bw;
+                int add = (cnt ? gap : 0) + bw;
                 if (cnt > 0 && rw + add > w) break;
                 rw += add;
                 row_end = j + 1;
@@ -485,7 +493,7 @@ static int lay_buttons(rbui *ui, rb_node *n, int x, int y, int w)
                 if (n->kids[j]->align == AL_LEFT) continue;
                 int bw = button_width(ui, n->kids[j]);
                 n->kids[j]->r = n->kids[j]->ctl = rr(cx, cy, bw, bh);
-                cx += bw + BUTTON_GAP;
+                cx += bw + gap;
             }
             i = row_end;
             int more = 0;
@@ -596,18 +604,28 @@ static int lay(rbui *ui, rb_node *n, int x, int y, int w)
         break;
     }
     case N_LIST: {
+        n->list_inset = ui->theme == RBUI_THEME_WIN98 ? 2 : 1;
         n->label_h = n->text && n->text[0] ? 20 : 0;
         int lw = n->width_hint > 0 && n->width_hint < w ? n->width_hint : w;
         if (n->icon_view) {
             /* Every row shown: 4 pixels above the first icon, 64 per row, the last name's box
              * and a little white below it. */
             int hh = n->header ? ICON_HEADER_H : 0;
-            n->ctl = rr(x, y + n->label_h, lw, 2 + hh + icons_rows(n) * ICON_CELL_H - 8);
+            int win = ui->theme == RBUI_THEME_WIN98;
+            n->icon_pitch = ICON_CELL_W;
+            if (win) {
+                int cols = n->columns > 0 ? n->columns : 4;
+                int avail = (lw - 2 * n->list_inset) / cols;
+                if (avail < ICON_CELL_W) n->icon_pitch = avail < 32 ? 32 : avail;
+            }
+            n->icon_row_h = win ? W98_ICON_CELL_H : ICON_CELL_H;
+            int grid = icons_rows(n) * n->icon_row_h - (win ? 0 : 8);
+            n->ctl = rr(x, y + n->label_h, lw, 2 * n->list_inset + hh + grid);
             h = n->label_h + n->ctl.h;
             n->scroll = 0;
             break;
         }
-        n->ctl = rr(x, y + n->label_h, lw, n->rows * LIST_ROW_H + 2);
+        n->ctl = rr(x, y + n->label_h, lw, n->rows * LIST_ROW_H + 2 * n->list_inset);
         h = n->label_h + n->ctl.h;
         list_clamp_scroll(n);
         break;
@@ -666,7 +684,7 @@ static int lay(rbui *ui, rb_node *n, int x, int y, int w)
         break;
     case N_METERS:
         /* The list frame, then the rows with a white line between each two. */
-        h = n->nopts ? 2 + n->nopts * METER_ROW_H - 1 : 0;
+        h = n->nopts ? (ui->theme == RBUI_THEME_WIN98 ? 4 : 2) + n->nopts * METER_ROW_H - 1 : 0;
         n->ctl = rr(x, y, w, h);
         break;
     case N_QR: {
@@ -713,7 +731,7 @@ void layout_doc(rbui *ui)
     int last = root->nkids - 1 - (ui->pinned ? 1 : 0);
     if (last > 0 && root->kids[last]->type == N_BAND && root->kids[last]->pin) ui->pinned_band = root->kids[last];
 
-    int titled = d->kind == 0 || (d->title && d->title[0]);
+    int titled = ui->theme == RBUI_THEME_WIN98 || d->kind == 0 || (d->title && d->title[0]);
     int is_alert = d->kind == 1;
     int W = d->width;
     if (W > ui->cw - 16) W = ui->cw - 16;
@@ -799,6 +817,26 @@ void menu_layout(rbui *ui)
     for (int i = 0; i < n->nopts; ++i) {
         int tw = tx_width(f, 1, n->opts[i].label, strlen(n->opts[i].label));
         if (tw > maxw) maxw = tw;
+    }
+    if (ui->theme == RBUI_THEME_WIN98) {
+        /* Combo lists attach to the edit control, opening upward when
+         * needed. Never put a selection over the opening mouse press. */
+        int w = maxw + 8 > b.w ? maxw + 8 : b.w;
+        if (w > ui->cw) w = ui->cw;
+        int x = b.x + w > ui->cw ? ui->cw - w : b.x;
+        int below = ui->ch - (b.y + b.h), above = b.y;
+        int down = below >= n->nopts * RB_MENU_ITEM_H + 2 || below >= above;
+        int rows = ((down ? below : above) - 2) / RB_MENU_ITEM_H;
+        if (rows < 3) rows = 3;
+        if (rows > n->nopts) rows = n->nopts;
+        ui->menu_arrows = rows < n->nopts;
+        ui->menu_rows = rows;
+        int visible = rows - 2 * ui->menu_arrows;
+        if (ui->menu_first > n->nopts - visible) ui->menu_first = n->nopts - visible;
+        if (ui->menu_first < 0) ui->menu_first = 0;
+        int h = rows * RB_MENU_ITEM_H + 2;
+        ui->menu_r = rr(x, down ? b.y + b.h : b.y - h, w, h);
+        return;
     }
     int w = maxw + 20 + 18;
     if (w < b.w + 11) w = b.w + 11;

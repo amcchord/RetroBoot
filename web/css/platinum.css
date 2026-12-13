@@ -3410,3 +3410,23 @@ html:not(.pt) details.disclosure[open] > summary::before {
 .pf-arrow {
   color: var(--ink-2);
 }
+
+/* Keep the application menu and long action labels usable on small phones. */
+@media (max-width: 389px) {
+  html:not(.win98) .mb-app .mb-app-title span:last-child {
+    max-width: max(0px, calc(100vw - 304px));
+  }
+  html:not(.win98) .main .field {
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+  html:not(.win98) .main .btn:not(.btn-icon-only) {
+    max-width: 100%;
+    min-height: 20px;
+    height: auto;
+    line-height: 12px;
+    white-space: normal;
+    text-align: center;
+    overflow-wrap: anywhere;
+  }
+}

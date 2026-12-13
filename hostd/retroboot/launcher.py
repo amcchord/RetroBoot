@@ -157,6 +157,33 @@ def valid_g5_egl_selection(spec: dict) -> bool:
     return "model=rv100" in options and "gl=off" not in options and any(x in ("gl=fast", "gl=on") for x in options)
 
 
+async def guest_audio_args(spec: dict, env: dict, credentials: dict) -> list[str]:
+    """Probe with the guest's privileges. Older packages must still boot."""
+    path = spec.get("guest_audio")
+    if not path or path != str(Path(spec["qmp_events"]).with_name("guest-audio.sock")):
+        return []
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            spec["argv"][0], "-vnc", "help", stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            cwd="/", env=env, umask=0o007, **credentials)
+        output, _ = await asyncio.wait_for(proc.communicate(), 2)
+        # QEMU returns 1 even when it successfully lists the VNC options.
+        if b"audiodev=<str>" in output:
+            return ["-vnc", f"unix:{path},audiodev=snd0"]
+    except (OSError, asyncio.TimeoutError):
+        log.debug("Guest does not support audio streaming", exc_info=True)
+    finally:
+        if proc is not None and proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await proc.wait()
+    return []
+
+
 class Launcher:
     def __init__(self, spec: dict, lifecycle: LifecycleLog, verify: bool = True,
                  settings_path: Path | None = None):
@@ -325,6 +352,9 @@ class Launcher:
             kwargs = {"user": pw.pw_uid, "group": pw.pw_gid, "extra_groups": groups}
         env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "RETROBOOT_SESSION": self.session,
                "HOME": "/nonexistent" if user else os.environ.get("HOME", "/"), "LANG": "C.UTF-8"}
+        sink = self.spec.get("audio_pulse_sink")
+        if isinstance(sink, str) and re.fullmatch(r"bluez_(?:output|sink)\.[A-Za-z0-9_.-]{1,180}", sink):
+            env["PULSE_SINK"] = sink
         node = self.spec.get("egl_render_node")
         if node is not None:
             egl_ok = (
@@ -369,6 +399,8 @@ class Launcher:
             argv = list(argv) + extra_args
             log.info("developer extra QEMU args: %s", extra_args)
             self.lifecycle.event("developer_qemu_args", session=self.session, args=extra_args)
+        if "-vnc" not in argv:
+            argv = list(argv) + await guest_audio_args(self.spec, env, kwargs)
         try:
             self.proc = await asyncio.create_subprocess_exec(
                 *argv, stdin=asyncio.subprocess.DEVNULL, stdout=err, stderr=err,

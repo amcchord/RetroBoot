@@ -94,28 +94,29 @@ rb_rect w98_window_content(rb_rect f, int titled)
     return rr(f.x + W98_FRAME, f.y + top, f.w - 2 * W98_FRAME, h < 0 ? 0 : h);
 }
 
-void w98_window(rb_gfx *g, rb_rect f, const char *title, int titled, int has_close, const rbf_font *font)
+void w98_window(rb_gfx *g, rb_rect f, const char *title, int titled, int close_state, const rbf_font *font)
 {
     g_fillr(g, f, W98_FACE);
     raised_outer(g, f);
     if (!titled) return;
 
-    rb_rect tb = rr(f.x + 4, f.y + 4, f.w - 8, 20);
+    rb_rect tb = rr(f.x + W98_FRAME, f.y + W98_FRAME, f.w - 2 * W98_FRAME, W98_CAPTION_H);
     draw_title_gradient(g, tb);
-    icon_draw_named_themed(g, "winpc", 16, tb.x + 2, tb.y + 2, 0, RBUI_THEME_WIN98);
+    icon_draw_named_themed(g, "winpc", 16, tb.x + 2, tb.y + 1, 0, RBUI_THEME_WIN98);
 
-    int right_pad = has_close ? 21 : 4;
+    int right_pad = close_state ? W98_CLOSE_W + 4 : 4;
     if (title && title[0] && font) {
         int maxw = tb.w - 22 - right_pad;
         if (maxw > 0)
             tx_draw_fit(g, font, tb.x + 21, tb.y + (tb.h - font->cap) / 2 + font->cap, maxw, title, W98_HILITE);
     }
-    if (has_close && tb.w >= 40) {
-        rb_rect cb = rr(tb.x + tb.w - 19, tb.y + 3, 16, 14);
+    if (close_state && tb.w >= 40) {
+        rb_rect cb = w98_close_rect(f);
+        int shift = close_state == W98_CLOSE_DOWN;
         g_fillr(g, cb, W98_FACE);
-        raised_ctrl(g, cb);
-        /* Crisp 7x7 centered X */
-        int cx = cb.x + 4, cy = cb.y + 3;
+        if (shift) g_frame(g, cb, W98_SHADOW);
+        else raised_ctrl(g, cb);
+        int cx = cb.x + 4 + shift, cy = cb.y + 3 + shift;
         for (int i = 0; i < 7; ++i) {
             g_pixel(g, cx + i, cy + i, W98_DKSHADOW);
             g_pixel(g, cx + i + 1, cy + i, W98_DKSHADOW);
@@ -136,7 +137,7 @@ void w98_button(rb_gfx *g, rb_rect r, const char *label, int state, int is_defau
     }
     g_fillr(g, inner, W98_FACE);
     if (state == PT_PRESSED) {
-        sunken_ctrl(g, inner);
+        g_frame(g, inner, W98_SHADOW);
     } else {
         raised_ctrl(g, inner);
     }
@@ -306,7 +307,7 @@ void w98_arrow(rb_gfx *g, int cx, int y, int down, uint32_t c)
     }
 }
 
-void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font *f)
+void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, int focused, const rbf_font *f)
 {
     int dis = state == PT_DISABLED;
     w98_sunken(g, r, dis ? W98_FACE : W98_HILITE);
@@ -329,6 +330,11 @@ void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font
             }
         }
     }
+    if (focused && !dis) {
+        rb_rect sel = rr(r.x + 3, r.y + 3, r.w - bw - 6, r.h - 6);
+        g_fillr(g, sel, W98_NAVY);
+        w98_focus_ring_xor(g, sel);
+    }
     if (text && f) {
         int maxw = r.w - 8 - bw - 4;
         if (maxw > 0) {
@@ -336,7 +342,7 @@ void w98_popup(rb_gfx *g, rb_rect r, const char *text, int state, const rbf_font
             if (dis)
                 draw_disabled_text(g, f, r.x + 5, base, maxw, text);
             else
-                tx_draw_fit(g, f, r.x + 5, base, maxw, text, W98_DKSHADOW);
+                tx_draw_fit(g, f, r.x + 5, base, maxw, text, focused ? W98_HILITE : W98_DKSHADOW);
         }
     }
 }
@@ -416,7 +422,10 @@ void w98_scrollbar(rb_gfx *g, rb_rect r, int total, int visible, int first, int 
     draw_sb_arrow_btn(g, rr(r.x, r.y + r.h - ah, r.w, ah), 1, active, pressed == SB_DOWN);
 
     /* Classic 50% #C0C0C0 / #FFFFFF dithered shaft */
-    rb_rect shaft = r_and(rr(r.x, track_y, r.w, track_h), g->clip);
+    rb_rect clip = g->clip;
+    clip.x -= g->dx;
+    clip.y -= g->dy;
+    rb_rect shaft = r_and(rr(r.x, track_y, r.w, track_h), clip);
     for (int y = shaft.y; y < shaft.y + shaft.h; ++y)
         for (int x = shaft.x; x < shaft.x + shaft.w; ++x)
             g_pixel(g, x, y, ((x + y) & 1) ? W98_HILITE : W98_FACE);
@@ -452,33 +461,28 @@ void w98_progress(rb_gfx *g, rb_rect r, double v, int indeterminate, int phase, 
     if (iw <= 0 || ih <= 0) return;
 
     uint32_t col = disabled ? W98_SHADOW : W98_NAVY;
-    enum { SEG_W = 8, SEG_GAP = 2, SEG_STEP = 10 };
+    /* At 12 px tall the indicator has 6 px blocks and a 2 px gap.
+     * That leaves room for all 16 OSD steps in the 132 px trough. */
+    const int seg_w = (ih * 2 + 2) / 3, seg_gap = 2, seg_step = seg_w + seg_gap;
     if (indeterminate) {
-        int nblocks = (iw + SEG_GAP) / SEG_STEP;
+        int nblocks = (iw + seg_gap) / seg_step;
         if (nblocks < 1) {
             g_fill(g, ix, iy, iw, ih, col);
             return;
         }
         int head = (phase * 2) % (nblocks + 4);
         for (int i = 0; i < nblocks; ++i) {
-            int bx = ix + i * SEG_STEP;
-            if (bx + SEG_W > ix + iw) break;
+            int bx = ix + i * seg_step;
+            if (bx + seg_w > ix + iw) break;
             if (i >= head - 4 && i <= head)
-                g_fill(g, bx, iy, SEG_W, ih, col);
+                g_fill(g, bx, iy, seg_w, ih, col);
         }
         return;
     }
 
     if (!(v > 0.0)) return;
-    if (v >= 1.0) {
-        for (int x = 0; x + 2 <= iw; x += SEG_STEP) {
-            int bw = iw - x;
-            if (bw > SEG_W) bw = SEG_W;
-            g_fill(g, ix + x, iy, bw, ih, col);
-        }
-        return;
-    }
-    int max_blocks = (iw + SEG_GAP) / SEG_STEP;
+    if (v > 1.0) v = 1.0;
+    int max_blocks = (iw + seg_gap) / seg_step;
     if (max_blocks < 1) {
         int bw = (int)(v * iw + 0.5);
         if (bw > 0) g_fill(g, ix, iy, bw, ih, col);
@@ -488,9 +492,9 @@ void w98_progress(rb_gfx *g, rb_rect r, double v, int indeterminate, int phase, 
     if (nshow < 1) nshow = 1;
     if (nshow > max_blocks) nshow = max_blocks;
     for (int i = 0; i < nshow; ++i) {
-        int bx = ix + i * SEG_STEP;
-        if (bx + SEG_W > ix + iw) break;
-        g_fill(g, bx, iy, SEG_W, ih, col);
+        int bx = ix + i * seg_step;
+        if (bx + seg_w > ix + iw) break;
+        g_fill(g, bx, iy, seg_w, ih, col);
     }
 }
 
@@ -633,13 +637,14 @@ void w98_focus_ring_xor(rb_gfx *g, rb_rect r)
 
 void w98_menu(rb_gfx *g, rb_rect r)
 {
-    g_fillr(g, r, W98_FACE);
-    raised_outer(g, r);
+    g_fillr(g, r, W98_HILITE);
+    g_frame(g, r, W98_DKSHADOW);
 }
 
 void w98_menu_row(rb_gfx *g, rb_rect row)
 {
-    g_fill(g, row.x + 2, row.y, row.w - 4, row.h, W98_NAVY);
+    g_fillr(g, row, W98_NAVY);
+    w98_focus_ring_xor(g, row);
 }
 
 void w98_menu_check(rb_gfx *g, int x, int baseline, uint32_t c, const rbf_font *f)

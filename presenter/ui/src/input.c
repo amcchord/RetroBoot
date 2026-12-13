@@ -68,6 +68,16 @@ static rb_node *find_button(rbui *ui, const char *id, int want_default)
     return b.found;
 }
 
+/* The caption X may only perform the same enabled action as Escape.
+ * In particular, a default button can install, erase, or shut down. */
+rb_node *dismiss_button(rbui *ui)
+{
+    rb_node *btn = find_button(ui, "cancel", 0);
+    if (!btn) btn = find_button(ui, "back", 0);
+    if (!btn) btn = find_button(ui, "done", 0);
+    return btn;
+}
+
 void activate_button(rbui *ui, rb_node *b, int flash)
 {
     if (!b || !node_focusable(b)) return;
@@ -456,7 +466,8 @@ void menu_open(rbui *ui, rb_node *n, int sticky)
     ui->menu_hi = n->sel;
     ui->menu_sticky = sticky;
     ui->menu_moved = 0;
-    ui->menu_first = n->sel > 0 ? n->sel - 1 : 0;
+    int offset = ui->theme == RBUI_THEME_WIN98 ? 0 : 1;
+    ui->menu_first = n->sel > offset ? n->sel - offset : 0;
     ui->menu_open_time = ui->now;
     menu_layout(ui);
     ui_damage(ui, r_out(ui->menu_r, 3));
@@ -539,6 +550,12 @@ static int button_key(rbui *ui, rb_node *n, int key)
 
 void input_key(rbui *ui, int key, const char *utf8, unsigned mods)
 {
+    if (ui->theme == RBUI_THEME_WIN98 && (mods & RBUI_MOD_OPTION) &&
+        (key == RBUI_KEY_DOWN || key == RBUI_KEY_UP) && ui->focus && ui->focus->type == N_POPUP) {
+        if (ui->menu) menu_choose(ui, ui->menu_hi);
+        else menu_open(ui, ui->focus, 1);
+        return;
+    }
     if (ui->menu) {
         menu_key(ui, key);
         return;
@@ -549,16 +566,14 @@ void input_key(rbui *ui, int key, const char *utf8, unsigned mods)
         return;
     }
     if (key == RBUI_KEY_RETURN || key == RBUI_KEY_KP_ENTER) {
-        rb_node *btn = find_button(ui, NULL, 1);
-        if (!btn && ui->focus && ui->focus->type == N_BUTTON) btn = ui->focus;
+        rb_node *focused = ui->focus && ui->focus->type == N_BUTTON ? ui->focus : NULL;
+        rb_node *btn = ui->theme == RBUI_THEME_WIN98 && focused ? focused : find_button(ui, NULL, 1);
+        if (!btn) btn = focused;
         activate_button(ui, btn, 1);
         return;
     }
     if (key == RBUI_KEY_ESCAPE || (cmd && utf8 && utf8[0] == '.' && !utf8[1])) {
-        rb_node *btn = find_button(ui, "cancel", 0);
-        if (!btn) btn = find_button(ui, "back", 0);
-        if (!btn) btn = find_button(ui, "done", 0);
-        activate_button(ui, btn, 1);
+        activate_button(ui, dismiss_button(ui), 1);
         return;
     }
     rb_node *f = ui->focus;
@@ -740,7 +755,8 @@ static int menu_item_at(rbui *ui, int x, int y)
 {
     rb_rect m = ui->menu_r;
     if (!r_has(m, x, y)) return -1;
-    int top = m.y + 3 + (ui->menu_arrows ? RB_MENU_ITEM_H : 0);
+    if (ui->theme == RBUI_THEME_WIN98 && (x <= m.x || x >= m.x + m.w - 1)) return -1;
+    int top = m.y + menu_inset(ui) + (ui->menu_arrows ? RB_MENU_ITEM_H : 0);
     int rows = ui->menu_rows - (ui->menu_arrows ? 2 : 0);
     if (y < top) return -1;
     int i = (y - top) / RB_MENU_ITEM_H;
@@ -788,10 +804,10 @@ static void press(rbui *ui, int x, int y)
                 rb_rect m = ui->menu_r;
                 int rows = ui->menu_rows - 2;
                 int scrolled = 0;
-                if (y < m.y + 3 + RB_MENU_ITEM_H) {
+                if (y < m.y + menu_inset(ui) + RB_MENU_ITEM_H) {
                     if (ui->menu_first > 0) { ui->menu_first--; scrolled = 1; }
                     ui->menu_sticky = 1;
-                } else if (y >= m.y + 3 + (rows + 1) * RB_MENU_ITEM_H) {
+                } else if (y >= m.y + menu_inset(ui) + (rows + 1) * RB_MENU_ITEM_H) {
                     if (ui->menu_first + rows < ui->menu->nopts) { ui->menu_first++; scrolled = 1; }
                     ui->menu_sticky = 1;
                 }
@@ -804,6 +820,15 @@ static void press(rbui *ui, int x, int y)
             menu_hover(ui, x, y);
         } else {
             menu_close(ui);
+        }
+        return;
+    }
+    if (ui->theme == RBUI_THEME_WIN98 && r_has(w98_close_rect(ui->frame), x, y)) {
+        ui->tnode = dismiss_button(ui);
+        if (ui->tnode) {
+            ui->track = TR_CLOSE;
+            ui->track_inside = 1;
+            ui_damage(ui, w98_close_rect(ui->frame));
         }
         return;
     }
@@ -824,6 +849,9 @@ static void press(rbui *ui, int x, int y)
     if (!n) return;
     ui->tnode = n;
     ui->track_inside = 1;
+    if (ui->theme == RBUI_THEME_WIN98 && node_focusable(n) &&
+        (n->type == N_BUTTON || n->type == N_CHECKBOX || n->type == N_POPUP))
+        ui_set_focus_ex(ui, n, 0);
     switch (n->type) {
     case N_BUTTON:
         ui->track = TR_BUTTON;
@@ -843,6 +871,7 @@ static void press(rbui *ui, int x, int y)
             ui->tnode = NULL;
             return;
         }
+        if (ui->theme == RBUI_THEME_WIN98) ui_set_focus_ex(ui, n, 0);
         ui->track = TR_RADIO;
         ui_damage_node(ui, n);
         break;
@@ -941,6 +970,15 @@ static void drag(rbui *ui, int x, int y)
 {
     rb_node *n = ui->tnode;
     switch (ui->track) {
+    case TR_CLOSE: {
+        rb_rect cb = w98_close_rect(ui->frame);
+        int in = r_has(cb, x, y);
+        if (in != ui->track_inside) {
+            ui->track_inside = in;
+            ui_damage(ui, cb);
+        }
+        break;
+    }
     case TR_BUTTON:
     case TR_CHECK:
     case TR_RADIO: {
@@ -1027,6 +1065,12 @@ static void release(rbui *ui, int x, int y)
     int track = ui->track, inside = ui->track_inside;
     ui->track = TR_NONE;
     switch (track) {
+    case TR_CLOSE: {
+        rb_rect cb = w98_close_rect(ui->frame);
+        ui_damage(ui, cb);
+        if (r_has(cb, x, y) && n == dismiss_button(ui)) activate_button(ui, n, 0);
+        break;
+    }
     case TR_BUTTON:
         ui_damage_node(ui, n);
         if (inside) activate_button(ui, n, 0);
@@ -1103,8 +1147,8 @@ void input_tick(rbui *ui)
         rb_rect m = ui->menu_r;
         if (r_has(m, ui->px, ui->py)) {
             int rows = ui->menu_rows - 2;
-            if (ui->py < m.y + 3 + RB_MENU_ITEM_H && ui->menu_first > 0) ui->menu_first--;
-            else if (ui->py >= m.y + 3 + (rows + 1) * RB_MENU_ITEM_H && ui->menu_first + rows < ui->menu->nopts) ui->menu_first++;
+            if (ui->py < m.y + menu_inset(ui) + RB_MENU_ITEM_H && ui->menu_first > 0) ui->menu_first--;
+            else if (ui->py >= m.y + menu_inset(ui) + (rows + 1) * RB_MENU_ITEM_H && ui->menu_first + rows < ui->menu->nopts) ui->menu_first++;
             else return;
             ui_damage(ui, r_out(ui->menu_r, 3));
         }

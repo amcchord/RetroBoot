@@ -212,13 +212,33 @@ class DeviceCatalogTests(DeviceCatalogBase):
         self.assertIsNone(self.app.catalogs.client(source))
         self.assertIsNotNone(self.app.machines.get(m.id))
 
+    async def test_windows_selection_confirms_before_import(self):
+        from unittest.mock import AsyncMock, Mock, patch
+        panel = self.app.panel
+        scr = c.CatalogList(panel, back=lambda: None)
+        await panel.show(scr)
+        await helpers.wait_for(lambda: scr.items is not None, 20, what="catalog list")
+        key = "lab:os921-full-v4"
+        scr.find(key).entry.update(machineFamily="windowsPC", guestOS="win95")
+        with patch.object(self.app, "import_job", Mock()) as start, \
+                patch.object(panel, "start_job", AsyncMock(side_effect=lambda job, *a, **kw: job())):
+            await scr.action("entry", {"entry": key})
+            self.assertEqual(panel.screen.doc_id, "win-oobe-welcome")
+            await panel.screen.action("cancel", {})
+            self.assertIs(panel.screen, scr)
+            start.assert_not_called()
+            await scr.action("install", {"entry": key})
+            await panel.screen.action("continue", {"copyright_accepted": True})
+            start.assert_called_once_with({"source": "catalog", "catalog": "lab", "id": "os921-full-v4",
+                                           "copyright_accepted": True}, origin="panel")
+
     async def test_panel_downloads_a_mac_from_retroboot_downloads(self):
         p = self.app.panel
         scr = c.CatalogList(p, back=lambda: None)
         await p.show(scr)
         await helpers.wait_for(lambda: scr.items is not None, 20, what="catalog list")
         doc = scr.doc()
-        self.assertEqual(doc["title"], "Download a Mac")
+        self.assertEqual(doc["title"], "Download a System")
         lst = next(i for i in doc["items"] if i.get("type") == "list")
         self.assertEqual([r["id"] for r in lst["items"]],
                          ["lab:os922-full-v5", "lab:os922-deluxe-v4", "lab:os921-full-v4", "internet:mac-os-9"])
@@ -307,7 +327,7 @@ class DeviceWithoutSignInTests(DeviceCatalogBase):
         scr = c.CatalogList(self.app.panel, back=lambda: None)
         await helpers.wait_for(lambda: scr.items is not None, 20, what="catalog list")
         doc = scr.doc()
-        self.assertEqual(doc["title"], "Download a Mac")
+        self.assertEqual(doc["title"], "Download a System")
         lst = next(i for i in doc["items"] if i.get("type") == "list")
         detail = lst["items"][0]["detail"]
         self.assertRegex(detail, r"^Mac OS 9\.2\.1 · Recommended · [0-9.]+ [KMG]B download$")

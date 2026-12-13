@@ -61,4 +61,4 @@ The installer only updates a disk it recognizes as RetroBoot. Anything else is l
 
 ## For the curious
 
-The computer has two system areas. The one you are using stays untouched while the new version is written into the other one, checked file by file, and given one trial start. See [ARCHITECTURE.md section 13](../ARCHITECTURE.md#13-software-update-update-01) for the details and the [update report](../../image/reports/update-2026-10-11.md) for the 17 lab tests, including power cuts during an update and bundles with bad signatures. So far it has been tested with the lab VMs' firmware; a rollback on real laptop firmware hasn't been forced yet.
+RetroBoot writes the update to the inactive system slot, checks each file and starts the new slot for one trial boot. The previous slot stays available for [recovery](../manual/11-updates-recovery-and-troubleshooting.md). Rollback was tested under virtual firmware on Proxmox.

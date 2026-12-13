@@ -18,7 +18,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
-| `machine.active` | Startup machine | `null` | Installed machine ID (`^[a-z0-9][a-z0-9-]{0,47}$`) or `null` | Mac OS Restart | Applies to all families. |
+| `machine.active` | Startup machine | `null` | Installed machine ID (`^[a-z0-9][a-z0-9-]{0,47}$`) or `null` | Mac OS Restart | Scales the image on all families. Games may change guest resolution independently. |
 | `machine.ram_mb` | Memory | `512` | `256`, `384`, `512`, `768`, `896` MB | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; capped at `768` MB when `machine.cpu` is `g3`. |
 | `machine.osx_ram_mb` | Memory | `"auto"` | `"auto"`, `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` MB | Mac OS Restart | PowerPC Mac OS X (`powermac`, `macosx-*`) only; `128` MB is disallowed on Tiger (`macosx-10.4`, min `256` MB). |
 | `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W, and defaults to `64` MB on Zero 2 W and hosts/VMs with `<= 1 GB` RAM. |
@@ -38,8 +38,8 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
 | `display.pixel_scale` | Pixel size | `"auto"` | `"auto"`, `"1"`, `"2"`, `"3"`, `"4"` | Live | Integer pixel doubling (`1×`–`4×`). Scales whose resulting Mac screen falls below `640 × 480` (`512 × 384` for a 68k startup Mac) are disabled, with the display size each one needs. A stored scale the display can't use falls back to the nearest one it can. |
-| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size (desktop size is chosen in Mac OS X Displays). |
-| `display.scaling` | Scaling | `"integer"` | `"integer"` (Sharp, whole pixels), `"fit"` (Fill the screen, smooth) | Live | Applies to all families. |
+| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size. In Windows 95 v2 and current Windows 98 catalog editions, the display helper handles desktop changes. Older Windows disks and Windows 3.11 use their own display controls. |
+| `display.scaling` | Scaling | `"integer"` | `"integer"` (Sharp, whole pixels), `"fit"` (Fill the screen, smooth) | Live | Scales the image on all families. Games may change guest resolution independently. |
 | `display.primary` | Main display | `"internal"` | `"internal"` (Built-in display), `"external"` (External display when connected) | Live | Requires `internal_display` capability (laptops/portable panels). |
 | `display.rotation` | Rotation | `"auto"` | `"auto"`, `"0"`, `"90"`, `"180"`, `"270"` | Live | Rotates the primary display (`90`/`270` give Mac OS a portrait screen). |
 | `display.rotation_lock` | Rotation Lock | `false` | `true`, `false` | Live | Requires `accelerometer` capability; freezes orientation when `display.rotation` is `"auto"`. |
@@ -64,7 +64,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | --- | --- | --- | --- | --- | --- |
 | `input.swap_command_option` | Swap Command and Option | `false` | `true`, `false` | Live | Swaps Alt/Meta (`Option`/`Command`) across local keyboards and non-Mac browsers. |
 | `input.recovery_chord` | Recovery keys | `"ctrl+alt+delete"` | `"ctrl+alt+delete"`, `"ctrl+alt+backspace"`, `"ctrl+alt+escape"`, `"ctrl+shift+delete"`, `"f12"`, `"f13"` (also Print Screen), `"pause"` (Pause/Break) | Live | Keys intercepted by `rb-presenter` to open the RetroBoot window (never forwarded to Mac OS). A single-key choice (`f12`, `f13`, `pause`) takes that key away from Mac OS entirely. Control-Shift-Delete and the single keys suit VM windows and desktops that keep Control-Alt. Gemini PDA defaults to `"ctrl+alt+backspace"`. An older RetroBoot reads a choice it lacks as its default. |
-| `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. |
+| `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. Relative input retains fractional movement. |
 | `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Used when `input.legacy_mouse` is active to normalize hardware DPI. |
 | `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap (50 ms release), drag, long-press/two-finger right-click, two-finger scroll, and three-finger tap to open the RetroBoot menu. |
@@ -83,10 +83,10 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
-| `audio.enabled` | Sound | `true` | `true`, `false` | Mac OS Restart | Enables or disables guest audio output (`alsa` vs `none`). |
+| `audio.enabled` | Sound | `true` | `true`, `false` | Guest Restart | Enables guest audio output. Windows keeps the SB16 or ES1370 device when output is disabled. |
 | `audio.volume` | Volume | `70` | `0` to `100` (%) | Live | Requires `audio` capability; sets host mixer output level. |
-| `audio.startup_chime` | Startup chime | `"auto"` | `"auto"`, `"os9"`, `"quadra"`, `"powermac"`, `"macii"`, `"se"`, `"off"` | Live | Selects the classic Macintosh startup chime played at boot. |
-| `audio.output` | Sound output | `"auto"` | `"auto"` or detected output ID (e.g., `speakers`, `analog`, `hdmi`, `usb`, `bluetooth`; `^[A-Za-z0-9._:-]{1,64}$`) | Mac OS Restart | Applies to host UI chimes right away and to Mac OS on restart. |
+| `audio.startup_chime` | Startup chime | `"auto"` | `"auto"`, `"os9"`, `"quadra"`, `"powermac"`, `"macii"`, `"se"`, `"off"` | Live | Selects the Macintosh startup chime. Hidden for Windows PCs. |
+| `audio.output` | Sound output | `"auto"` | `"auto"` or detected output ID (e.g., `speakers`, `analog`, `hdmi`, `usb`, `bluetooth`; `^[A-Za-z0-9._:-]{1,64}$`) | Guest Restart | Applies to Test Sound right away and to the running guest after restart. |
 
 ### Networking & Modern Web Helper (`network`)
 

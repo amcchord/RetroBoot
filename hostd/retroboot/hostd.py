@@ -44,7 +44,7 @@ from .machines import (COMPACT_68K, EXTRA_DISK_EXTENSIONS, EXTRA_DISK_NAME_RE, F
                        QUADRA_BLANK_DEFAULT_GB, QUADRA_BLANK_NOTE, WINPC, ExtraDiskError, MachineError,
                        MachineRegistry, PackageCache, blank_sizes_gb, default_machine_settings, disk_format,
                        validate_extra_disks, validate_machine_settings)
-from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms
+from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms, winpc
 from .display import M68K_FAMILIES
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
@@ -409,7 +409,7 @@ class Hostd:
                 machine, usb_mouse=getattr(self.supervisor, "usb_mouse", None)
             )
             if flags.get("absolute_pointer") is False:
-                kw["absolute_pointer"] = False      # relative-only mouse (OS X 10.2, oldworld, compact68k, pippin)
+                kw["absolute_pointer"] = False      # allow relative motion while QEMU reports a relative mouse
             if flags.get("scroll_supported") is False:
                 kw["scroll_supported"] = False
             if flags.get("ctrl_right_click"):
@@ -787,6 +787,10 @@ class Hostd:
 
     def validation_context(self) -> schema.ValidationContext:
         machines = self.machines.list()
+        display_machine = getattr(self.supervisor, "machine", None) if self.supervisor.active else None
+        if display_machine is None:
+            active = self.settings.applied.get("machine.active")
+            display_machine = next((m for m in machines if m.id == active), None)
         return schema.ValidationContext(machines={m.id for m in machines},
                                         machine_names={m.id: m.name for m in machines},
                                         machine_families={m.id: m.family for m in machines},
@@ -799,6 +803,7 @@ class Hostd:
                                         display_mode=self.display_mode(),
                                         values=dict(self.settings.desired),
                                         display_family=self.apply_engine.display_family(),
+                                        winpc_resize_note=winpc.resize_note(display_machine),
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
 
@@ -989,9 +994,14 @@ class Hostd:
                 disp["guest_size"] = list(surface)
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
             disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, family)
-            note = schema.fixed_size_note(applied, (w, h), family=family)
+            note = winpc.resize_note(m) or schema.fixed_size_note(applied, (w, h), family=family)
             if note:
                 disp["note"] = note
+        if family == WINPC:
+            # A game can temporarily change the video mode. Only the presenter's
+            # surface describes what is on screen, even when resize is deferred.
+            disp["target_size"] = None if winpc.resize_note(m) else disp.get("guest_size")
+            disp["guest_size"] = list(sup.guest_surface) if sup.active and sup.guest_surface else None
         disp["scaling"] = applied["display.scaling"]
         pkg = self.package.summary()
         qhash = ((pkg.get("files") or {}).get("bin/qemu-system-ppc") or "")
@@ -1640,7 +1650,7 @@ class Hostd:
                                     if callable(getattr(self.platform, "winpc_profile_unavailable", None)) else None)
                         if prof_why:
                             raise JobFailed(prof_why, None, "unsupported")
-                        if origin == "web" and not spec.get("copyright_accepted"):
+                        if origin in ("web", "panel") and spec.get("copyright_accepted") is not True:
                             raise JobFailed("Accept the Windows copyright and license notice before installing.",
                                             None, "copyright_required")
                     job.update(0.0, "Downloading…")

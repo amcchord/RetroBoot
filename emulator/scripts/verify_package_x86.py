@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the RetroBoot x86 (linux-x86-r2) package contract without proprietary media."""
+"""Verify the RetroBoot x86 (linux-x86-r4) package contract without proprietary media."""
 import array
 import fcntl
 import hashlib
@@ -254,6 +254,47 @@ def make_voodoo2_boot_sector(path: Path) -> None:
     path.write_bytes(bytes(sector))
 
 
+def verify_es1370(qemu: Path, share: Path) -> None:
+    """Replay the Windows 98 AudioPCI driver's split clock and enable writes."""
+    with tempfile.TemporaryDirectory(prefix='rb-es1370-') as tmpd:
+        path = Path(tmpd) / 'port.sock'
+        proc = subprocess.Popen([
+            str(qemu), '-S', '-machine', 'pc', '-accel', 'tcg', '-nodefaults', '-display', 'none',
+            '-L', str(share), '-audiodev', 'none,id=snd0', '-device', 'ES1370,addr=4,audiodev=snd0',
+            '-qtest', f'unix:{path},server=on,wait=off', '-qtest-log', '/dev/null',
+        ])
+        try:
+            deadline = time.monotonic() + 10
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                while True:
+                    try:
+                        sock.connect(str(path))
+                        break
+                    except (FileNotFoundError, ConnectionRefusedError):
+                        if proc.poll() is not None or time.monotonic() > deadline:
+                            raise
+                        time.sleep(0.05)
+                with sock.makefile('rw') as io:
+                    # Map BAR0 and enable I/O on PCI slot 4, then program 22050 Hz.
+                    for op in ('outl 0xcf8 0x80002010', 'outl 0xcfc 0xc001',
+                               'outl 0xcf8 0x80002004', 'outw 0xcfc 1',
+                               'outw 0xc002 0x403e', 'outb 0xc001 0x20', 'outb 0xc000 0xe',
+                               'outb 0xc020 0x0c', 'outb 0xc021 0x02'):
+                        io.write(op + '\n')
+                        io.flush()
+                        assert io.readline().strip() == 'OK', op
+                    for op, expected in (('inl 0xc000', 0x403e200e), ('inw 0xc002', 0x403e),
+                                         ('inb 0xc001', 0x20), ('inw 0xc020', 0x20c)):
+                        io.write(op + '\n')
+                        io.flush()
+                        reply = io.readline().split()
+                        assert len(reply) == 2 and reply[0] == 'OK' and int(reply[1], 0) == expected, (op, reply)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
 def main() -> None:
     pkg = Path(sys.argv[1]).resolve()
     q = pkg / 'bin/qemu-system-i386'
@@ -286,6 +327,8 @@ def main() -> None:
     bat_h = output('-device', 'rb-battery,help')
     assert 'chardev=' in bat_h and 'iobase=' in bat_h and 'gpe-bit=' in bat_h, bat_h
     checks['devices'] = 'pass'
+    verify_es1370(q, share)
+    checks['es1370_split_registers'] = 'pass'
 
     for rel, spec in LOCK['firmware'].items():
         fw = share / rel

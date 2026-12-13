@@ -1,8 +1,8 @@
 # Mac & Windows disk library
 
-RetroBoot **7.0.0** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a Mac / System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+RetroBoot **7.1.1** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
 
-![Download a Mac catalog selector](../images/download-a-mac.png)
+![Download a System catalog selector](../images/download-a-mac.png)
 
 RetroBoot automatically filters the library to editions your hardware can run and groups them by operating system with plain-English hardware labels (**Compact Mac**, **Color 68k**, **Power Mac**, **Power Mac G5**, and **Apple Pippin**):
 
@@ -15,8 +15,8 @@ RetroBoot automatically filters the library to editions your hardware can run an
 | **Early Macs (System 1–5)** *(5 editions)* | **System 1.1 (`v2`, English MacWrite & MacPaint + games)**, System 3.2, **System 3.2 Deluxe**, System 5.0, **System 5.0 Deluxe** | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 | **Mac OS X** *(4 editions)* | Jaguar 10.2.8 (G4), Panther 10.3.9 (G4), Tiger 10.4.11 Period Edition & **Tiger Deluxe** (**Power Mac G5 + ATI Radeon 9800** recommended for Tiger) | x86-64 PCs |
 | **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
-| **Windows 98 SE** *(Base & Deluxe)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
-| **Windows 95 OSR2.5** *(Base & Deluxe)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
+| **Windows 98 SE** *(Base v2 & Deluxe v4)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
+| **Windows 95 OSR2.5** *(Base v2 & Deluxe v2)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 | **Windows 3.11 for Workgroups** *(Base & Deluxe)* | Pre-installed Windows 3.11, Cirrus VGA, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & `POWER.EXE` | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 
 ## Featured & curated editions
@@ -27,10 +27,29 @@ RetroBoot automatically filters the library to editions your hardware can run an
 - **System 7.1 Deluxe & Mac OS 7.5.5 Deluxe v4 (Color 68k):** **Mac OS 7.5.5 Deluxe v4** expands to **93 verified titles** (72 games + 21 apps/utilities) in a 5-tab Launcher tuned for 64 MB RAM / Pi Zero 2 W, while **System 7.1 Deluxe** brings 40+ verified color games, Kid Pix 2.5, ClarisWorks 5, HyperCard, and After Dark to early 1990s System 7.
 - **Early & Compact Deluxe Editions (`System 1.1 v2` through `System 7.1 v2`):** Ready-to-play black-and-white hard drives for **System 3.2 Deluxe**, **System 5.0 Deluxe**, and **System 6.0.8 Deluxe** (100 MB HD, 35+ monochrome games, After Dark Flying Toasters, MacWrite/MacPaint/Word), plus updated **System 1.1 (`v2`)** with English MacWrite & MacPaint and **System 7.1 (`v2`)** on a full 40 MB drive.
 - **Clean Classic Editions:** Clean bases for **Mac OS 9.2.2 (v6)**, **Mac OS 9.2.1 (v5)**, **Mac OS 8.1 (v3)** (with Apple's Control Strip), **System 7.5.5 (v2)**, Power Mac 7500 clean systems (`7.5.5`, `7.6.1`, `8.1`, `8.6`), and Compact Mac clean systems (`3.2`, `5.0`, `6.0.3`, `6.0.8`).
-- **SuperDeluxe v8 & Deluxe v11 (Mac OS 9.2.2):** **SuperDeluxe v8** includes 59 classic games, Color *The Oregon Trail* v1.2, full After Dark, ClarisWorks 5, Home Page 3, Audion, and SoundEdit 16 ([SuperDeluxe guide](superdeluxe-image.md)); **Deluxe v11** includes 16 classic games, Audion with Groove Salad, After Dark, QuickTime sample movies, and on-demand Myst disc mounting ([Deluxe guide](deluxe-image.md)).
-- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. On `x86_64` PCs, RetroBoot **7.0.0** recommends **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) + ATI Radeon 9800** (`gl=on` Full GL) for **10.4 Tiger** (with guided 128 KB Mac FCode ROM setup), while **10.3.9 Panther Period Edition** runs on **Power Mac G4**; you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web **Machine & Startup**.
+- **SuperDeluxe v8 & Deluxe v11 (Mac OS 9.2.2):** **SuperDeluxe v8** includes 59 classic games, Color *The Oregon Trail* v1.2, full After Dark, ClarisWorks 5, Home Page 3, Audion, and SoundEdit 16. **Deluxe v11** includes 16 classic games, Audion with Groove Salad, After Dark, QuickTime sample movies, and on-demand Myst disc mounting.
+- **Mac OS X Period & Tiger Deluxe:** Period 2002–2006 Aqua desktops with Camino, Audacity, VLC, GLtron, and **iLife ’06 + Quake III Arena** in **Tiger Deluxe**. On `x86_64` PCs, RetroBoot **7.1.1** recommends **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM) + ATI Radeon 9800** (`gl=on` Full GL) for **10.4 Tiger** (with guided 128 KB Mac FCode ROM setup), while **10.3.9 Panther Period Edition** runs on **Power Mac G4**; you can switch Tiger or custom blank OS X disks between Power Mac G5 and Power Mac G4 anytime in **Startup Disk → Options…** or Web **Machine & Startup**.
 - **Windows 3.11, 95 & 98 SE (`winpc` — [Chapter 14](../manual/14-windows-311-95-98.md)):** Base and Deluxe Windows PC editions complete with **RetroBoot Modular BIOS v7.00PG** boot splash, 3dfx Voodoo2 3D (`win95`/`win98`), ORiNOCO Wi-Fi bridging, `Z:` SMB1 file sharing (`\\10.0.2.4\RETROBOOT`), battery reporting, copyright confirmation, and automatic Windows 98 theming across both the local panel and Web UI.
 
-Downloading an edition imports it as an independent Mac alongside your existing ones and creates an automatic **Fresh Install** checkpoint. Add additional third-party HTTPS catalogs anytime via **Image Servers…** ([guide](image-servers.md)).
+Downloading an edition imports it as a separate machine alongside your existing ones and creates an automatic **Fresh Install** checkpoint. Add additional third-party HTTPS catalogs anytime via **Image Servers…** ([guide](image-servers.md)).
 
 ![Download complete prompt offering restart into the newly imported Mac](../images/download-finished.png)
+
+## Choosing a Deluxe edition for games
+
+| If you want to play | Try this edition | Where to start |
+| --- | --- | --- |
+| Early monochrome puzzles and arcade games | System 3.2, 5.0 or 6.0.8 Deluxe | Open the Games folder. System 6.0.8 has the largest selection of the three. |
+| Color strategy and puzzle games | System 7.1 or Mac OS 7.5.5 Deluxe | Use Launcher. Mac OS 7.5.5 includes SimCity 2000, Prince of Persia and The Oregon Trail. |
+| Games on a Quadra | Mac OS 8.1 Deluxe or Mega Deluxe | Open **Apple → Games** on Deluxe. Use the Launcher tabs on Mega Deluxe. Launch older games from their shortcuts so the display returns to its previous color depth after you quit. |
+| A mix of 68k and PowerPC games | Mac OS 8.6 Deluxe | Open Launcher and try Mighty Mike, Quake or Angband. The 121 titles include 87 games and 34 other applications and utilities. |
+| Adventure, simulation and 3D | Mac OS 9.2.2 Deluxe or SuperDeluxe | Move to the bottom of the screen to reveal **Start → Games**. On SuperDeluxe, choose **Adventure → Myst** to mount the disc. Quit before switching games. |
+| Learning and creative software | Mac OS 9.2.2 Mega Deluxe | Use the Launcher tabs to find Kid Pix and Zoombinis. The 126 titles include productivity software. Review the game list before handing it to a child. |
+| Native Mac OS X games | Tiger Deluxe | Open **Games** on the desktop. Use **Game Files and Manuals** for instructions. The selection includes trials and demos. |
+| Windows puzzles and DOS classics | Windows 3.11 Deluxe | Open **Games** in Program Manager for JezzBall and SkiFree. Open **DOS Games** for Commander Keen 4, Civilization or Scorched Earth. |
+| Late 1990s PC strategy and action | Windows 95 Deluxe | Open **Start → Programs → Games** for Age of Empires, SimCity 2000 SE and Tomb Raider. |
+| 3dfx games and demos | Windows 98 SE Deluxe | Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |
+
+On supported PowerPC Macs, turn on ATI graphics and restart the guest for the Quake III demo, Cro-Mag Rally or Nanosaur. Switch back to standard graphics for games that need a low color depth. For Windows, see [game sound, mouse and display settings](../manual/14-windows-311-95-98.md#before-starting-a-game).
+
+Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include **Start → Programs → Install Encarta**. [Use your own Encarta 97 or 98 CD](../manual/14-windows-311-95-98.md#install-encarta-from-your-cd). Age of Empires single-player also requires the original game disc.

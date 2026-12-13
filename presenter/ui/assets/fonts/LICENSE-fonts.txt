@@ -4,7 +4,14 @@ RetroBoot bitmap fonts
   RetroBoot Regular 12 (src/rb-regular-12.glyphs -> RetroBoot-Regular-12.bdf)
   RetroBoot Small 10   (src/rb-small-10.glyphs   -> RetroBoot-Small-10.bdf)
 
-Provenance: original pixel art drawn from scratch for RetroBoot in October
+  RetroBoot Dialog 11  (src/rb-win-11.glyphs    -> RetroBoot-Dialog-11.bdf
+                                                 RetroBoot-Dialog-11-Bold.bdf)
+
+Dialog 11 is original RetroBoot lettering for Windows-style controls, with
+symbols adapted from RetroBoot Small 10 and a generated bold weight. It
+contains no Microsoft font data.
+
+The three Mac-style fonts are original pixel art drawn for RetroBoot in October
 2026, "in the spirit of" the classic Mac OS system fonts. No glyph was traced
 or copied from Apple's Chicago, Charcoal, Geneva or Monaco, from the
 M5Tab-Macintosh charcoal12.bdf, or from any other font. The .glyphs files are

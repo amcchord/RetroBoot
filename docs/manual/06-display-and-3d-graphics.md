@@ -36,6 +36,10 @@ flowchart LR
 
 ## Integer Pixel Scaling vs. Smooth `Fill the screen`
 
+Use **Sharp** for pixel art. RetroBoot repeats whole pixels and reuses rows when scaling up. **Fill the screen** uses the same viewport for drawing and pointer input. The Windows display readout follows the frame Windows sends, so a game can show 640×480 while the desktop is set to 1024×768. The physical monitor can stay in its current mode.
+
+For Windows 3.11 use Windows Setup to select a display driver. RetroBoot supports live desktop resizing on Windows 95 v2, Windows 98 Base v2 and Windows 98 Deluxe v3 or v4. For older images, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
+
 Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input** in the Web UI) to configure how Mac pixels map onto your physical display (`hostd/retroboot/display.py`, `presenter/src/scale.c`):
 
 <table>

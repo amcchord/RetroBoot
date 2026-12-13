@@ -10,7 +10,9 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 ## Unified First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac, Pippin, or Windows`)
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.0.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
+
+If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.1.1**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -33,17 +35,18 @@ If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **I
    - **Classic Mac & Mac OS X:** Opens **RetroBoot Setup** (`SetupWelcome`) to install from **The Internet** (RetroBoot's built-in **29-Mac catalog** over HTTPS with SHA-256 verification) or **A USB disk** (`.tar.gz` archive + optional `.sha256`). *(On Raspberry Pi Zero 2 W, onboarding routes straight to the preloaded **System 7.5.5 (v2)** / **Mac OS 8.1 (v3)** / **Windows 3.11 & 95** picker, explaining why G5, Pippin, and Windows 98 require x86-64 / Pi 4–5.)*
    - **Apple / Bandai Pippin:** Launches the 6-step Pippin Console Wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump library, Chooser/Direct Boot). See [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md).
    - **Windows 3.11 / 95 / 98:** Opens the Windows PC flow with mandatory Copyright Notice confirmation and Windows 3.11, Windows 95, or Windows 98 Base & Deluxe selection, automatically switching both the local panel and Web UI to the Windows 98 theme once installed. See [Chapter 14: Windows 3.11, Windows 95 & Windows 98 PC Mode](14-windows-311-95-98.md).
-4. **Pick Your Mac in `Download a Mac` & Power Mac G5 Recommendation for Tiger:**
-   - When **Mac OS 9.2.2 Mega Deluxe** and **Mac OS 9.2.2** are both available and not yet installed, **Download a Mac** highlights them as **Recommended Picks** right at the top:
+   - **Windows games and Encarta:** Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include the **Install Encarta** shortcut. See [Windows games and Encarta](14-windows-311-95-98.md#install-encarta-from-your-cd) for compatible discs.
+4. **Pick Your Mac in `Download a System` & Power Mac G5 Recommendation for Tiger:**
+   - When **Mac OS 9.2.2 Mega Deluxe** and **Mac OS 9.2.2** are both available and not yet installed, **Download a System** highlights them as **Recommended Picks** right at the top:
      - **Mac OS 9.2.2 Mega Deluxe — Recommended:** RetroBoot's flagship family edition with 126 curated titles across 8 Launcher tabs, Kid Pix Studio Deluxe, Zoombinis, Oregon Trail, SimCity, and ClarisWorks 5.
      - **Mac OS 9.2.2 — Classic Clean desktop:** A fast, clean Mac OS 9.2.2 desktop ready for your own software.
    - On 68k-only boards such as **Raspberry Pi Zero 2 W**, RetroBoot highlights **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher) alongside clean **Mac OS 8.1 (v3)**.
-   - Check **Browse all 29 Library Macs** (or choose any OS folder) to explore every Mac organized cleanly by operating system era: **Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, and **Mac OS X** (plus **Apple / Bandai Pippin**).
+   - Check **Browse all 35 systems** (or choose any OS folder) to explore every Mac organized cleanly by operating system era: **Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, and **Mac OS X** (plus **Apple / Bandai Pippin**).
    - **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800 for 10.4 Tiger:** Selecting **Mac OS X 10.4.11 Tiger** on an `x86_64` PC opens **Power Mac Hardware & Graphics** (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, PowerPC 970FX, 2 CPUs, 2048 MB RAM)** with **ATI Radeon 9800** 3D acceleration, followed by a guided **Copyright & Software License Notice** walkthrough to download the verified 128 KB Mac FCode ROM over HTTPS (`mcchord.net`) or copy it from a USB disk (with **Standard VGA** available anytime). *(10.3.9 Panther · Period Edition runs on Power Mac G4.)*
    - Downloads show live sliding-window transfer speed and ETA, verify SHA-256 checksums, prepare the disk offline, create an automatic **Fresh Install** checkpoint, and prompt you to click **Start Mac OS**.
 
 > [!NOTE]
-> If you stop a download partway through, RetroBoot keeps the `.part` file and offers **Resume** next time you open **Download a Mac**, continuing from where it left off.
+> If you stop a download partway through, RetroBoot keeps the `.part` file and offers **Resume** next time you open **Download a System**, continuing from where it left off.
 
 ---
 
@@ -66,7 +69,7 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 | **Printers…** | Always (`3.3.0+`) | Enabled by default (`printer.enabled = true`). Configure **Save as PDF** in `RetroBoot Share/Printed PDFs` (auto-configured for Mac OS 9 and pre-configured as **`RetroBoot Print to PDF`** `10.0.2.2:9100` in Windows 98 SE) or Linux CUPS printer queues, toggle **Also save PDF copy**, run **Test Page**, **Find Printers…** (mDNS/IPP/USB discovery), or **Add by IP…**. |
 | **Modern Web Helper** | When available (`3.2.0+`) | Live status and translated page count, enable/disable toggle, **Page view** (`Automatic` / `Simplified pages` / `Full pages`), old home pages → System 7 Today, search engine choice, LAN access toggle, and local **Whitelist…** management. |
 | **Bluetooth** | When BT adapter exists | Features RetroBoot's new royal-blue Apple Platinum **Bluetooth** icon (`rbplatinum 9`). Turn the Bluetooth radio on/off (**Use Bluetooth**), scan and pair keyboards, mice, trackpads, and game controllers, view battery levels, **Forget…** pairings, and toggle **Offer to pair a keyboard when none is connected**. |
-| **Download a Mac / System** | Always | Browse and download from the **OS-grouped Mac & Windows library** (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, `Windows 98`, `Windows 95`, `Windows 3.11`, plus **Apple / Bandai Pippin**), manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
+| **Download a System** or **Install Windows** | Always | Browse and download from the **OS-grouped Mac & Windows library** (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, `Windows 98`, `Windows 95`, `Windows 3.11`, plus **Apple / Bandai Pippin**), manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
 | **Software Update** | Always | Check for signed over-the-air `.rbu` updates from RetroBoot's public feed or a custom server (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W), install `.rbu` bundles from USB, run **Clean Update** (resetting disks/settings while keeping saved Wi-Fi networks), or roll back on A/B systems. |
 | **Date & Time** | Always | Set the Mac OS time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
 | **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, Mac OS state & startup timeline, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
@@ -112,7 +115,7 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 
 ## Complete 29-Mac Disk Library Reference
 
-All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalogs/retroboot-public.json`) are free to download straight from First-Time Setup, **Download a Mac**, or Web **`#/storage` → Import from Catalog**—no account, password, or manual server configuration required. Every interface organizes the library by operating system group (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus `Apple / Bandai Pippin`) using plain-English hardware labels (`Compact Mac`, `Color 68k`, `Power Mac`, `Power Mac G5`).
+All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalogs/retroboot-public.json`) are free to download straight from First-Time Setup, **Download a System**, or Web **`#/storage` → Import from Catalog**—no account, password, or manual server configuration required. Every interface organizes the library by operating system group (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus `Apple / Bandai Pippin`) using plain-English hardware labels (`Compact Mac`, `Color 68k`, `Power Mac`, `Power Mac G5`).
 
 - **Compact Mac (`compact68k` — `mac128k`, `mac512k`, `macplus`, `macse`, `macclassic`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
 - **Color 68k (`quadra800`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.
@@ -243,7 +246,7 @@ You can keep multiple Macs installed side by side—for example, Mega Deluxe v7 
       <img src="../images/manual/panel-startup-disk.png" width="390" alt="Startup Disk window listing installed Macs, Options, Checkpoints, and New Blank Disk">
     </td>
     <td align="center">
-      <img src="../images/download-a-mac.png" width="390" alt="Download a Mac catalog selector">
+      <img src="../images/download-a-mac.png" width="390" alt="Download a System catalog selector">
     </td>
   </tr>
 </table>
@@ -265,9 +268,9 @@ You can keep multiple Macs installed side by side—for example, Mega Deluxe v7 
 
 ### Downloading Additional Macs or Adding Apple Pippin
 
-Open **Ctrl+Alt+Delete → Download a Mac** (or click **Download a Mac…** inside **Startup Disk**) to browse the catalog grouped by OS folder (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, plus *Apple / Bandai Pippin*), download ready-to-run editions (with automatic copyright-confirmed ROM setup if a selected Mac needs one), add **Apple / Bandai Pippin** alongside your existing Mac OS installations, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. (In the Web UI, **`#/storage` → Import from Catalog** uses the exact same OS-grouped folder layout with quick-filter pills and plain-English hardware badges.)
+Open **Ctrl+Alt+Delete → Download a System** (or click **Download a System…** inside **Startup Disk**) to browse the catalog grouped by OS folder (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, plus *Apple / Bandai Pippin*), download ready-to-run editions (with automatic copyright-confirmed ROM setup if a selected Mac needs one), add **Apple / Bandai Pippin** alongside your existing Mac OS installations, add third-party HTTPS catalogs via **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. (In the Web UI, **`#/storage` → Import from Catalog** uses the exact same OS-grouped folder layout with quick-filter pills and plain-English hardware badges.)
 
-- **Switching to Apple Pippin after installing Mac OS:** On PCs, Raspberry Pi 4/5, and Gemini PDA builds with the Pippin runtime, **Download a Mac** lists **Apple / Bandai Pippin** at the bottom of the catalog (click **Browse all … Library Macs** if the featured hero picks are shown). Selecting it and clicking **Set Up…** launches the guided 6-step Pippin console wizard without removing your existing Macs; you can switch freely between Mac OS (for example **Mac OS 9.2.2**) and **Apple Pippin** anytime in **Startup Disk** or Web **`#/storage`** / **`#/machine`**.
+- **Switching to Apple Pippin after installing Mac OS:** On PCs, Raspberry Pi 4/5, and Gemini PDA builds with the Pippin runtime, **Download a System** lists **Apple / Bandai Pippin** at the bottom of the catalog (click **Browse all … Library Macs** if the featured hero picks are shown). Selecting it and clicking **Set Up…** launches the guided 6-step Pippin console wizard without removing your existing Macs; you can switch freely between Mac OS (for example **Mac OS 9.2.2**) and **Apple Pippin** anytime in **Startup Disk** or Web **`#/storage`** / **`#/machine`**.
 - When a Mac download completes while another Mac is running, RetroBoot asks whether to restart into your new Mac right away or keep it ready in **Startup Disk**:
 
 <img src="../images/download-finished.png" width="440" alt="Download complete prompt offering to restart into the newly imported Mac">

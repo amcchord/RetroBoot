@@ -1,0 +1,4 @@
+LIBRARY DSOUND.DLL
+EXPORTS
+DirectSoundCreate @1
+DirectSoundEnumerateA @2

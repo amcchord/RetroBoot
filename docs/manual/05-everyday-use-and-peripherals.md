@@ -63,6 +63,8 @@ Before sending a clean Shut Down or Restart request (from the power button, **Ct
 
 ## Keyboard & Mouse (`Keyboard & Mouse`)
 
+For games that take over the mouse, move a mouse or trackpad to aim. A tap supplies a screen position. Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
+
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
 
 <img src="../images/manual/panel-keyboard-mouse.png" width="540" alt="Display & Sound Keyboard & Mouse tab with Command key mapping, recovery keys, gamepad mode, Legacy mouse tracking, and Mouse DPI">
@@ -142,6 +144,8 @@ The button you use to leave a RetroBoot menu (for example **A** on **Return to M
 ---
 
 ## Sound & ALSA `softvol` (`3.3.0+`)
+
+Choose the output, turn on sound, raise the volume and click **Test Sound**. PCI HD Audio speakers can play the test while a guest is running. On a Windows PC this plays a short 440 Hz tone. A failure or timeout means RetroBoot could not finish playback. If the tone plays but a game is silent, check the guest mixer and the game’s audio device. Windows keeps its virtual sound card when muted or when the host has no output. Restart the guest after changing its output device.
 
 Manage Mac OS sound, output devices, startup chimes, and volume in **Ctrl+Alt+Delete → Display & Sound → Sound** or the browser **Sound** page (`hostd/retroboot/audio.py`, `network.py`):
 

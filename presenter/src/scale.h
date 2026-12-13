@@ -102,6 +102,18 @@ rb_rect rb_layout_map_damage(const rb_layout *l, rb_rect r);
 void rb_layout_render(const rb_layout *l, uint32_t *dst, int dst_stride, const uint32_t *src, int src_stride,
                       rb_rect area);
 
+/* Sample the center of a displayed pixel, as in build_axis(). Keep the
+ * outermost pixels reachable even when fitting a large guest onto a small
+ * display. Cursor compositing and absolute input must use the same rule. */
+static inline int rb_layout_axis_to_src(int pos, int dst, int src)
+{
+    if (pos <= 0 || dst <= 0 || src <= 1)
+        return 0;
+    if (pos >= dst - 1)
+        return src - 1;
+    return (int)(((int64_t)pos * src + src / 2) / dst);
+}
+
 /* Map a screen coordinate to a source pixel (clamped). */
 void rb_layout_screen_to_src(const rb_layout *l, int sx, int sy, int *gx, int *gy);
 

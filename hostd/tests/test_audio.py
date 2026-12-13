@@ -704,10 +704,17 @@ class AlignedHdaTests(unittest.TestCase):
         hdmi = audio.choose(self.tmp / "asound", prefer="hdmi", sys_root=sysfs)
         self.assertEqual(hdmi["alsa"], "rb_keepalive:CARD=Generic,DEV=7")
 
-    def test_intel_controllers_keep_plughw(self):
+    def test_intel_guest_and_panel_share_the_playback_device(self):
         sysfs = make_z13(self.tmp, vendors=("0x8086", "0x8086"))
-        self.assertEqual(audio.choose(self.tmp / "asound", prefer="analog", sys_root=sysfs)["alsa"],
-                         "plughw:CARD=Generic_1,DEV=0")
+        self.assertFalse(audio.hda_aligned(1, sysfs))
+        for prefer, suffix in (("analog", "Generic_1,DEV=0"), ("hdmi", "Generic,DEV=7")):
+            with self.subTest(output=prefer):
+                out = audio.choose(self.tmp / "asound", prefer=prefer, sys_root=sysfs)
+                self.assertFalse(out.get("aligned", False))
+                pcm = "rb_keepalive:CARD=" + suffix
+                self.assertEqual(out["alsa"], pcm)
+                self.assertIn(pcm, audio.playback_command(Path("test.wav"), out))
+                self.assertEqual(audio.qemu_audiodev(pcm), "alsa,id=snd0,out.dev=" + pcm.replace(",", ",,"))
 
     def test_module_parameter_overrides_the_vendor(self):
         off = make_z13(self.tmp / "off", align=0)

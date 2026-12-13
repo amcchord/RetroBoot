@@ -702,7 +702,7 @@ class RetroBootWindow(Screen):
             rows.append(ui.row("webhelper", "Modern Web Helper", self._webhelper_summary(), "web"))
         if self.app.bluetooth.capable():
             rows.append(ui.row("bluetooth", "Bluetooth", self._bluetooth_summary(), "bluetooth"))
-        dl_label = "Install Windows" if self._is_winpc() else "Download a Mac"
+        dl_label = "Install Windows" if self._is_winpc() else "Download a System"
         dl_icon = "winpc" if self._is_winpc() else "mac"
         rows += [ui.row("download", dl_label, self._download_summary(), dl_icon),
                  ui.row("update", "Software Update", self._update_summary(), "update"),
@@ -859,7 +859,11 @@ class RetroBootWindow(Screen):
             await screen._load()
             await p.show(screen)
         elif pane == "download":
-            await p.show(CatalogList(p, back=p.show_recovery, then=after_download))
+            if self._is_winpc():
+                from .win_oobe import WinWelcomeScreen
+                await p.show(WinWelcomeScreen(p, back=p.show_recovery))
+            else:
+                await p.show(CatalogList(p, back=p.show_recovery, then=after_download))
         elif pane == "update":
             await p.show_software_update()
         elif pane == "network":
@@ -1405,7 +1409,18 @@ class Diagnostics(Screen):
 
         app = self.app
         sup = app.supervisor
-        pkg = app.package.summary()
+        noun = _guest_noun(app)
+        windows = noun == "Windows"
+        if windows:
+            from ..machines import PackageCache
+            from ..winpc import PACKAGE_BIN
+            root = getattr(app.paths, "qemu_x86_package", None)
+            pkg = PackageCache(root).summary() if root else {}
+            binary = PACKAGE_BIN
+        else:
+            pkg = app.package.summary()
+            binary = "bin/qemu-system-ppc"
+        digest = (pkg.get("files") or {}).get(binary)
         hello = app.presenter.hello or {}
         timeline = {e["event"]: e["t"] for e in sup.timeline()}
         disp = app.presenter.display or {}
@@ -1420,16 +1435,15 @@ class Diagnostics(Screen):
         sys_lines = [
             f"RetroBoot {__version__}",
             *(f"{k}: {v}" for k, v in app.computer_rows().items()),
-            f"Emulator: QEMU {pkg.get('qemu') or 'not installed'} "
-            f"({(pkg.get('files') or {}).get('bin/qemu-system-ppc', '')[:12]})",
+            f"Emulator: QEMU {pkg.get('qemu') or 'not installed'}" + (f" ({digest[:12]})" if digest else ""),
             f"Display: {display}",
-            f"Mac: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}",
+            f"{'PC' if windows else 'Mac'}: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}",
         ]
         if "guest_content" in timeline:
             sys_lines.append(
-                f"Startup: Mac OS screen at {timeline['guest_content']:.1f} s"
+                f"Startup: {noun} screen at {timeline['guest_content']:.1f} s"
                 + (
-                    f", Finder at {timeline['finder_detected']:.1f} s"
+                    f", {'desktop' if windows else 'Finder'} at {timeline['finder_detected']:.1f} s"
                     if "finder_detected" in timeline
                     else f", started at {timeline['mac_os_started']:.1f} s"
                     if "mac_os_started" in timeline
@@ -1510,10 +1524,12 @@ class SpeedLimit(Screen):
         host = self.cpu.sample()
         m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
         idle = "Paused" if sup.paused else "Not running" if not sup.active else None
+        noun = _guest_noun(app, m)
         items: list = [
-            ui.text(s.help, "small"),
+            ui.text(s.help.replace("Mac OS", noun), "small"),
             ui.meters(
-                ui.meter(m.name if m else "Mac OS", f"{round(mac * 100)}%" if mac is not None else idle, mac, "mac"),
+                ui.meter(m.name if m else noun, f"{round(mac * 100)}%" if mac is not None else idle, mac,
+                         "winpc" if noun == "Windows" else "mac"),
                 ui.meter(
                     f"All {cores} processors" if cores and cores > 1 else "Processor",
                     f"{round(host * 100)}%" if host is not None else None,
@@ -1529,7 +1545,7 @@ class SpeedLimit(Screen):
             cpulim = getattr(app, "cpulimit", None)
             info = cpulim.public() if cpulim is not None and callable(getattr(cpulim, "public", None)) else {}
             if info.get("waiting_for_boot"):
-                items.append(ui.text("Mac OS is starting at full speed. The CPU limit engages after startup.", "small"))
+                items.append(ui.text(f"{noun} is starting at full speed. The CPU limit engages after startup.", "small"))
             elif info.get("active") and info.get("effective_quota"):
                 items.append(ui.text(f"Currently limiting emulator to {info['effective_quota']} CPU quota.", "small"))
         if self.error:
@@ -1653,7 +1669,10 @@ class NetworkWeb(Screen):
                                      "small"))
             items.append(ui.text(f"Paired devices: {len(app.pairing.devices())}", "small"))
         if self.wifi_hw or app.capabilities().get("wifi"):
-            items.append(ui.text("AirPort: Join Wi-Fi with Wi-Fi…; Mac OS AirPort shares this host connection.", "small"))
+            wifi_hint = ("Click Wi-Fi to choose the wireless network this computer uses."
+                         if _guest_noun(app) == "Windows" else
+                         "AirPort: Join Wi-Fi with Wi-Fi…; Mac OS AirPort shares this host connection.")
+            items.append(ui.text(wifi_hint, "small"))
         webproxy = getattr(app, "webproxy", None)
         if webproxy and webproxy.available():
             on = app.settings.applied.get("network.web_proxy") == "on"
@@ -1713,7 +1732,9 @@ class WebHelper(Screen):
             return [ui.text("This RetroBoot does not include the Modern Web Helper.", "emphasis")]
         if state == "running":
             pages = ((wp.get("stats") or {}).get("counts") or {}).get("pages") or 0
-            detail = "Mac OS's browsers open today's web, including secure sites, through this computer."
+            detail = ("Windows browsers can open secure sites through this computer."
+                      if _guest_noun(self.app) == "Windows" else
+                      "Mac OS's browsers open today's web, including secure sites, through this computer.")
             if pages:
                 detail += f" {pages} {'page' if pages == 1 else 'pages'} so far."
             return [ui.text("Modern Web Helper is on.", "emphasis"), ui.text(detail, "small")]
@@ -1724,7 +1745,7 @@ class WebHelper(Screen):
             return [ui.text("Modern Web Helper is starting…" if state == "starting" else "Modern Web Helper is stopping…",
                             "emphasis")]
         return [ui.text("Modern Web Helper is off.", "emphasis"),
-                ui.text("Mac OS connects to web sites directly. Most of today's sites won't open in its browsers.",
+                ui.text(f"{_guest_noun(self.app)} connects to web sites directly. Most of today's sites won't open in its browsers.",
                         "small")]
 
     def doc(self):
@@ -1745,7 +1766,9 @@ class WebHelper(Screen):
                 ui.checkbox("network.web_proxy_lan", "Allow pages on the local network",
                             bool(v["network.web_proxy_lan"]), disabled=not (available and on)),
             ]),
-            ui.text("Changes take effect at once; Mac OS keeps running. Sites on the whitelist open untouched, "
+            ui.text("Changes take effect immediately. Sites on the whitelist open directly. "
+                    "Manage redirects in Web Settings." if _guest_noun(self.app) == "Windows" else
+                    "Changes take effect at once; Mac OS keeps running. Sites on the whitelist open untouched, "
                     "and old home page redirects are on the web page.", "small"),
             ui.buttons(ui.btn("bypass", "Whitelist…", disabled=not (available and on)),
                        ui.btn("cancel", "Cancel"), ui.btn("ok", "OK", default=True, disabled=not available)),
@@ -2045,7 +2068,8 @@ class Printers(Screen):
         active_label = self._active_output_label(target)
 
         rows = [ui.row("pdf", "Save as PDF (RetroBoot Share)",
-                       "Saves PDFs into RetroBoot Share/Printed PDFs", "printer", checked=(target == "pdf"))]
+                       "RetroBoot Share/Printed PDFs" if winpc else "Saves PDFs into RetroBoot Share/Printed PDFs",
+                       "printer", checked=(target == "pdf"))]
         for p in self.printers:
             tid = f"cups:{p['name']}"
             label = str(p.get("description") or p["name"])
@@ -2243,7 +2267,7 @@ class PrinterDiscover(Screen):
                     parts.append("Added")
                 rows.append(ui.row(iid, name, " · ".join(parts), "printer", disabled=bool(d.get("already_added"))))
             items.append(ui.lst("printer", rows, self.selected, rows=5))
-            items.append(ui.checkbox("set_target", "Use as Mac OS default printer", self.set_target))
+            items.append(ui.checkbox("set_target", f"Use as {_guest_noun(self.app)} default printer", self.set_target))
         else:
             items.append(ui.text("No printers were found. Try Rescan or Add by IP….", "small"))
         if self.error:
@@ -2335,7 +2359,7 @@ class PrinterAddManual(Screen):
                 ("generic_pcl", "Generic PCL"),
                 ("raw", "Raw Queue"),
             ], self.driver),
-            ui.checkbox("set_target", "Also set for Mac OS", self.set_target),
+            ui.checkbox("set_target", f"Also set for {_guest_noun(self.app)}", self.set_target),
         ]
         if self.error:
             items.append(ui.text(self.error, "emphasis"))
@@ -2408,7 +2432,7 @@ class PrinterConfirmRemove(Screen):
         qname = str(self.printer.get("name") or "")
         label = str(self.printer.get("description") or qname)
         active = self.app.settings.applied.get("printer.target") == f"cups:{qname}"
-        detail = (f"Queue “{qname}” will be removed. Mac OS printing will switch back to Save as PDF."
+        detail = (f"Queue “{qname}” will be removed. {_guest_noun(self.app)} printing will switch back to Save as PDF."
                   if active else f"Queue “{qname}” will be removed from RetroBoot.")
         return ui.alert(self.doc_id, "caution", f"Remove printer “{label}”?", detail,
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("remove", "Remove")))
@@ -2804,17 +2828,24 @@ class DisplaySound(Screen):
         app = self.app
         mode = app.display_mode()
         family = self._display_family()
+        from .. import winpc
+        windows = family == "winpc"
+        current = getattr(app.supervisor, "machine", None) if app.supervisor.active else None
+        native_size = winpc.resize_note(current or app.supervisor.active_machine()) if windows else None
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
         # screen it gives on this display; sizes the display can't use are dimmed, and the
         # note under them says why).
         choices = schema.pixel_scale_choices(schema.ValidationContext(display_mode=mode, display_family=family))
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
-                        (f"  {c['size'][0]} × {c['size'][1]}" if c.get("size") and not c.get("disabled") else ""),
+                        (f"  {c['size'][0]} × {c['size'][1]}" if not windows and c.get("size") and not c.get("disabled") else ""),
                         disabled=bool(c.get("disabled"))) for c in choices]
         auto = next((c["label"] for c in choices if c["value"] == "auto"), "")
         note = schema.fixed_size_note(v, mode, family=family) or (
             auto.replace("Automatic (", "Automatic: ").rstrip(")")
             if v["display.pixel_scale"] == "auto" and "(" in auto else None)
+        if windows:
+            surface = getattr(app.supervisor, "guest_surface", None) if app.supervisor.active else None
+            note = f"Windows is using {surface[0]} × {surface[1]}." if surface else None
         why = schema.pixel_scale_reason(mode, family)
         pixel = ui.group("Pixel Size", [
             ui.columns(dict(ui.radio("display.scaling", "", [("integer", "Sharp"), ("fit", "Smooth")], v["display.scaling"]),
@@ -2846,6 +2877,7 @@ class DisplaySound(Screen):
             if main_display is not None and main_display.get("disabled") else None,
             ui.popup("display.host_mode", "Display:", mode_opts, v["display.host_mode"],
                      disabled=not caps.get("display_modes")),
+            ui.text(native_size, "small") if native_size else
             ui.lst("display.guest_size", screens, v["display.guest_size"], rows=len(screens), scrollbar=False)])
         # 3D acceleration (ARCHITECTURE 4.9): offered only when this computer, the emulator and
         # this Mac's disk can use it; otherwise disabled with the reason.  A 68k startup Mac
@@ -2914,6 +2946,8 @@ class DisplaySound(Screen):
                 ui.text(gfx_note, "small") if gfx_note else None,
                 ui.buttons(ui.btn("g5-download-rom", "Radeon 9800 ROM…", align="left"))
                 if osx_g5_ready else None)
+        if windows and not native_size:
+            graphics = ui.text("Live resizing needs RBDISP9X in Windows. Games can use their own resolution.", "small")
         return [ui.columns(pixel, resolution), ui.columns(ui.stack(*rotation), graphics)]
 
     def _pi_display_page(self, v: dict, caps: dict) -> list:
@@ -2946,7 +2980,8 @@ class DisplaySound(Screen):
         return [ui.group("Sound Output", [
             ui.checkbox("audio.enabled", f"Play {noun} sound", v["audio.enabled"]),
             ui.text(f"Takes effect when {noun} restarts.", "small"),
-            ui.popup("audio.startup_chime", "Startup chime:", chime_opts, str(v.get("audio.startup_chime", "auto"))),
+            ui.popup("audio.startup_chime", "Startup chime:", chime_opts, str(v.get("audio.startup_chime", "auto")))
+            if noun != "Windows" else None,
             ui.popup("audio.output", "Sound output:", output_opts, str(v.get("audio.output", "auto"))),
             ui.popup("speakers.output", "Output:", [("speaker", "Speakers and headphones"),
                                                     ("headphones", "Headphones only")], self.speaker_output)
@@ -2985,15 +3020,19 @@ class DisplaySound(Screen):
                          _choice_items("input.touch_transform", schema.TOUCH_TRANSFORM_LABELS),
                          str(v.get("input.touch_transform", "none"))),
             ]
-        return [ui.group("Keyboard and Mouse", [
+        noun = _guest_noun(self.app)
+        mac_keys = [] if noun == "Windows" else [
             ui.popup("input.swap_command_option", "Command key:",
                      [("mac", "Mac-style (Win = Command)"), ("pc", "PC-style (Alt = Command)")],
                      "pc" if swap else "mac"),
             ui.text("Press Alt+Q to quit or Alt+S to save (Windows key = Option)." if swap else
                     "Press Windows+Q to quit or Windows+S to save (Alt = Option).", "small"),
+        ]
+        return [ui.group("Keyboard and Mouse", [
+            *mac_keys,
             ui.popup("input.recovery_chord", "Recovery keys:",
                      list(schema.BY_KEY["input.recovery_chord"].choice_labels.items()), v["input.recovery_chord"]),
-            ui.text(schema.RECOVERY_KEY_NOTES[v["input.recovery_chord"]], "small")
+            ui.text(schema.RECOVERY_KEY_NOTES[v["input.recovery_chord"]].replace("Mac OS", noun), "small")
             if v["input.recovery_chord"] in schema.RECOVERY_KEY_NOTES else None,
             ui.popup("input.pointer_speed", "Pointer speed:",
                      [(str(x), f"{x:g}×") for x in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)],
@@ -3019,8 +3058,13 @@ class DisplaySound(Screen):
                  ("keyboard", "Keyboard", "keyboard")]
         if self.app.rpi_display.enabled:
             pages.append(("pi-display", "Pi Display", "display"))
-        items = [ui.band([ui.at(ui.icon("display", 64), 10, 4),
-                          ui.at(ui.bevels("page", pages, self.page), 89, 10)], 76, rule="bottom")]
+        win98 = getattr(app, "active_ui_theme", lambda: "platinum")() == "win98"
+        tabs = ui.bevels("page", pages, self.page)
+        if win98:
+            items = [ui.band([ui.at(tabs, 8, 8)], 33, rule="bottom")]
+        else:
+            items = [ui.band([ui.at(ui.icon("display", 64), 10, 4),
+                              ui.at(tabs, 89, 10)], 76, rule="bottom")]
         items += {"monitor": self._monitor_page, "sound": self._sound_page,
                   "keyboard": self._keyboard_page, "pi-display": self._pi_display_page}[self.page](v, caps)
         pending = app.settings.pending_by_policy()[schema.GUEST_RESTART]
@@ -3052,11 +3096,11 @@ class DisplaySound(Screen):
         else:
             items.append(ui.buttons(close,
                                     ui.btn("restart", "Apply and Restart", disabled=not (pending and app.supervisor.active)),
-                                    ui.btn("apply", "Apply", default=unapplied)))
+                                    ui.btn("apply", "Apply", default=unapplied, disabled=win98 and not unapplied)))
         titles = {"keyboard": "Keyboard & Mouse", "sound": "Sound"}
         title = titles.get(self.page, "Display & Sound")
         # One size for every page, as Monitors keeps (the Monitor page's height on a desktop).
-        return ui.window(self.doc_id, title, items, width=507, height=self.HEIGHT)
+        return ui.window(self.doc_id, title, items, width=507, height=370 if win98 else self.HEIGHT)
 
     async def _refresh(self) -> None:
         self._refreshed = True
@@ -3243,7 +3287,7 @@ class StartupDisk(Screen):
     """Startup Disk: the Macs on this computer.  The selection starts as the Mac chosen to
     start next (desired ``machine.active``): a choice made while Mac OS runs waits for Mac
     OS's restart and is shown as such, with Restart Now, instead of snapping back to the
-    running Mac.  Under the list: Download a Mac, New Blank Disk and Start Up from CD (Macs
+    running Mac.  Under the list: Download a System, New Blank Disk and Start Up from CD (Macs
     in, Mac OS onto a blank disk); below, how this computer starts; Delete and Checkpoints at
     the left of the bottom row, Use This Mac the default once another Mac is selected."""
     doc_id = "startup-disk"
@@ -3345,8 +3389,8 @@ class StartupDisk(Screen):
         is_win_theme = getattr(app, "active_ui_theme", lambda: "platinum")() == "win98"
         items = [ui.text("Choose the system that starts with this computer." if is_win_theme else "Choose the Mac that starts with this computer."),
                  ui.lst("machine", rows, self.selected, rows=5),
-                 ui.buttons(ui.btn("setup-system", "Set Up Mac or Pippin…", align="left"),
-                            ui.btn("download", "Install Windows…" if is_win_theme else "Download a Mac…", align="left"),
+                 ui.buttons(ui.btn("setup-system", "Set Up a System…", align="left"),
+                            ui.btn("download", "Install Windows…" if is_win_theme else "Download a System…", align="left"),
                             ui.btn("new", "New Blank Disk…", align="left"),
                             ui.btn("cd", "Start Up from Disc…" if sel and (sel.osx or getattr(sel, "winpc", False)) else "Start Up from CD…",
                                    align="left", disabled=sel is None))]
@@ -3410,7 +3454,11 @@ class StartupDisk(Screen):
             from .oobe import ChooseSystemScreen
             await p.show(ChooseSystemScreen(p, back=lambda: self.reopen()))
         elif id in ("download", "install"):
-            await p.show(CatalogList(p, back=lambda: self.reopen(), then=after_download))
+            if getattr(self.app, "active_ui_theme", lambda: "platinum")() == "win98":
+                from .win_oobe import WinWelcomeScreen
+                await p.show(WinWelcomeScreen(p, back=self.reopen))
+            else:
+                await p.show(CatalogList(p, back=lambda: self.reopen(), then=after_download))
         elif id == "use" and self.selected:
             sel = self.app.machines.get(self.selected)
             miss = _missing_rom_for_machine(self.app, sel)
@@ -3424,8 +3472,9 @@ class StartupDisk(Screen):
                     machine_name=sel.name if sel else None,
                 ))
                 return
+            target = "PC" if getattr(sel, "winpc", False) else "Mac"
             await p.start_job(lambda: self.app.select_machine_job(self.selected, origin="panel"),
-                              "Changing the startup Mac", self._after_use)
+                              f"Changing the startup {target}", self._after_use)
         elif id == "restart":
             desired_m = self.app.machines.get(self.app.settings.desired.get("machine.active"))
             miss = _missing_rom_for_machine(self.app, desired_m)
@@ -3435,11 +3484,11 @@ class StartupDisk(Screen):
                     p, kind=miss, back=lambda: self.reopen(self.selected),
                     on_ready=lambda: p.start_job(
                         lambda: self.app.lifecycle_job("restart", origin="panel"),
-                        "Restarting Mac OS", self._after_restart, allow_force=True),
+                        f"Restarting {_guest_noun(self.app)}", self._after_restart, allow_force=True),
                     machine_name=desired_m.name if desired_m else None,
                 ))
                 return
-            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), "Restarting Mac OS",
+            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), f"Restarting {_guest_noun(self.app)}",
                               self._after_restart, allow_force=True)
         elif id == "options" and self.selected:
             await p.show(MacOptions(p, self.selected, self))
@@ -3474,15 +3523,16 @@ class StartupDisk(Screen):
 
     async def _after_use(self, job):
         p = self.panel
-        if job.state != SUCCEEDED:
-            await p.message("caution", "The startup Mac was not changed.", job.message, then=lambda: self.reopen())
-            return
         m = self.app.machines.get(self.selected)
-        name = m.name if m else "The Mac"
+        target = "PC" if getattr(m, "winpc", False) else "Mac"
+        if job.state != SUCCEEDED:
+            await p.message("caution", f"The startup {target} was not changed.", job.message, then=lambda: self.reopen())
+            return
+        name = m.name if m else f"The {target}"
         if job.result and job.result.get("pending_restart"):
             await p.show(RestartForMac(p, name, self))
         else:
-            await p.message("note", f"“{name}” is the startup Mac.", None, then=lambda: self.reopen())
+            await p.message("note", f"“{name}” is the startup {target}.", None, then=lambda: self.reopen())
 
     async def _after_restart(self, job):
         if job.state == SUCCEEDED:
@@ -3919,8 +3969,9 @@ class RestartForMac(Screen):
         self.name, self.disk = name, disk
 
     def doc(self):
-        return ui.alert(self.doc_id, "note", f"“{self.name}” starts the next time Mac OS restarts.",
-                        "Restart Mac OS now? Save your work in Mac OS first.",
+        noun = _guest_noun(self.app)
+        return ui.alert(self.doc_id, "note", f"“{self.name}” starts the next time {noun} restarts.",
+                        f"Restart {noun} now? Save your work in {noun} first.",
                         ui.buttons(ui.btn("later", "Later"), ui.btn("restart", "Restart Now", default=True)))
 
     async def action(self, id, values):
@@ -3928,7 +3979,7 @@ class RestartForMac(Screen):
             await self.disk.reopen()
         elif id == "restart":
             await self.panel.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"),
-                                       "Restarting Mac OS", self.disk._after_restart, allow_force=True)
+                                       f"Restarting {_guest_noun(self.app)}", self.disk._after_restart, allow_force=True)
 
 
 class NewBlankDisk(Screen):
@@ -4681,7 +4732,7 @@ PIPPIN_CATALOG_KEY = "__pippin_console__"
 
 
 class CatalogList(Screen):
-    """Download a Mac: RetroBoot downloads (with a stored sign-in) and the Internet catalog in
+    """Download a System: RetroBoot downloads (with a stored sign-in) and the Internet catalog in
     one list (catalogs.arrange: one row per Mac, a family's older versions after "Show older
     versions", Macs this computer already has marked Installed); also includes Apple / Bandai Pippin
     when the host runtime supports it so users can install or switch to Pippin from an existing Mac
@@ -4881,8 +4932,8 @@ class CatalogList(Screen):
         return " · ".join(parts)
 
     def doc(self):
-        items = [ui.text("Choose a Mac to download. It appears in Startup Disk." if self.app.machines.list() else
-                         "Choose a Mac to download and install.")]
+        items = [ui.text("Choose a system to download. It appears in Startup Disk." if self.app.machines.list() else
+                         "Choose a system to download and install.")]
         pippin_ok = self._pippin_available()
         groups = self._available_groups() if self.items is not None else []
         folder_mode = self._folder_mode()
@@ -4934,14 +4985,14 @@ class CatalogList(Screen):
                     ui.text(d_desc + ui.human_bytes(download_of(deluxe.entry)["archiveBytes"]) + " download", "small"),
                     ui.text(b_desc + ui.human_bytes(download_of(base.entry)["archiveBytes"]) + " download", "small"),
                 ]))
-                items.append(ui.checkbox("library", f"Browse all {len(self.items)} Library Macs", show_lib))
+                items.append(ui.checkbox("library", f"Browse all {len(self.items)} systems", show_lib))
             if show_lib:
                 if in_folder_view:
                     folder_rows = self._folder_rows(groups, pippin_ok)
                     valid_fids = {r["id"] for r in folder_rows}
                     if self.folder_selected not in valid_fids:
                         self.folder_selected = folder_rows[0]["id"] if folder_rows else None
-                    items.append(ui.text("Choose a Mac operating system folder to browse available editions:", "small"))
+                    items.append(ui.text("Choose an operating system to see available editions.", "small"))
                     items.append(ui.lst(
                         "entry",
                         folder_rows,
@@ -5012,7 +5063,7 @@ class CatalogList(Screen):
                                 ui.btn("cancel", cancel_label),
                                 ui.btn("install", install_label, default=True,
                                        disabled=not (sel or pippin_sel or folder_open_ready))))
-        return ui.window(self.doc_id, "Download a Mac", items, width=580)
+        return ui.window(self.doc_id, "Download a System", items, width=580)
 
     async def change(self, id, value):
         if id == "hero_pick" and self.find(value):
@@ -5107,6 +5158,15 @@ class CatalogList(Screen):
                                   (lambda job: after_import(p, job, back(job), self.on_installed)),
                                   allow_cancel=True)
 
+            from ..catalogs import entry_family
+            from ..machines import WINPC
+            if entry_family(it.entry) == WINPC:
+                from .win_oobe import WinWelcomeScreen
+                await p.show(WinWelcomeScreen(
+                    p, back=lambda: p.show(self),
+                    on_accepted=lambda: start_import({"copyright_accepted": True}),
+                ))
+                return
             from .g5_oobe import G5HardwareGraphicsScreen, RomDownloadScreen, g5_wizard_eligible
             if g5_wizard_eligible(self.app, entry_id=it.entry.get("id"), name=it.entry.get("name"),
                                   os_version=it.entry.get("osVersion"), guest_os=it.entry.get("guestOS")):
@@ -5201,7 +5261,7 @@ async def after_import(panel: Panel, job: Job, back, on_installed=None):
         await back()
         return
     if job.state != SUCCEEDED:
-        await panel.message("stop", "Mac OS could not be installed.", job.message, then=back)
+        await panel.message("stop", "The system could not be installed.", job.message, then=back)
         return
     if on_installed:
         await on_installed(job)
@@ -5425,9 +5485,10 @@ class TimeZone(Screen):
         machine = self.app.machines.get(self.app.settings.desired.get("machine.active"))
         osx = (machine is not None and machine.osx) or (getattr(self.app, "mode", None) == "installer"
                                                        and self.app.startup.style() == "macosx")
+        computer = "PC" if _guest_noun(self.app, machine) == "Windows" else "Mac"
         intro = ("Choose RetroBoot's time zone. Mac OS X keeps its own time zone in "
                  "System Preferences → Date & Time." if osx else
-                 "Choose the time zone for the Mac clock. Type a city, or choose a region.")
+                 f"Choose the time zone for the {computer} clock. Type a city, or choose a region.")
         clock = _local_clock(self.selected)
         off = _utc_offset(self.selected)
         meta = f"{off} · {clock}" if off and clock else (off or clock)
@@ -5443,7 +5504,7 @@ class TimeZone(Screen):
         elif self.guess_note:
             items.append(ui.text(self.guess_note, "small"))
         if self.app.supervisor.active and not osx:
-            items.append(ui.text("The Mac clock changes the next time Mac OS restarts.", "small"))
+            items.append(ui.text(f"The {computer} clock changes the next time {_guest_noun(self.app)} restarts.", "small"))
         detect_btn = (
             ui.btn("detect", "Detecting…" if self.guessing else "Detect", align="left", disabled=self.guessing)
             if callable(getattr(self.app, "guess_timezone", None)) else None
@@ -5526,7 +5587,7 @@ class RpiOobeStartupMac(Screen):
                     "in Startup Disk (Control-Alt-Delete).", "small"),
             ui.lst("machine", rows, self.selected, rows=4),
             ui.buttons(ui.btn("download", "Download Another Mac…", align="left"),
-                       ui.btn("setup-system", "Set Up Mac or Pippin…", align="left") if not is_zero else None,
+                       ui.btn("setup-system", "Set Up a System…", align="left") if not is_zero else None,
                        ui.btn("cancel", "Back"),
                        ui.btn("start", "Start Mac OS", default=True, disabled=not self.selected)),
         ]

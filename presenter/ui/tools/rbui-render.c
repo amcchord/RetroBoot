@@ -2,6 +2,7 @@
  * rbui-render - render a UI document to a PNG for review and tests
  *
  *   rbui-render DOC.json|builtin:NAME OUT.png [options]
+ *   rbui-render volume:PERCENT OUT.png [--theme win98|platinum] [--scale N]
  *
  * Options are applied in the order given, so input can be scripted:
  *   --size WxH            logical canvas (default 960x540)
@@ -154,7 +155,7 @@ static void fake_guest(uint32_t *px, int w, int h)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        fprintf(stderr, "usage: rbui-render DOC.json|builtin:NAME OUT.png [--size WxH] [--scale N]\n"
+        fprintf(stderr, "usage: rbui-render DOC.json|builtin:NAME|volume:PERCENT OUT.png [--size WxH] [--scale N]\n"
                         "       [--background checkerboard|black|dimmed] [--theme platinum|win98] [--focus ID]\n"
                         "       [--pointer X,Y[,down]] [--keys K,...] [--tick MS] [--doc FILE] [--cursor|--no-cursor]\n"
                         "       [--events] [--describe]\n");
@@ -183,13 +184,23 @@ int main(int argc, char **argv)
             print_events = 1;
         }
     }
+    int volume = -1;
+    if (strncmp(doc, "volume:", 7) == 0) {
+        const char *p = doc + 7;
+        if (!*p || strlen(p) > 3 || strspn(p, "0123456789") != strlen(p) || atoi(p) > 100) {
+            fprintf(stderr, "rbui-render: expected volume:0 through volume:100\n");
+            return 2;
+        }
+        volume = atoi(p);
+        rbui_feedback_size(&w, &h);
+    }
     rbui *ui = rbui_new();
     if (!ui) return 1;
     rbui_set_emitter(ui, on_event, NULL);
     if (theme >= 0) rbui_set_theme(ui, theme);
     rbui_resize(ui, w, h);
     rbui_tick(ui, now_ms);
-    if (set_doc(ui, doc)) return 1;
+    if (volume < 0 && set_doc(ui, doc)) return 1;
     if (theme >= 0) rbui_set_theme(ui, theme);
     for (int i = 3; i < argc; ++i) {
         const char *a = argv[i];
@@ -256,7 +267,10 @@ int main(int argc, char **argv)
         guest = malloc((size_t)w * (size_t)h * 4);
         if (guest) fake_guest(guest, w, h);
     }
-    rbui_render(ui, frame, w, bg, guest, w, cursor);
+    if (volume >= 0)
+        rbui_draw_feedback_themed(frame, w, RBUI_FEEDBACK_VOLUME, volume / 100.0, 0, rbui_get_theme(ui));
+    else
+        rbui_render(ui, frame, w, bg, guest, w, cursor);
     int rc;
     if (cw <= 0 || ch <= 0 || cx < 0 || cy < 0 || cx + cw > w || cy + ch > h) {
         cx = cy = 0;

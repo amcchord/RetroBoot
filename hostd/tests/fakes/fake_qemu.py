@@ -698,6 +698,10 @@ class Guest:
 
 
 async def main() -> int:
+    # Probing QEMU's options must not consume a simulated boot or open devices.
+    if sys.argv[1:] == ["-vnc", "help"]:
+        print("  audiodev=<str>")
+        return 1
     conf = load_mode()
     args = parse(sys.argv[1:])
     if args["serial"]:

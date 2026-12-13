@@ -153,23 +153,21 @@ function graphicsInfo(onInstall) {
   const fam = startupFamily();
   if (g.family === 'winpc' || fam === 'winpc') {
     const modeVal = currentValue('display.winpc_3d') || g.mode || 'auto';
-    const format3d = (v) => (
-      v === 'on' ? 'On (3dfx Voodoo2 Hardware EGL)'
-        : v === 'off' ? 'Off (Standard VGA / 2D)'
-          : 'Automatic (Hardware EGL when available)'
-    );
-    const activeMode = g.running
-      ? `${g.card || '3dfx Voodoo2'} (${g.voodoo2_enabled ? (g.gl_available ? 'Hardware EGL' : 'Software') : 'Off'})`
-      : 'Not running';
+    const video = { cirrus: 'Cirrus GD5446', std: 'Standard VGA', voodoo2: '3dfx Voodoo2' };
+    const is3d = g.running === 'voodoo2';
+    const host = g.host_gl || {};
+    const enabled = store.settings?.defs.get('display.winpc_3d')?.available !== false;
+    const request = { auto: 'Automatic', on: 'On', off: 'Off' };
     return h(
       'div',
       null,
       kv([
-        ['Windows uses', activeMode],
-        ['3D Acceleration', format3d(modeVal)],
-        ['Host GPU acceleration', g.gl_available ? `Ready (${g.renderer || 'OpenGL ES'})` : `Unavailable (${g.reason || 'software fallback'})`],
+        ['Windows uses', g.running ? video[g.running] || g.card || 'Unknown' : 'Not running'],
+        enabled ? ['3D Acceleration', request[modeVal] || modeVal] : null,
+        is3d ? ['Voodoo2 renderer', g.voodoo2_gl ? 'Hardware requested (EGL)' : 'Software'] : null,
+        enabled ? ['Host GPU', host.ok ? host.renderer || 'Ready' : host.reason || 'Unavailable'] : null,
       ]),
-      h('p', { class: 'muted small' }, '3dfx Voodoo2 provides Glide and Direct3D acceleration for Windows 95 and Windows 98. Changes to 3D Acceleration apply the next time Windows starts.'),
+      enabled ? h('p', { class: 'muted small' }, 'Windows 95 and 98 games can use Glide or Direct3D. Changes to 3D Acceleration take effect when Windows restarts.') : null,
     );
   }
   if (g.family === 'quadra800' || fam === 'quadra800') {
@@ -317,7 +315,9 @@ function current() {
   const mode = d.mode ? `${d.mode[0]} × ${d.mode[1]}${d.mode[2] ? `, ${d.mode[2]} Hz` : ''}` : '—';
   return kv([
     [hw().Display, mode],
-    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : 'Not running'],
+    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : isWinTheme() && guestRunning() ? 'Waiting for video' : 'Not running'],
+    isWinTheme() && d.target_size && (!d.guest_size || d.target_size.some((n, i) => n !== d.guest_size[i]))
+      ? ['Requested size', d.target_size.join(' × ')] : null,
     ['Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,
@@ -364,7 +364,7 @@ export function render() {
       'display',
       'Display & Input',
       isWinTheme()
-        ? `How Windows appears on the ${hw().screen}, 3dfx Voodoo2 acceleration, and how pointers and keyboards behave.`
+        ? `Adjust the Windows picture, mouse and keyboard.`
         : `How Mac OS or Pippin appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`,
     ),
     h(

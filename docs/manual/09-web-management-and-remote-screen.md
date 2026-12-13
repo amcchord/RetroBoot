@@ -102,6 +102,8 @@ On phones and narrow screens, pages stack into a single column, the sidebar coll
 
 ## 9.3 Settings Model: Drafts, Apply, Conflicts, and Pixel Size
 
+In the Windows theme, open **Start** and use the arrow keys to move through the menu. Press **Enter** to choose an item or **Esc** to close the menu. The display page distinguishes the running screen size from the requested desktop setting. The sound page offers a test tone. Mac startup chimes and AppleJack controls are hidden for PCs.
+
 Every setting in the Web UI follows a transactional draft-and-apply model shared with the local classic panel:
 
 - **Drafts (`Edited`) & Changes Bar:** Changing any control marks it **`Edited`** and opens the bottom changes bar showing every modified setting as a clickable chip. Changes stay local to your browser tab until you save them (**Discard** cancels all local edits).
@@ -123,7 +125,9 @@ Open **Screen** from the navigation sidebar, the **Go** menu, or **Use Mac OS fr
 ### Video Stream, Audio & Display Controls
 
 - **Lossless tile stream:** `hostd` taps the presenter's sealed shared-memory surface (`/run/retroboot/remote.sock`) and sends only changed screen rectangles encoded losslessly as `zlib`-compressed BGRX tiles (or `png` fallback for browsers without `DecompressionStream`). Pacing adapts automatically—if a browser falls behind, intermediate frames are dropped rather than queued so latency stays low. (In lab measurements on a 1024×768 Mac OS 9.2.1 session with Chromium, the stream ran around 27 fps with ~19 ms median pointer latency; Safari 16.4+ and Firefox are supported in the protocol though lab timing measurements were recorded on Chromium.)
-- **Live Browser Audio (`Sound: Off` / `Sound: On`):** Streams live PCM Mac OS audio to your browser over the WebSocket (`WebAudioSink`) whenever toggled on.
+- **Browser sound.** Select **Sound: Off** to listen to the current Mac or Windows guest. The button shows **Starting…** until the host confirms the connection, then **Sound: On**. Select it again to stop. Each paired browser controls its own playback.
+- **Sound: Retry.** Check the status message. Wait until the guest is running, enable sound, unmute the host and raise its volume. If the guest started with remote viewing or guest audio disabled, enable those settings and restart the guest before trying again.
+- **Privacy.** The browser receives audio from the emulator over the paired screen connection. RetroBoot does not open the microphone. Audio pauses during the private pairing screen. A guest restart can interrupt playback.
 - **Toolbar:**
   - **Size:** **Fit in Window**, **Actual Size** (`1×`), **Double Size** (`2×`), or **Triple Size** (`3×`).
   - **Show:** **What the display shows** (includes RetroBoot's classic overlay panels and startup checkerboard) or **Mac OS only**.
@@ -173,7 +177,7 @@ sequenceDiagram
   User->>Web: Open Screen → wss://.../api/v1/screen/stream (Origin + CSRF)
   Web->>Eng: Tap /run/retroboot/remote.sock (Privacy mask if pairing visible)
   Eng-->>Web: Lossless zlib/PNG tiles + optional PCM audio
-  Web-->>User: Stream frames & audio; forward pointer/key events
+  Web-->>User: Stream frames and audio, forward pointer and key events
 ```
 
 ---

@@ -62,7 +62,7 @@ void rbui_draw_feedback_themed(uint32_t *xrgb, int stride_px, int kind, double l
     int bx = FB_ICON_X + 16 + 8, bw = FB_W - 2 * bx;
 
     if (theme == RBUI_THEME_WIN98) {
-        w98_window(&g, rr(0, 0, FB_W, FB_H), title, 1, 0, font);
+        w98_window(&g, rr(0, 0, FB_W, FB_H), title, 1, 0, rbf_get("dialog11b"));
         icon_draw_named_themed(&g, left, 16, FB_ICON_X, FB_ICON_Y + 2, 0, RBUI_THEME_WIN98);
         icon_draw_named_themed(&g, right, 16, FB_W - FB_ICON_X - 16, FB_ICON_Y + 2, 0, RBUI_THEME_WIN98);
         w98_progress(&g, rr(bx, FB_ICON_Y + 2 + (16 - FB_BAR_H) / 2, bw, FB_BAR_H),

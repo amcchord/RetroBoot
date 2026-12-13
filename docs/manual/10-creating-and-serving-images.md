@@ -279,13 +279,15 @@ You can distribute any packaged `.tar.gz` (or `.tgz`) without a web server:
 
 1. Format a USB flash drive with any supported filesystem (`vfat`, `exfat`, `ext4`, `ext3`, `ext2`, `ntfs`, `iso9660`, `udf`, `xfs`, or `btrfs`). Note that `exfat`, `ext4`, `ntfs`, or `xfs` is required if your archive exceeds FAT32's 4 GiB file size limit.
 2. Copy both `my-os9-v1.thin.tar.gz` and its `my-os9-v1.thin.tar.gz.sha256` sidecar file to the drive's top-level directory (or one folder deep—`hostd` scans `depth=1`).
-3. Plug the USB drive into RetroBoot and import it via **Ctrl+Alt+Delete → Download a Mac → From USB Disk…** (or **Storage & Media → Import from a File** in a paired browser). RetroBoot mounts the drive read-only (`ro,nosuid,nodev,noexec`) and verifies the archive against the `.sha256` sidecar automatically if present.
+3. Plug the USB drive into RetroBoot and import it via **Ctrl+Alt+Delete → Download a System → From USB Disk…** (or **Storage & Media → Import from a File** in a paired browser). RetroBoot mounts the drive read-only (`ro,nosuid,nodev,noexec`) and verifies the archive against the `.sha256` sidecar automatically if present.
 
 ---
 
 ## Part 4 — Writing `catalog.json` (`schemaVersion: 1`)
 
 A custom image server hosts a JSON catalog at an HTTPS URL such as `https://macs.example.org/catalog.json`.
+
+When replacing a disk, give the new download a distinct ID and URL. Keep the original archive available for older clients. For example, Windows 95 Base v2, Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 use `"machineFamily": "windowsPC"` and `"minimumAppVersion": "7.1.1"`. The app update preserves installed disks. Import the new edition separately to use its guest drivers and programs.
 
 ### Exact Validation Rules (`validate_catalog`)
 
@@ -417,7 +419,7 @@ sequenceDiagram
     Client->>Server: GET /catalog.json (HTTPS, CA verified, max 5 same-origin redirects)
     Server-->>Client: 200 OK (JSON <= 1 MiB, schemaVersion 1)
     User->>Client: Import selected Mac
-    Client->>Client: Prefer thinArchive if present; check free space (+256 MiB reserve)
+    Client->>Client: Prefer thinArchive if present and check free space (+256 MiB reserve)
     Client->>Server: GET archiveURL with a Range request if a partial file exists
     Server-->>Client: 206 Partial Content (Content-Range, Content-Encoding identity)
     Client->>Client: Stream to the hash-named partial file and verify size and SHA-256
@@ -531,17 +533,17 @@ Confirm that step 3 returns **`206 Partial Content`**, **`Content-Range: bytes 1
 
 RetroBoot supports up to **8** custom HTTPS catalog URLs (`catalog.urls` setting) alongside the built-in 13-Mac RetroBoot library:
 
-- **On RetroBoot (Local Panel):** Press **Ctrl+Alt+Delete** → **Download a Mac** → **Image Servers…**, add your catalog URL (for example `https://macs.example.org/catalog.json`), and choose **Save**.
-- **In the PC / Universal Installer:** On **Choose Macs to Install**, choose **Image Servers…**. Any saved server URLs are carried onto the installed system automatically.
+- **On RetroBoot (Local Panel):** Press **Ctrl+Alt+Delete** → **Download a System** → **Image Servers…**, add your catalog URL (for example `https://macs.example.org/catalog.json`), and choose **Save**.
+- **In the PC / Universal Installer:** On **Choose Systems to Install**, choose **Image Servers…**. Any saved server URLs are carried onto the installed system automatically.
 - **In a Paired Browser:** Open **Storage & Media → Image Servers**, enter one full HTTPS catalog URL per line, and click **Apply**.
 
 <img src="../images/image-servers.png" width="600" alt="Image Servers window showing the configured HTTPS catalog URLs">
 
-Once saved, your custom machines appear alongside the built-in library in **Download a Mac** and **Storage & Media**, complete with SHA-256 verification, resumable downloads, and automatic **Fresh Install** checkpoints upon import.
+Once saved, your custom machines appear alongside the built-in library in **Download a System** and **Storage & Media**, complete with SHA-256 verification, resumable downloads, and automatic **Fresh Install** checkpoints upon import.
 
 <table>
 <tr>
-<td><img src="../images/download-a-mac.png" width="400" alt="Download a Mac catalog selector listing ready-to-import machines"></td>
+<td><img src="../images/download-a-mac.png" width="400" alt="Download a System catalog selector listing ready-to-import machines"></td>
 <td><img src="../images/download-finished.png" width="400" alt="Download finished prompt offering to start the newly imported Mac"></td>
 </tr>
 </table>

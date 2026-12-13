@@ -1914,6 +1914,99 @@ static void test_400_icons(void)
     rbui_free(ui);
 }
 
+static void test_win98_dialog(void)
+{
+    events e = {0};
+    rbui *ui = new_ui(640, 480, &e);
+    const rbf_font *mac = ui->f_sys;
+    rbui_set_theme(ui, RBUI_THEME_WIN98);
+    CHECK(set(ui, kForm) == 0, "Windows form");
+    CHECK(ui->f_reg->cap == 8 && ui->f_reg->xheight == 6 && !ui->f_reg->levels &&
+          ui->f_reg->ascent + ui->f_reg->descent == 13 && ui->f_reg == ui->f_small &&
+          ui->f_sys != mac && ui->f_sys != ui->f_reg, "dedicated Windows dialog strikes");
+    uint32_t *a = calloc(640 * 480, 4), *b = calloc(640 * 480, 4);
+    rbui_render(ui, a, 640, RBUI_BG_CHECKERBOARD, NULL, 0, 1);
+    rb_rect f = ui->frame, cb = w98_close_rect(f);
+    CHECK(cb.x == f.x + f.w - 21 && cb.y == f.y + 5 && cb.w == 16 && cb.h == 14,
+          "caption button margins");
+    CHECK(a[(f.y + 3) * 640 + f.x + 3] == W98_NAVY &&
+          a[(f.y + 20) * 640 + f.x + f.w - 4] == W98_TITLE_HI &&
+          a[(f.y + 21) * 640 + f.x + 3] == W98_FACE, "18-pixel caption and frame");
+    int x = cb.x + 6, y = cb.y + 6;
+    rbui_pointer(ui, x, y, 1);
+    CHECK(ui->track == TR_CLOSE && damage_ok(ui, a, b, 640, 480, "X down"), "caption press");
+    CHECK(a[cb.y * 640 + cb.x] == W98_SHADOW, "pressed caption is flat");
+    rbui_pointer(ui, 0, 0, 1);
+    CHECK(damage_ok(ui, a, b, 640, 480, "X drag out"), "cancelled close repaint");
+    rbui_pointer(ui, 0, 0, 0);
+    CHECK(!e.n, "leaving X cancels press");
+    click(ui, x, y);
+    CHECK(e.n == 1 && strstr(ev_last(&e), "\"id\":\"cancel\""), "X dismisses without applying");
+    rbui_focus(ui, "cancel");
+    CHECK(damage_ok(ui, a, b, 640, 480, "keyboard focus"), "default follows focus");
+    key(ui, RBUI_KEY_KP_ENTER, 0);
+    CHECK(e.n == 2 && strstr(ev_last(&e), "\"id\":\"cancel\""), "Enter follows focused button");
+    rbui_focus(ui, "disk");
+    CHECK(damage_ok(ui, a, b, 640, 480, "list focus"), "default restored");
+    rb_node *disk = node_by_id(ui->doc.root, "disk");
+    rb_rect rows = list_rows_rect(disk), bar = list_bar_rect(disk);
+    CHECK(rows.x == disk->ctl.x + 2 && rows.y == disk->ctl.y + 2 &&
+          rows.h == 3 * list_row_h() && rows.x + rows.w == bar.x &&
+          bar.y == rows.y && bar.h == rows.h && bar.x + bar.w == disk->ctl.x + disk->ctl.w - 2,
+          "selection and scrollbar stay inside the two-pixel bevel");
+    CHECK(a[(rows.y - 1) * 640 + rows.x + 10] == W98_DKSHADOW, "list border survives selection");
+    rbui_focus(ui, "scale");
+    key(ui, RBUI_KEY_DOWN, RBUI_MOD_OPTION);
+    rb_rect pop = ui->focus->ctl, m = ui->menu_r;
+    CHECK(ui->menu == ui->focus && m.x == pop.x && m.y == pop.y + pop.h && m.w == pop.w,
+          "Alt-Down opens an attached list");
+    CHECK(damage_ok(ui, a, b, 640, 480, "combo"), "combo repaint");
+    CHECK(a[m.y * 640 + m.x] == W98_DKSHADOW &&
+          a[(m.y + 2 * RB_MENU_ITEM_H + 2) * 640 + m.x + m.w - 3] == W98_HILITE,
+          "white combo with black frame");
+    click(ui, m.x + 3, m.y + 1 + RB_MENU_ITEM_H);
+    CHECK(!ui->menu && ui->focus->sel == 1, "second row at the first visible pixel");
+    key(ui, RBUI_KEY_SPACE, 0);
+    rbui_set_theme(ui, RBUI_THEME_PLATINUM);
+    CHECK(!ui->menu && ui->f_sys == mac && ui->focus->sel == 1, "theme switch resets menu, restores font and selection");
+    rbui_focus(ui, "cancel");
+    key(ui, RBUI_KEY_RETURN, 0);
+    CHECK(strstr(ev_last(&e), "\"id\":\"ok\""), "Platinum default button unchanged");
+
+    const char *locked = "{\"id\":\"install\",\"kind\":\"alert\",\"theme\":\"win98\",\"items\":["
+                         "{\"type\":\"buttons\",\"items\":[{\"id\":\"cancel\",\"label\":\"Cancel\",\"disabled\":true},"
+                         "{\"id\":\"install\",\"label\":\"Install\",\"default\":true}]}]}";
+    CHECK(set(ui, locked) == 0 && !dismiss_button(ui), "disabled dismissal has no caption action");
+    ev_clear(&e);
+    cb = w98_close_rect(ui->frame);
+    click(ui, cb.x + 4, cb.y + 5);
+    CHECK(!e.n && ui->content.y == ui->frame.y + W98_TITLE_H, "alerts get a caption without an unsafe X");
+
+    const char *bottom = "{\"id\":\"bottom\",\"theme\":\"win98\",\"items\":["
+                         "{\"type\":\"spacer\",\"height\":340},"
+                         "{\"type\":\"popup\",\"id\":\"opt\",\"options\":[{\"id\":\"a\",\"label\":\"A\"},"
+                         "{\"id\":\"b\",\"label\":\"B\"},{\"id\":\"c\",\"label\":\"C\"},{\"id\":\"d\",\"label\":\"D\"}]}]}";
+    CHECK(set(ui, bottom) == 0, "bottom combo");
+    rbui_focus(ui, "opt");
+    key(ui, RBUI_KEY_SPACE, 0);
+    CHECK(ui->menu && ui->menu_r.y + ui->menu_r.h == ui->focus->ctl.y, "bottom combo opens up");
+
+    for (int step = 0; step <= RBUI_FEEDBACK_STEPS; ++step) {
+        rbui_draw_feedback_themed(a, 640, RBUI_FEEDBACK_VOLUME, (double)step / RBUI_FEEDBACK_STEPS,
+                                  0, RBUI_THEME_WIN98);
+        int blocks = 0;
+        for (int col = 38; col < 174; ++col) {
+            int index = 40 * 640 + col;
+            if (a[index] == W98_NAVY && a[index - 1] != W98_NAVY) ++blocks;
+        }
+        CHECK(blocks == step, "Windows volume level %d shows %d blocks", step, blocks);
+    }
+    free(a);
+    free(b);
+    ev_clear(&e);
+    rbui_free(ui);
+}
+
 static void test_win98_theme(void)
 {
     events e = {0};
@@ -1993,7 +2086,7 @@ static void test_win98_theme(void)
     rbui_feedback_size(&ow, &oh);
     uint32_t *osd = calloc((size_t)ow * oh, 4);
     rbui_draw_feedback_themed(osd, ow, RBUI_FEEDBACK_VOLUME, 0.75, 0, RBUI_THEME_WIN98);
-    CHECK(osd[5 * ow + 4] == W98_NAVY, "win98 OSD titlebar navy");
+    CHECK(osd[5 * ow + W98_FRAME] == W98_NAVY, "win98 OSD titlebar navy");
     CHECK(osd[28 * ow + 10] == W98_FACE, "win98 OSD body face");
     free(osd);
 
@@ -2111,7 +2204,7 @@ int main(int argc, char **argv)
         {"about_items", test_about_items},
         {"band_bevels_slider", test_band_bevels_slider}, {"reveal", test_reveal},
         {"controls9", test_controls9}, {"feedback", test_feedback}, {"ui_310", test_ui_310},
-        {"icons_400", test_400_icons}, {"win98_theme", test_win98_theme},
+        {"icons_400", test_400_icons}, {"win98_theme", test_win98_theme}, {"win98_dialog", test_win98_dialog},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         if (only && strcmp(only, tests[i].name) != 0) continue;
