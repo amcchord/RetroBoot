@@ -53,6 +53,10 @@ if 'osx-flash=<bool>' in output('-device', 'macio-nvram,help'):
 
 # Startup-stall mitigation: empty Cuda interrupt while idle, on by default.
 assert re.search(r'idle-irq-ms=<uint32>.*default: 50\b', output('-device','cuda,help'))
+if (not (p/'manifest.json').exists() or
+        'cuda-idle-watchdog' in json.loads((p/'manifest.json').read_text()).get('features', [])):
+    assert re.search(r'idle-watchdog=<bool>.*default: on', output('-device','cuda,help'))
+    checks['cuda_idle_watchdog'] = 'default on'
 # Pre-gray hang fixes (reports/pregray-hang-20261011.md), all on by default.
 assert re.search(r'sync-sr-hold=<bool>.*default: on', output('-device','cuda,help'))
 assert re.search(r'sr-int-on-access=<bool>.*default: on', output('-device','cuda,help'))

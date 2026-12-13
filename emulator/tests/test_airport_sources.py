@@ -40,6 +40,7 @@ class AirPortSources(unittest.TestCase):
                             or p in ('emulator/patches/retroboot-macosx-nvram.patch',
                                      'emulator/patches/retroboot-macosx-agp.patch',
                                      'emulator/patches/retroboot-macosx-flash.patch',
+                                     'emulator/patches/retroboot-cuda-idle-watchdog.patch',
                                      'emulator/patches/classicmac-texture-swap.patch',
                                      'emulator/patches/classicmac-texture-eviction.patch')
                             for p in paths[card + 1:]), paths[card + 1:])

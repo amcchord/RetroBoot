@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import __version__, audio, schema
-from .guestprep import UNAVAILABLE, GuestPrep
+from .guestprep import UNAVAILABLE, GuestPrep, laptop_disk_defaults
 from .airport import AirPort, prep_options as airport_prep_options
 from .apply import ApplyEngine
 from .battery import Battery
@@ -1705,7 +1705,8 @@ class Hostd:
                                             else None,
                                             expected_guest_os=entry.get("guestOS") if spec["source"] == "catalog" else None,
                                             os_build=entry.get("osBuild") if spec["source"] == "catalog" else None,
-                                            family_override=spec.get("family"))
+                                            family_override=spec.get("family"),
+                                            prepare_disk=laptop_disk_defaults(self, source))
                 m = self.machines.get(mid)
                 if m is None:
                     raise JobFailed("The imported machine's settings could not be read.", None, "invalid_machine")

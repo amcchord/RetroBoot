@@ -12,7 +12,7 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.1.3**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.0**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -112,6 +112,10 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 | **HFS Catalog Repair** | 68k (7.5.5–8.1) | Clears catalog flags Mac OS never uses from files RetroBoot writes to the HFS disk (`prep68k.py`), so Disk First Aid reports no catalog errors and Apple's installers don't warn about the startup disk. 68k Macs prepared earlier are repaired once at their next start. |
 
 ---
+
+### Laptop defaults for Mac OS 9.2.2
+
+When RetroBoot detects a battery, the installer, local panel and web catalog start new **Deluxe v11**, **SuperDeluxe v8** and **Mega Deluxe v7** downloads with After Dark off. This applies even when the computer is plugged in. The screen saver and modules stay installed. Desktop downloads, uploaded archives, existing Macs and repairs retain their own settings. See [After Dark and battery use](05-everyday-use-and-peripherals.md#after-dark-and-battery-use).
 
 ## Complete 29-Mac Disk Library Reference
 

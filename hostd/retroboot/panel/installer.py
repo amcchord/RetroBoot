@@ -47,6 +47,7 @@ import re
 from pathlib import Path
 
 from .. import labauth, netconf, schema
+from ..guestprep import laptop_disk_defaults
 from ..catalog import CatalogClient, ExtractLimits, ImportError_, download_of, install_machine
 from ..jobs import Job, JobFailed, SUCCEEDED
 from ..network import NetworkError
@@ -1160,6 +1161,7 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
         mid = await install_machine(archive, None, c.name, c.entry.get("osVersion"), source, limits,
                                     lambda f, msg: unpack_progress(f, msg, 0.7, 0.3),
                                     machines_dir=machines, machine_id=m["id"],
+                                    prepare_disk=laptop_disk_defaults(app, source),
                                     expected_guest_os=c.entry.get("guestOS"), os_build=c.entry.get("osBuild"))
         archive.unlink(missing_ok=True)     # verified and unpacked: the space goes back to the Macs
         if m.get("family") or m.get("settings"):

@@ -141,6 +141,12 @@ Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting i
 - **Texture Alpha & Readback Performance:** Enables texture alpha compositing (`ati-vga.x-tex-alpha` on) and trims GPU stalls with lazy readbacks, fence retirement tracking, scoped 2D sync ranges, wait-until-idle batching, and GL presentation optimizations.
 - **Faster PowerPC FPU & ARM64 NEON SIMD:** Accelerates hot FMA paths (`ff-fma-hot`, `ff-lazy-exact`) with `FMA3`/`AVX` on x86-64 and single-rounding `vfmaq_f32` / `vqtbl2q_u8` NEON intrinsics on ARM64 Raspberry Pi / Gemini hardware.
 
+### Mac OS 9 rendered textures
+
+Some games draw a scene into an offscreen surface and use it as a texture in a later draw. RetroBoot 7.2.0 keeps the latest pixels available to the Radeon. It copies compatible surfaces on the GPU and reads back overlapping pixels when conversion is needed. This fixes black or outdated textures without a driver change. It does not change the Mac OS X or Windows graphics cards.
+
+With **Standard** graphics, supported direct framebuffer disks check for changes every 200 ms after one second without drawing or input. Pointer movement, clicks and keys immediately restore the active rate. A change that originates inside the Mac, such as the first frame of an animation, can take up to one idle interval to appear.
+
 ### Mac OS 9 vs. Mac OS X Support
 
 - **Mac OS 9 (`RAVE` & `OpenGL`):** Uses Apple/ATI's own Mac OS 9 software (`ATI Driver Update` 1.9.5, `ATI Radeon 3D Accelerator`, `ATI Resource Manager`, and `OpenGLRendererATI`) plus RetroBoot's `RetroBoot Display` (`rbdisplay`) helper and ` RetroBoot Display Startup` extension (`guestprep/rbguestprep/ati.py`). Because ATI's driver always initializes at `640 × 480` on an empty NVRAM, RetroBoot's startup extension switches to your configured screen size during the extension parade.

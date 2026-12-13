@@ -1,4 +1,4 @@
-# Upgrade to RetroBoot 7.1.3
+# Upgrade to RetroBoot 7.2.0
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -11,6 +11,10 @@ Choose the method for the computer running RetroBoot. Shut down your guests clea
 | **Raspberry Pi Zero 2 W** | Signed A/B **Software Update** (`tryboot`, online or `-rpi-zero2w-.rbu` file) on 4-partition MBR cards; flash & migrate `RBDATA` once from legacy 3-part cards | Automatic `tryboot` fallback, **Go Back**, or keep original card |
 | **Planet Computers Gemini PDA** | Signed A/B **Software Update** (online or `-gemini-.rbu` file on `6.2.0+` initrd); one-time `gemini-install.sh --keep-data --activate` from pre-6.2.0 installs | Automatic slot fallback, **Go Back**, or `--rollback previous` from Gemian |
 
+### Mac OS 9 disks
+
+A normal 7.2.0 update applies the display, Radeon and idle interrupt changes to existing Macs. It preserves screen saver settings. On an existing Deluxe installation, [disable After Dark in Extensions Manager](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use) to avoid running animations while idle. No new disk is required.
+
 ### Windows 95 and Windows 98 disks
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v2** or **Deluxe v2** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
@@ -19,8 +23,8 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Install **Wind
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.1.3` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.1.3-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.2.0` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.2.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Click **Restart to Update** when staging finishes. Your Macs, Windows PCs, checkpoints, Wi-Fi profiles, and settings remain safe on `RBDATA`.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -42,11 +46,11 @@ From `5.2.2` on, Shut Down, Restart and Restart to Update work with Jaguar runni
 1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, or use a signed `retroboot-update-<ver>-rpi-product.rbu` (Pi 4/5) or `retroboot-update-<ver>-rpi-zero2w-product.rbu` (Zero 2 W) bundle.
 2. Click **Restart to Update**. RetroBoot updates the inactive root partition and uses the Raspberry Pi firmware's `tryboot` flag for the trial boot—falling back automatically if the trial fails.
 
-RetroBoot 7.1.3 uses less memory when writing Pi boot files. The first update to 7.1.3 still runs the old updater. If a Pi Zero 2 W restarts during staging, check the installed version in **Software Update**. If it is still the previous version, save your work, choose **Overview → Shut Down Mac OS…** in the paired browser and retry the update with Mac OS stopped. Keep power connected until the update finishes.
+Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading from an earlier version still uses the old updater. If a Pi Zero 2 W restarts during staging, check the installed version in **Software Update**. If it is still the previous version, save your work, choose **Overview → Shut Down Mac OS…** in the paired browser and retry the update with Mac OS stopped. Keep power connected until the update finishes.
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.1.3-rpi-zero2w-product.img.xz` (or `retroboot-7.1.3-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.2.0-rpi-zero2w-product.img.xz` (or `retroboot-7.2.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -58,12 +62,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.1.3-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.2.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.1.3` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.1.3-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.2.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.2.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.1.3-gemini
+cd retroboot-7.2.0-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

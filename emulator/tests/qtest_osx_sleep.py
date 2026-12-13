@@ -3,12 +3,13 @@
 import argparse,atexit,json,pathlib,socket,struct,subprocess,tempfile,time
 CFG_ADDR,CFG_DATA=0xf2800000,0xf2c00000
 class Probe:
- def __init__(self,qemu,support,enabled):
+ def __init__(self,qemu,support,enabled,*,cpu="7400",via="pmu",extra_args=()):
   self.closed=False;atexit.register(self.close)
   self.tmp=tempfile.TemporaryDirectory(prefix='rb-pmu-');root=pathlib.Path(self.tmp.name)
   server=socket.socket(socket.AF_UNIX);server.bind(str(root/'qtest.sock'));server.listen(1);server.settimeout(10)
-  self.log=(root/'qemu.log').open('w+');args=[qemu,'-cpu','7400','-m','16','-M','mac99,via=pmu,usb=off,audiodev=snd0','-audiodev','none,id=snd0','-L',support,'-bios',str(pathlib.Path(support)/'openbios-ppc-osx'),'-S','-display','none','-vga','none','-nodefaults','-serial','none','-monitor','none','-gdb','unix:'+str(root/'gdb.sock')+',server=on,wait=off','-qtest','unix:'+str(root/'qtest.sock'),'-qmp','unix:'+str(root/'qmp.sock')+',server=on,wait=off']
+  self.log=(root/'qemu.log').open('w+');args=[qemu,'-cpu',cpu,'-m','16','-M',f'mac99,via={via},usb=off,audiodev=snd0','-audiodev','none,id=snd0','-L',support,'-bios',str(pathlib.Path(support)/'openbios-ppc-osx'),'-S','-display','none','-vga','none','-nodefaults','-serial','none','-monitor','none','-gdb','unix:'+str(root/'gdb.sock')+',server=on,wait=off','-qtest','unix:'+str(root/'qtest.sock'),'-qmp','unix:'+str(root/'qmp.sock')+',server=on,wait=off']
   if enabled:args+=['-global','via-pmu.osx-sleep=on']
+  args.extend(extra_args)
   self.proc=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=self.log,stderr=self.log)
   self.sock,_=server.accept();server.close();self.sock.settimeout(10);self.f=self.sock.makefile('rw')
   self.qmp=socket.socket(socket.AF_UNIX);self.qmp.settimeout(10);self.qmp.connect(str(root/'qmp.sock'));self.qf=self.qmp.makefile('rw');json.loads(self.qf.readline());self.execute('qmp_capabilities');self.events=[];self.root=root
@@ -19,6 +20,7 @@ class Probe:
   macios=[slot for slot,ident in slots if int(ident,16)>>16 in (0x22,0x25,0x17)]
   if len(macios)!=1:raise RuntimeError('Unexpected MacIO identity:'+repr(slots))
   self.slot=macios[0];self.cfg(self.slot,0x10,0x80000000);self.cfg(self.slot,4,2);self.base=0x80016000
+  if via != "pmu":return
   self.wreg(2,0x10);self.wreg(0,0x10)
   assert self.rreg(0)&0x18==0x18,('PMU handshake not idle',self.slot,hex(self.cfg(self.slot,0x10)),hex(self.rreg(0)))
  def command(self,line):

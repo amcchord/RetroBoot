@@ -213,6 +213,38 @@ def test_direct_framebuffer_is_explicit_and_per_machine():
         td.cleanup()
 
 
+def test_direct_framebuffer_idle_scans_require_waking_display_and_disk_boot():
+    td, paths, m = setup()
+    try:
+        manifest = paths.qemu_package / "manifest.json"
+        package = json.loads(manifest.read_text())
+        defaults = schema.defaults()
+        backend = f"retroboot,socket={paths.display_sock}"
+
+        def display_arg(settings=defaults, **options):
+            argv = build_argv(m, settings, paths, DISPLAY, LaunchOptions(**options))
+            return argv[argv.index("-display") + 1]
+
+        m.meta["template"] = {"directFramebuffer": True}
+        package["features"].append("display-idle-refresh")
+        manifest.write_text(json.dumps(package))
+        assert display_arg() == backend  # older packages can miss a relative wake
+        package["features"].append("display-idle-input-wake")
+        manifest.write_text(json.dumps(package))
+        assert display_arg() == backend + ",idle-refresh=200"
+        assert display_arg(usb_mouse=True, power_socket=paths.run / "power.sock") == backend + ",idle-refresh=200"
+        assert display_arg(display_backend="vnc") == "none"
+        cd = paths.run / "installer.iso"
+        cd.touch()
+        assert display_arg(boot_cd=cd) == backend
+        m.meta["graphics"] = {"ati_software": "present"}
+        assert display_arg(dict(defaults, **{"display.graphics": "ati-radeon"})) == backend
+        m.meta["template"]["directFramebuffer"] = False
+        assert display_arg() == backend
+    finally:
+        td.cleanup()
+
+
 def test_direct_framebuffer_does_not_change_ati_arguments():
     td, paths, m = setup()
     try:

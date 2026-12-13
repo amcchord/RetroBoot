@@ -1590,10 +1590,10 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
     tb = options.tb_size_mb
     if type(tb) is not int or tb not in (128, 256, 512):
         raise MachineError("Unsupported translation buffer size")
+    direct = direct_framebuffer(machine.meta.get("template"))
     args = [qemu, "-accel", f"tcg,tb-size={tb}", "-M", f"mac99,via={via},audiodev=snd0",
             "-cpu", cpu, "-m", str(ram), *data_dirs,
-            *graphics.launch_device_args(card, display, eff_settings, exact,
-                                         direct_framebuffer=direct_framebuffer(machine.meta.get("template"))),
+            *graphics.launch_device_args(card, display, eff_settings, exact, direct_framebuffer=direct),
             *(["-global", "cuda.idle-irq-ms=50"] if via == "cuda" and card == graphics.STANDARD else []),
             "-global", f"macio-ide.dma-completion-delay-ns={1000000 if boot_cd else 0}",
             # Disk boots: finish an in-flight PIO read before a status read, so OpenBIOS's
@@ -1622,7 +1622,15 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
     from .keys import machine_args as keys_machine_args
     args += keys_machine_args(None if boot_cd else options.buttons, via)
     if options.display_backend == "retroboot":
-        args += ["-display", f"retroboot,socket={safe_path(paths.display_sock, 'display socket', 'output')}"]
+        backend = f"retroboot,socket={safe_path(paths.display_sock, 'display socket', 'output')}"
+        # Direct VGA compares every visible row, even at a still Finder. After
+        # one quiet second, halve these scans. Only use a backend that resumes
+        # active refresh on keys, buttons and both kinds of pointer motion.
+        if direct and card == graphics.STANDARD and not boot_cd:
+            features = graphics.package_features(paths.qemu_package)
+            if "display-idle-refresh" in features and "display-idle-input-wake" in features:
+                backend += ",idle-refresh=200"
+        args += ["-display", backend]
     elif options.display_backend == "vnc":
         args += ["-display", "none", "-vnc", f"unix:{safe_path(paths.vnc_sock, 'vnc socket', 'output')}"]
     else:

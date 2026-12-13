@@ -1,0 +1,367 @@
+diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
+index dbda92c..8858bd9 100644
+--- a/hw/display/ati_3d.c
++++ b/hw/display/ati_3d.c
+@@ -118,7 +118,7 @@ typedef struct ATITrack {
+     uint8_t *snap;
+ } ATITrack;
+
+-#define MAX_TRACK 8
++#define MAX_TRACK ATI_TRACK_COUNT
+
+ typedef struct ATITexDesc {
+     uint32_t mc;
+@@ -138,6 +138,7 @@ typedef struct ATITexSlot {
+     uint64_t vram_off;
+     uint64_t key;              /* unique monotonic residency id */
+     uint32_t gen;              /* content hash of uploaded bytes */
++    uint64_t source_gen;       /* GL snapshot instead of uploaded bytes */
+     uint16_t bucket;
+     int16_t hnext;
+     int16_t lru_prev;
+@@ -168,6 +169,8 @@ struct ATI3DState {
+     uint32_t arr_addr[16], arr_stride[16], arr_size[16];
+     uint64_t draws, verts, syncs, readbacks, uploads, texuploads, texhits;
+     uint64_t tex_evictions;
++    /* Global so retiring and recreating a track cannot reuse an old snapshot. */
++    uint64_t render_seq, tex_copies, tex_fallbacks;
+     uint64_t zclears, upload_skips, flips, vblank_waits, readbacks_joined;
+     uint64_t retired;           /* RetroBoot: tracks overlapped by a new one */
+     uint64_t gl_presents, present_waits, cpu_merges;
+@@ -808,7 +811,7 @@ bool ati_3d_fill(ATIVGAState *s, uint32_t dst_offset, int stride, int bypp,
+     ati_glr_fill(t->r, &hit->img, tx, ty, w, h, px);
+     hit->gl_owned = true;
+     hit->gl_valid = false;
+-    hit->gen++;
++    hit->gen = ++t->render_seq;
+     t->gl_fills++;
+     return true;
+ }
+@@ -924,12 +927,14 @@ static ATITrack *track_acquire(ATIVGAState *s, const ATIImage *img)
+         k->snap = NULL;
+     }
+     k->img = *img;
++    k->img.track = k - t->track;
+     /* the colour buffer's current contents become the GL target's */
+     buf = g_malloc(len);
+     ati_mc_rw(s, img->mc, buf, len, false);
+-    ati_glr_target_upload_take(t->r, img, buf);  /* buf is the queue's now */
++    ati_glr_target_upload_take(t->r, &k->img, buf);
+     k->gl_owned = true;
+     k->gl_valid = false;
++    k->gen = ++t->render_seq;
+     t->uploads++;
+     return k;
+ }
+@@ -1069,6 +1074,7 @@ bool ati_3d_present(ATIVGAState *s, uint32_t src_offset, int src_stride,
+     if (!f) {
+         f = track_slot(s, src);
+         f->img = img;
++        f->img.track = f - t->track;
+     }
+     if (!f->snap) {
+         f->snap = g_malloc(len);
+@@ -1078,7 +1084,7 @@ bool ati_3d_present(ATIVGAState *s, uint32_t src_offset, int src_stride,
+     ati_glr_copy(t->r, &src->img, tx, ty, &f->img, 0, 0, w, h);
+     f->gl_owned = true;
+     f->gl_valid = false;
+-    f->gen++;
++    f->gen = ++t->render_seq;
+     if (!f->pending) {
+         f->pending = ati_glr_target_read_async(t->r, &f->img, f->snap);
+         f->read_gen = f->gen;
+@@ -1334,6 +1340,7 @@ static int16_t tex_alloc_slot(ATI3DState *t, const ATITexDesc *d,
+     e->desc = *d;
+     e->key = ++t->tex_seq;
+     e->gen = 0;
++    e->source_gen = 0;
+     tex_hash_insert(t, idx, bucket);
+     tex_lru_push_head(t, idx);
+     return idx;
+@@ -1372,6 +1379,54 @@ static int tex_vram_dirty(ATIVGAState *s, uint64_t mc, uint32_t len,
+                DIRTY_MEMORY_VGA, NULL) != 0;
+ }
+
++/*
++ * Texture fetch bypasses the CPU aperture and therefore its lazy readback
++ * traps. Resolve newer render targets BEFORE checking the VRAM dirty log.
++ * A matching single-level ARGB8888 image can be copied in the GL FIFO,
++ * including when the next draw writes the same target. The snapshot must
++ * precede that draw. Other formats need the actual encode/decode round trip,
++ * as do overlapping views, mip chains, and scanout with CPU edits to merge.
++ */
++static uint64_t tex_resolve_target(ATIVGAState *s, const ATITexDesc *d)
++{
++    ATI3DState *t = s->r3d;
++    ATITrack *src = NULL;
++    uint64_t end = (uint64_t)d->mc + d->len;
++    uint64_t off, contig;
++    unsigned owners = 0;
++
++    for (int i = 0; i < MAX_TRACK; i++) {
++        ATITrack *k = &t->track[i];
++        uint64_t start = k->img.mc;
++        uint64_t len = (uint64_t)k->img.pitch * k->img.h;
++
++        if (k->gl_owned && d->mc < start + len && start < end) {
++            owners++;
++            src = k;
++        }
++    }
++    if (!src) {
++        return 0;
++    }
++
++    if (ati_mc_translate(s, d->mc, &off, &contig) != ATI_MC_VRAM ||
++        contig < d->len) {
++        ati_3d_sync(s, ATI_SYNC_2D);
++    } else if (owners == 1 && !src->pending && !src->snap &&
++               d->levels == 1 && d->fmt == ATI_FMT_ARGB8888 &&
++               d->mc == src->img.mc && d->pitch == src->img.pitch &&
++               d->fmt == src->img.fmt && d->swap == src->img.swap &&
++               d->w <= src->img.w && d->h <= src->img.h &&
++               d->w <= 2048 && d->h <= 2048) {
++        return src->gen;
++    } else {
++        const uint64_t range[1][2] = { { off, d->len } };
++        ati_3d_sync_vram(s, range, 1);
++    }
++    t->tex_fallbacks++;
++    return 0;
++}
++
+ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+ {
+     ATI3DState *t = s->r3d;
+@@ -1487,11 +1542,13 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+             .levels = levels,
+         };
+         uint32_t len = pos;
++        uint64_t source_gen = tex_resolve_target(s, &desc);
+         uint16_t bucket = tex_desc_bucket(&desc);
+         int16_t idx = tex_hash_find(t, &desc, bucket);
+         bool hit = (idx >= 0);
+         uint64_t vram_off = 0, a0 = 0, a1 = 0;
+-        int tracked = tex_vram_dirty(s, tu->img.mc, len, &vram_off, &a0, &a1);
++        int tracked = source_gen ? -1 :
++            tex_vram_dirty(s, tu->img.mc, len, &vram_off, &a0, &a1);
+         ATITexSlot *e;
+         uint8_t *data;
+         uint32_t hash;
+@@ -1522,6 +1579,17 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+             e = &t->tex_slots[idx];
+         }
+
++        if (source_gen) {
++            tu->slot = (uint16_t)idx;
++            tu->key = e->key;
++            if (source_gen != e->source_gen) {
++                ati_glr_texture(t->r, tu->slot, e->key, 0, tu, NULL, 0);
++                e->source_gen = source_gen;
++                e->vram_clean = false;
++                t->tex_copies++;
++            }
++            return;
++        }
+         data = g_malloc(len);
+         ati_mc_rw(s, tu->img.mc, data, len, false);
+         /* cheap content hash: guests rewrite textures in place */
+@@ -1532,7 +1600,8 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+         tu->slot = (uint16_t)idx;
+         tu->key = e->key;
+         tu->gen = hash;
+-        if (!hit || e->gen != hash) {
++        if (!hit || e->source_gen || e->gen != hash) {
++            e->source_gen = 0;
+             e->gen = hash;
+             ati_glr_texture(t->r, (uint16_t)idx, e->key, hash, tu, data, len);
+             t->texuploads++;
+@@ -1938,7 +2007,8 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+         (void)zmax; (void)wmax;
+     }
+     if (en) {
+-        track_acquire(s, &st.color)->gen++;
++        ATITrack *target = track_acquire(s, &st.color);
++        target->gen = ++t->render_seq;
+         ati_glr_draw(t->r, &st, glprim, ev, en);
+         t->draws++;
+         t->verts += en;
+@@ -2205,6 +2275,7 @@ const char *ati_3d_stats(ATIVGAState *s)
+              " readbacks=%" PRIu64 " target_uploads=%" PRIu64
+              " tex_uploads=%" PRIu64 " tex_clean_hits=%" PRIu64
+              " tex_live=%u tex_evictions=%" PRIu64
++             " tex_copies=%" PRIu64 " tex_fallbacks=%" PRIu64
+              " zclears=%" PRIu64 " upload_skips=%" PRIu64
+              " rb_2d=%" PRIu64 " rb_status=%" PRIu64 " rb_scanout=%" PRIu64
+              " flips=%" PRIu64 " joined=%" PRIu64 " flip_waits=%" PRIu64
+@@ -2215,6 +2286,7 @@ const char *ati_3d_stats(ATIVGAState *s)
+              " gl=%s",
+              t->draws, t->verts, t->readbacks, t->uploads, t->texuploads,
+              t->texhits, t->tex_live, t->tex_evictions,
++             t->tex_copies, t->tex_fallbacks,
+              t->zclears, t->upload_skips, t->rb_why[ATI_SYNC_2D],
+              t->rb_why[ATI_SYNC_STATUS], t->rb_why[ATI_SYNC_VBLANK], t->flips,
+              t->readbacks_joined, t->vblank_waits, t->vb_fetch, t->vb_idx,
+diff --git a/hw/display/ati_3d.h b/hw/display/ati_3d.h
+index 27fe2d6..7389766 100644
+--- a/hw/display/ati_3d.h
++++ b/hw/display/ati_3d.h
+@@ -14,6 +14,7 @@
+
+ /* bounded GL texture slot count shared between device and GL thread */
+ #define ATI_TEX_SLOTS 1024
++#define ATI_TRACK_COUNT 8
+
+ /* canonical vertex: window-space position plus everything interpolated */
+ typedef struct ATIVertex {
+@@ -37,6 +38,7 @@ typedef struct ATIImage {
+     uint32_t pitch;            /* bytes per row */
+     uint16_t w, h;
+     uint8_t fmt;               /* ATI_FMT_* */
++    uint8_t track;             /* owner slot on upload and present */
+     uint8_t swap;              /* 0 none, 1 16-bit, 2 32-bit, 3 half-dword */
+ } ATIImage;
+
+@@ -111,7 +113,7 @@ typedef struct ATIRenderer ATIRenderer;
+ ATIRenderer *ati_glr_new(char *info, size_t infolen);
+ void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
+                   const ATIVertex *v, unsigned nv);
+-/* make the texture in slot current with these bytes (copied) */
++/* Upload a copy of data or, for NULL, snapshot the matching GL target. */
+ void ati_glr_texture(ATIRenderer *r, uint16_t slot, uint64_t key, uint32_t gen,
+                      const ATITexUnit *t, const uint8_t *data, size_t len);
+ void ati_glr_tex_reset(ATIRenderer *r);
+diff --git a/hw/display/ati_gl.h b/hw/display/ati_gl.h
+index 997cc45..4779e42 100644
+--- a/hw/display/ati_gl.h
++++ b/hw/display/ati_gl.h
+@@ -180,6 +180,8 @@ typedef uint64_t GLuint64;
+                          GLenum, GLenum, const void *)) \
+     X(void, TexSubImage2D, (GLenum, GLint, GLint, GLint, GLsizei, GLsizei, \
+                             GLenum, GLenum, const void *)) \
++    X(void, CopyTexSubImage2D, (GLenum, GLint, GLint, GLint, GLint, GLint, \
++                                GLsizei, GLsizei)) \
+     X(void, TexParameteri, (GLenum, GLenum, GLint)) \
+     X(void, PixelStorei, (GLenum, GLint)) \
+     X(void, ActiveTexture, (GLenum)) \
+diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
+index 42276b7..fec3a4f 100644
+--- a/hw/display/ati_glr.c
++++ b/hw/display/ati_glr.c
+@@ -27,7 +27,7 @@
+ typedef struct GLRTarget {
+     bool used;
+     uint32_t mc, pitch;
+-    uint8_t fmt;
++    uint8_t fmt, owner;
+     uint16_t w, h;
+     GLuint tex, fbo;
+     uint32_t depth_mc;         /* depth buffer attached, 0 = none yet */
+@@ -93,6 +93,7 @@ struct ATIRenderer {
+           u_tex[3], u_alpha, u_alpharef, u_fog, u_fogcol, u_flags, u_solid,
+           u_texa, u_amask;
+     GLRTarget targets[MAX_TARGETS];
++    GLRTarget *tracked[ATI_TRACK_COUNT];
+     GLRTexture texs[ATI_TEX_SLOTS];
+     uint64_t tick;
+     GLRTarget *bound;
+@@ -665,6 +666,8 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+     ATIGL *gl = &r->gl;
+     GLRTarget *t, *victim = NULL;
+
++    QEMU_BUILD_BUG_ON(ATI_TRACK_COUNT >= MAX_TARGETS);
++
+     for (int i = 0; i < MAX_TARGETS; i++) {
+         t = &r->targets[i];
+         if (t->used && t->mc == img->mc && t->pitch == img->pitch &&
+@@ -672,6 +675,9 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+             t->lru = ++r->tick;
+             return t;
+         }
++        if (r->tracked[t->owner] == t) {
++            continue;
++        }
+         if (!t->used) {
+             victim = victim && !victim->used ? victim : t;
+         } else if (!victim || (victim->used && t->lru < victim->lru)) {
+@@ -711,6 +717,21 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+     return t;
+ }
+
++/*
++ * A target retained by the device may be the only copy of its pixels. Keep
++ * its storage out of the renderer's LRU victims until the device reassigns
++ * that track. Uploads and presentation copies establish ownership in FIFO
++ * order, so only the GL worker touches this map.
++ */
++static GLRTarget *glr_track(ATIRenderer *r, const ATIImage *img)
++{
++    GLRTarget *t = glr_target(r, img, true);
++
++    t->owner = img->track;
++    r->tracked[t->owner] = t;
++    return t;
++}
++
+ static void glr_bind(ATIRenderer *r, GLRTarget *t, uint32_t depth_mc)
+ {
+     ATIGL *gl = &r->gl;
+@@ -751,7 +772,7 @@ static uint8_t *glr_scratch(ATIRenderer *r, size_t len)
+ static void glr_upload(ATIRenderer *r, GLRCmd *c)
+ {
+     ATIGL *gl = &r->gl;
+-    GLRTarget *t = glr_target(r, &c->img, true);
++    GLRTarget *t = glr_track(r, &c->img);
+     unsigned w = MIN(c->img.w, t->w), h = MIN(c->img.h, t->h);
+     uint8_t *rgba = glr_scratch(r, (size_t)w * 4 * h);
+
+@@ -826,7 +847,7 @@ static void glr_copy(ATIRenderer *r, GLRCmd *c)
+     if (!src) {
+         return;                         /* nothing drawn there: no target */
+     }
+-    dst = glr_target(r, &c->img, true);
++    dst = glr_track(r, &c->img);
+     src = glr_target(r, &c->src, false);   /* dst may have evicted it */
+     if (!src || src == dst) {
+         return;
+@@ -878,6 +899,7 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+     ATIGL *gl = &r->gl;
+     const ATITexUnit *u = &c->tu;
+     GLRTexture *t;
++    bool allocate;
+
+     if (c->slot >= ATI_TEX_SLOTS) {
+         return;
+@@ -889,7 +911,8 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+         gl->DeleteTextures(1, &t->tex);
+         t->tex = 0;
+     }
+-    if (!t->tex) {
++    allocate = !t->tex;
++    if (allocate) {
+         memset(t, 0, sizeof(*t));
+         gl->GenTextures(1, &t->tex);
+         if (!t->tex) {
+@@ -904,6 +927,22 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+     t->levels = u->levels;
+     gl->ActiveTexture(GL_TEXTURE0);
+     gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    if (!c->data) {
++        GLRTarget *src = glr_target(r, &u->img, false);
++
++        if (!src) {
++            t->used = false;
++            return;
++        }
++        if (allocate) {
++            gl->TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, t->w, t->h, 0,
++                           GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++            gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
++        }
++        glr_bind(r, src, src->depth_mc);
++        gl->CopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, t->w, t->h);
++        return;
++    }
+     gl->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+     for (unsigned l = 0; l < u->levels; l++) {
+         unsigned w = u->level_w[l], h = u->level_h[l];

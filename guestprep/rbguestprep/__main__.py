@@ -43,10 +43,19 @@ def main() -> int:
     f.add_argument("image")
     c = sub.add_parser("cities", help="Date & Time's city list (read-only)")
     c.add_argument("image")
+    d = sub.add_parser("after-dark", help="inspect After Dark on a stopped Mac OS 9 factory copy")
+    d.add_argument("image")
+    d.add_argument("--off", action="store_true", help="disable automatic screen saving on a recognized factory copy")
     args = ap.parse_args()
     if args.cmd == "cities":
         from . import macloc
         report = macloc.read_cities(args.image)
+    elif args.cmd == "after-dark":
+        from . import afterdark
+        try:
+            report = afterdark.prepare(args.image, off=args.off)
+        except (OSError, hfsplus.HFSError, prep.PrepError) as exc:
+            ap.error(str(exc))
     elif args.cmd == "apply":
         report = prep.apply(args.image, dhcp=not args.no_dhcp, shutdown_warning_off=not args.keep_shutdown_warning,
                             sleep_never=not args.keep_guest_sleep,

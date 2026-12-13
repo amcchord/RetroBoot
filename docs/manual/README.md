@@ -1,6 +1,6 @@
-# RetroBoot 7.1.3 User Manual
+# RetroBoot 7.2.0 User Manual
 
-Welcome to the complete **RetroBoot 7.1.3** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.2.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -58,7 +58,15 @@ flowchart LR
 
 ---
 
-## What's new in RetroBoot 7.1.3
+## What's new in RetroBoot 7.2.0
+
+- **Mac OS 9 idle power.** New downloads of Deluxe v11, SuperDeluxe v8 and Mega Deluxe v7 on computers with batteries start with After Dark off. A normal update preserves existing disks. [Change an installed Mac’s screen saver](05-everyday-use-and-peripherals.md#after-dark-and-battery-use).
+- **Display and input.** With Standard graphics, Macs using the direct framebuffer check a still desktop less often. A key, click or pointer movement restores the active refresh rate. G4 Macs with the Cuda controller skip redundant wakeups when other interrupts are already arriving.
+- **Radeon graphics.** On Mac OS 9 the emulated Radeon now preserves recently drawn textures that could appear black or stale. [How the fix works](06-display-and-3d-graphics.md#mac-os-9-rendered-textures).
+
+The idle and graphics changes were informed by [Ptolemy](https://github.com/dadanobel/ptolemy/tree/5ea4546e0e30402347d1285cb80b48ad757b9242). [Review the measurements and limitations](../dev/mac-os-9-performance.md).
+
+## Changes in RetroBoot 7.1.3
 
 Windows 98 SE could stop responding after a period of inactivity. RetroBoot now hides the guest’s unsupported Stand by option. Shut Down, Restart, battery status and monitor power settings remain available. The fix applies to existing Windows 98 disks.
 

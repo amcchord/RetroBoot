@@ -229,15 +229,15 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.1.3/audit/vm360-ship-welcome.png"),
+    ("installer-welcome.png", "7.2.0/audit/vm360-ship-welcome.png"),
     ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
-    ("installer-disk.png", "7.1.3/audit/vm360-ship-disk.png"),
-    ("installer-erase.png", "7.1.3/audit/vm360-ship-erase.png"),
-    ("installer-macs.png", "7.1.3/audit/vm360-ship-systems.png"),
-    ("installer-display.png", "7.1.3/audit/vm360-ship-display.png"),
-    ("installer-timezone.png", "7.1.3/audit/vm360-ship-timezone.png"),
-    ("installer-progress.png", "7.1.3/audit/vm360-ship-progress.png"),
-    ("installer-done.png", "7.1.3/audit/vm360-ship-check.png"),
+    ("installer-disk.png", "7.2.0/audit/vm360-ship-disk.png"),
+    ("installer-erase.png", "7.2.0/audit/vm360-ship-erase.png"),
+    ("installer-macs.png", "7.2.0/audit/vm360-ship-systems.png"),
+    ("installer-display.png", "7.2.0/audit/vm360-ship-display.png"),
+    ("installer-timezone.png", "7.2.0/audit/vm360-ship-timezone.png"),
+    ("installer-progress.png", "7.2.0/audit/vm360-ship-progress.png"),
+    ("installer-done.png", "7.2.0/audit/vm360-ship-check.png"),
     ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
@@ -396,8 +396,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.1.3-20261213T192525Z-a5d344f9"
-PREVIOUS_BUILD = "7.1.2-20261213T174308Z-5262038f"
+CURRENT_BUILD = "7.2.0-20261213T231120Z-f0f40af5"
+PREVIOUS_BUILD = "7.1.3-20261213T192525Z-a5d344f9"
 
 
 def manual_update_status() -> dict:

@@ -6,7 +6,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 7.1.3 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
+<sub>Rendered from RetroBoot 7.2.0 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 

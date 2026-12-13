@@ -662,6 +662,17 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-ati-render-texture.patch",
+      "purpose": "graphics (ati-vga R100): resolve GPU-owned surfaces before texture fetch. Snapshot compatible ARGB8888 render targets in the GL queue once per generation. Synchronise other overlapping layouts before consulting the texture cache.",
+      "sha256": "497e0d73cb7cb951153e934431465b840f7922cc11e9a8e23fc0658796ea61ff",
+      "files": [
+        "hw/display/ati_3d.c",
+        "hw/display/ati_3d.h",
+        "hw/display/ati_gl.h",
+        "hw/display/ati_glr.c"
+      ]
+    },
+    {
       "path": "emulator/pippin/qemu-pippin-build.patch",
       "sha256": "1e2ac5a090fcd6f44ae5f19dea224cdc7d5bfb63222251ebe0af518b3bd01423",
       "purpose": "ClassicMac Apple/Bandai Pippin build integration: Kconfig and meson entries for pippin_taos, adb-applejack, grandcentral, mac_pippin, mac_mesh",
@@ -744,6 +755,18 @@
         "include/hw/misc/macio/cuda.h",
         "include/hw/misc/macio/grandcentral.h",
         "include/hw/misc/mos6522.h"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-cuda-idle-watchdog.patch",
+      "sha256": "ac409fbc194dc937e7884b272cd888aab06b15e8ff8adab5f4198a6356a19651",
+      "purpose": "Mac99 G4 Cuda idle-watchdog: defer the empty idle interrupt until idle-irq-ms after the last external interrupt taken by the CPU. Other controllers, timer interrupts and the virtual clock are unchanged.",
+      "files": [
+        "hw/misc/macio/cuda.c",
+        "hw/ppc/mac_newworld.c",
+        "include/hw/misc/macio/cuda.h",
+        "target/ppc/cpu.h",
+        "target/ppc/excp_helper.c"
       ]
     }
   ],

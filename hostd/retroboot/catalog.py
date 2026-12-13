@@ -646,7 +646,8 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                           machines_dir: Path | None = None, machine_id: str | None = None,
                           allowed_families: set[str] | None = None,
                           expected_family: str | None = None, expected_guest_os: str | None = None,
-                          os_build: str | None = None, family_override: str | None = None) -> str:
+                          os_build: str | None = None, family_override: str | None = None,
+                          prepare_disk: Callable[[Path], None] | None = None) -> str:
     """Extract into staging and atomically register a new machine.  Returns its id.
 
     ``allowed_families`` (the kinds of Mac this computer can start, catalogs.runnable_families)
@@ -705,6 +706,15 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
             validate_meta(meta, mid)
         except MachineError as exc:
             raise ImportError_(str(exc), "unsafe_archive") from exc
+        if prepare_disk is not None:
+            try:
+                await asyncio.to_thread(prepare_disk, staging / "disk.img")
+            except Exception as exc:
+                # A failed write or verification invalidates this staging copy.
+                # Let the finally block discard it without publishing the Mac.
+                log.warning("Preparing the downloaded disk failed: %s", exc)
+                raise ImportError_("Could not prepare the downloaded Mac. No machine was added.",
+                                   "disk_preparation") from exc
         atomic_write_json(staging / "machine.json", meta)
         atomic_write_json(staging / "state.json", {"clean": True, "last_exit": None})
         os.chmod(staging, 0o770)

@@ -44,7 +44,7 @@ import struct
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .util import run as run_cmd
 
@@ -52,6 +52,31 @@ log = logging.getLogger("retroboot.guestprep")
 
 UNAVAILABLE = "unavailable"
 MODULE_68K = "rbguestprep.prep68k"
+
+
+# Only factory archives whose After Dark settings have been checked on a
+# stopped copy. CatalogClient verifies the archive before extraction.
+_AFTER_DARK_IMAGES = {
+    "os922-deluxe-v11": "c2ed2e3fceb0553ae4d4b303434ad65ff1e0fe7b23e951929af1d2116b30d6af",
+    "os922-superdeluxe-v8": "640ee6c68183b37cccd0494c5dbf265f2de839a76c153b6afef213105fd538e3",
+    "os922-mega-deluxe-v7": "191778f4611cd2ed3840c374b342e053876fa1974cdf05624d31cf9cb8009557",
+}
+
+
+def laptop_disk_defaults(app, source: dict) -> Callable[[Path], None] | None:
+    """Select a one-time default for a new catalog download, even on AC.
+
+    Never called by startup, repair or updates. The installer and installed
+    system both apply the change to a private staging copy before registration.
+    """
+    from .battery import host_has_battery
+
+    expected = _AFTER_DARK_IMAGES.get(source.get("template_id"))
+    if (source.get("type") != "catalog" or not expected
+            or source.get("archive_sha256") != expected
+            or not host_has_battery(app.laptop.power)):
+        return None
+    return app.guestprep.disable_factory_saver
 
 
 class GuestPrep:
@@ -79,6 +104,13 @@ class GuestPrep:
             except Exception as exc:  # ImportError, or a broken install
                 self._load_error = f"rbguestprep not available: {exc}"
         return self._mod
+
+    def disable_factory_saver(self, disk: Path) -> None:
+        """Retain the modules, delay and sound preferences. Fail closed on a bad copy."""
+        if self.module() is None:
+            raise RuntimeError(self._load_error)
+        afterdark = importlib.import_module("rbguestprep.afterdark")
+        afterdark.prepare(str(disk), off=True)
 
     def available(self) -> tuple[bool, str | None]:
         if self.module() is None:

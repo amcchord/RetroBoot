@@ -51,9 +51,17 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 | **Mac OS is asleep (laptop)** | Wakes Mac OS immediately. |
 | **Mac OS is not running** | Shows RetroBoot's own Platinum alert with **Restart**, **Cancel**, and **Shut Down**. |
 
+### After Dark and battery use
+
+Flying Toasters animates the screen continuously. A Mac can use more power while the screen saver runs than while the Finder is still. On a computer with a battery, RetroBoot 7.2.0 starts new Mac OS 9.2.2 Deluxe v11, SuperDeluxe v8 and Mega Deluxe v7 catalog downloads with After Dark off. The choice is made once during installation. Unplugging the computer does not switch the screen saver on or off.
+
+**To disable After Dark on an existing Mac OS 9 disk**, save your work and open **Apple menu → Control Panels → Extensions Manager**. Choose **Create New Set** if prompted. Under **Control Panels**, clear **After Dark 4.94** and click **Restart**. To restore the control panel, select it again and restart. This method avoids a Type 1 error seen when closing After Dark’s own panel on SuperDeluxe v8.
+
+**To enable animation on a new laptop download**, open **Apple menu → Control Panels → After Dark 4.94** and use the switch at the top. The original delay and modules are still available. If the panel reports a Type 1 error on closing, dismiss the alert and check the switch after restarting.
+
 ### Automatic After Dark Screensaver Wake Before Shut Down
 
-Curated editions such as **Deluxe v11**, **SuperDeluxe v8**, **7.5.5 Deluxe v4**, **8.1 Deluxe v3**, **8.1 Mega Deluxe v1**, **8.6 Deluxe v1**, **7.1 Deluxe**, and **6.0.8 Deluxe** include **After Dark** (*Flying Toasters*), which activates after 30 idle minutes. After Dark keeps the emulated Mac busy, draws over Mac OS's Shut Down dialog, and does not dismiss on an ADB power key alone.
+When enabled, After Dark can cover the Mac’s shutdown dialog. The ADB power key alone does not dismiss it.
 
 Before sending a clean Shut Down or Restart request (from the power button, **Ctrl+Alt+Delete → Shut Down…**, Web Overview, or Software Update), RetroBoot checks whether the Mac menu bar is obscured (`supervisor._wake_screen`). If a screensaver is active, RetroBoot automatically nudges the pointer 8 pixels for 0.5 seconds and back (`qmp.pointer_nudge()`), waits up to `4.0` seconds (`power_wake_settle_s`) for Mac OS to redraw the desktop, and then opens the Shut Down dialog cleanly.
 

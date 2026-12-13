@@ -4,7 +4,7 @@ On most installs, power-on plays your startup chime (when staged) and boots stra
 
 ## Unified OOBE: Choosing Mac, Apple Pippin, or Windows PC
 
-If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot **7.1.3**'s unified onboarding (`OobeWelcome` → `TimeZone` → `Set Up Mac, Pippin, or Windows`):
+If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot **7.2.0**'s unified onboarding (`OobeWelcome` → `TimeZone` → `Set Up Mac, Pippin, or Windows`):
 
 <img src="../images/manual/oobe-choose-system.png" width="540" alt="RetroBoot Set Up Mac, Pippin, or Windows screen">
 

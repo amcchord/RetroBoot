@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / 'emulator/manifests/sources.lock.json').read_text())
 EVICTION = 'emulator/patches/classicmac-texture-eviction.patch'
+RENDER_TEXTURE = 'emulator/patches/retroboot-ati-render-texture.patch'
 TEX_ALPHA = 'emulator/patches/retroboot-ati-tex-alpha.patch'
 QEMU_PATCH = 'emulator/patches/retroboot-ati-r100.patch'
 OPENBIOS = 'emulator/openbios/retroboot-ati-radeon.patch'
@@ -117,6 +118,15 @@ class ATISources(unittest.TestCase):
         self.assertIn('memory_region_add_subregion_overlap(&s->vga.vram, 0, &t->trap_mr[i], 1);', code)
         self.assertIn('track_readback(s, &t->track[i]);     /* may drop the BQL */', code)
 
+    def test_render_texture_patch(self):
+        series = LOCK['retroboot_patches']
+        paths = [e['path'] for e in series]
+        i = paths.index(RENDER_TEXTURE)
+        self.assertEqual(paths[i - 1], READBACK_PATCHES[-1])
+        self.assertEqual(series[i]['sha256'], sha(ROOT / RENDER_TEXTURE))
+        self.assertEqual(sorted(series[i]['files']), sorted(touched(RENDER_TEXTURE)))
+        self.assertTrue(all(f.startswith('hw/display/ati') for f in series[i]['files']))
+
     def test_pinned_last_and_hashes(self):
         series = LOCK['retroboot_patches']
         i = [e['path'] for e in series].index(QEMU_PATCH)
@@ -124,7 +134,7 @@ class ATISources(unittest.TestCase):
         ati_files = set(series[i]['files'])
         self.assertFalse([e['path'] for e in series[i + 1:]
                           if ati_files & set(e['files']) and
-                          e['path'] not in (EVICTION, TEX_ALPHA, *READBACK_PATCHES,
+                          e['path'] not in (EVICTION, TEX_ALPHA, RENDER_TEXTURE, *READBACK_PATCHES,
                                             'emulator/patches/retroboot-macosx-agp.patch',
                                             'emulator/patches/classicmac-texture-swap.patch',
                                             'emulator/pippin/qemu-pippin-build.patch',
