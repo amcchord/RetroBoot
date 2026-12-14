@@ -269,6 +269,10 @@ if [ -f "$comp/qemu-classicvirtio/ndrvloader" ]; then
   note_component qemu-classicvirtio "$(cat "$comp/qemu-classicvirtio/component.json")"
 fi
 
+if [ -f "$comp/RBFIX.EXE" ]; then
+  install -Dm0644 "$comp/RBFIX.EXE" "$root/usr/lib/retroboot/guest/RBFIX.EXE"
+  note_component win98_audio "$(printf '{"sha256":"%s"}' "$(sha256sum "$comp/RBFIX.EXE" | cut -d' ' -f1)")"
+fi
 if [ -f "$comp/rbidle/tree/manifest.json" ]; then
   log "rbidle: installing RetroBoot Idle's tree for the 68k Macs"
   install -d "$root/usr/lib/retroboot/guest"

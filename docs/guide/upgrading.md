@@ -1,4 +1,4 @@
-# Upgrade to RetroBoot 7.2.0
+# Upgrade to RetroBoot 7.2.1
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -13,18 +13,18 @@ Choose the method for the computer running RetroBoot. Shut down your guests clea
 
 ### Mac OS 9 disks
 
-A normal 7.2.0 update applies the display, Radeon and idle interrupt changes to existing Macs. It preserves screen saver settings. On an existing Deluxe installation, [disable After Dark in Extensions Manager](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use) to avoid running animations while idle. No new disk is required.
+A normal 7.2.1 update applies the display, Radeon and idle interrupt changes to existing Macs. It preserves screen saver settings. On an existing Deluxe installation, [disable After Dark in Extensions Manager](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use) to avoid running animations while idle. No new disk is required.
 
 ### Windows 95 and Windows 98 disks
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v2** or **Deluxe v2** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
-Updating the host corrects the Windows 98 AudioPCI playback rate. Install **Windows 98 SE Deluxe v4** separately to get the updated audio files for LEGO Island, Quake II Test and Need for Speed II SE. Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include an installer for your Encarta CD. Keep the older disk until you have copied your saved games and documents.
+Updating the host corrects the Windows 98 AudioPCI playback rate. For **LEGO Island** on Windows 98 SE Deluxe, [run the sound update in Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v4 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include an installer for your Encarta CD. Keep the older disk until you have copied your saved games and documents.
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.2.0` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.2.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.2.1` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.2.1-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Click **Restart to Update** when staging finishes. Your Macs, Windows PCs, checkpoints, Wi-Fi profiles, and settings remain safe on `RBDATA`.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -50,7 +50,7 @@ Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading fr
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.2.0-rpi-zero2w-product.img.xz` (or `retroboot-7.2.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.2.1-rpi-zero2w-product.img.xz` (or `retroboot-7.2.1-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -62,12 +62,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.2.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.2.1-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.2.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.2.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.2.1` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.2.1-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.2.0-gemini
+cd retroboot-7.2.1-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

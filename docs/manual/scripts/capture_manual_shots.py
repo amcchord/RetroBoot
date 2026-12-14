@@ -229,15 +229,15 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.2.0/audit/vm360-ship-welcome.png"),
+    ("installer-welcome.png", "7.2.1-final/audit/vm360-ship-welcome.png"),
     ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
-    ("installer-disk.png", "7.2.0/audit/vm360-ship-disk.png"),
-    ("installer-erase.png", "7.2.0/audit/vm360-ship-erase.png"),
-    ("installer-macs.png", "7.2.0/audit/vm360-ship-systems.png"),
-    ("installer-display.png", "7.2.0/audit/vm360-ship-display.png"),
-    ("installer-timezone.png", "7.2.0/audit/vm360-ship-timezone.png"),
-    ("installer-progress.png", "7.2.0/audit/vm360-ship-progress.png"),
-    ("installer-done.png", "7.2.0/audit/vm360-ship-check.png"),
+    ("installer-disk.png", "7.2.1-final/audit/vm360-ship-disk.png"),
+    ("installer-erase.png", "7.2.1-final/audit/vm360-ship-erase.png"),
+    ("installer-macs.png", "7.2.1-final/audit/vm360-ship-systems.png"),
+    ("installer-display.png", "7.2.1-final/audit/vm360-ship-display.png"),
+    ("installer-timezone.png", "7.2.1-final/audit/vm360-ship-timezone.png"),
+    ("installer-progress.png", "7.2.1-final/audit/vm360-ship-progress.png"),
+    ("installer-done.png", "7.2.1-final/audit/vm360-ship-check.png"),
     ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
@@ -322,7 +322,7 @@ GROUP_C_SHOTS = [
 
 GROUP_F_SHOTS = [
     (f"web-win98-{page}.png", f"/#/{page}", (1280, 820), 2, True)
-    for page in ("overview", "machine", "network", "storage", "display")
+    for page in ("overview", "machine", "network", "storage", "display", "sound")
 ] + [
     ("web-win98-mobile.png", "/#/overview", (390, 844), 2, True),
     ("web-win98-pairing.png", "/#/overview", (1280, 820), 2, False),
@@ -396,8 +396,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.2.0-20261213T231120Z-f0f40af5"
-PREVIOUS_BUILD = "7.1.3-20261213T192525Z-a5d344f9"
+CURRENT_BUILD = "7.2.1-20261214T040226Z-ca8d3189"
+PREVIOUS_BUILD = "7.2.0-20261213T231120Z-f0f40af5"
 
 
 def manual_update_status() -> dict:
@@ -1682,7 +1682,7 @@ def verify_all(include_windows: bool = True) -> None:
     if include_windows:
         expected += [f"win98-panel-{name}.png" for name in GROUP_E_PANELS]
         expected += ["win98-feedback-osd.png"] + [name for name, *_ in GROUP_F_SHOTS]
-    count = 63 if include_windows else 47
+    count = 64 if include_windows else 47
     assert len(expected) == count, f"Expected {count} outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name

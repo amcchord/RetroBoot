@@ -59,6 +59,8 @@ The Web UI automatically switches between **Apple Platinum** (`html.pt`, using t
 
 6. **Sound (`#/sound`)** — Master volume (`0–100`), mute toggle, **Startup chime** style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), sound output device selector (supporting both hardware mixers and ALSA `softvol`), and **Test Sound**.
 
+When Windows 98 is active, **Sound** also offers **Copy Sound Update to Z:**. Follow [LEGO Island sound](14-windows-311-95-98.md#lego-island-sound) to run the installer in Windows.
+
 <img src="../images/manual/web-sound.png" width="760" alt="Web Sound page showing Volume, Startup chime selector, Sound output, and Test Sound button">
 
 7. **Printers (`#/printers`)** — **Enable printing** toggle (`printer.enabled`, **on by default**), **Mac / Windows Printer Output** destination (`Save as PDF` vs any configured CUPS printer, **Also save a PDF copy**, Mac OS 9 **Auto-configure Mac OS 9 Desktop Printer**, and Windows 98 SE pre-configured **`RetroBoot Print to PDF`** `10.0.2.2:9100` / `RBTCP:` guidance with Mac-only Desktop Printer setup hidden in `win98`), **Configured Linux Printers**, **Add a Printer** (**Find Nearby & USB Printers** / **Add Printer by Address…**), and **Recent Print Jobs** with **Open PDF** and **Cancel** (detailed in [Chapter 8](08-files-usb-and-printing.md#85-printing-in-retroboot-print-to-pdf--physicalnetworkusb-cups)).

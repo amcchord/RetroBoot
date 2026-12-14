@@ -50,9 +50,37 @@ sudo apt-get install git build-essential ninja-build pkg-config python3-venv \
 
 The source firmware route runs the pinned OpenBIOS toolchain in a chroot. Use a disposable Linux builder for the firmware and image steps that require root.
 
+## Test Windows 98 game audio
+
+Run the simulated WinMM driver with a native C compiler. The test plays a known ramp through the production mixer and checks stereo samples and cursor positions across 180 single and double AudioPCI buffer completions.
+
+```sh
+mkdir -p build
+cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
+  apps/windows/win98/test_lego_dsound.c -o build/test_lego
+build/test_lego
+```
+
+For a guest test, use a disposable copy of your Windows 98 SE Deluxe disk. Record the same LEGO Island intro before and after installing the update. Use the RetroBoot x86 emulator with `-audiodev wav,id=snd0,path=capture.wav` and `-device ES1370,audiodev=snd0,addr=0x4`. Use a different filename for each run. Let the game play for at least a minute.
+
+```sh
+python3 apps/windows/win98/check_audio.py capture.wav
+```
+
+The check looks for 895 silent stereo frames at a spacing of 5,504 frames in 44.1 kHz PCM. It fails on repeated gaps or less than 20 seconds of active sound. In two comparable 65-second captures on a Ryzen AI 9 HX PRO 370, Deluxe v4 produced 433 matching gaps before the update and zero afterward. This test covers that specific digital signal. Check interactive sound timing and speaker output separately.
+
 ## Appliance image inputs
 
 `image/build.sh` assembles the PC system. Set `RB_WORK_ROOT` to a local build directory and `RB_ARTIFACTS` to the staged package directory. Place emulator packages in `$RB_ARTIFACTS/qemu/<package-name>` and use `RB_QEMU_PACKAGE` to select the Classic PowerPC package.
+
+For the Windows 98 LEGO Island sound update, install the i686 MinGW-w64 GCC and windres tools. From the repository root, run the following before building the image.
+
+```sh
+python3 apps/windows/win98/build_audio.py build/win98-sound
+export RB_WIN98_AUDIO_UPDATE="$PWD/build/win98-sound/RBFIX.EXE"
+```
+
+The updater embeds the game-local DLL. Neither build step requires a Windows disk or game files. [Installation instructions](../manual/14-windows-311-95-98.md#lego-island-sound).
 
 The builder reads component checkouts under `$RB_WORK_ROOT/src/components`. Each directory holds a `component.json` recording the source revision, plus the source paths below. The installer stage reads the same layout for both x86 and Pi builds.
 

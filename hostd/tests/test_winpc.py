@@ -42,6 +42,7 @@ from retroboot.win_share import (
     STATUS_BAD_NETWORK_NAME,
     STATUS_NO_MORE_FILES,
     STATUS_OBJECT_NAME_INVALID,
+    STATUS_OBJECT_NAME_NOT_FOUND,
     STATUS_SUCCESS,
     WinShareServer,
 )
@@ -531,10 +532,11 @@ class WinpcBackendTests(unittest.TestCase):
                     # CMD_OPEN_ANDX with Unicode (odd WordCount=15 + 0x00 pad byte) opens exact file, no mojibake
                     oaw = bytearray(30)
                     struct.pack_into("<BBH", oaw, 0, 0xFF, 0, 0)
-                    struct.pack_into("<H", oaw, 8, 0x0011)  # Open existing or create
+                    struct.pack_into("<H", oaw, 8, 0x0016)  # Win98 search attributes
+                    struct.pack_into("<H", oaw, 16, 1)  # Open existing, fail if absent
                     st, _, _, oarw, _ = await rpc(
                         CMD_OPEN_ANDX, bytes(oaw),
-                        b"\x00" + "\\SUBDIR\\HELLO.TXT\x00".encode("utf-16-le"),
+                        b"\x00" + "\\subdir\\hello.txt\x00".encode("utf-16-le"),
                         tid=tid, uid=uid, flags2=0xC001,
                     )
                     self.assertEqual(st, STATUS_SUCCESS)
@@ -554,6 +556,31 @@ class WinpcBackendTests(unittest.TestCase):
                     self.assertEqual(st, STATUS_SUCCESS)
                     oa_fid_a = struct.unpack_from("<H", oarw_a, 4)[0]
                     await rpc(CMD_CLOSE, struct.pack("<HI", oa_fid_a, 0), tid=tid, uid=uid)
+
+                    # Search attributes cannot request creation.
+                    st, _, _, _, _ = await rpc(
+                        CMD_OPEN_ANDX, bytes(oaw), b"\\SUBDIR\\absent.exe\x00",
+                        tid=tid, uid=uid, flags2=0x4001,
+                    )
+                    self.assertEqual(st, STATUS_OBJECT_NAME_NOT_FOUND)
+                    self.assertFalse((share_dir / "SUBDIR/absent.exe").exists())
+
+                    # Explorer reads the long filename at byte 94 of BOTH_DIRECTORY_INFO.
+                    find = struct.pack("<HHHHI", 0x16, 10, 0, 0x104, 0)
+                    find += "\\subdir\\hello.txt\x00".encode("utf-16-le")
+                    trans = bytearray(30)
+                    struct.pack_into("<H", trans, 0, len(find))
+                    struct.pack_into("<HH", trans, 18, len(find), 66)
+                    struct.pack_into("<HH", trans, 26, 1, 1)
+                    st, _, _, info, listing = await rpc(
+                        CMD_TRANSACTION2, bytes(trans), b"\x00" + find,
+                        tid=tid, uid=uid, flags2=0xC001,
+                    )
+                    self.assertEqual(st, STATUS_SUCCESS)
+                    data_offset = struct.unpack_from("<H", info, 14)[0] - 55
+                    record = listing[data_offset:]
+                    name_len = struct.unpack_from("<I", record, 60)[0]
+                    self.assertEqual(record[94:94 + name_len].decode("utf-16-le"), "HELLO.TXT")
 
                     # Security: block traversal & symlink escape
                     st, _, _, _, _ = await rpc(CMD_CHECK_DIRECTORY, b"", b"\x04\\..\x00", tid=tid, uid=uid)

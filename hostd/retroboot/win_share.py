@@ -273,6 +273,17 @@ class WinShareServer:
         root = self._root_real()
         cur = root
         for idx, p in enumerate(parts):
+            # Windows opens a user-typed name with arbitrary casing. Prefer an
+            # exact match and refuse ambiguous aliases on case-sensitive hosts.
+            if not (cur / p).exists() and cur.is_dir():
+                matches = [entry.name for entry in cur.iterdir()
+                           if entry.name.casefold() == p.casefold()]
+                if len(matches) > 1:
+                    raise SharePathError(STATUS_OBJECT_NAME_COLLISION)
+                if matches:
+                    p = matches[0]
+                    if p == ".DS_Store":
+                        raise SharePathError(STATUS_OBJECT_NAME_INVALID)
             cur = cur / p
             if cur.is_symlink():
                 raise SharePathError(STATUS_ACCESS_DENIED, "Symlinks are not exposed")
@@ -710,11 +721,11 @@ class WinShareServer:
                                   _to_filetime(sr.st_mtime), _to_filetime(sr.st_ctime),
                                   size, alloc, attrs, len(raw_name)) + raw_name
             elif level == 0x0104:  # FILE_BOTH_DIRECTORY_INFO
-                short = p.name[:8].upper().encode("utf-16-le") if ucode else _dos_8_3(p.name)
-                short_padded = short.ljust(24, b"\x00")[:24]
-                rec = struct.pack("<IIQQQQQQIIBB24s", 0, 0, _to_filetime(sr.st_ctime), _to_filetime(sr.st_atime),
+                # EA size, short-name length and reserved byte precede the
+                # 24-byte alias field. The long name starts at byte 94.
+                rec = struct.pack("<IIQQQQQQIIIBB24s", 0, 0, _to_filetime(sr.st_ctime), _to_filetime(sr.st_atime),
                                   _to_filetime(sr.st_mtime), _to_filetime(sr.st_ctime),
-                                  size, alloc, attrs, len(raw_name), 0, len(short), short_padded) + raw_name
+                                  size, alloc, attrs, len(raw_name), 0, 0, 0, b"") + raw_name
             else:
                 dtime, ddate = _to_dos_datetime(sr.st_mtime)
                 nb = p.name.encode("latin-1", "replace")[:255]
@@ -833,7 +844,7 @@ class WinShareServer:
         if not p.exists():
             if self.read_only:
                 return self._build_reply(hdr, STATUS_OBJECT_NAME_NOT_FOUND)
-            open_fn = words[8:10] if andx and len(words) >= 10 else b"\x01\x00"
+            open_fn = words[16:18] if andx and len(words) >= 18 else b"\x01\x00"
             fn = struct.unpack("<H", open_fn)[0]
             if not (fn & 0x0010):
                 return self._build_reply(hdr, STATUS_OBJECT_NAME_NOT_FOUND)

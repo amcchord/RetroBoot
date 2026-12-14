@@ -4,6 +4,7 @@
     POST /api/v1/share/check {path, names}      Mac names and conflicts for files about to be copied
     POST /api/v1/share/upload?path=P&name=N     one file, application/octet-stream with Content-Length;
          [&relpath=R&expand=1&text=1&conflict=rename|replace&mtime=MS]   -> 201 {items, source, notes}
+    POST /api/v1/share/lego-audio              copy the bundled Windows 98 updater to the share
     GET  /api/v1/share/download?path=P[&format=auto|macbinary|data]
     POST /api/v1/share/mkdir  {path, name, conflict?: fail|rename, sanitize?: bool, relpath?}
     POST /api/v1/share/rename {path, name}
@@ -51,6 +52,7 @@ def register(server: "WebServer", router: web.UrlDispatcher) -> None:
     router.add_get("/api/v1/share/list", api.list)
     router.add_post("/api/v1/share/check", api.check)
     router.add_post("/api/v1/share/upload", api.upload)
+    router.add_post("/api/v1/share/lego-audio", api.lego_audio)
     router.add_get("/api/v1/share/download", api.download)
     router.add_post("/api/v1/share/mkdir", api.mkdir)
     router.add_post("/api/v1/share/rename", api.rename)
@@ -130,6 +132,28 @@ class ShareApi:
         if not isinstance(names, list) or not all(isinstance(n, str) and 0 < len(n) <= 1024 for n in names):
             raise ApiError(422, "invalid", "names must be a list of file names.", {"names": "A list of names."})
         return web.json_response({"items": await self._run(self.share.check, str(data.get("path") or ""), names)})
+
+    async def lego_audio(self, request):
+        """Copy the signed image's updater on request. Only Windows opens the game files."""
+        from .server import ApiError
+        if not self.hostd.settings.applied.get("share.enabled", True):
+            raise ApiError(409, "sharing-disabled", "Enable the shared drive and restart Windows first.")
+        try:
+            data = await asyncio.to_thread((self.hostd.paths.lib / "guest/RBFIX.EXE").read_bytes)
+        except OSError:
+            raise ApiError(404, "unavailable", "This build does not include the LEGO Island sound update.")
+
+        async def contents():
+            yield data
+
+        try:
+            result = await self.share.receive(contents(), len(data), "", "RBFIX.EXE", "", Options())
+        except ShareError as e:
+            raise self._err(e)
+        item = result["items"][0]
+        self.hostd.lifecycle.event("share_added", path=item["path"], bytes=item["bytes"],
+                                   source="lego-audio", origin="web")
+        return web.json_response(item, status=201)
 
     async def upload(self, request):
         from .server import ApiError

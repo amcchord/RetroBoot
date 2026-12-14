@@ -1,6 +1,6 @@
-# RetroBoot 7.2.0 User Manual
+# RetroBoot 7.2.1 User Manual
 
-Welcome to the complete **RetroBoot 7.2.0** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+Welcome to the complete **RetroBoot 7.2.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
 
 <table>
   <tr>
@@ -58,7 +58,13 @@ flowchart LR
 
 ---
 
-## What's new in RetroBoot 7.2.0
+## What's new in RetroBoot 7.2.1
+
+**LEGO Island sound on Windows 98 SE Deluxe.** To fix repeating gaps or missing game audio, start Windows, quit the game and open **Sound** in the paired browser. Choose **Copy Sound Update to Z:** and run `Z:\RBFIX.EXE` inside Windows. A normal RetroBoot update leaves the game files in place. [Install or undo the sound update](14-windows-311-95-98.md#lego-island-sound).
+
+**Shared drive.** Windows 98 Explorer now shows complete filenames on [drive Z:](08-files-usb-and-printing.md). Windows can open files even when the capitalization differs.
+
+## Changes in RetroBoot 7.2.0
 
 - **Mac OS 9 idle power.** New downloads of Deluxe v11, SuperDeluxe v8 and Mega Deluxe v7 on computers with batteries start with After Dark off. A normal update preserves existing disks. [Change an installed Mac’s screen saver](05-everyday-use-and-peripherals.md#after-dark-and-battery-use).
 - **Display and input.** With Standard graphics, Macs using the direct framebuffer check a still desktop less often. A key, click or pointer movement restores the active refresh rate. G4 Macs with the Cuda controller skip redundant wakeups when other interrupts are already arriving.

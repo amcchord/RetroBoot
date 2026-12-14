@@ -6,7 +6,7 @@
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v2** or **Deluxe v2** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
-Updating the host corrects the Windows 98 AudioPCI playback rate. Install **Windows 98 SE Deluxe v4** separately to get the updated audio files for LEGO Island, Quake II Test and Need for Speed II SE. Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include an installer for your Encarta CD. Keep the older disk until you have copied your saved games and documents.
+Updating the host corrects the Windows 98 AudioPCI playback rate. For **LEGO Island** on Windows 98 SE Deluxe, [run the sound update in Windows](14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v4 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include an installer for your Encarta CD. Keep the older disk until you have copied your saved games and documents.
 
 RetroBoot is built so that neither an update nor a frozen Mac OS can strand your computer or expose a Linux terminal. System updates write into a separate inactive system slot while Mac OS keeps running, disk repairs snapshot your disk first, and every failure produces a classic Platinum alert with a redacted evidence ID.
 
@@ -52,7 +52,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.0-product.rbu` (x86-64 PC), `retroboot-update-7.2.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.1-product.rbu` (x86-64 PC), `retroboot-update-7.2.1-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.1-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

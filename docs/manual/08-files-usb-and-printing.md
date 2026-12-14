@@ -12,6 +12,10 @@ On the Mac OS desktop, **RetroBoot Share** appears as a mounted disk backed dire
 
 On **Windows 3.11, Windows 95, and Windows 98** guests (`winpc`), the exact same `/var/lib/retroboot/share/` folder is exposed automatically as network drive **`Z:`** (`\\10.0.2.4\RETROBOOT`) over a loopback-only SMB1 server (`win_share.py`) bridged through SLIRP `guestfwd` (`10.0.2.4:445` / `10.0.2.4:139`).
 
+RetroBoot 7.2.1 corrects filenames that lost their first two letters in Windows 98 Explorer. Windows can open a shared filename using different capitalization. If two names differ only in capitalization, use the exact name or rename one of the files in the paired browser.
+
+For the [LEGO Island sound update](14-windows-311-95-98.md#lego-island-sound), choose **Sound → Copy Sound Update to Z:** in the paired browser. Run the file from Windows after the copy finishes.
+
 ### Preserving Resource Forks and Finder Metadata
 
 Classic Mac files carry two forks (data and resource) plus Finder type/creator codes and flags. Because Linux filesystems do not natively store classic Mac forks, `classicvirtio` keeps them transparently alongside each file in hidden sidecar files:

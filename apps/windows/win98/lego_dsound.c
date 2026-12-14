@@ -63,7 +63,10 @@ typedef struct {
     DWORD dwReserved2;
 } DSCAPS_MIN;
 
-enum { BLOCKS = 3, FRAMES = 384, MIX_RATE = 22050 };
+/* Windows 98 AudioPCI programs two 1,376-frame DMA halves at 22,050 Hz.
+ * Keep one more period ready while the driver returns a batch of headers.
+ * Four equal headers per period keep playback cursor updates granular. */
+enum { FRAMES = 344, BLOCKS = 12, MIX_RATE = 22050 };
 typedef struct MyDS MyDS;
 typedef struct MyDSBuffer {
     void **vtbl;

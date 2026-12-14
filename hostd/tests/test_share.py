@@ -713,6 +713,24 @@ class ShareApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status, 403)
         self.assertFalse((self.share_dir / "x.txt").exists())
 
+    async def test_lego_update_copies_only_the_bundled_file_without_overwriting(self):
+        route = "/api/v1/share/lego-audio"
+        self.assertEqual((await self.client.post(route)).status, 401)
+        self.assertEqual((await self.client.post(route, headers=self.h(False))).status, 403)
+        self.assertEqual((await self.client.post(route, headers=self.h())).status, 404)
+        installer = self.app.paths.lib / "guest/RBFIX.EXE"
+        installer.parent.mkdir(parents=True, exist_ok=True)
+        installer.write_bytes(b"MZ" + bytes(range(256)))
+        for attempt in range(2):
+            response = await self.client.post(route, json={"name": "OTHER.EXE"}, headers=self.h())
+            self.assertEqual(response.status, 201, await response.text())
+            item = await response.json()
+            self.assertEqual((self.share_dir / item["name"]).read_bytes(), installer.read_bytes())
+            if attempt == 0:
+                self.assertEqual(item["name"], "RBFIX.EXE")
+                (self.share_dir / item["name"]).write_bytes(b"existing")
+        self.assertEqual((self.share_dir / "RBFIX.EXE").read_bytes(), b"existing")
+
     async def test_upload_list_download(self):
         fork = ms.sample_fork()
         blob = _macbinary(b"Styled Note", b"TEXT", b"ttxt", 0x0100, b"Bold words", fork)

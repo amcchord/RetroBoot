@@ -98,9 +98,10 @@ kver=$(basename "$(ls -d "$root"/lib/modules/* | sort -V | tail -n1)")
 list=$(chroot "$root" lsinitramfs "/boot/initrd.img-$kver")
 for want in '/vc4\.ko' '/v3d\.ko' '/xfs\.ko' 'scripts/init-top/retroboot-preload' 'scripts/local-bottom/retroboot-data' 'bin/busybox' \
             'sbin/fsck$' 'sbin/fsck\.ext4$' 'sbin/logsave$'; do
-  echo "$list" | grep -qE "$want" || fail "initramfs lacks $want"
+  # With pipefail, grep -q can close a pipe before echo finishes a long list.
+  grep -qE "$want" <<<"$list" || fail "initramfs lacks $want"
 done
-splash=no; echo "$list" | grep -q 'usr/lib/retroboot/bin/rb-splash' && splash=yes
+splash=no; grep -q 'usr/lib/retroboot/bin/rb-splash' <<<"$list" && splash=yes
 ok "initramfs8: $(stat -c %s "$root/boot/initrd.img-$kver") bytes, $(echo "$list" | grep -c '\.ko') modules (vc4, v3d, xfs), fsck.ext4 + logsave, rb-splash: $splash"
 
 # Host-side ELFs only (scripts/arm64-lib.sh).

@@ -171,6 +171,43 @@ static void streaming(void) {
     DSB_Release(b);
     DS_Release(d);
 }
+/* Reproduce the AudioPCI driver returning completed headers together.
+ * Draining a DMA half must leave another full half ready before the mixer
+ * gets scheduled, including when the first wakeup is delayed. */
+static void audiopci(void) {
+    enum { PERIOD = 1376, RING = 11025 };
+    MyDS *d = device();
+    MyDSBuffer *b = buffer(d, RING * 2, 1, 16, MIX_RATE);
+    for (int i = 0; i < RING; ++i) {
+        b->data[2*i] = (BYTE)(i + 1);
+        b->data[2*i+1] = (BYTE)((i + 1) >> 8);
+    }
+    assert(DSB_Unlock(b, b->data, b->size, NULL, 0) == DS_OK);
+    assert(DSB_Play(b, 0, 0, 1) == DS_OK);
+    pump(d);
+    int played = 0;
+    for (int tick = 0; tick < 180; ++tick) {
+        int frames = tick % 9 ? PERIOD : 2 * PERIOD;
+        assert(d->queued * FRAMES >= frames + PERIOD);
+        assert(frames % FRAMES == 0);
+        for (int n = 0; n < frames / FRAMES; ++n) {
+            int slot = (d->head + n) % BLOCKS;
+            assert(!(d->headers[slot].dwFlags & WHDR_DONE));
+            for (int i = 0; i < FRAMES; ++i) {
+                int expected = played++ % RING + 1;
+                assert(d->output[slot][2*i] == expected);
+                assert(d->output[slot][2*i+1] == expected);
+            }
+            d->headers[slot].dwFlags |= WHDR_DONE;
+        }
+        pump(d);
+        assert(b->play_pos == (DWORD)(played % RING) * 2);
+        assert(b->mix_pos == (DWORD)((played + BLOCKS * FRAMES) % RING) * 2);
+    }
+    DSB_Release(b);
+    DS_Release(d);
+}
+
 static void mixing(void) {
     MyDS *d = device();
     MyDSBuffer *b = buffer(d, 8, 2, 16, MIX_RATE);
@@ -231,6 +268,7 @@ static void errors(void) {
 int main(void) {
     oneshot();
     streaming();
+    audiopci();
     mixing();
     primary();
     errors();

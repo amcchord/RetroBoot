@@ -123,6 +123,10 @@ if [ -d "$staged/guestprep/guestprep/rbguestprep" ]; then
   mkdir -p "$out/guestprep"; cp -a "$staged/guestprep/guestprep/rbguestprep" "$out/guestprep/"
   cp "$staged/guestprep/component.json" "$out/guestprep/component.json"
 fi
+# Build on the staging host with apps/windows/win98/build_audio.py.
+if [ -n "${RB_WIN98_AUDIO_UPDATE:-}" ]; then
+  install -m 0644 "$RB_WIN98_AUDIO_UPDATE" "$out/RBFIX.EXE"
+fi
 if [ -d "$staged/apps/apps/rbapps" ]; then
   # Classic Mac media tools (hostd media library: archive expansion, install job).
   mkdir -p "$out/apps"; cp -a "$staged/apps/apps/rbapps" "$out/apps/"
