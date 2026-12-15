@@ -6,9 +6,12 @@ Press the power button on a ThinkPad and watch Mac OS 9 boot straight to the Fin
 
 [Download RetroBoot](https://mcchord.net/retroboot-downloads/#devices) · [Installation guide](docs/guide/installing.md) · [User manual](docs/manual/README.md) · [Release notes](https://github.com/amcchord/RetroBoot/releases/latest)
 
-<img src="docs/images/manual/finder-mega-deluxe-v7.png" width="840" alt="Mac OS 9.2.2 with ClarisWorks, SimpleText and QuickTime Player in the Launcher">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/manual/finder-mega-deluxe-v7.png">
+  <img src="docs/images/boot-mac-os-9.gif" width="832" alt="Mac OS 9.2.2 starts at the Happy Mac, loads extensions and opens the Launcher in Finder">
+</picture>
 
-*Mac OS 9.2.2 Mega Deluxe. [Watch Mac OS 9 boot in a virtual machine](docs/images/retroboot-proxmox-boot.gif) (time-lapse).*
+*Mac OS 9.2.2 Mega Deluxe. Both boot sequences are time-lapses from Proxmox virtual machines.*
 
 ## One laptop, several startup disks
 
@@ -17,11 +20,14 @@ You can keep Mac OS 9 and Windows 98 on the same laptop. Press **Ctrl+Alt+Delete
 The [Mac library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X Tiger. You can also run [Windows 3.11, 95 and 98 SE](docs/manual/14-windows-311-95-98.md) or set up an [Apple/Bandai Pippin](docs/manual/13-apple-bandai-pippin.md).
 
 <p align="center">
-  <img src="docs/images/manual/win311-deluxe-desktop.png" width="400" alt="Windows 3.11 Program Manager with Commander Keen 4, Civilization and DOOM in the DOS Games folder">
-  <img src="docs/images/manual/win98-deluxe-nfs2se-egl.png" width="400" alt="Racing along the coast in Need for Speed II SE on Windows 98 SE">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/manual/win98-deluxe-desktop.png">
+    <img src="docs/images/boot-windows-98.gif" width="432" alt="RetroBoot’s PC BIOS counts up the memory, then Windows 98 SE boots to the desktop">
+  </picture>
+  <img src="docs/images/manual/win98-deluxe-nfs2se-egl.png" width="360" alt="Racing along the coast in Need for Speed II SE on Windows 98 SE">
 </p>
 
-*The DOS Games folder in Windows 3.11 Deluxe and Need for Speed II SE in Windows 98 SE Deluxe.*
+*Windows 98 SE Deluxe starting up and running Need for Speed II SE.*
 
 ## Install it on a laptop
 
@@ -29,7 +35,7 @@ The [PC installer](docs/manual/01-system-requirements.md) works on 64-bit Intel 
 
 **A fresh install erases the destination drive.** Back up your files first. If Windows uses BitLocker, save your recovery key before turning off Secure Boot. You can also [try RetroBoot in VirtualBox](docs/guide/installing.md#running-in-virtualbox).
 
-1. [Download the PC Installer ISO](https://mcchord.net/retroboot-downloads/#devices) and write it to the USB stick with balenaEtcher. If you use Rufus, choose **DD Image mode**.
+1. [Download the PC or Intel Mac installer](https://mcchord.net/retroboot-downloads/#devices) and write it to the USB stick with balenaEtcher. If you use Rufus, choose **DD Image mode**.
 2. Boot from the USB stick with Secure Boot off. Connect to Wi-Fi or Ethernet and choose the drive to install on.
 3. Choose **Mac OS 9.2.2 Mega Deluxe** for Kid Pix and The Oregon Trail, or browse the full list of systems. When setup finishes, remove the stick and restart.
 
