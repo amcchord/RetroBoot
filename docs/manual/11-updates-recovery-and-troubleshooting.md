@@ -12,6 +12,14 @@ RetroBoot is built so that neither an update nor a frozen Mac OS can strand your
 
 ---
 
+### A System 1.1 disk needs repair
+
+A disk last used on an older version can still show a repair prompt. Review it in Finder. RetroBoot leaves the decision to you. To prevent unfinished writes, use **Shut Down** or **Restart** and wait for the disk icons to dim before turning off the computer.
+
+### Classic Mac OS does not shut down
+
+Save any open documents and dismiss application alerts. If the Mac has just started, allow time for Startup Items to finish. A control panel or web request waits for the Mac’s power dialog. If the dialog disappears before confirmation, check the desktop and request **Shut Down** again.
+
 ### Game audio and display checks
 
 - If Quake on Mac OS 9.2.2 returns to 640×480, [check the memory assigned to Quake](06-display-and-3d-graphics.md#quake-on-mac-os-922-mega-deluxe-v7).
@@ -53,7 +61,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.2-product.rbu` (x86-64 PC), `retroboot-update-7.2.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.3-product.rbu` (x86-64 PC), `retroboot-update-7.2.3-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.3-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.3-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -272,7 +280,7 @@ With **Input → Mouse Integration** on, VirtualBox gives the VM an absolute poi
 **Why did Compact 68k (`128K`–`SE`) or Power Mac 7500 mouse movement, System 6 Mouse Control Panel, or Restart/Shut Down improve in `6.1.0`?**
 RetroBoot `6.1.0` ships updated `linux-m68k-r12` and `linux-ppc-r27` emulators plus native **Special**-menu and clean-shutdown orchestration (`power_compact.py` and `supervisor.py`):
 - **Compact 68k mouse & System 6 Mouse Control Panel:** Fixed quadrature phase/vertical axis sign on Macintosh `128K`/`512K`/`Plus` and ADB Shift-IN timing on Macintosh `SE`/`Classic`, stabilizing pointer motion across `128K`–`SE` and preventing System 6 Mouse Control Panel freezes.
-- **Reliable Restart & Shut Down:** Compact 68k guests (`System 1.1`–`7.1`) now cleanly drive Finder's **Special ▸ Restart** and **Special ▸ Shut Down**, while Old World Power Mac 7500 (`System 7.5.5`–`8.6`) runs **Restart** reliably as a clean shutdown followed by a fresh start.
+- **Restart and Shut Down** use Finder’s **Special** menu on compact Macs that provide those commands. The Power Mac 7500 restarts by shutting down and starting again.
 - **Power Mac 7500 visible cursor & multisync resolutions:** Added `RaDACal` hardware cursor rendering and multisync monitor-sense / 1280px support (`640×480` through `1280×1024`) on Power Mac 7500, including **Mac OS 8.6** and **Mac OS 8.6 Deluxe**.
 
 **How does laptop trackpad support work on classic Macs?**

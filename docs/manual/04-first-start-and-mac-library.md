@@ -12,7 +12,7 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.2**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.3**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -119,7 +119,11 @@ When HFS tools are available, RetroBoot checks and repairs the disk before regis
 
 **System 7.5.5 v2** for the Power Mac 7500 repairs the disk catalog and sets the Energy Saver defaults. On an older copy, press **Return** to dismiss the recurring Energy Saver reminder. You can keep that installation and download v2 as a separate Mac.
 
-If a Power Mac 7500 shows a divide-by-zero alert during startup, choose **Restart** after other tasks finish. This has occurred under load on both versions of System 7.5.5 and on Mac OS 8.6. Replacing the disk does not resolve the timing issue.
+A divide-by-zero alert on System 7.5.5 or Mac OS 8.6 can be a startup timing problem. Choose **Restart** and check for a RetroBoot update. You can keep the same disk. RetroBoot now measures startup delays by the instructions the Mac executes, even when other work slows the host.
+
+### First start on Power Mac G5
+
+Wait for Finder to finish drawing. Click the desktop and press **Command-N**. A new Finder window confirms that the Mac accepts keyboard input. The keyboard and pointer share the Mac’s built-in USB controller.
 
 ### Laptop defaults for Mac OS 9.2.2
 

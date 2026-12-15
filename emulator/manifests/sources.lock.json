@@ -758,6 +758,18 @@
       ]
     },
     {
+      "path": "emulator/oldworld/qemu-oldworld-via-clock.patch",
+      "sha256": "d40ff960d18eb5d8cbba0ceacf1b818f702fc605467b8cfb425b00602fc3b2e1",
+      "purpose": "Clock the Power Mac 7500 ROM's four VIA timer-2 calibration pairs by bounded single-vCPU TCG execution so host preemption cannot leave a zero loop count",
+      "files": [
+        "hw/misc/mos6522.c",
+        "hw/ppc/mac_pmac7500.c",
+        "include/hw/misc/mos6522.h",
+        "target/ppc/cpu.h",
+        "target/ppc/excp_helper.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-cuda-idle-watchdog.patch",
       "sha256": "ac409fbc194dc937e7884b272cd888aab06b15e8ff8adab5f4198a6356a19651",
       "purpose": "Mac99 G4 Cuda idle-watchdog: defer the empty idle interrupt until idle-irq-ms after the last external interrupt taken by the CPU. Other controllers, timer interrupts and the virtual clock are unchanged.",
@@ -767,6 +779,25 @@
         "include/hw/misc/macio/cuda.h",
         "target/ppc/cpu.h",
         "target/ppc/excp_helper.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-adb-cuda-autopoll.patch",
+      "sha256": "819ac616d82b1e88d1d0bdd88ddde64d997619b25b70719c710140183c4d5229",
+      "purpose": "Defer Cuda ADB autopoll until the previous packet is read. A second poll could overwrite an unread modifier release, leaving Mac OS unable to handle the power key.",
+      "files": [
+        "hw/misc/macio/cuda.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-via-mac99-calibration.patch",
+      "sha256": "79e47601b1775e7254ff1d58548aa51ca328eeb4a9abd4e670fbcf04b2acbeb8",
+      "purpose": "Use the 7500's bounded execution clock during the eight ROM calibration loads on single-CPU Mac99 G4 Cuda machines. Wall time can advance while the vCPU is preempted in the calibration handler.",
+      "files": [
+        "hw/misc/mos6522.c",
+        "hw/ppc/mac_newworld.c",
+        "hw/ppc/mac_pmac7500.c",
+        "include/hw/ppc/mac-via-boot.h"
       ]
     }
   ],

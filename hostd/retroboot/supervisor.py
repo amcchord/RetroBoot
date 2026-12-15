@@ -2380,8 +2380,8 @@ class Supervisor:
         return idle
 
     async def _wait_idle(self, job: Job | None, deadline: float) -> dict:
-        """Until Mac OS is idle or ``deadline`` (before a second key, and before the first
-        with power_idle_first): then it shows the dialog within a second of the key.  After
+        """Until Mac OS is idle or ``deadline`` (at Power Mac startup, before a second key,
+        or with power_idle_first). After
         the Finder appears it stays busy for about 4.5 s in the lab and 13.5 s on the GPD.
         Without a CPU measurement, a screen that stayed still below the menu bar for
         power_ready_quiet_s counts as idle."""
@@ -2422,12 +2422,25 @@ class Supervisor:
         return session is not None and session == self.session and self.active and \
             not self.exit_event.is_set() and self.qmp is not None
 
-    async def _send_power_key(self, origin: str, n: int = 1) -> dict:
-        before = await self.dump_frame()
-        if self.qmp is None:
-            raise QMPError("QMP not connected")
-        await self.qmp.send_key("power", hold_ms=150)
-        self.power_key = {"session": self.session, "mono": mono(), "before": before, "origin": origin, "n": n}
+    async def _send_power_key(self, origin: str, n: int = 1) -> dict | None:
+        session, qmp = self.session, self.qmp
+        # A mode change can briefly leave us without a reference picture.
+        # Retry the capture, never the key, until we can observe its effect.
+        for attempt in range(3):
+            if attempt:
+                await asyncio.sleep(0.3)
+            before = await self.dump_frame()
+            if not self._session_alive(session) or qmp is not self.qmp:
+                return None
+            if before is not None:
+                break
+        else:
+            self.log.event("power_key_withheld", session=session, attempt=n, why="no reference frame")
+            return None
+        await qmp.send_key("power", hold_ms=150)
+        if not self._session_alive(session) or qmp is not self.qmp:
+            return None
+        self.power_key = {"session": session, "mono": mono(), "before": before, "origin": origin, "n": n}
         busy = self._guest_load().busy(mono())
         self.log.event("power_key_sent", session=self.session, origin=origin, attempt=n,
                        busy=None if busy is None else round(busy, 2),
@@ -2442,7 +2455,9 @@ class Supervisor:
             return None
         res = await asyncio.to_thread(powerdlg.find_power_dialog, pk["before"], cur)
         if res["found"]:
-            return res
+            return res if not pk.get("box") or _near(res["box"], pk["box"]) else None
+        if not pk.get("modal"):
+            return None
         mc = await asyncio.to_thread(powerdlg.modal_change, pk["before"], cur)
         if mc["modal"] and pk.get("box") and _near(mc["box"], pk["box"]):
             return {"found": True, "box": mc["box"], "via": "modal"}
@@ -2456,14 +2471,17 @@ class Supervisor:
         that is not recognizably the dialog: never press again then, it would close it)."""
         before = pk["before"]
         if before is None:
-            await asyncio.sleep(1.0)          # cannot verify without a screendump
-            return "dialog"
+            # Without a reference even an existing alert can look like a new dialog.
+            self.log.event("power_dialog_not_seen", session=self.session, attempt=pk.get("n"),
+                           why="no reference frame")
+            return "timeout"
         last_box = None
         idle_since = None
         prev = before
         unknown = False
         modal_box = modal_since = None
         session = pk.get("session")
+        menu_seen = False
         while mono() < until:
             await asyncio.sleep(0.3)
             if not self._session_alive(session):
@@ -2471,7 +2489,21 @@ class Supervisor:
             cur = await self.dump_frame()
             now = mono()
             if cur is None:
+                menu_seen = False
                 continue
+            # A sticky Finder menu can open late, even after Power. Mac OS
+            # queues the dialog behind it. Dismiss only a verified drop-down,
+            # once, and keep watching for the original key's dialog.
+            if (self.family in (OLDWORLD_PPC, POWERMAC, QUADRA800)
+                    and not pk.get("menu_dismissed") and powerdlg.open_menu(cur)):
+                if menu_seen and self._session_alive(session):
+                    await self.qmp.send_key("esc", hold_ms=120)
+                    pk["menu_dismissed"] = True
+                    self.log.event("power_menu_dismissed", session=session, attempt=pk.get("n"))
+                menu_seen = True
+                last_box = idle_since = modal_box = modal_since = None
+                continue
+            menu_seen = False
             res = await asyncio.to_thread(powerdlg.find_power_dialog, before, cur)
             if res["found"]:
                 if res["box"] == last_box:
@@ -2499,7 +2531,7 @@ class Supervisor:
                 if modal_box is not None and _near(mc["box"], modal_box) and still:
                     modal_since = modal_since or now
                     if idle and now - modal_since >= self.cfg.power_fallback_s:
-                        pk["box"] = mc["box"]
+                        pk.update(box=mc["box"], modal=True)
                         self.log.event("power_dialog_detected", session=self.session, attempt=pk.get("n"),
                                        after_s=round(now - pk["mono"], 1), box=list(mc["box"]), buttons=None,
                                        via="modal", menus=mc["menus"])
@@ -2534,8 +2566,8 @@ class Supervisor:
         (a saver, a full-screen game, a dark Appearance theme), the pointer moves 8 pixels
         for half a second and back, which ends the saver, and hostd waits until the screen
         holds still (Mac OS redraws what the saver covered), at most power_wake_settle_s, so
-        the key's before-frame shows the desktop.  With the menu bar showing nothing
-        changes: the first key goes at once (a busy Mac OS holds it)."""
+        the key's before-frame shows the desktop. With the menu bar showing we leave the
+        pointer alone."""
         cfg = self.cfg
         if self.qmp is None or not cfg.power_wake_nudge:
             return
@@ -2578,6 +2610,7 @@ class Supervisor:
         still coming closes it (measured on Mac OS 9.2.1)."""
         cfg = self.cfg
         self.power_failure = None
+        session = self.session
         await self.app.battery.ensure_awake("power-dialog")   # a sleeping Mac OS ignores the dialog
         await self._wake_screen(origin)                        # a screen saver hides the dialog
         end = mono() + cfg.power_request_budget_s
@@ -2589,16 +2622,22 @@ class Supervisor:
                 return pk
             if not pk.get("box"):
                 # its dialog may still be coming: watch out the rest of that key's window
-                if await self._watch_dialog(pk, mono() + max(2.0, cfg.power_dialog_wait_s - age)) == "dialog":
+                outcome = await self._watch_dialog(pk, mono() + max(2.0, cfg.power_dialog_wait_s - age))
+                if outcome == "dialog":
                     return pk
+                if outcome != "dropped":
+                    return None
         n = 0
-        session = self.session
+        # On Mac OS 9 a Startup Item (notably Launcher) can take focus and
+        # cancel an already confirmed dialog. Only gate the startup interval.
+        startup_end = (self.finder_mono + cfg.power_ready_max_s
+                       if self.family == POWERMAC and self.finder_mono is not None else 0)
         while n < cfg.power_key_attempts and mono() < end:
             if n or cfg.power_idle_first:
                 ready = await self._wait_idle(job, min(end, mono() + cfg.power_ready_max_s))
+            elif mono() < startup_end:
+                ready = await self._wait_idle(job, min(end, startup_end))
             else:
-                # The first key at once: a busy Mac OS (its startup work after the Finder, an
-                # application launching) holds it and draws the dialog when it can.
                 ready = {"idle": self._idle_now(), "waited_s": 0.0}
             if not self._session_alive(session):
                 return None                       # Mac OS shut down or restarted meanwhile
@@ -2608,6 +2647,9 @@ class Supervisor:
                                   "restart": "Asking Mac OS to restart…"}.get(origin, "Asking Mac OS…"))
             self.log.event("power_ready", session=self.session, origin=origin, attempt=n, **ready)
             pk = await self._send_power_key(origin, n)
+            if pk is None:
+                self.power_failure = "no-response"
+                return None
             out = await self._watch_dialog(pk, end)
             if out == "dialog":
                 return pk
@@ -2626,6 +2668,11 @@ class Supervisor:
         if pk is None:
             return False
         await asyncio.sleep(0.3)
+        # The dialog may have been cancelled, covered or replaced during the wait.
+        if not await self._dialog_now(pk) or not self._session_alive(pk["session"]):
+            self.power_failure = "no-dialog"
+            self.log.event("power_dialog_lost", session=pk["session"], attempt=pk.get("n"))
+            return False
         if restart_by_shutdown:
             self.restart_by_shutdown = {"session": self.session, "mono": mono()}
         try:
@@ -2803,6 +2850,23 @@ class Supervisor:
             self.power_failure = failure or "no-response"
         return ok
 
+    async def _osx_click_apple(self, width: int, height: int) -> None:
+        """Click with the USB tablet, then uncover the Apple glyph."""
+        x, y = power_osx.APPLE_MENU_CLICK
+        qmp = self.qmp
+        await qmp.execute("input-send-event", {"events": [
+            {"type": "abs", "data": {"axis": "x", "value": min(32767, x * 32767 // max(1, width))}},
+            {"type": "abs", "data": {"axis": "y", "value": min(32767, y * 32767 // max(1, height))}},
+            {"type": "btn", "data": {"down": True, "button": "left"}}]})
+        try:
+            await asyncio.sleep(0.05)
+        finally:
+            await qmp.execute("input-send-event", {"events": [
+                {"type": "btn", "data": {"down": False, "button": "left"}}]})
+        await qmp.execute("input-send-event", {"events": [
+            {"type": "abs", "data": {"axis": "x", "value": 24575}},
+            {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
+
     async def _osx_shutdown_ui(self, origin: str, job: Job | None = None, *, confirm: bool = True,
                                restart_by_shutdown: bool = False) -> bool:
         """Use the native Apple menu; both Returns require verified UI (Aqua or keyboard-diff fallback).
@@ -2837,7 +2901,7 @@ class Supervisor:
         mice = await self.qmp.execute("query-mice")
         abs_mice = (sum(bool(m.get("current") and m.get("absolute")) for m in mice if isinstance(m, dict))
                     if isinstance(mice, list) else 0)
-        if aqua_known and not g5_tablet and abs_mice != 1:
+        if aqua_known and abs_mice != 1:
             return False
         if abs_mice == 1:
             await self.qmp.execute("input-send-event", {"events": [
@@ -2845,37 +2909,38 @@ class Supervisor:
                 {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
             await asyncio.sleep(0.2)  # keep the software cursor out of the measured menu/alert
         self._last_osx_frame = None
-        current = await self._osx_power_state() if (aqua_known and not g5_tablet) else None
+        current = await self._osx_power_state() if aqua_known else None
         before_frame = self._last_osx_frame
         if before_frame is None and (not aqua_known or g5_tablet):
             before_frame = await self.dump_frame()
         via_fallback = False
         menu_frame = None
+
+        def menu_changed(previous, frame, *, highlighted=False):
+            if previous is None or frame is None or previous[:2] != frame[:2]:
+                return False
+            if aqua_known:
+                return power_osx.menu_labels_match(profile, version, build, *frame, highlighted=highlighted)
+            detect = power_osx.detect_menu_selection_moved if highlighted else power_osx.detect_menu_opened
+            return detect(*previous, frame[2])
+
         if current in {"apple-menu", "shutdown-selected", "shutdown-confirmation"}:
             current = await self._osx_wait_power_state(session, {current})
-        elif g5_tablet and abs_mice == 1 and before_frame is not None:
+            menu_frame = self._last_osx_frame
+        elif g5_tablet:
             # On Power Mac G5, click the Apple menu directly with the USB tablet to
             # avoid sending Ctrl+F2 escape bytes into foreground X11/terminal windows.
-            bw, bh, brgb = before_frame
-            ax = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[0] * 32767 / max(1, bw))))
-            ay = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[1] * 32767 / max(1, bh))))
-            await self.qmp.execute("input-send-event", {"events": [
-                {"type": "abs", "data": {"axis": "x", "value": ax}},
-                {"type": "abs", "data": {"axis": "y", "value": ay}},
-                {"type": "btn", "data": {"down": True, "button": "left"}}]})
-            await asyncio.sleep(0.05)
-            await self.qmp.execute("input-send-event", {"events": [
-                {"type": "btn", "data": {"down": False, "button": "left"}}]})
-            deadline = mono() + 2.0
+            if before_frame is None or abs_mice != 1:
+                return False
+            await self._osx_click_apple(*before_frame[:2])
+            deadline = mono() + 8.0
             while self._session_alive(session):
                 await asyncio.sleep(0.25)
                 menu_frame = await self.dump_frame()
-                if menu_frame is not None:
-                    mw, mh, mrgb = menu_frame
-                    if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
-                        current = "apple-menu"
-                        via_fallback = True
-                        break
+                if menu_changed(before_frame, menu_frame):
+                    current = "apple-menu"
+                    via_fallback = True
+                    break
                 if mono() >= deadline:
                     break
         else:
@@ -2903,27 +2968,14 @@ class Supervisor:
                 await asyncio.sleep(0.25)
                 menu_frame = await self.dump_frame()
             if current is None and fallback_ok and before_frame is not None and menu_frame is not None:
-                bw, bh, brgb = before_frame
-                mw, mh, mrgb = menu_frame
-                if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
+                if menu_changed(before_frame, menu_frame):
                     current = "apple-menu"
                     via_fallback = True
                 elif abs_mice == 1:
                     # Fallback for 10.4/10.5 tablet guests: Esc then click the Apple menu icon.
                     await self.qmp.send_key("esc", hold_ms=80)
                     await asyncio.sleep(0.1)
-                    ax = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[0] * 32767 / max(1, bw))))
-                    ay = max(0, min(32767, int(power_osx.APPLE_MENU_CLICK[1] * 32767 / max(1, bh))))
-                    await self.qmp.execute("input-send-event", {"events": [
-                        {"type": "abs", "data": {"axis": "x", "value": ax}},
-                        {"type": "abs", "data": {"axis": "y", "value": ay}},
-                        {"type": "btn", "data": {"down": True, "button": "left"}}]})
-                    await asyncio.sleep(0.05)
-                    await self.qmp.execute("input-send-event", {"events": [
-                        {"type": "btn", "data": {"down": False, "button": "left"}}]})
-                    await self.qmp.execute("input-send-event", {"events": [
-                        {"type": "abs", "data": {"axis": "x", "value": 24575}},
-                        {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
+                    await self._osx_click_apple(*before_frame[:2])
                     click_deadline = mono() + 1.5
                     while self._session_alive(session):
                         await asyncio.sleep(0.25)
@@ -2934,7 +2986,7 @@ class Supervisor:
                                     and power_osx.state(profile, version, mw, mh, mrgb, build=build) == "apple-menu"):
                                 current = "apple-menu"
                                 break
-                            if (bw, bh) == (mw, mh) and power_osx.detect_menu_opened(mw, mh, brgb, mrgb):
+                            if menu_changed(before_frame, menu_frame):
                                 current = "apple-menu"
                                 via_fallback = True
                                 break
@@ -2942,20 +2994,19 @@ class Supervisor:
                             break
         if current == "apple-menu":
             if (not aqua_known or g5_tablet) and abs_mice == 1:
-                for key in power_osx.type_ahead_keys("restart" if restart_by_shutdown else "shutdown"):
+                # Restart starts a new emulator after a clean Shut Down. Selecting
+                # Restart here would open a different, unverified question.
+                for key in power_osx.type_ahead_keys("shutdown"):
                     await self.qmp.send_key(key, hold_ms=60)
                     await asyncio.sleep(0.06)
                 sel_deadline = mono() + (1.5 if g5_tablet else 0.0)
                 while self._session_alive(session):
                     await asyncio.sleep(0.25)
                     sel_frame = await self.dump_frame()
-                    if fallback_ok and menu_frame is not None and sel_frame is not None:
-                        mw, mh, mrgb = menu_frame
-                        sw, sh, srgb = sel_frame
-                        if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
-                            current = "shutdown-selected"
-                            via_fallback = True
-                            break
+                    if fallback_ok and menu_changed(menu_frame, sel_frame, highlighted=True):
+                        current = "shutdown-selected"
+                        via_fallback = True
+                        break
                     if mono() >= sel_deadline:
                         break
             if current == "apple-menu":
@@ -2980,40 +3031,40 @@ class Supervisor:
                                     == "shutdown-selected"):
                                 current = "shutdown-selected"
                                 break
-                            if fallback_ok and menu_frame is not None:
-                                mw, mh, mrgb = menu_frame
-                                if (mw, mh) == (sw, sh) and power_osx.detect_menu_selection_moved(sw, sh, mrgb, srgb):
-                                    current = "shutdown-selected"
-                                    via_fallback = True
-                                    break
+                            if fallback_ok and menu_changed(menu_frame, sel_frame, highlighted=True):
+                                current = "shutdown-selected"
+                                via_fallback = True
+                                break
                         if mono() >= sel_deadline:
                             break
         if current == "shutdown-selected":
             if not self._session_alive(session):
                 return False
             await self.qmp.send_key("ret", hold_ms=100)
-            if aqua_known and not via_fallback and not g5_tablet:
-                current = await self._osx_wait_power_state(session, {"shutdown-confirmation"})
-                conf_frame = self._last_osx_frame
+            # A fallback menu path (including the G5 tablet) doesn't change
+            # which confirmation we need. A newly opened Finder window or a
+            # document save sheet can satisfy a simple centered frame diff.
+            if aqua_known:
+                # A busy Tiger took 7.5 s to draw two complete frames. Allow
+                # the same confirmation window as Jaguar's power-key alert.
+                current = await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=12.0)
             else:
                 conf_deadline = mono() + 4.0
                 current = None
                 first_poll = True
+                previous_alert = False
                 while self._session_alive(session):
                     await asyncio.sleep(0.35 if first_poll else 0.25)
                     first_poll = False
                     conf_frame = await self.dump_frame()
-                    if conf_frame is not None:
-                        cw, ch, crgb = conf_frame
-                        if aqua_known and power_osx.state(profile, version, cw, ch, crgb, build=build) == "shutdown-confirmation":
-                            current = "shutdown-confirmation"
-                            break
-                        if fallback_ok and before_frame is not None:
-                            bw, bh, brgb = before_frame
-                            if (bw, bh) == (cw, ch) and power_osx.detect_confirmation_dialog(cw, ch, brgb, crgb):
-                                current = "shutdown-confirmation"
-                                via_fallback = True
-                                break
+                    alert = (before_frame is not None and conf_frame is not None
+                             and before_frame[:2] == conf_frame[:2]
+                             and power_osx.detect_confirmation_dialog(*before_frame, conf_frame[2]))
+                    if previous_alert and alert:
+                        current = "shutdown-confirmation"
+                        via_fallback = True
+                        break
+                    previous_alert = alert
                     if mono() >= conf_deadline:
                         break
         return await self._osx_confirm_shutdown(

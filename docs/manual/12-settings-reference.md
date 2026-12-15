@@ -60,6 +60,8 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 
 ### Keyboard, Mouse, Touch & Bluetooth (`input`, `bluetooth`)
 
+The Power Mac G5 uses the built-in USB controller for the keyboard and pointer. RetroBoot selects it automatically. Changing the graphics card leaves this connection in place.
+
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
 | `input.swap_command_option` | Swap Command and Option | `false` | `true`, `false` | Live | Swaps Alt/Meta (`Option`/`Command`) across local keyboards and non-Mac browsers. |

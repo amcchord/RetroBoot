@@ -8,6 +8,7 @@ draw desktop icons or change the screen size meanwhile; some keys are dropped.
 """
 import asyncio
 import json
+from unittest.mock import AsyncMock, patch
 
 import helpers
 from test_lifecycle import Base
@@ -21,24 +22,22 @@ def keys_of(pkg, launch=1):
 class EarlyRestartWhileFinderBusy(Base):
     """A Restart right as the Finder appears, while the Finder draws its desktop icons
     (2 % of the middle of the screen: before, taken for the dialog, so R went to the
-    Finder and the request failed after the dialog came up).  The key goes at once and
-    waits in Mac OS; R only once the dialog is really there."""
+    Finder and the request failed after the dialog came up). Startup Items can also
+    interrupt shutdown after confirmation. Wait for startup to settle first."""
 
     def extra_conf(self):
-        # hostd's Finder probe runs every 2 s: the icons come after its key, the dialog later
         return {"finder_busy_s": 6.0, "icons_s": 3.5}
 
-    async def test_one_key_at_once_and_r_only_on_the_dialog(self):
+    async def test_startup_settles_before_the_key_and_r_only_on_the_dialog(self):
         await self.until_event("finder_detected")
         job = await self.job(self.app.lifecycle_job("restart", origin="test"), 60)
         self.assertEqual(job.state, "succeeded", job.public())
         self.assertEqual(keys_of(self.pkg)[:2], ["power", "r"])
         ready = self.ev("power_ready")[0]
-        self.assertEqual(ready["waited_s"], 0.0)
-        self.assertIs(ready["idle"], False)                 # Mac OS was busy: the key waited in it
+        self.assertGreater(ready["waited_s"], 0.0)
+        self.assertIs(ready["idle"], True)
         detected = self.ev("power_dialog_detected")
         self.assertEqual(len(detected), 1)
-        self.assertGreater(detected[0]["after_s"], 1.0)
         self.assertFalse(self.ev("power_key_ignored"))
         await self.running(2)
 
@@ -183,7 +182,7 @@ class RequestDuringTheExtensionParade(Base):
         self.assertEqual(keys_of(self.pkg)[:2], ["power", "r"])
         sent = self.ev("power_key_sent")[0]
         self.assertIsNotNone(sent["since_finder_s"])       # not before the Finder
-        self.assertLess(sent["since_finder_s"], 1.0)
+        self.assertTrue(self.ev("power_ready")[0]["idle"])
 
     async def test_host_power_off_requested_during_startup(self):
         await self.until_event("guest_content")
@@ -296,8 +295,9 @@ class MacOSShutsDownByItselfMeanwhile(Base):
 
 
 class MacOSShutsDownByItselfWhileTheKeyWaits(Base):
-    """The same while the first key waits in a busy Mac OS: the request ends with that shutdown."""
+    """Past the startup window, a busy Mac OS can shut down while holding the first key."""
     modes = ["selfshutdown:3.5"]
+    cfg_overrides = {"power_ready_max_s": 0.0}
 
     def extra_conf(self):
         return {"finder_busy_s": 10.0}
@@ -308,6 +308,71 @@ class MacOSShutsDownByItselfWhileTheKeyWaits(Base):
         self.assertEqual(job.state, "succeeded", job.public())
         self.assertEqual(job.result["exit"]["reason"], "guest-shutdown")
         self.assertEqual(len(self.ev("power_key_sent")), 1)
+        self.assertFalse(self.ev("power_dialog_confirmed"))
+
+
+class PowerConfirmationSafety(Base):
+    async def test_brief_loss_of_display_retries_capture_before_power(self):
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        before = await sup.dump_frame()
+        self.assertIsNotNone(before)
+        with patch.object(sup, "dump_frame", AsyncMock(side_effect=[None, before])) as capture, \
+                patch.object(sup.qmp, "send_key", AsyncMock()) as send:
+            pk = await sup._send_power_key("shutdown")
+        self.assertIs(pk["before"], before)
+        self.assertEqual(capture.await_count, 2)
+        send.assert_awaited_once_with("power", hold_ms=150)
+
+    async def test_power_withheld_when_the_display_stays_unavailable(self):
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        with patch.object(sup, "dump_frame", AsyncMock(return_value=None)), \
+                patch.object(sup.qmp, "send_key", AsyncMock()) as send:
+            self.assertFalse(await sup._power_dialog("ret", "shutdown"))
+        send.assert_not_awaited()
+        self.assertTrue(self.ev("power_key_withheld"))
+        self.assertIsNone(sup.power_key)
+
+    async def test_session_lost_while_capturing_the_reference_frame(self):
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        with patch.object(sup, "_session_alive", return_value=False), \
+                patch.object(sup.qmp, "send_key", AsyncMock()) as send:
+            self.assertIsNone(await sup._send_power_key("shutdown"))
+        send.assert_not_awaited()
+        self.assertIsNone(sup.power_key)
+
+    async def test_queued_power_dialog_behind_a_sticky_menu(self):
+        from test_open_menu import screen
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        pk = {"before": screen(drop=False), "session": sup.session, "n": 1}
+        # Stop the watch after three unchanged frames. Only the second
+        # consecutive match can dismiss a menu, even if redraw is slow.
+        alive = [True, True, True, True, False]
+        with patch.object(sup, "_session_alive", side_effect=alive), \
+                patch.object(sup, "dump_frame", AsyncMock(return_value=screen())), \
+                patch.object(sup.qmp, "send_key", AsyncMock()) as send:
+            self.assertEqual(await sup._watch_dialog(pk, float("inf")), "gone")
+        send.assert_awaited_once_with("esc", hold_ms=120)
+        self.assertTrue(pk["menu_dismissed"])
+
+    async def test_no_reference_frame_does_not_authorize_a_return(self):
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        pk = {"session": sup.session, "before": None, "n": 1}
+        self.assertEqual(await sup._watch_dialog(pk, float("inf")), "timeout")
+        self.assertFalse(self.ev("power_dialog_detected"))
+
+    async def test_dialog_lost_before_confirmation(self):
+        await self.until_event("finder_detected")
+        sup = self.app.supervisor
+        with patch.object(sup, "_dialog_now", AsyncMock(return_value=None)), \
+                patch.object(sup.qmp, "send_key", wraps=sup.qmp.send_key) as send:
+            self.assertFalse(await sup._power_dialog("ret", "shutdown"))
+        self.assertEqual([call.args[0] for call in send.call_args_list], ["power"])
+        self.assertTrue(self.ev("power_dialog_lost"))
         self.assertFalse(self.ev("power_dialog_confirmed"))
 
 

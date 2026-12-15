@@ -152,6 +152,15 @@ class Compact68kTests(unittest.TestCase):
             else:
                 self.assertEqual(m_flag, f"{model},audiodev=snd0")
             self.assertEqual(argv[argv.index("-m") + 1], exp_m_arg)
+            accel = argv[argv.index("-accel") + 1]
+            if model != "macplus":
+                self.assertEqual(accel, "tcg,tb-size=128,thread=single")
+                self.assertEqual(argv.count("-icount"), 1)
+                shift = 10 if model in ("mac128k", "mac512k") else 6
+                self.assertEqual(argv[argv.index("-icount") + 1], f"shift={shift},align=on")
+            else:
+                self.assertEqual(accel, "tcg,tb-size=128")
+                self.assertNotIn("-icount", argv)
             self.assertEqual(argv[argv.index("-bios") + 1], str(m.rom.resolve()))
             self.assertIn(f"file={m.pram.resolve()},if=mtd,format=raw", argv)
             self.assertIn(f"file={flp0.resolve()},if=floppy,index=0,format=raw", argv)
@@ -204,6 +213,7 @@ class Compact68kTests(unittest.TestCase):
         compact68k.prepare(m_rom, self.paths.qemu_m68k_package, self.paths)
         argv_rom = build_argv(m_rom, _base_settings(), self.paths, None, LaunchOptions())
         self.assertTrue(any(a == "macclassic,rom-disk=on,audiodev=snd0" for a in argv_rom), argv_rom)
+        self.assertEqual(argv_rom[argv_rom.index("-icount") + 1], "shift=9,align=on")
 
 
 class OldWorldPpcTests(unittest.TestCase):

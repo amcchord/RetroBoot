@@ -11,6 +11,18 @@ from retroboot.supervisor import Supervisor
 
 
 class Masks(unittest.TestCase):
+    def test_theme_fallback_still_requires_the_three_menu_labels(self):
+        key = ("macosx-10.4", "10.4.11", "8S165")
+        rgb = bytes(800 * 600 * 3)
+        self.assertFalse(power_osx.menu_labels_match(*key, 800, 600, rgb, highlighted=False))
+        self.assertFalse(power_osx.menu_labels_match(*power_osx.JAGUAR_6R73, 800, 600, rgb, highlighted=True))
+        self.assertFalse(power_osx.menu_labels_match(*key[:2], "unknown", 800, 600, rgb, highlighted=True))
+        _, shared, selected, _ = power_osx.REFERENCES[key]
+        for highlighted, label in ((False, power_osx.MENU_VARIANTS[key]), (True, selected[0])):
+            with patch.object(power_osx, "_matches", return_value=True) as matches:
+                self.assertTrue(power_osx.menu_labels_match(*key, 800, 600, rgb, highlighted=highlighted))
+                matches.assert_called_once_with(800, 600, rgb, (shared[1], shared[2], label))
+
     def test_panther_pulse_masks_are_profile_specific(self):
         ref = power_osx.REFERENCES[("macosx-10.3", "10.3.9", "7W98")]
         shut, cancel = ref[3]
@@ -251,6 +263,31 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.keys(), [])
         self.assertEqual(self.sup.qmp.execute.await_count, 1)
 
+    async def test_cancelled_tablet_click_releases_left_button(self):
+        with patch("retroboot.supervisor.asyncio.sleep", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.sup._osx_click_apple(800, 600)
+        clicks = [event["data"]["down"] for call in self.sup.qmp.execute.await_args_list
+                  for event in call.args[1]["events"] if event["type"] == "btn"]
+        self.assertEqual(clicks, [True, False])
+
+    async def test_g5_window_redraw_cannot_authorize_typeahead_or_return(self):
+        self.sup.machine.g5 = True
+        self.sup.qmp.execute.side_effect = [[{"current": True, "absolute": True}], {}, {}, {}, {}]
+        width, height = 800, 600
+        base = bytes([200]) * (width * height * 3)
+        changed = bytearray(base)
+        for y in range(58, 360):
+            offset = (y * width + 100) * 3
+            changed[offset:offset + 190 * 3] = bytes([255]) * (190 * 3)
+        changed = bytes(changed)
+        self.assertTrue(power_osx.detect_menu_opened(width, height, base, changed))
+        self.sup.dump_frame = AsyncMock(side_effect=[(width, height, base), (width, height, changed)])
+        with patch("retroboot.supervisor.mono", side_effect=[0, 9]):
+            self.assertFalse(await self.run_ui(restart_by_shutdown=True))
+        self.assertEqual(self.keys(), [])
+        self.assertIsNone(self.sup.restart_by_shutdown)
+
     async def test_pointer_moves_without_clicking_before_menu_navigation(self):
         self.assertTrue(await self.run_ui())
         calls = self.sup.qmp.execute.await_args_list
@@ -394,6 +431,11 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(power_osx.detect_menu_opened(w, h, bytes(base), menu_open))
         self.assertTrue(power_osx.detect_menu_selection_moved(w, h, menu_open, menu_sel))
         self.assertTrue(power_osx.detect_confirmation_dialog(w, h, bytes(base), modal))
+        # Finder windows, an Apple menu and small alerts also cover the center.
+        for box in [(30, 50, 610, 410), (10, 45, 390, 200), (210, 200, 360, 230)]:
+            changed = paint(base, *box, 240, 240, 240)
+            self.assertFalse(power_osx.detect_confirmation_dialog(w, h, bytes(base), changed))
+        self.assertFalse(power_osx.detect_confirmation_dialog(w, h, bytes(base), menu_open))
         self.assertFalse(power_osx.detect_menu_opened(w, h, bytes(base), bytes(base)))
 
         # An unmeasured Jaguar build (usb-mouse -> absolute=False) may use the verified visual diff
@@ -406,8 +448,12 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             (w, h, menu_open),
             (w, h, menu_sel),
             (w, h, modal),
+            None,  # a missing frame breaks the pair
+            (w, h, modal),
+            (w, h, modal),
         ])
         self.assertTrue(await self.run_ui())
+        self.assertEqual(self.sup.dump_frame.await_count, 7)
         self.assertEqual(self.keys(), [("down",), ("end",), ("up",), ("ret",), ("ret",)])
         self.assertIsNone(self.sup.power_failure)
 
@@ -460,10 +506,14 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             (w, h, menu_open),     # click poll
             (w, h, menu_sel),      # End+Up poll
             (w, h, modal),         # Ret confirmation poll
+            (w, h, modal),         # second measured confirmation
         ])
-        clock2 = iter([0.0, 0.0, 9.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0])
+        clock2 = iter([0.0, 0.0, 9.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0])
         with patch("retroboot.supervisor.mono", side_effect=lambda: next(clock2)), \
-                patch("retroboot.power_osx.state", return_value=None):
+                patch("retroboot.power_osx.menu_labels_match", side_effect=lambda *a, highlighted:
+                      a[-1] == (menu_sel if highlighted else menu_open)), \
+                patch("retroboot.power_osx.state", side_effect=lambda *a, **kw:
+                      "shutdown-confirmation" if a[4] == modal else None):
             ok = await self.run_ui()
         self.assertTrue(ok)
         self.assertIsNone(self.sup.power_failure)

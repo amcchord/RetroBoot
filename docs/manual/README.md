@@ -1,4 +1,4 @@
-# RetroBoot 7.2.2 User Manual
+# RetroBoot 7.2.3 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,11 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.2.3
+
+- [First start](04-first-start-and-mac-library.md#first-start-on-power-mac-7500) covers Power Mac startup timing and checking Tiger G5 input.
+- [Shut Down and Restart](05-everyday-use-and-peripherals.md#clean-shut-down-restart-power-button--screensaver-wake) explains System 1.1 floppy ejection and what to expect while Finder opens Startup Items.
 
 ## Changes in RetroBoot 7.2.2
 
@@ -149,7 +154,7 @@ RetroBoot 6.1.0 makes browsing classic Macs easier for everyone, expands the bui
 - **29-Mac Library with 8 New & Updated Classic & Deluxe Editions:** Adds **System 1.1 (`v2`, English MacWrite & MacPaint + classic games)**, **System 3.2 Deluxe**, **System 5.0 Deluxe**, **System 6.0.8 Deluxe**, **System 7.1 (`v2`, full 40 MB HD)**, **System 7.1 Deluxe (Quadra 800)**, **Mac OS 7.5.5 Deluxe v4** (93 verified games & apps), and **Mac OS 8.6 Deluxe (Power Mac 7500)** (121 verified games, ClarisWorks, After Dark, Classilla & iCab) ([Chapter 4](04-first-start-and-mac-library.md#complete-29-mac-disk-library-reference)).
 - **New Platinum Bluetooth Icon (`rbplatinum 9`):** Replaces the legacy intellilink badge with a crisp royal-blue Apple Platinum / Copland Bluetooth icon across the local **Ctrl+Alt+Delete** control panel and Web Management UI ([Chapter 5](05-everyday-use-and-peripherals.md#bluetooth-bluetooth)).
 - **Laptop Trackpad Support (`input.tap_to_click`):** Built-in laptop trackpads now use smooth accelerated cursor tracking, a live **Tap to click** toggle (`input.tap_to_click`, on by default), two-finger vertical and horizontal scrolling, two-finger right-click, disable-while-typing palm rejection, and automatic relative-pointer compatibility on every classic Mac ([Chapter 5](05-everyday-use-and-peripherals.md#touchpad-touchscreens--stylus-pens)).
-- **Compact 68k & Power Mac 7500 Improvements:** Reliable **Special → Restart** and **Shut Down** on Compact Macs (`System 1.1`–`7.1`) and Old World Power Mac 7500, System 6 **Mouse** Control Panel stability, accurate Compact 68k mouse movement across Macintosh 128K–SE (`linux-m68k-r12`), and a visible hardware cursor plus multisync display resolutions (`640×480` through `1280×1024`) on Power Mac 7500, including Mac OS 8.6 (`linux-ppc-r27`) ([Chapter 5](05-everyday-use-and-peripherals.md#clean-shut-down-restart-power-button--screensaver-wake), [Chapter 11](11-updates-recovery-and-troubleshooting.md#frequently-asked-questions)).
+- **Compact 68k & Power Mac 7500 Improvements:** Finder disk ejection on System 1.1, **Special → Restart** and **Shut Down** on later compact Macs and the Power Mac 7500, System 6 **Mouse** Control Panel stability, accurate Compact 68k mouse movement across Macintosh 128K–SE (`linux-m68k-r12`), and a visible hardware cursor plus multisync display resolutions (`640×480` through `1280×1024`) on Power Mac 7500, including Mac OS 8.6 (`linux-ppc-r27`) ([Chapter 5](05-everyday-use-and-peripherals.md#clean-shut-down-restart-power-button--screensaver-wake), [Chapter 11](11-updates-recovery-and-troubleshooting.md#frequently-asked-questions)).
 
 ---
 

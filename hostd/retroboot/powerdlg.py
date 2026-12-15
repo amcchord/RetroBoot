@@ -270,6 +270,55 @@ def changed_share(a: Frame, b: Frame, box: tuple[int, int, int, int], step: int 
     return diff / total if total else 0.0
 
 
+def open_menu(frame: Frame | None) -> bool:
+    """A selected classic menu title with its drop-down still visible.
+
+    Esc can cancel a dialog, so a highlighted title or a window edge alone
+    is insufficient. Look only at the top of the guest screen. Long menus
+    can extend all the way to the bottom and scroll.
+    """
+    if not frame:
+        return False
+    w, h, rgb = frame
+    rows = 58
+    if w < 200 or h < rows or len(rgb) != w * h * 3 or not menu_bar_light(frame):
+        return False
+    mask = dark_mask((w, rows, rgb))
+    if _row_dark(mask, w, 19, 0, w) < EDGE_MIN:
+        return False
+
+    def pixel(x: int, y: int) -> bytes:
+        pos = (y * w + x) * 3
+        return rgb[pos:pos + 3]
+
+    # The selected title has light ink on a solid dark or coloured block.
+    # Sample two bands around the glyphs to tolerate a cursor over the title.
+    for left in range(4, w - 64):
+        if not mask[MENU_BAR * w + left] or _col_dark(mask, w, left, MENU_BAR, rows) < EDGE_MIN:
+            continue
+        fill = pixel(left + 1, 3)
+        if min(fill) >= 160 or not _neutral_light(pixel(left - 3, 3), white=True):
+            continue
+        if any(sum(pixel(x, y) == fill for x in range(left, left + 24)) < 13 for y in (3, 15)):
+            continue
+        if sum(min(pixel(x, y)) > 160 for y in range(5, 15) for x in range(left + 3, left + 23)) < 5:
+            continue
+
+        # A classic pull-down starts at the title's left edge. Both vertical
+        # borders must flank a light menu body containing text or icons.
+        for right in range(left + 64, min(w, left + 420)):
+            if not mask[MENU_BAR * w + right] or _col_dark(mask, w, right, MENU_BAR, rows) < EDGE_MIN:
+                continue
+            inner = _interior(frame, mask, (left, 20, right, rows))
+            # Disabled items can be entirely gray (Edit > Undo and Cut).
+            # A still-empty menu during a redraw is almost uniformly filled.
+            if (0.40 <= inner["share"] <= 0.97 and _neutral_light(inner["color"], white=True)
+                    and inner["dark"] <= 0.35):
+                return True
+            break  # Only the first full-height edge can enclose this menu.
+    return False
+
+
 def menu_titles_dark(frame: Frame) -> int:
     """Dark pixels among the menu titles (left of the screen's middle, past the Apple menu)."""
     w, h, rgb = frame

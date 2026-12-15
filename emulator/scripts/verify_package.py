@@ -506,6 +506,32 @@ def pmac7500_contract():
             proc.terminate();proc.wait(timeout=10)
     return 'pass'
 checks['pmac7500']=pmac7500_contract()
+
+# New builds are verified before writing the manifest. When checking older
+# packages only require the regressions for patches they actually include.
+def check_power_mac_timing():
+    from osx_qtest import run_qtest
+    tests = Path(__file__).resolve().parents[1] / 'tests'
+    manifest = p / 'manifest.json'
+    required = None
+    if manifest.exists():
+        patches = json.loads(manifest.read_text()).get('sources', {}).get('retroboot_patches', [])
+        required = {Path(entry['path']).name for entry in patches}
+    for patch, script, key in (
+        ('retroboot-adb-cuda-autopoll.patch', 'qtest_cuda_adb.py', 'cuda_delayed_reads'),
+        ('retroboot-via-mac99-calibration.patch', 'qtest_oldworld_via.py', 'power_mac_boot_timers'),
+    ):
+        if required is not None and patch not in required:
+            continue
+        result = run_qtest([sys.executable, str(tests / script),
+                            '--qemu', str(q.resolve()), '--support', str((p / 'share/qemu').resolve())],
+                           timeout=90)
+        if result.returncode:
+            raise RuntimeError(f'{script} failed\n{result.stdout}\n{result.stderr}')
+        checks[key] = 'pass'
+
+check_power_mac_timing()
+
 def screamer_dma_pacing():
     """Mac OS's double-buffered sound DMA must complete one half at a time at
     the codec's pace (QuickTime movies, alerts, Sound control panel), and a

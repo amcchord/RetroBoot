@@ -50,6 +50,18 @@ sudo apt-get install git build-essential ninja-build pkg-config python3-venv \
 
 The source firmware route runs the pinned OpenBIOS toolchain in a chroot. Use a disposable Linux builder for the firmware and image steps that require root.
 
+To check an existing Power Mac package, set `PORT_PACKAGE` to the directory containing `bin/qemu-system-ppc` and `share/qemu`. Run the following from the repository root.
+
+```sh
+python3 emulator/scripts/verify_package.py "$PORT_PACKAGE"
+python3 emulator/tests/qtest_cuda_adb.py --qemu "$PORT_PACKAGE/bin/qemu-system-ppc" --support "$PORT_PACKAGE/share/qemu"
+python3 emulator/tests/qtest_oldworld_via.py --qemu "$PORT_PACKAGE/bin/qemu-system-ppc" --support "$PORT_PACKAGE/share/qemu"
+```
+
+The two diskless tests check delayed keyboard reads and startup timing across reset. Both run as part of verification on the new package. See the [7.2.3 test results](7.2.3-testing.md) for the corresponding guest checks.
+
+The Mac OS X package verifier also uses NumPy and Mesa EGL, GLES and DRI. On Debian install `python3-numpy libegl1 libgles2 libgl1-mesa-dri`. Run the verifier from a disposable directory with absolute paths to the script and package. It writes device test logs to the current directory. Use a short temporary directory such as `/tmp` for the emulator sockets.
+
 ## Test Windows 98 game audio
 
 Run the simulated WinMM driver with a native C compiler. The test plays a known ramp through the production mixer and checks stereo samples and cursor positions across 180 single and double AudioPCI buffer completions.

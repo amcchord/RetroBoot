@@ -44,6 +44,7 @@ class OldWorldSources(unittest.TestCase):
             'emulator/oldworld/qemu-oldworld-build.patch',
             'emulator/oldworld/qemu-oldworld-604-spr.patch',
             'emulator/oldworld/qemu-oldworld-grandcentral.patch',
+            'emulator/oldworld/qemu-oldworld-via-clock.patch',
         ]
         for rel in expected:
             self.assertIn(rel, patches)

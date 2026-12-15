@@ -377,11 +377,10 @@ class Config:
     # (an application asked to save) completes when Mac OS finishes that Shut Down this long
     # after hostd's answer (supervisor._finish_late_stop), instead of powering off.
     late_stop_ttl_s: float = 600.0
-    # Mac OS's power-key dialog (powerdlg.py, hostd/reports/powerdlg-2026-10-12.md).  The first
-    # key goes as soon as the Finder is up: a busy Mac OS holds it and shows the dialog when it
-    # can (power_idle_first: wait until it is idle first, QEMU's TCG thread below power_idle_busy
-    # for power_ready_quiet_s or, unmeasurable, a still screen, at most power_ready_max_s; on the
-    # GPD that cost 5-6 s).  A key is pressed again only when Mac OS went idle for
+    # Wait for Power Mac Startup Items to settle during the first power_ready_max_s
+    # after the Finder appears. power_idle_first extends this to every request.
+    # Idle means QEMU's TCG thread below power_idle_busy for power_ready_quiet_s,
+    # or a still screen if the CPU is unmeasurable. A key is pressed again only after
     # power_retry_idle_s without drawing the dialog (it dropped the key), at least
     # power_retry_min_s after it, up to power_key_attempts keys within power_request_budget_s.
     power_idle_first: bool = False

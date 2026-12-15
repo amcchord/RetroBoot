@@ -187,26 +187,37 @@ def detect_menu_selection_moved(width: int, height: int, prev_menu: bytes, curre
 
 
 def detect_confirmation_dialog(width: int, height: int, before: bytes, current: bytes) -> bool:
-    """Verify a centered OS X Shut Down confirmation modal appeared (#45)."""
+    """Check the shape of an alert on a build without a measured question (#45).
+
+    A changed center alone also matches Finder windows and open menus. Sample
+    the extent of the change, ignoring isolated cursor and menu-bar updates.
+    The native Aqua alerts including their shadows measure about 476 x 176.
+    """
     if width < 640 or height < 480 or len(before) != width * height * 3 or len(current) != width * height * 3:
         return False
     if before == current:
         return False
-    from .powerdlg import modal_change
-    mc = modal_change((width, height, before), (width, height, current))
-    if mc.get("modal") and mc.get("box"):
-        x0, y0, x1, y1 = mc["box"]
-        cx = (x0 + x1) / 2.0
-        if (x1 - x0) >= 160 and (y1 - y0) >= 60 and width * 0.2 <= cx <= width * 0.8:
-            return True
-    # Also accept a centered dialog change even if desktop menu bar closed at the same frame.
-    center_changed, center_total = _box_diff_stats(
-        width, height, before, current, (width // 2 - 220, 40, width // 2 + 220, height - 80)
-    )
-    edge_changed, edge_total = _box_diff_stats(
-        width, height, before, current, (width - 140, 22, width, height)
-    )
-    return center_total > 0 and center_changed >= 2000 and (edge_total == 0 or (edge_changed / edge_total) < 0.25)
+    center = width // 2
+    rows = []
+    for y in range(32, height - 48, 4):
+        start = (y * width + center - 300) * 3
+        if before[start:start + 1800] == current[start:start + 1800]:
+            continue
+        changed = []
+        for x in range(-300, 300, 4):
+            i = start + (x + 300) * 3
+            if (abs(before[i] - current[i]) + abs(before[i + 1] - current[i + 1])
+                    + abs(before[i + 2] - current[i + 2])) > 24:
+                changed.append(x)
+        if len(changed) < 40:
+            continue
+        left, right = changed[0], changed[-1]
+        if right - left > 540 or abs(left + right) > 100:
+            return False
+        rows.append(y)
+        if y - rows[0] > 220:
+            return False
+    return len(rows) >= 20 and rows[-1] + rows[0] <= height * 1.25
 
 
 _DARK_CHANNEL = bytes(value < 96 for value in range(256))
@@ -285,6 +296,21 @@ def _matches(width: int, height: int, rgb: bytes, checks: tuple) -> bool:
         if not matched:
             return False
     return True
+
+
+def menu_labels_match(profile: str, version: str | None, build: str | None,
+                      width: int, height: int, rgb: bytes, *, highlighted: bool) -> bool:
+    """Verify Sleep, Restart and Shut Down without assuming a blue selection.
+
+    Used during fallback navigation. Graphite changes the highlight colour,
+    and a tablet click can place the guest cursor directly over the Apple.
+    """
+    ref = REFERENCES.get((profile, version, build))
+    if ref is None or ref[1] is None or width < 640 or height < 480:
+        return False
+    shared, selected = ref[1:3]
+    label = selected[0] if highlighted else MENU_VARIANTS.get((profile, version, build), MENU)
+    return _matches(width, height, rgb, (*shared[1:], label))
 
 
 def state(profile: str, version: str | None, width: int, height: int, rgb: bytes, *, build: str | None = None) -> str | None:

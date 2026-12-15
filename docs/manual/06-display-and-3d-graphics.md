@@ -115,6 +115,8 @@ On the ThinkPad X1 Carbon, increasing Preferred Size from 9,565 K to the suggest
 
 ## Power Mac G5 Graphics: ATI Radeon 9800, Radeon 7000 & Standard VGA Live Resize (`4.0.0` / `5.1.0`)
 
+The G5 uses the same keyboard and pointer with each graphics card. If Finder appears but ignores clicks, check keyboard input with **Command-N** before changing the graphics card. On portrait displays, Mac OS X may choose a landscape resolution. Use **System Preferences → Displays** to check the active mode.
+
 Power Mac G5 emulation in RetroBoot builds on **Howard Spoelstra (`@cat7` / `Cat_7`)**'s [`cat7/qemu`](https://github.com/cat7/qemu/tree/G5-openbios) and [`cat7/openbios`](https://github.com/cat7/openbios/tree/G5-openbios) `G5-openbios` branches (with thanks to him for bringing `PowerMac7,3` and `ati-radeon9800` emulation to QEMU and OpenBIOS), paired with RetroBoot `5.1.0`'s hardware-accelerated Linux DRM/EGL Desktop OpenGL 3.3 Core (`libopengl0` / `libOpenGL.so.0`, 16bpp color-buffer GL offload, EDID 1.3 digital flat-panel mode preservation including `1280×800`) and Radeon 7000 EGL/GLES 3.0 backends (`emulator/g5/retroboot-g5-ati-{r350,rv100}-egl.patch`, `retroboot-g5-ati-r350-perf.patch`). When running **Mac OS X 10.4.11 Tiger** (or a custom G5-compatible OS X disk) on an `x86_64` PC as a **Power Mac G5 (`PowerMac7,3`)**, RetroBoot exposes three dedicated display choices (`display.g5_graphics` in `hostd/retroboot/g5.py`):
 
 | G5 Graphics Option (`display.g5_graphics`) | Emulated Hardware & ROM | Acceleration / Resize Behavior |

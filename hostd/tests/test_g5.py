@@ -142,7 +142,8 @@ class G5BackendTests(unittest.TestCase):
         self.assertIn("ide-hd,bus=sata.0,drive=sata0", joined)
         self.assertIn("nvram.img", joined)
         self.assertIn("sungem", joined)
-        self.assertIn("usb-tablet,axis-inset=75", joined)
+        self.assertIn("usb-tablet,axis-inset=75,bus=usb-bus.0", argv)
+        self.assertFalse(any(arg.startswith("usb-kbd") for arg in argv))
         self.assertIn("virtio-9p-pci,bus=pcix1,addr=0x2", joined)
         # Missing Radeon 9800 ROM falls back gracefully to Standard VGA (-g)
         self.assertNotIn("ati-radeon9800", joined)
@@ -413,19 +414,59 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
             (w, h, menu_sel),
             (w, h, bytes(base)),
             (w, h, modal),
+            (w, h, modal),
         ])
 
-        with mock.patch("retroboot.supervisor.asyncio.sleep", new=mock.AsyncMock()):
-            ok = await Supervisor._osx_shutdown_ui(sup, "shutdown")
+        with mock.patch("retroboot.supervisor.asyncio.sleep", new=mock.AsyncMock()), \
+                mock.patch("retroboot.power_osx.menu_labels_match", side_effect=lambda *a, highlighted:
+                           a[-1] == (menu_sel if highlighted else menu_open)), \
+                mock.patch("retroboot.power_osx.state", side_effect=lambda *a, **kw:
+                           "shutdown-confirmation" if a[4] == modal else None):
+            ok = await Supervisor._osx_shutdown_ui(sup, "restart", restart_by_shutdown=True)
 
         self.assertTrue(ok)
         self.assertIsNone(sup.power_failure)
+        self.assertEqual(sup.restart_by_shutdown["session"], "g5-s1")
+        self.assertEqual(sup.dump_frame.await_count, 6)
         # Direct USB tablet Apple-menu click avoids injecting Ctrl+F2 into active xterm.
         self.assertEqual(sup.qmp.key_event.await_count, 0)
         self.assertEqual(
             [c.args for c in sup.qmp.send_key.await_args_list],
             [("s",), ("h",), ("u",), ("ret",), ("ret",)],
         )
+
+    async def test_g5_measured_tiger_rejects_unrecognized_alert_after_tablet_navigation(self):
+        from types import SimpleNamespace
+        from retroboot.supervisor import Supervisor
+
+        w, h = 640, 480
+        base = bytes([210]) * (w * h * 3)
+        # A dialog-sized change that would pass the legacy appearance heuristic.
+        unknown = bytearray(base)
+        for y in range(150, 290):
+            start = (y * w + 150) * 3
+            unknown[start:start + 340 * 3] = bytes([240]) * (340 * 3)
+        unknown = bytes(unknown)
+        self.assertTrue(power_osx.detect_confirmation_dialog(w, h, base, unknown))
+        sup = Supervisor.__new__(Supervisor)
+        sup.session = "g5"
+        sup.machine = SimpleNamespace(g5=True, guest_os="macosx-10.4",
+                                      meta={"os_version": "10.4.11", "os_build": "8S165"})
+        sup.qmp = SimpleNamespace(send_key=mock.AsyncMock(), key_event=mock.AsyncMock(),
+                                  execute=mock.AsyncMock(return_value=[{"current": True, "absolute": True}]))
+        sup.log = SimpleNamespace(event=mock.Mock())
+        sup.restart_by_shutdown = None
+        sup._session_alive = mock.Mock(return_value=True)
+        sup.dump_frame = mock.AsyncMock(side_effect=[(w, h, base)] * 3 + [(w, h, unknown)] * 2)
+        clock = iter([0.0, 0.5, 1.0, 2.0, 3.0, 14.0])
+        with mock.patch("retroboot.supervisor.asyncio.sleep", new=mock.AsyncMock()), \
+                mock.patch("retroboot.supervisor.mono", side_effect=lambda: next(clock)), \
+                mock.patch("retroboot.power_osx.menu_labels_match", return_value=True):
+            ok = await sup._osx_shutdown_ui("restart", restart_by_shutdown=True)
+        self.assertFalse(ok)
+        self.assertIsNone(sup.restart_by_shutdown)
+        self.assertEqual([c.args for c in sup.qmp.send_key.await_args_list],
+                         [("s",), ("h",), ("u",), ("ret",)])
 
 
 class G5ProbeRaceAndNoticeTests(unittest.IsolatedAsyncioTestCase):

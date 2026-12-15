@@ -5,8 +5,8 @@ ADB Shut Down dialog.  This module drives the 512x342 monochrome Finder menu
 bar closed-loop via QMP relative mouse events and screendumps:
 
 * System 1.1 (Finder 1.1g, ``mac128k``/``mac512k``): ``Special`` has no
-  ``Restart`` or ``Shut Down`` items; release safely on the bar, settle, and
-  emit clean QMP quit.
+  ``Restart`` or ``Shut Down`` items. Ask Finder to eject the floppies and
+  verify the icons are dimmed before issuing QMP quit.
 * System 3.2 (Finder 5.3, ``macplus``): ``Special`` ends with ``---`` and
   ``Shut Down`` (no ``Restart`` item); ``Shut Down`` triggers ``RESET``
   (``guest-reset``).
@@ -17,6 +17,7 @@ bar closed-loop via QMP relative mouse events and screendumps:
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable
 
@@ -99,6 +100,14 @@ def find_dropdown_box(before: Frame, after: Frame, sx0: int, sx1: int) -> tuple[
     w1, h1, rgb1 = after
     if (w, h) != (w1, h1) or len(rgb0) < w * h * 3 or len(rgb1) < w * h * 3:
         return None
+    # Finder 1.1g's short Special menu can blend into the white background
+    # of an open folder. Verify both side borders and the bottom edge.
+    if (w, h) == SCREEN_SIZE and (sx0, sx1) == (161, 206):
+        if (_black_fraction(after, 152, 20, 153, 84) == 1
+                and _black_fraction(after, 249, 20, 250, 84) == 1
+                and _black_fraction(after, 152, 84, 250, 85) == 1
+                and _black_fraction(before, 152, 84, 250, 85) < 1):
+            return 152, 20, 250, 85
     scan_x0 = max(0, sx0 - 16)
     scan_x1 = min(w, sx1 + 130)
     scan_y0 = 20
@@ -268,7 +277,7 @@ def _inverted_menu_item(
     return None
 
 
-async def _open_special_menu(
+async def _open_menu(
     qmp,
     dump_frame: DumpFn,
     alive: AliveFn,
@@ -277,13 +286,16 @@ async def _open_special_menu(
     *,
     allow_color: bool = False,
 ) -> tuple[tuple[int, int], tuple[int, int, int, int], Frame] | None:
-    """Home pointer and press-hold on ``Special`` with closed-loop X correction."""
+    """Home the pointer and press the final supplied title with closed-loop X correction."""
     sp = items[-1]
     target_x = (sp[0] + sp[1]) // 2
     scale = 1.0
-    # A Compact Mac can ignore early clicks while mounting its second
-    # floppy. Retry at the true title center after probing acceleration.
-    for attempt in range(3 if allow_color else 4):
+    attempts = 3 if allow_color else 4
+    # System 1.1 shows the first disk up to 20 s before the second is
+    # usable. Allow two further centered probes at the end of that mount.
+    if not allow_color and len(items) == 5 and _selected_floppies(desktop):
+        attempts += 2
+    for attempt in range(attempts):
         if not alive():
             return None
         await _home_pointer(qmp)
@@ -427,7 +439,7 @@ async def _open_desktop_special_menu(
                 return sp, box, pressed, True
         await _send_btn(qmp, False)
         await asyncio.sleep(0.2)
-    opened = await _open_special_menu(qmp, dump_frame, alive, desktop, items, allow_color=True)
+    opened = await _open_menu(qmp, dump_frame, alive, desktop, items, allow_color=True)
     if opened is None:
         return None
     return opened[0], opened[1], opened[2], False
@@ -513,6 +525,113 @@ async def execute_desktop_power_action(
     return False, "no-response"
 
 
+def _selected_floppies(frame: Frame) -> dict[tuple[int, int], bool]:
+    """Map selected System 1.1 disk positions to their Finder ejected state."""
+    w, h, rgb = frame
+    if (w, h) != SCREEN_SIZE or len(rgb) != w * h * 3:
+        return {}
+    pixels = rgb[::3]
+    disks = {}
+    # Look for the top and bottom edges and the label on a selected 32 px
+    # floppy anywhere on the desktop. Its solid black areas become stippled
+    # (one white pixel in four) once Finder has written and ejected the disk.
+    for edge in re.finditer(b"\x00\xff{29}\x00", pixels):
+        p = edge.start()
+        y, x = divmod(p, w)
+        if y < 20 or y > h - 32 or x > w - 32:
+            continue
+        if not (pixels.startswith(b"\xff" * 30, p + 31 * w + 1)
+                and pixels.startswith(b"\xff" * 22, p + 18 * w + 5)):
+            continue
+        rows = (p + dy * w + 5 for dy in (*range(11, 18), *range(19, 30)))
+        white = [pixels[row:row + 22].count(255) for row in rows]
+        if not any(white):
+            disks[x, y] = False
+        elif all(4 <= count <= 7 for count in white):
+            disks[x, y] = True
+    return disks
+
+
+async def _floppy_menu(qmp, dump_frame: DumpFn, alive: AliveFn, menu: int, y: int) -> bool:
+    """Choose a verified Finder 1.1g menu row, without typing into a volume name."""
+    frame = await dump_frame()
+    if not frame:
+        return False
+    items = (finder._compact_layout(*frame) or {}).get("items", [])
+    if not items and alive():
+        # The released arrow can bridge View and Special into one title.
+        # Park it away from the text, then require a fresh Finder reading.
+        await _home_pointer(qmp)
+        await _send_rel(qmp, 0, 40)
+        await asyncio.sleep(0.3)
+        frame = await dump_frame()
+        items = (finder._compact_layout(*frame) or {}).get("items", []) if frame else []
+    if len(items) != 5 or items[1:3] != [(42, 64), (78, 102)]:
+        return False
+    # File and Edit have different sizes. A disabled item never highlights.
+    expected = (33, 20, 145, 182) if menu == 1 else (69, 20, 189, 166)
+    opened = await _open_menu(qmp, dump_frame, alive, frame, items[:menu + 1])
+    if not opened:
+        return False
+    span, box, pressed = opened
+    confirmed = False
+    try:
+        if box == expected:
+            confirmed = await _drag_and_verify_item(qmp, dump_frame, alive, span, box, pressed, y)
+        return confirmed
+    finally:
+        if alive():
+            if not confirmed:
+                await _move_rel_small(qmp, 0, -200, step=3)
+            await _send_btn(qmp, False)
+
+
+async def _select_floppies(qmp, dump_frame: DumpFn, alive: AliveFn, count: int) -> dict[tuple[int, int], bool]:
+    if not await _floppy_menu(qmp, dump_frame, alive, 2, 123):  # Edit > Select All
+        return {}
+    # Select All redraws each icon in turn.
+    previous = None
+    for _ in range(10):
+        if not alive():
+            return {}
+        await asyncio.sleep(0.3)
+        selected = await dump_frame()
+        if selected and find_special_span(selected) and _frames_equal(selected, previous):
+            disks = _selected_floppies(selected)
+            if len(disks) == count:
+                return disks
+        previous = selected
+    return {}
+
+
+async def _eject_floppies(qmp, dump_frame: DumpFn, alive: AliveFn) -> bool:
+    # System 1.1 buffers MFS metadata until File > Eject. Exiting on a
+    # quiet Finder alone leaves the next boot asking to repair the disk.
+    count = sum(1 for b in await qmp.query_block()
+                if b.get("device") in ("floppy0", "floppy1") and b.get("inserted"))
+    if not count:
+        return False
+    disks = await _select_floppies(qmp, dump_frame, alive, count)
+    if not disks:
+        # Select All acts inside the front folder even after clicking the desktop.
+        if not await _floppy_menu(qmp, dump_frame, alive, 1, 123):  # File > Close All
+            return False
+        await asyncio.sleep(1.4)
+        disks = await _select_floppies(qmp, dump_frame, alive, count)
+        if not disks:
+            return False
+    if not all(disks.values()) and not await _floppy_menu(qmp, dump_frame, alive, 1, 171):  # File > Eject
+        return False
+    expected = dict.fromkeys(disks, True)
+    until = time.monotonic() + 30
+    while alive() and time.monotonic() < until:
+        await asyncio.sleep(0.4)
+        current = await dump_frame()
+        if current and _selected_floppies(current) == expected and find_special_span(current):
+            return True
+    return False
+
+
 async def execute_power_action(
     qmp,
     kind: str,
@@ -551,7 +670,7 @@ async def execute_power_action(
     if not items:
         return False, "busy"
 
-    opened = await _open_special_menu(qmp, dump_frame, alive, desktop, items)
+    opened = await _open_menu(qmp, dump_frame, alive, desktop, items)
     if opened is None:
         return False, "no-response"
     sp, box, pressed = opened
@@ -562,6 +681,8 @@ async def execute_power_action(
         await _move_rel_small(qmp, 0, -40, step=3, delay=0.02)
         await _send_btn(qmp, False)
         await asyncio.sleep(0.8)
+        if not await _eject_floppies(qmp, dump_frame, alive):
+            return False, "busy"
         on_arm_clean_quit()
         await qmp.execute("quit")
         return True, None

@@ -288,7 +288,7 @@ function buildShell() {
     h('div', { class: 'top' }, header, offline, confirmEl),
     h('div', { class: 'layout' }, mobileNav, nav, main),
     dock,
-    taskbar,
+    ...(taskbar ? [taskbar] : []),
   );
   mountToasts(toasts);
   mountTray(tray);

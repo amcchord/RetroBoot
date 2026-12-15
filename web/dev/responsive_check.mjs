@@ -249,6 +249,9 @@ async function run() {
 
     await cdp.send('Page.navigate', { url: `${base}/__mock/login?next=/%23/overview` });
     await cdp.waitFor(() => !!document.querySelector('.page-window'));
+    check('No stray desktop text when the Windows taskbar is absent', await cdp.eval(() =>
+      [...document.getElementById('app').childNodes]
+        .every((node) => node.nodeType !== Node.TEXT_NODE || !node.textContent.trim())));
 
     // 1. Theme meta & color-scheme (#37)
     const meta = await cdp.eval(() => ({

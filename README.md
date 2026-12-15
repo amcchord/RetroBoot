@@ -2,7 +2,7 @@
 
 RetroBoot turns a spare PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Mac, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98 PC** appliance for kids, families, and retro enthusiasts—no collector hardware required. Power on, hear a genuine classic Mac startup chime or see the RetroBoot BIOS POST screen, and the selected Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen. Press **Ctrl+Alt+Delete** on a PC keyboard (or **Home** / **Select+Start** on a game controller) at any time to open the local **RetroBoot** panel (automatically styled in **Apple Platinum** or **Windows 98**), or manage everything from a phone or browser on your local network.
 
-[User Manual](docs/manual/README.md) · [Download RetroBoot 7.2.2](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Windows 3.11/95/98](docs/manual/14-windows-311-95-98.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 7.2.2](docs/guide/upgrading.md) · [Disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
+[User Manual](docs/manual/README.md) · [Download RetroBoot 7.2.3](https://mcchord.net/retroboot-downloads/#devices) · [Install](docs/guide/installing.md) · [Windows 3.11/95/98](docs/manual/14-windows-311-95-98.md) · [Apple Pippin](docs/manual/13-apple-bandai-pippin.md) · [Families & kids](docs/guide/families-and-kids.md) · [Upgrade to 7.2.3](docs/guide/upgrading.md) · [Disk library](docs/guide/disk-library.md) · [Web management](docs/guide/web-management.md) · [How it works](docs/dev/how-it-works.md)
 
 ![A cold boot in Proxmox shows the RetroBoot checkerboard, Mac OS 9 startup and Finder](docs/images/retroboot-proxmox-boot.gif)
 
@@ -20,6 +20,15 @@ RetroBoot is a sister project to **[ClassicMac](https://github.com/amcchord/Clas
 1. **Download:** Pick the image for your PC, Intel Mac, or Raspberry Pi on the [downloads portal](https://mcchord.net/retroboot-downloads/#devices) (or add `https://mcchord.net/retroboot-downloads/rpi-imager.json` in **Raspberry Pi Imager**).
 2. **Flash to USB or SD:** Write it with **balenaEtcher**, **Raspberry Pi Imager**, **Fedora Media Writer**, or **Rufus** in **DD Image** mode.
 3. **Boot & pick a system:** Choose **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with a focused 13-app `Applications` tab, pre-personalized color *The Oregon Trail* v1.2, clean ACTION Menus™ with corner menus removed, ACTION GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot—featuring Kid Pix Studio Deluxe & Logical Journey of the Zoombinis), **Mac OS 9.2.2 (Classic Clean desktop)**, **Windows 3.11 / 95 / 98 SE** ([Chapter 14](docs/manual/14-windows-311-95-98.md)), or browse the **OS-grouped Mac & Windows library** (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, *Windows 98*, *Windows 95*, *Windows 3.11*, plus *Apple / Bandai Pippin*).
+
+## Changes in RetroBoot 7.2.3
+
+[Release notes and checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.2.3) · [Upgrade guide](docs/guide/upgrading.md) · [Test results and known issues](docs/dev/7.2.3-testing.md)
+
+- **Classic Mac OS** keeps keyboard releases during busy startup periods. Power Macs wait for Startup Items and check the shutdown dialog before answering it. A menu left open in Finder no longer blocks the queued Power key.
+- **Compact Macs and Power Mac 7500** use more consistent startup timing under load. System 1.1 ejects its floppy disks before exit so Finder can finish writing changes.
+- **Mac OS X** detects the G4 startup disk after an IDE reset and verifies the native shutdown question. Tiger on the G5 uses the built-in USB controller for keyboard and pointer input.
+- **Web management** removes stray text from the Mac desktop.
 
 ## Changes in RetroBoot 7.2.2
 
@@ -105,7 +114,7 @@ RetroBoot 6.1.0 reorganizes the Mac library around operating systems, expands to
 
 - **OS-grouped Mac browser & 29-Mac Library (`6.1.0`).** Browse Macs cleanly by OS era (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, plus **Apple / Bandai Pippin**) across First-Time Setup, local **Download a Mac**, Web **Import from Catalog**, and the online downloads portal—with 8 new/updated Classic & Deluxe images: **System 1.1 (`v2`, English MacWrite & MacPaint + games)**, **System 3.2 Deluxe**, **System 5.0 Deluxe**, **System 6.0.8 Deluxe**, **System 7.1 (`v2`, 40 MB HD)**, **System 7.1 Deluxe**, **Mac OS 7.5.5 Deluxe v4** (93 titles), and **Mac OS 8.6 Deluxe (Power Mac 7500)** (121 titles).
 - **New Platinum Bluetooth icon (`rbplatinum 9`) & Laptop Trackpad support (`6.1.0`).** Adds a crisp royal-blue Apple Platinum Bluetooth icon across the local panel and Web UI, plus smooth accelerated trackpad cursor tracking, a live **Tap to click** toggle (`input.tap_to_click`), two-finger scrolling, two-finger right-click, disable-while-typing palm rejection, and seamless relative-pointer translation across all classic Macs.
-- **Compact 68k & Power Mac 7500 fixes (`6.1.0`).** Adds reliable **Special ▸ Restart** and **Shut Down** on Compact Macs (`System 1.1`–`7.1`) and Old World PowerPC, System 6 Mouse Control Panel stability, accurate mouse tracking across Macintosh `128K`–`SE`, and a visible hardware cursor plus multisync resolutions (`640×480` through `1280×1024`) on Power Mac 7500 (including Mac OS 8.6).
+- **Compact 68k & Power Mac 7500 fixes (`6.1.0`).** Adds shutdown controls for compact Macs and Old World PowerPC, System 6 Mouse Control Panel stability, accurate mouse tracking across Macintosh `128K`–`SE`, and a visible hardware cursor plus multisync resolutions (`640×480` through `1280×1024`) on Power Mac 7500 (including Mac OS 8.6).
 - **Diagnostics GPU telemetry, VirtualBox SVGA3D, Jaguar Finder fix & Developer Tools (`6.0.2`).** Enumerates multi-GPU adapters, VRAM, and hardware 3D support cleanly, adds VirtualBox `VMSVGA` + SVGA3D acceleration and `VBoxSVGA`/`VBoxVGA` guidance, fixes tiny Mac OS X 10.2 Jaguar Finder windows, adds hidden `#/developer` key-only SSH & custom QEMU arguments, and refines all 72 UI icon slots with Mac OS 9 and Iconfactory Copland artwork.
 - **Authentic Apple Platinum everywhere (`6.0.1`).** Embeds the Apple Platinum theme across preboot startup artwork, local `Ctrl+Alt+Delete` panels, and Web Management, alongside streamlined OOBE defaults (one-click New Blank Disk and family-safe RAM sizing) and guided copyright ROM downloads for Compact 68k, Quadra 800, Power Mac 7500, and Power Mac G5.
 - **Mac OS X 10.2 Jaguar shuts down and restarts cleanly (`5.2.2`).** RetroBoot's **Shut Down**, **Restart** and **Restart to Update** with **Mac OS X 10.2.8 Jaguar · Period Edition** running press the keyboard's power key, wait for Jaguar's own **Restart / Sleep / Cancel / Shut Down** alert, check it against a measured reference and choose **Shut Down**. See [Chapter 5](docs/manual/05-everyday-use-and-peripherals.md#clean-shut-down-restart-power-button--screensaver-wake). Updating a `5.2.1` computer whose startup Mac is Jaguar? Install with Mac OS stopped ([Upgrade guide](docs/guide/upgrading.md#updating-from-521-or-earlier-with-mac-os-x-102-jaguar)).
@@ -138,7 +147,7 @@ RetroBoot 6.1.0 reorganizes the Mac library around operating systems, expands to
 | **Raspberry Pi Zero 2 W** | Dedicated microSD image preloaded with System 7.5.5 & Mac OS 8.1 (USB OTG hub required) | 68040 Macs & **Windows 3.11 / 95** (max `128` MB RAM; **no Win98**) |
 | **Planet Computers Gemini PDA** | Installer bundle run from Gemian (plus signed `.rbu` A/B OTA updates) | Classic PowerPC, Quadra 800, Compact 68k, Power Mac 7500, **Apple Pippin**, & **Windows 3.11 / 95 / 98** |
 
-Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v7.2.2) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
+Consult the [installation guide](docs/guide/installing.md) and [verify checksums (`SHA256SUMS`)](https://github.com/amcchord/RetroBoot/releases/tag/v7.2.3) before flashing or erasing a disk. [Open RetroBoot downloads](https://mcchord.net/retroboot-downloads/#devices)
 
 ## Screenshots
 
@@ -156,12 +165,12 @@ The Debian 13 host handles your hardware quietly behind the scenes—Linux stays
 
 | Guide | Covers |
 | --- | --- |
-| [User Manual](docs/manual/README.md) | Complete 14-chapter RetroBoot 7.2.2 manual, 5-engine architecture, Power Mac G5, Apple Pippin, Windows 3.11/95/98, printing, Web UI, and full `76`-key settings reference |
+| [User Manual](docs/manual/README.md) | Complete 14-chapter RetroBoot 7.2.3 manual, 5-engine architecture, Power Mac G5, Apple Pippin, Windows 3.11/95/98, printing, Web UI, and full `76`-key settings reference |
 | [Windows 3.11, 95 & 98 PC Mode](docs/manual/14-windows-311-95-98.md) | `qemu-x86`, BIOS POST splash, 3dfx Voodoo2 3D, ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery`, `Z:` SMB1 share, Pi Zero 2 W rules & Windows 98 UI |
 | [Apple / Bandai Pippin](docs/manual/13-apple-bandai-pippin.md) | 6-step Pippin wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump library, AppleJack + trackball mapping & Game Chooser |
 | [Install](docs/guide/installing.md) | PC, Raspberry Pi, Universal USB/SD, BitLocker & flashing safety |
 | [Families & kids](docs/guide/families-and-kids.md) | Mega Deluxe (Kid Pix, Zoombinis), Print-to-PDF, gamepads & Fresh Install checkpoints |
-| [Upgrade to 7.2.2](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5, Zero 2 W & Gemini PDA) |
+| [Upgrade to 7.2.3](docs/guide/upgrading.md) | A/B Software Updates (PC, Pi 4/5, Zero 2 W & Gemini PDA) |
 | [Mac & Windows disk library](docs/guide/disk-library.md) | All 29 OS-grouped Mac systems, Windows 3.11/95/98 editions, and Power Mac G5 / Pippin options |
 | [Image servers](docs/guide/image-servers.md) | Custom HTTPS catalogs and packaging `retroboot-thin-1` disk archives |
 | [Web management](docs/guide/web-management.md) | Browser pairing, Overview, Files (`PICT`/ZIP/Move & `Z:`), Win98/Platinum switching & remote Screen audio |

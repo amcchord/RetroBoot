@@ -1,0 +1,23 @@
+Keep unread Cuda input until the host consumes it. Mac OS can take
+longer than one ADB polling interval to begin reading a key release.
+The ADB timer re-arms after the callback even if no device is polled.
+
+diff --git a/hw/misc/macio/cuda.c b/hw/misc/macio/cuda.c
+--- a/hw/misc/macio/cuda.c
++++ b/hw/misc/macio/cuda.c
+@@ -233,6 +233,15 @@ static void cuda_adb_poll(void *opaque)
+     uint8_t obuf[ADB_MAX_OUT_LEN + 3];
+     int olen;
+
++    /*
++     * There is only one Cuda input buffer. adb_poll() consumes the
++     * device event, so defer the poll itself while a packet is pending.
++     * This also keeps a one-second tick from replacing unread input.
++     */
++    if (s->data_in_index < s->data_in_size) {
++        return;
++    }
++
+     olen = adb_poll(adb_bus, obuf + 2, adb_bus->autopoll_mask);
+     if (olen > 0) {
+         obuf[0] = ADB_PACKET;

@@ -367,10 +367,11 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
 
     guest_os = str(getattr(machine, "guest_os", "") or "")
     tablet_inset = guest_os.startswith("macosx-10.4") or guest_os.startswith("macosx-10.5")
-    args += [
-        "-device", "usb-kbd",
-        "-device", "usb-tablet,axis-inset=75" if tablet_inset else "usb-tablet",
-    ]
+    # The U3 board creates its own keyboard and mouse on the first K2
+    # OHCI controller. Adding another keyboard on the default NEC EHCI
+    # bus can leave both keyboard and tablet unresponsive after boot.
+    tablet = "usb-tablet,axis-inset=75" if tablet_inset else "usb-tablet"
+    args += ["-device", tablet + ",bus=usb-bus.0"]
 
     if settings.get("share.enabled") and not boot_cd:
         tag = settings.get("share.volume_name") or "RetroBoot Share"

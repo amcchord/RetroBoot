@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import hashlib
+from osx_qtest import run_qtest
 
 root = Path(__file__).resolve().parents[2]
 p = Path(sys.argv[1]).resolve()
@@ -24,7 +25,10 @@ assert 'retroboot' in output('-display', 'help') and 'sdl' in output('-display',
 assert 'mac99' in output('-machine', 'help')
 for forbidden in ('fast-fpu', 'fast-branch', 'mmu-contexts'):
     assert forbidden not in output('-device', '7400_v2.9-powerpc-cpu,help'), forbidden
-assert 'dma-completion-delay-ns' not in output('-device', 'macio-ide,help')
+ide = output('-device', 'macio-ide,help')
+assert 'dma-completion-delay-ns' not in ide
+assert re.search(r'srst-complete-on-access=<bool>.*default: on', ide)
+checks['macio-ide-srst-complete-on-access'] = True
 assert re.search(r'osx-flash=<bool>.*default: off', output('-device', 'macio-nvram,help'))
 assert re.search(r'x-agp=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-coherent-vram=<bool>.*default: off', output('-device', 'ati-vga,help'))
@@ -53,6 +57,7 @@ if (p/'manifest.json').exists():
         assert hashlib.sha256((p/name).read_bytes()).hexdigest() == expected['sha256'], name
 audio_tmp = tempfile.TemporaryDirectory(prefix='retroboot-osx-audio-check-')
 for name, script, extra in [
+    ('macio_ide_reset',root/'emulator/tests/qtest_osx_ide_srst.py',['--support',str(p/'share/qemu')]),
     ('pmu_sleep',root/'emulator/tests/qtest_osx_sleep.py',['--support',str(p/'share/qemu')]),
     ('pmu_migration',root/'emulator/tests/qtest_osx_sleep_migration.py',['--support',str(p/'share/qemu')]),
     ('pmu_hid_wake',root/'emulator/tests/qtest_osx_wake_input.py',['--support',str(p/'share/qemu')]),
@@ -109,7 +114,10 @@ for name, script, extra in [
     ('argb_cursor',root/'research/gfx/tests/qtest_radeon_cursor.py',['--support',str(p/'share/qemu')]),
     ('texture_eviction',root/'emulator/tests/qtest_radeon_texture_eviction.py',['--bios',str(p/'share/qemu')]),
     ('texture_eviction_sampling',root/'emulator/tests/qtest_radeon_texture_eviction.py',['--bios',str(p/'share/qemu'),'--texture-sampling'])]:
-    result = subprocess.run([sys.executable,str(script),'--qemu',str(q),*extra],capture_output=True,text=True,timeout=90)
+    # The RAM byte-order check runs default-off, explicit-off and on,
+    # each with its own QEMU and full set of pixel comparisons.
+    timeout = 270 if name == 'yuv_ram_byte_order' else 90
+    result = run_qtest([sys.executable, str(script), '--qemu', str(q), *extra], timeout=timeout)
     assert result.returncode == 0, result.stdout+result.stderr
     checks[name] = json.loads(result.stdout) if name == 'native_flash' else 'pass; synthetic device test'
 audio_tmp.cleanup()

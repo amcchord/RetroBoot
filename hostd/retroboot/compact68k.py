@@ -230,15 +230,30 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     audio_on = bool(settings.get("audio.enabled", True)) and options.audio_capable
     audio = qemu_audiodev(options.audio_device) if audio_on else "none,id=snd0"
 
+    # The 64 KiB ROM times its chime and single-sided floppy drive with
+    # CPU loops. Host scheduling must not change how many instructions run
+    # between PWM samples or tachometer edges. About 1 us per instruction
+    # models the original 68000. Alignment keeps guest time from running fast.
+    # SE and Classic also calibrate delay loops against VIA timer 2. A
+    # preempted vCPU can leave the count at one, leading to a divide error.
+    # The shorter tick preserves their faster SCSI boot and startup sound.
+    shift = {"mac128k": 10, "mac512k": 10, "macse": 6, "macclassic": 6}.get(model)
+    if model == "macclassic" and rom_disk and not machine.disk.is_file():
+        # ROM-disk boot has a roughly 15 guest-second wait without a SCSI
+        # disk. Keep that wait near real time on a busy host.
+        shift = 9
+    accel = f"tcg,tb-size={tb}" + (",thread=single" if shift is not None else "")
     args = [
         qemu,
-        "-accel", f"tcg,tb-size={tb}",
+        "-accel", accel,
         "-M", machine_opts,
         "-m", ram_arg,
         "-bios", rom_path,
         "-L", str(share),
         "-drive", f"file={pram_path},if=mtd,format=raw",
     ]
+    if shift is not None:
+        args += ["-icount", f"shift={shift},align=on"]
 
     for idx, (key, default_name) in enumerate((("floppy", "floppy.img"), ("floppy_b", "floppy2.img"))):
         flp = ms.get(key)

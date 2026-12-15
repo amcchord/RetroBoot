@@ -148,6 +148,8 @@ Muting, hiding the tab or opening the local pairing screen discards queued sound
 
 ### Keyboard, Mouse, Touch & Access Control
 
+On Tiger G5, click inside **Screen** and check that the Finder menu bar is active. Use **Command-N** to open a window. The local and browser keyboards both send input to the same USB keyboard in the Mac.
+
 - **Desktop mouse & keyboard:** Click the canvas to focus. Right-click sends contextual clicks, scroll wheel scrolls, and keys map by physical keyboard position (`Windows` / `Command` acts as `⌘`, `Alt` as `Option`, with an **Alt is Command** checkbox on non-Apple platforms).
 - **Key Bar & Game Keys:** Sends browser-reserved shortcuts directly: `⌘Q`, `⌘W`, `⌘Tab`, `⌘.`, `Esc`, **Force Quit…** (`⌘⌥Esc`), **Shut Down…** (Mac Power key), **Recovery…** (`Ctrl+Alt+Delete` panel), plus sticky modifier latches (**Shift**, **Control**, **Option**, **⌘**) and an expandable **Game Keys** D-pad (`▲ ◀ ▼ ▶`, `Space`, `Return`, `Esc`).
 - **Touch & Trackpad mode:** On phones and tablets, tap to click, drag to move, touch-and-hold for right-click, two-finger drag to scroll, and pinch to zoom. Toggle **Trackpad** for relative laptop-style pointer movement (two-finger tap = right-click), and tap **Keyboard** to bring up the mobile on-screen keyboard.

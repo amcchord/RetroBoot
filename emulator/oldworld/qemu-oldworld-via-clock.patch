@@ -1,0 +1,217 @@
+--- a/hw/misc/mos6522.c
++++ b/hw/misc/mos6522.c
+@@ -150,11 +150,22 @@
+     }
+ }
+
++/*
++ * A host preemption can consume a complete 1 ms calibration period before
++ * the 68k timing loop even starts. Clock these loads by PPC execution at
++ * a nominal 200 MHz (604e) so both the IRQ and counter follow the vCPU.
++ * Only the 7500 board supplies a callback. Normal T2 loads use the timebase.
++ */
++#define T2_BOOT_STEPS 200000U
++
+ static unsigned int get_counter(MOS6522State *s, MOS6522Timer *ti)
+ {
+     int64_t d;
+     unsigned int counter;
+
++    if (ti->index == 1 && s->t2_boot_steps) {
++        return muldiv64(ti->counter_value, s->t2_boot_steps, T2_BOOT_STEPS);
++    }
+     d = get_counter_value(s, ti);
+
+     if (ti->index == 0) {
+@@ -171,14 +182,27 @@
+     return counter;
+ }
+
++static void mos6522_cancel_boot_timer(MOS6522State *s)
++{
++    if (s->t2_boot_steps) {
++        s->t2_boot_steps = 0;
++        s->t2_boot_request(s->t2_boot_opaque, false);
++    }
++}
++
+ static void set_counter(MOS6522State *s, MOS6522Timer *ti, unsigned int val)
+ {
+     trace_mos6522_set_counter(1 + ti->index, val);
+     if (ti->index == 1) {
++        mos6522_cancel_boot_timer(s);
+         if (s->t2_boot_cap_us && s->t2_boot_calib_left > 0 &&
+             (s->ier & T2_INT) && val == 0x030c && ti->frequency) {
+             uint32_t cap = muldiv64(s->t2_boot_cap_us, ti->frequency, 1000000);
+-            if (cap > 0 && val > cap) {
++            if (s->t2_boot_request && s->coherent_timers &&
++                cpu_translation_watch()) {
++                s->t2_boot_steps = T2_BOOT_STEPS;
++                s->t2_boot_request(s->t2_boot_opaque, true);
++            } else if (cap > 0 && val > cap) {
+                 val = cap;
+             }
+             s->t2_boot_calib_left--;
+@@ -295,6 +319,14 @@
+         return;
+     }
+     ti->next_irq_time = get_next_irq_time(s, ti, current_time);
++    if (s->t2_boot_steps && (s->ier & T2_INT)) {
++        /* No wall-clock expiry from an MMIO read. Bound a halted vCPU. */
++        ti->next_irq_time = INT64_MAX;
++        timer_mod(ti->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                  NANOSECONDS_PER_SECOND);
++        return;
++    }
++    mos6522_cancel_boot_timer(s);
+     if ((s->ier & T2_INT) == 0) {
+         timer_del(ti->timer);
+     } else {
+@@ -375,8 +407,12 @@
+     MOS6522State *s = opaque;
+     MOS6522Timer *ti = &s->timers[1];
+
+-    if (s->coherent_timers &&
+-        mos6522_t2_hold(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL))) {
++    if (s->t2_boot_steps) {
++        mos6522_cancel_boot_timer(s);
++        ti->load_time = get_load_time(s, ti);
++        ti->counter_value = 0;
++    } else if (s->coherent_timers &&
++               mos6522_t2_hold(s, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL))) {
+         return;
+     }
+
+@@ -384,6 +420,17 @@
+     mos6522_timer2_update(s, ti, ti->next_irq_time);
+     s->ifr |= T2_INT;
+     mos6522_update_irq(s);
++}
++
++void mos6522_t2_boot_tick(void *opaque)
++{
++    MOS6522State *s = opaque;
++
++    if (s->t2_boot_steps > 1) {
++        s->t2_boot_steps--;
++    } else if (s->t2_boot_steps) {
++        mos6522_timer2(s);
++    }
+ }
+
+ static uint64_t mos6522_get_counter_value(MOS6522State *s, MOS6522Timer *ti)
+@@ -816,7 +863,10 @@
+     s->timers[1].latch = 0xffff;
+     s->t2_fired = s->coherent_timers;   /* not loaded since reset */
+     s->t2_held_since = 0;
+-    s->t2_boot_calib_left = 4;
++    mos6522_cancel_boot_timer(s);
++    /* Each of the four loops loads T2 twice (warm-up and measurement). */
++    s->t2_boot_calib_left = s->t2_boot_request && s->coherent_timers &&
++                            cpu_translation_watch() ? 8 : 4;
+     s->timers[1].next_irq_time = s->coherent_timers ? INT64_MAX : 0;
+     timer_del(s->timers[1].timer);
+ }
+--- a/include/hw/misc/mos6522.h
++++ b/include/hw/misc/mos6522.h
+@@ -171,10 +171,15 @@
+     int64_t t2_held_since;      /* T2 due but held since (0: not held) */
+     uint32_t t2_boot_cap_us;    /* opt-in cap for 1ms ROM T2 calibration */
+     uint8_t t2_boot_calib_left;
++    uint32_t t2_boot_steps;
++    void (*t2_boot_request)(void *opaque, bool enable);
++    void *t2_boot_opaque;
+ };
+
+ #define TYPE_MOS6522 "mos6522"
+ OBJECT_DECLARE_TYPE(MOS6522State, MOS6522DeviceClass, MOS6522)
++
++void mos6522_t2_boot_tick(void *opaque);
+
+ struct MOS6522DeviceClass {
+     SysBusDeviceClass parent_class;
+--- a/hw/ppc/mac_pmac7500.c
++++ b/hw/ppc/mac_pmac7500.c
+@@ -43,6 +43,17 @@
+     env->nip = 0xFFF00100UL;
+ }
+
++static void pmac7500_boot_timer(void *opaque, bool enable)
++{
++    CPUState *cpu = opaque;
++
++    if (enable) {
++        cpu_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
++    } else {
++        cpu_reset_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
++    }
++}
++
+ static void pmac7500_init(MachineState *machine)
+ {
+     MemoryRegion *sysmem = get_system_memory();
+@@ -130,6 +141,10 @@
+     qdev_prop_set_bit(gc_dev, "swim3-stub", true);
+     qdev_prop_set_bit(gc_dev, "treq-on-tip-abort", true);
+     qdev_prop_set_uint32(gc_dev, "t2-boot-cap-us", 200);
++    gc->cuda.mos6522_cuda.parent_obj.t2_boot_request = pmac7500_boot_timer;
++    gc->cuda.mos6522_cuda.parent_obj.t2_boot_opaque = CPU(cpu);
++    cpu->boot_timer_tick = mos6522_t2_boot_tick;
++    cpu->machine_data = &gc->cuda.mos6522_cuda.parent_obj;
+
+     {
+         DeviceState *escc = DEVICE(object_resolve_path_component(OBJECT(gc), "escc"));
+--- a/target/ppc/cpu.h
++++ b/target/ppc/cpu.h
+@@ -1535,6 +1535,9 @@
+     env->wdt_period[3] = (d_);                  \
+  } while (0)
+
++/* Internal TCG dispatch request, never exposed as an interrupt to the guest. */
++#define CPU_INTERRUPT_PPC_BOOT_TIMER CPU_INTERRUPT_TGT_INT_0
++
+ typedef struct PPCVirtualHypervisor PPCVirtualHypervisor;
+ typedef struct PPCVirtualHypervisorClass PPCVirtualHypervisorClass;
+
+@@ -1556,6 +1559,7 @@
+     PPCVirtualHypervisor *vhyp;
+     PPCVirtualHypervisorClass *vhyp_class;
+     void *machine_data;
++    void (*boot_timer_tick)(void *opaque);
+     int32_t node_id; /* NUMA node this CPU belongs to */
+     PPCHash64Options *hash64_opts;
+     bool rtas_stopped_state;
+--- a/target/ppc/excp_helper.c
++++ b/target/ppc/excp_helper.c
+@@ -27,6 +27,7 @@
+ #include "cpu.h"
+ #include "internal.h"
+ #include "helper_regs.h"
++#include "exec/translation-block.h"
+ #include "hw/ppc/ppc.h"
+ #include "qemu/plugin.h"
+
+@@ -2678,6 +2679,23 @@
+     CPUPPCState *env = cpu_env(cs);
+     int interrupt;
+
++    if (unlikely(interrupt_request & CPU_INTERRUPT_PPC_BOOT_TIMER)) {
++        PowerPCCPU *cpu = POWERPC_CPU(cs);
++
++        /* BQL held. Poll once per dispatch until the one-shot VIA IRQ. */
++        if (cpu->boot_timer_tick) {
++            cpu->boot_timer_tick(cpu->machine_data);
++        } else {
++            cpu_reset_interrupt(cs, CPU_INTERRUPT_PPC_BOOT_TIMER);
++        }
++        /* The tick may assert HARD or clear this request. Preserve debug TBs. */
++        interrupt_request = cs->interrupt_request;
++        if ((interrupt_request & CPU_INTERRUPT_PPC_BOOT_TIMER) &&
++            cs->cflags_next_tb == -1 && !cs->singlestep_enabled) {
++            cs->cflags_next_tb = (cs->tcg_cflags & ~CF_COUNT_MASK) |
++                CF_NO_GOTO_TB | CF_NO_GOTO_PTR | 1;
++        }
++    }
+     if ((interrupt_request & CPU_INTERRUPT_HARD) == 0) {
+         return false;
+     }

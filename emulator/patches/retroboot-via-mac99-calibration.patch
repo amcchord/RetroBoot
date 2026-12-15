@@ -1,0 +1,116 @@
+--- a/hw/misc/mos6522.c
++++ b/hw/misc/mos6522.c
+@@ -154,7 +154,7 @@
+  * A host preemption can consume a complete 1 ms calibration period before
+  * the 68k timing loop even starts. Clock these loads by PPC execution at
+  * a nominal 200 MHz (604e) so both the IRQ and counter follow the vCPU.
+- * Only the 7500 board supplies a callback. Normal T2 loads use the timebase.
++ * The 7500 and single-CPU G4 with Cuda opt in. Other loads use the timebase.
+  */
+ #define T2_BOOT_STEPS 200000U
+
+@@ -195,7 +195,8 @@
+     trace_mos6522_set_counter(1 + ti->index, val);
+     if (ti->index == 1) {
+         mos6522_cancel_boot_timer(s);
+-        if (s->t2_boot_cap_us && s->t2_boot_calib_left > 0 &&
++        if ((s->t2_boot_request || s->t2_boot_cap_us) &&
++            s->t2_boot_calib_left > 0 &&
+             (s->ier & T2_INT) && val == 0x030c && ti->frequency) {
+             uint32_t cap = muldiv64(s->t2_boot_cap_us, ti->frequency, 1000000);
+             if (s->t2_boot_request && s->coherent_timers &&
+--- a/hw/ppc/mac_pmac7500.c
++++ b/hw/ppc/mac_pmac7500.c
+@@ -21,6 +21,7 @@
+ #include "hw/pci-host/bandit.h"
+ #include "hw/ppc/mac_pmac7500.h"
+ #include "hw/ppc/ppc.h"
++#include "hw/ppc/mac-via-boot.h"
+ #include "hw/scsi/scsi.h"
+ #include "qemu/datadir.h"
+ #include "qemu/error-report.h"
+@@ -41,17 +42,6 @@
+     cpu_reset(CPU(cpu));
+     cpu_ppc_tb_reset(env);
+     env->nip = 0xFFF00100UL;
+-}
+-
+-static void pmac7500_boot_timer(void *opaque, bool enable)
+-{
+-    CPUState *cpu = opaque;
+-
+-    if (enable) {
+-        cpu_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
+-    } else {
+-        cpu_reset_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
+-    }
+ }
+
+ static void pmac7500_init(MachineState *machine)
+@@ -141,10 +131,7 @@
+     qdev_prop_set_bit(gc_dev, "swim3-stub", true);
+     qdev_prop_set_bit(gc_dev, "treq-on-tip-abort", true);
+     qdev_prop_set_uint32(gc_dev, "t2-boot-cap-us", 200);
+-    gc->cuda.mos6522_cuda.parent_obj.t2_boot_request = pmac7500_boot_timer;
+-    gc->cuda.mos6522_cuda.parent_obj.t2_boot_opaque = CPU(cpu);
+-    cpu->boot_timer_tick = mos6522_t2_boot_tick;
+-    cpu->machine_data = &gc->cuda.mos6522_cuda.parent_obj;
++    pmac_connect_boot_timer(cpu, &gc->cuda.mos6522_cuda.parent_obj);
+
+     {
+         DeviceState *escc = DEVICE(object_resolve_path_component(OBJECT(gc), "escc"));
+--- a/hw/ppc/mac_newworld.c
++++ b/hw/ppc/mac_newworld.c
+@@ -52,6 +52,7 @@
+ #include "qapi/error.h"
+ #include "exec/target_page.h"
+ #include "hw/ppc/ppc.h"
++#include "hw/ppc/mac-via-boot.h"
+ #include "hw/core/qdev-properties.h"
+ #include "hw/nvram/mac_nvram.h"
+ #include "hw/core/boards.h"
+@@ -416,7 +417,13 @@
+             qemu_allocate_irq(core99_pmu_wake, cpu, 0));
+     } else if (machine->smp.cpus == 1 && env->excp_model == POWERPC_EXCP_74xx) {
+         CUDAState *cuda = CUDA(object_resolve_path_component(macio, "cuda"));
+-
++        MOS6522State *via = &cuda->mos6522_cuda.parent_obj;
++
++        /* The guest can run out of iterations before a host timer fires.
++         * Keep the existing t2-hold opt-out and normal VIA clock. */
++        if (via->t2_hold) {
++            pmac_connect_boot_timer(cpu, via);
++        }
+         if (cuda->idle_irq_timer && cuda->idle_watchdog) {
+             env->track_external_irq = true;
+             cuda->last_external_irq_ms = &env->last_external_irq_ms;
+--- /dev/null
++++ b/include/hw/ppc/mac-via-boot.h
+@@ -0,0 +1,27 @@
++/* Shared Power Mac ROM startup calibration. SPDX-License-Identifier: GPL-2.0-or-later */
++#ifndef HW_PPC_MAC_VIA_BOOT_H
++#define HW_PPC_MAC_VIA_BOOT_H
++
++#include "hw/misc/mos6522.h"
++#include "target/ppc/cpu.h"
++
++static void pmac_boot_timer(void *opaque, bool enable)
++{
++    CPUState *cpu = opaque;
++
++    if (enable) {
++        cpu_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
++    } else {
++        cpu_reset_interrupt(cpu, CPU_INTERRUPT_PPC_BOOT_TIMER);
++    }
++}
++
++static inline void pmac_connect_boot_timer(PowerPCCPU *cpu, MOS6522State *via)
++{
++    via->t2_boot_request = pmac_boot_timer;
++    via->t2_boot_opaque = CPU(cpu);
++    cpu->boot_timer_tick = mos6522_t2_boot_tick;
++    cpu->machine_data = via;
++}
++
++#endif

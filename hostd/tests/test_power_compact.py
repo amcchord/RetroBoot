@@ -102,9 +102,17 @@ class FakeCompactQMP:
         self.alive = True
         self.quit_called = False
         self.exit_reason: str | None = None
-        self.desktop = _draw_compact_finder(spec.get("items"))
+        items = spec.get("items")
+        if spec["by1"] < 110:
+            items = [(18, 28), (43, 63), (79, 101), (116, 148), (162, 206)]
+        self.desktop = _draw_compact_finder(items)
         self.sp = finder._compact_layout(*self.desktop)["items"][-1]
         self.opened_menu: int | None = None
+        self.commands: list[str] = []
+
+    async def query_block(self):
+        return [{"device": f"floppy{i}", "inserted": {"ro": False}}
+                for i in range(self.spec.get("drives", 2))] + [{"device": "floppy2"}]
 
     async def execute(self, cmd: str, args: dict | None = None):
         if cmd == "quit":
@@ -148,6 +156,14 @@ class FakeCompactQMP:
                         elif self.spec.get("has_restart", True) and by1 >= 110 and by1 - 31 <= self.y <= by1 - 19:
                             self.alive = False
                             self.exit_reason = "guest-reset"
+                    if by1 < 110 and self.opened_menu in (1, 2):
+                        if self.opened_menu == 2 and abs(self.y - 123) < 8:
+                            self.commands.append("select")
+                        elif self.opened_menu == 1 and abs(self.y - 123) < 8:
+                            self.commands.append("close")
+                            self.spec["folder"] = False
+                        elif self.opened_menu == 1 and abs(self.y - 171) < 8:
+                            self.commands.append("eject")
                     self.opened_menu = None
         return {}
 
@@ -156,6 +172,32 @@ class FakeCompactQMP:
             return None
         if self.spec.get("modal"):
             return _draw_safe_switch_off_modal(self.desktop)
+        if self.spec.get("bridge") and not self.down and self.y < 19:
+            w, h, rgb = self.desktop
+            buf = bytearray(rgb)
+            _fill_rect(buf, w, 148, 6, 164, 14, 0)
+            return w, h, bytes(buf)
+        if (self.commands or self.spec.get("mounting")) and not self.down and not self.spec.get("folder"):
+            if self.spec.get("flashing", 0):
+                self.spec["flashing"] -= 1
+                return self.desktop
+            w, h, rgb = self.desktop
+            buf = bytearray(rgb)
+            count = self.spec.get("drives", 2)
+            visible = self.spec.get("visible", count) if self.commands else 1
+            for i in range(visible):
+                # Synthetic edges and fill regions, independent of disk position.
+                x, y = 370 + 60 * i, 150
+                _fill_rect(buf, w, x, y, x + 32, y + 32, 0)
+                _fill_rect(buf, w, x + 1, y, x + 30, y + 1, 255)
+                _fill_rect(buf, w, x + 1, y + 31, x + 31, y + 32, 255)
+                _fill_rect(buf, w, x + 5, y + 18, x + 27, y + 19, 255)
+                if "eject" in self.commands and i < self.spec.get("ejected", count):
+                    for col in range(x + 5, x + 27, 4):
+                        _fill_rect(buf, w, col, y + 10, col + 1, y + 30, 255)
+            if "eject" in self.commands and self.spec.get("disconnect"):
+                self.alive = False
+            return w, h, bytes(buf)
         if not self.down or self.opened_menu is None:
             return self.desktop
         items = finder._compact_layout(*self.desktop)["items"]
@@ -163,7 +205,17 @@ class FakeCompactQMP:
         bx1 = min(511, bx0 + 130)
         by1 = self.spec["by1"]
         hl = None
-        if self.opened_menu == len(items) - 1 and 20 <= self.y <= by1 - 2:
+        if by1 < 110 and self.opened_menu in (1, 2):
+            bx0, bx1, by1 = (33, 145, 182) if self.opened_menu == 1 else (69, 189, 166)
+            if self.spec.get("partial") and self.opened_menu == 1:
+                by1 -= 18
+            if self.opened_menu == 2 and abs(self.y - 123) < 8:
+                hl = (116, 132)
+            elif self.opened_menu == 1 and self.spec.get("folder") and abs(self.y - 123) < 8:
+                hl = (116, 132)
+            elif self.opened_menu == 1 and abs(self.y - 171) < 8:
+                hl = (164, 180)
+        elif self.opened_menu == len(items) - 1 and 20 <= self.y <= by1 - 2:
             hl = (max(20, self.y - 6), min(by1 - 1, self.y + 6))
         return _with_dropdown(
             self.desktop,
@@ -172,7 +224,7 @@ class FakeCompactQMP:
             bx1,
             by1,
             has_restart=self.spec.get("has_restart", True),
-            has_shutdown=by1 >= 110,
+            has_shutdown=self.spec["by1"] >= 110,
             invert_title=items[self.opened_menu],
             highlight_row=hl,
         )
@@ -226,12 +278,45 @@ class PowerCompactFlowTests(unittest.IsolatedAsyncioTestCase):
         return qmp, armed, ok, err
 
     async def test_system_1_1_quiesced_quit_on_shutdown_and_restart(self):
-        for kind in ("shutdown", "restart"):
-            qmp, armed, ok, err = await self._run({"by1": 90, "has_restart": False}, kind)
+        for kind, drives in (("shutdown", 1), ("restart", 2)):
+            qmp, armed, ok, err = await self._run(
+                {"by1": 90, "has_restart": False, "drives": drives, "flashing": 5}, kind)
             self.assertTrue(ok, err)
             self.assertIsNone(err)
             self.assertTrue(qmp.quit_called)
             self.assertTrue(armed)
+            self.assertEqual(qmp.commands, ["select", "eject"])
+            self.assertFalse(qmp.down)
+
+    async def test_system_1_1_missing_disk_does_not_eject_or_quit(self):
+        qmp, armed, ok, err = await self._run({"by1": 90, "visible": 1}, "shutdown")
+        self.assertEqual((ok, err), (False, "busy"))
+        self.assertEqual(qmp.commands, ["select"])
+        self.assertFalse(armed or qmp.quit_called or qmp.down)
+
+    async def test_system_1_1_waits_for_both_ejections(self):
+        qmp, armed, ok, err = await self._run({"by1": 90, "ejected": 1, "disconnect": True}, "shutdown")
+        self.assertEqual((ok, err), (False, "busy"))
+        self.assertEqual(qmp.commands, ["select", "eject"])
+        self.assertFalse(armed or qmp.quit_called or qmp.down)
+
+    async def test_system_1_1_closes_folders_before_ejecting_disks(self):
+        qmp, armed, ok, err = await self._run({"by1": 90, "folder": True}, "restart")
+        self.assertTrue(ok, err)
+        self.assertTrue(armed and qmp.quit_called)
+        self.assertEqual(qmp.commands, ["select", "close", "select", "eject"])
+
+    async def test_system_1_1_rejects_partial_file_menu(self):
+        qmp, armed, ok, err = await self._run({"by1": 90, "partial": True}, "shutdown")
+        self.assertEqual((ok, err), (False, "busy"))
+        self.assertEqual(qmp.commands, ["select"])
+        self.assertFalse(armed or qmp.quit_called or qmp.down)
+
+    async def test_system_1_1_moves_arrow_away_from_menu_titles(self):
+        qmp, armed, ok, err = await self._run({"by1": 90, "bridge": True}, "restart")
+        self.assertTrue(ok, err)
+        self.assertTrue(armed and qmp.quit_called)
+        self.assertEqual(qmp.commands, ["select", "eject"])
 
     async def test_system_3_2_shutdown_arms_clean_and_emits_reset(self):
         qmp, armed, ok, err = await self._run({"by1": 140, "has_restart": False}, "shutdown")
@@ -241,8 +326,9 @@ class PowerCompactFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(qmp.quit_called)
 
     async def test_floppy_mount_ignores_initial_clicks(self):
-        for clicks, expected in ((3, True), (4, False)):
-            qmp, armed, ok, err = await self._run({"by1": 90, "busy_clicks": clicks}, "shutdown")
+        for mounting, clicks, expected in ((False, 3, True), (False, 4, False), (True, 5, True), (True, 6, False)):
+            qmp, armed, ok, err = await self._run(
+                {"by1": 90, "busy_clicks": clicks, "mounting": mounting}, "shutdown")
             self.assertEqual(ok, expected)
             self.assertEqual(bool(armed), expected)
             self.assertEqual(qmp.quit_called, expected)
