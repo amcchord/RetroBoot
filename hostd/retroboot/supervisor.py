@@ -266,10 +266,9 @@ class Supervisor:
         self.corrupt_disk_recovery: dict | None = None  # failed pre-launch disk repair state (#48)
         self.manual_resize_notice: str | None = None    # Monitors mode blocking live RESIZE (#19)
         self._last_osx_frame: tuple[int, int, bytes] | None = None
-        # A 68k Mac's Restart is hostd's Shut Down and a new start (_restart_by_shutdown): set
-        # when hostd's own Return goes to the verified dialog, {session, mono}.  Independent of
-        # the request's intent, so a Shut Down Mac OS finishes after the request gave up (an
-        # application asked to save) still restarts.
+        # Some Macs and Windows restart by shutting down and starting again.
+        # Track the session separately from intent so a delayed shutdown (for
+        # example, after a save prompt) can still finish the requested restart.
         self.restart_by_shutdown: dict | None = None
         self.compact_clean_quit: str | None = None
         # A clean request that gave up while Mac OS was still shutting down (an application
@@ -1690,7 +1689,7 @@ class Supervisor:
             return
         reason = (msg.get("data") or {}).get("reason")
         if reason == "guest-shutdown" and self._restart_by_shutdown(session):
-            # A 68k Mac's Restart (Shut Down, then a new start): no black, as a guest-reset.
+            # Restart by shutdown skips the power-off screen, as a guest reset does.
             self.log.event("shutdown_seen", session=session, reason=reason, restart=True)
         elif reason == "guest-shutdown" and (self._late_stop(session) or {}).get("then") == "hold":
             # A Shut Down that keeps RetroBoot on, finished late: the panel follows, no black.
@@ -1943,7 +1942,7 @@ class Supervisor:
         self.log.event("late_stop_finished", session=session, purpose=late["purpose"], then=then,
                        after_s=round(mono() - late["mono"], 1))
         if then == "hold":
-            await self.app.panel.show_stopped("Mac OS is shut down.")
+            await self.app.panel.show_stopped(f"{self._guest_noun()} is shut down.")
             return
         if then == "resume":
             try:
@@ -2053,12 +2052,12 @@ class Supervisor:
         elif intent == "force-stop-poweroff":
             await self.poweroff("force-stop")
         elif intent == "force-stop-hold":
-            await self.app.panel.show_stopped("Mac OS was stopped.")
+            await self.app.panel.show_stopped(f"{self._guest_noun()} was stopped.")
         elif (reason == "guest-reset" and not compact_clean) or restart:
             await self.start_guest("guest-reset")
         elif reason == "guest-shutdown" or pippin_clean or compact_clean:
             if intent == "shutdown-hold":
-                await self.app.panel.show_stopped("Mac OS is shut down.")
+                await self.app.panel.show_stopped(f"{self._guest_noun()} is shut down.")
             elif intent == "shutdown-host":
                 await self.app.show_scene("black")      # the host job powers off or restarts next
             elif late:
@@ -2066,7 +2065,7 @@ class Supervisor:
             else:
                 await self.poweroff("guest-shutdown")
         elif code == 20:
-            await self.app.panel.show_stopped("Mac OS was stopped.")
+            await self.app.panel.show_stopped(f"{self._guest_noun()} was stopped.")
         else:
             if self.attempts < 2:
                 eid = await self.app.diagnostics.capture_evidence("guest_crash", f"emulator exited ({reason})",
@@ -3177,10 +3176,17 @@ class Supervisor:
                         await self.qmp.execute("quit")
                         dialog = True
                     elif winpc_m:
-                        from .winpc import profile_of
+                        if not self._session_alive(session) or not self.qmp.connected:
+                            raise QMPError("Windows control session disconnected")
+                        # ACPI can deliver SHUTDOWN before the QMP command returns.
                         if by_shutdown:
-                            self.restart_by_shutdown = session
-                        await power_winpc.request_shutdown(self.qmp, profile_of(self.machine))
+                            self.restart_by_shutdown = {"session": session, "mono": mono()}
+                        try:
+                            await power_winpc.request_shutdown(self.qmp, winpc.profile_of(self.machine))
+                        except BaseException:
+                            if by_shutdown and session == self.session:
+                                self.restart_by_shutdown = None
+                            raise
                         dialog = True
                     elif self.family == COMPACT_68K:
                         dialog = await self._compact_shutdown_ui(kind, job, session)
@@ -3196,7 +3202,7 @@ class Supervisor:
                             by_shutdown = False
                             self.restart_by_shutdown = None
                             dialog = await self._quadra_special_ui(kind, job, session)
-            except QMPError as exc:
+            except (QMPError, ConnectionError) as exc:
                 # QMP stopped answering (a frozen emulator): never an internal error.
                 self.log.event("clean_request_failed", session=self.session, why="qmp", error=str(exc))
                 raise self._clean_failure(purpose, "no-response")
@@ -3224,8 +3230,8 @@ class Supervisor:
                                       "resume": resume}
                     self.log.event("late_stop_armed", session=session, purpose=purpose, then=then)
                 raise self._clean_failure(purpose, "not-finished", poweroff)
-        except JobFailed:
-            if self.state == STOPPING:
+        except (JobFailed, asyncio.CancelledError):
+            if self.state == STOPPING and session == self.session:
                 self.state = prev_state
                 self.intent = None
             raise

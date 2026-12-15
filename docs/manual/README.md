@@ -1,6 +1,6 @@
-# RetroBoot 7.2.1 User Manual
+# RetroBoot 7.2.2 User Manual
 
-Welcome to the complete **RetroBoot 7.2.1** user manual. RetroBoot turns a spare x86-64 PC, Intel Mac, Raspberry Pi, or Planet Computers Gemini PDA into a dedicated classic Macintosh, **Apple / Bandai Pippin**, or **Windows PC (Windows 3.11 / 95 / 98)** appliance—no Linux experience or collector hardware required. Power on, hear a genuine classic Mac startup chime or watch the RetroBoot BIOS POST screen, and your chosen Mac OS desktop, Pippin Game Chooser, or Windows desktop takes over the screen.
+RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
 <table>
   <tr>
@@ -58,7 +58,13 @@ flowchart LR
 
 ---
 
-## Windows Deluxe downloads for RetroBoot 7.2.1
+## Changes in RetroBoot 7.2.2
+
+- [Windows](14-windows-311-95-98.md) waits for its shutdown controls to open and completes a restart after the guest exits. [Display](06-display-and-3d-graphics.md) limits the Windows desktop on large monitors.
+- [Remote Screen](09-web-management-and-remote-screen.md) retains the last complete picture across resolution changes and clears queued sound when muted. [Files](08-files-usb-and-printing.md) can mount an uploaded CD in a running guest.
+- [First start](04-first-start-and-mac-library.md#first-start-on-power-mac-7500) checks new Power Mac 7.6.1 and 8.1 downloads. Power Mac 7500 System 7.5.5 v2 fixes the recurring Energy Saver reminder. RetroBoot waits for the System 1.1 desktop and recognizes the Mac OS 8.1 Special menu and Panther’s pulsing buttons during shutdown.
+
+## Windows Deluxe downloads
 
 - **Windows 95 Deluxe v3** includes **Encarta 97**. **Windows 98 SE Deluxe v5** includes **Encarta 98**. Double-click Encarta on the desktop to read articles, play media or use MindMaze offline. [Using Encarta](14-windows-311-95-98.md#using-encarta).
 - **LEGO Island** on Windows 98 SE Deluxe v5 includes the sound fix. Open **Games → 3dfx 3D Games → LEGO Island**. If sound skips on an older disk, [install the sound update in Windows](14-windows-311-95-98.md#lego-island-sound).

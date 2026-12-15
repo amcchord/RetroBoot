@@ -13,6 +13,7 @@ import { h, formatBytes, plural, uid } from './util.js';
 import { button, dialog, toast, progressBar, docWindow } from './ui.js';
 import { store, refreshSettings, refreshStatus, guestRunning, pollFast } from './store.js';
 import { track } from './jobs.js';
+import { osName } from './theme.js';
 import { fileIcon, iconForName } from './fileicons.js';
 
 (function stylesheet() {
@@ -252,7 +253,7 @@ async function optionsSheet({ dest, tops, conflicts, share }) {
       return h('div', { class: 'dlg-section' }, h('h3', null, `Disc image ${q(f.name)}`), h('div', { class: 'radio-row', role: 'radiogroup' }, mount.el, copy.el));
     });
     sections.push(...rows);
-    if (cds.length > 1) sections.push(h('p', { class: 'dlg-option-hint' }, 'Mac OS has one CD-ROM drive, so only one disc goes in it.'));
+    if (cds.length > 1) sections.push(h('p', { class: 'dlg-option-hint' }, 'Choose one disc for the CD-ROM drive.'));
   }
   let textBox = null;
   if (texts.length) {
@@ -623,8 +624,8 @@ async function afterCopy(batch) {
     // The Finder doesn't look at an open window of this volume again by itself (classicvirtio
     // reports no folder dates; web/reports/webfiles-2026-10-11.md), so say how to see new items.
     const later = guestRunning()
-      ? ` If ${q(shareState.volume)} is already open in Mac OS, close its window and open it again to see ${one ? 'it' : 'them'}.`
-      : ` Mac OS shows ${one ? 'it' : 'them'} in ${q(shareState.volume)} when it starts.`;
+      ? ` If ${q(shareState.volume)} is already open in ${osName()}, close its window and open it again to see ${one ? 'it' : 'them'}.`
+      : ` ${osName()} shows ${one ? 'it' : 'them'} in ${q(shareState.volume)} when it starts.`;
     toast(`Copied ${what} to ${q(batch.dest.label)}.${notes}${later}`, { level: 'ok', timeout: 7000 });
   }
   const cd = ok.find((i) => i.kind === 'cd');

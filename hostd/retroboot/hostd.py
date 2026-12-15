@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import __version__, audio, schema
-from .guestprep import UNAVAILABLE, GuestPrep, laptop_disk_defaults
+from .guestprep import UNAVAILABLE, GuestPrep, catalog_disk_defaults
 from .airport import AirPort, prep_options as airport_prep_options
 from .apply import ApplyEngine
 from .battery import Battery
@@ -978,7 +978,7 @@ class Hostd:
         if disp.get("mode"):
             w, h = int(disp["mode"][0]), int(disp["mode"][1])
             # The presenter reports the scale in effect; compute it for older presenters.
-            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"])
+            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"], family)
             if dpolicy.presenter_pixel_scale(w, h, applied["display.pixel_scale"], family) != \
                     applied["display.pixel_scale"]:
                 # a 68k Mac's 512 x 384 at 2x: the presenter's grid stays 1x, the Mac's pixels are 2x
@@ -1706,7 +1706,7 @@ class Hostd:
                                             expected_guest_os=entry.get("guestOS") if spec["source"] == "catalog" else None,
                                             os_build=entry.get("osBuild") if spec["source"] == "catalog" else None,
                                             family_override=spec.get("family"),
-                                            prepare_disk=laptop_disk_defaults(self, source))
+                                            prepare_disk=catalog_disk_defaults(self, source))
                 m = self.machines.get(mid)
                 if m is None:
                     raise JobFailed("The imported machine's settings could not be read.", None, "invalid_machine")

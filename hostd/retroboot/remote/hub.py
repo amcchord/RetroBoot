@@ -592,7 +592,8 @@ class RemoteScreen:
         x, y, gen = msg.get("x"), msg.get("y"), msg.get("gen")
         if not all(isinstance(n, int) and not isinstance(n, bool) for n in (x, y, gen)):
             return False
-        if not (0 <= x < 8192 and 0 <= y < 8192):
+        s = self.surface
+        if s is None or not s.picture or gen != s.gen or not (0 <= x < s.w and 0 <= y < s.h):
             return False
         self.tap.pointer(gen, x, y)
         return True
@@ -671,9 +672,12 @@ class RemoteScreen:
             b, down = msg.get("b"), msg.get("down")
             if b not in (0, 1, 2) or not isinstance(down, bool):
                 return
-            if "x" in msg:
+            if "x" in msg or "y" in msg or "gen" in msg:
                 v.pending_move = None
-                self._pointer(v, msg)
+                # The presenter handles motion and buttons separately. Don't
+                # press at its last position if this picture has been replaced.
+                if not self._pointer(v, msg) and down:
+                    return
             if down:
                 v.buttons.add(b)
             else:
@@ -683,8 +687,10 @@ class RemoteScreen:
             dy = msg.get("dy")
             if not isinstance(dy, int) or isinstance(dy, bool) or dy == 0:
                 return
-            if "x" in msg:
-                self._pointer(v, msg)
+            if "x" in msg or "y" in msg or "gen" in msg:
+                v.pending_move = None
+                if not self._pointer(v, msg):
+                    return
             b = 3 if dy < 0 else 4
             for _ in range(min(abs(dy), 10)):
                 self.tap.button(b, True)

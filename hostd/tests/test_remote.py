@@ -431,6 +431,24 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s["view"], "guest")
 
     # -- input -------------------------------------------------------------------
+    async def test_resize_drops_old_clicks_but_releases_held_buttons(self):
+        ws = await self.open()
+        s = await self.recv(ws, "surface")
+        rem = self.fp.remote
+        here = {"x": 10, "y": 15, "gen": s["gen"]}
+        stale = dict(here, gen=s["gen"] + 1)
+        await ws.send_json({"t": "button", "b": 0, "down": True, **here})
+        await ws.send_json({"t": "button", "b": 0, "down": False, **stale})
+        for pos in [stale, dict(here, x=s["w"]), dict(here, y=s["h"])]:
+            await ws.send_json({"t": "move", **pos})
+            await ws.send_json({"t": "button", "b": 2, "down": True, **pos})
+            await ws.send_json({"t": "button", "b": 2, "down": False, **pos})
+            await ws.send_json({"t": "wheel", "dy": 1, **pos})
+        await ws.send_json({"t": "move", **dict(here, x=11)})
+        await self.wait(lambda: rem.pointers and rem.pointers[-1][1] == 11, "last move")
+        self.assertEqual(rem.buttons, [(0, True), (0, False)])
+        self.assertEqual(rem.pointers, [(s["gen"], 10, 15), (s["gen"], 11, 15)])
+
     async def test_input_routing(self):
         ws = await self.open(platform="mac")
         s = await self.recv(ws, "surface")

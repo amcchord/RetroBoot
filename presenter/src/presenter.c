@@ -1769,10 +1769,18 @@ static void present_timer_fn(void *data) { (void)data; }
 #define RESIZE_SETTLE_MS 2000
 #define RESIZE_MAX_ATTEMPTS 4
 
+static void target_for_frame(struct presenter *p, int w, int h, int s, int *gw, int *gh)
+{
+    if (p->guest_family == RB_FAMILY_WINPC)
+        rb_winpc_guest_size(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
+    else
+        rb_guest_size_for(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
+}
+
 static void guest_target_size(struct presenter *p, int *w, int *h)
 {
     /* configured classic sizes turn on their side on a portrait frame */
-    rb_guest_size_for(p->W, p->H, p->s, p->guest_w_cfg, p->guest_h_cfg, w, h);
+    target_for_frame(p, p->W, p->H, p->s, w, h);
 }
 
 static void send_resize(struct presenter *p, const char *why)
@@ -1910,7 +1918,7 @@ static void fit_mirror_mode(struct presenter *p, struct rb_output *h);
 
 static void setup_grid(struct presenter *p)
 {
-    p->s = rb_effective_scale(p->W, p->H, p->pixel_req);
+    p->s = rb_guest_scale(p->W, p->H, p->pixel_req, p->guest_family == RB_FAMILY_WINPC);
     p->lw = (p->W + p->s - 1) / p->s;
     p->lh = (p->H + p->s - 1) / p->s;
     /* The checkerboard's pattern pixel: GRUB's (retroboot.checker_scale) as
@@ -2122,7 +2130,7 @@ static void set_pixel_scale(struct presenter *p, int req)
         tl_add(p, "display_config", "pixel_scale %d (no display yet)", req);
         return;
     }
-    if (rb_effective_scale(p->W, p->H, req) != old_s) {
+    if (rb_guest_scale(p->W, p->H, req, p->guest_family == RB_FAMILY_WINPC) != old_s) {
         setup_grid(p);
         p->panel_force = true;
         if (p->view == VIEW_CHECKER || p->view == VIEW_PANEL)
@@ -2210,7 +2218,8 @@ static void set_rotation(struct presenter *p, int rot)
     /* The frame and guest target under the new rotation. */
     int nw, nh, tw, th;
     rb_rotated_size(rb_rotation_add(p->out.panel_rot, rot), p->out.w, p->out.h, &nw, &nh);
-    rb_guest_size_for(nw, nh, rb_effective_scale(nw, nh, p->pixel_req), p->guest_w_cfg, p->guest_h_cfg, &tw, &th);
+    int ns = rb_guest_scale(nw, nh, p->pixel_req, p->guest_family == RB_FAMILY_WINPC);
+    target_for_frame(p, nw, nh, ns, &tw, &th);
     if (p->view == VIEW_GUEST && guest_visible_ok(p) && p->content.detected &&
         (tw != p->guest.width || th != p->guest.height)) {
         p->rot_deferred = true;
@@ -5306,8 +5315,11 @@ static void apply_pippin_config(struct presenter *p, const struct rb_set_config_
     }
     if (cfg->has_guest_family && cfg->guest_family != p->guest_family) {
         int prev_style = effective_startup_style(p);
+        bool was_winpc = p->guest_family == RB_FAMILY_WINPC;
         p->guest_family = cfg->guest_family;
         p->ptr.winpc = p->guest_family == RB_FAMILY_WINPC;
+        if (was_winpc != p->ptr.winpc)
+            set_pixel_scale(p, p->pixel_req);
         if (p->gamepad_mode != RB_GAMEPAD_PIPPIN && p->guest_family != RB_FAMILY_PIPPIN && p->pippin_kbd_mask) {
             memset(p->pippin_fwd, 0, sizeof p->pippin_fwd);
             p->pippin_kbd_mask = 0;
@@ -5948,6 +5960,10 @@ int rb_presenter_main(const struct rb_opts *opts)
     p->guest_h_cfg = p->boot.guest_h;
     p->ind_cfg = p->boot.progress == 1;
     p->startup_style = p->boot.style;
+    if (p->startup_style == RB_STARTUP_WINPC) {
+        p->guest_family = RB_FAMILY_WINPC;
+        p->ptr.winpc = true;
+    }
     p->bios = p->boot.bios;
     p->ui_theme = (p->startup_style == RB_STARTUP_WINPC) ? RBUI_THEME_WIN98 : RBUI_THEME_PLATINUM;
     rb_icon_art_builtin(&p->art);

@@ -15,10 +15,13 @@ import helpers  # noqa: F401
 from retroboot import catalogs, guestnet, guestprep, machines, platform, pointer, power_winpc, schema, startup, winpc
 from retroboot.config import Config, Paths
 from retroboot.hostd import Hostd
+from retroboot.jobs import JobFailed
 from retroboot.machines import WINPC, WIN_SCHEMA, LaunchOptions, Machine, MachineError, MachineRegistry, build_argv, launch_spec
 from retroboot.panel.controller import MacOptions, NewBlankDisk, Panel, RetroBootWindow, StartupDisk
 from retroboot.panel.oobe import ChooseSystemScreen
 from retroboot.panel.win_oobe import WinEditionPickerScreen, WinInstallProgressScreen, WinWelcomeScreen, WinWizardState
+from retroboot.qmp import QMPError
+from retroboot.supervisor import Supervisor
 from retroboot.win_share import (
     CMD_CHECK_DIRECTORY,
     CMD_CLOSE,
@@ -140,6 +143,93 @@ class FakeQmp:
 
     async def tap_key(self, qcode: str, hold_s: float = 0.1):
         self.calls.append(("tap_key", qcode))
+
+
+class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        app = SimpleNamespace(
+            cfg=SimpleNamespace(guest_content_timeout=1, clean_stop_timeout=1), paths=None,
+            lifecycle=mock.Mock(), stopping=False, cpuplace=mock.Mock(),
+            panel=mock.AsyncMock(), show_scene=mock.AsyncMock(), keys=mock.AsyncMock(),
+        )
+        sup = self.sup = Supervisor(app)
+        sup.state, sup.session, sup.family = "running", "pc1", WINPC
+        sup.machine = SimpleNamespace(osx=False, winpc=True, guest_os="win98", set_state=mock.Mock())
+        sup.content_seen = True
+        sup.qmp = mock.AsyncMock(connected=True)
+        sup._sync_cpu_limit = mock.AsyncMock()
+        sup._release_cd_drives = mock.AsyncMock()
+        sup.start_guest = mock.AsyncMock()
+        sup.wait_started = mock.AsyncMock(return_value={"session": "pc2"})
+        sup.poweroff = mock.AsyncMock()
+        self.job = mock.Mock(id="request")
+
+    async def finish_shutdown(self, *args):
+        self.sup._on_qmp_event("pc1", {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}})
+        await self.sup._on_exit({"reason": "guest-shutdown", "code": 0})
+
+    async def test_restart_routes_shutdown_event_and_exit_to_one_new_session(self):
+        sup = self.sup
+        # The shutdown event can arrive while the power request is in flight.
+        sup.qmp.execute.side_effect = self.finish_shutdown
+        result = await sup.job_clean(self.job, "restart", False)
+        self.assertEqual(result["session"], "pc2")
+        self.assertTrue(result["exit"]["restart_by_shutdown"])
+        sup.start_guest.assert_awaited_once_with("guest-reset")
+        sup.app.show_scene.assert_awaited_once_with("guest", reveal="now")
+        sup.poweroff.assert_not_awaited()
+        self.assertIsNone(sup.restart_by_shutdown)
+
+    async def test_restart_send_failure_clears_intent(self):
+        sup = self.sup
+        sup.qmp.execute.side_effect = QMPError("disconnected")
+        with self.assertRaises(JobFailed) as error:
+            await sup.job_clean(self.job, "restart", False)
+        self.assertEqual(error.exception.code, "guest_unresponsive")
+        self.assertIsNone(sup.restart_by_shutdown)
+        self.assertIsNone(sup.intent)
+        self.assertEqual(sup.state, "running")
+
+    async def test_late_restart_is_session_bound_and_replaced_by_shutdown(self):
+        sup = self.sup
+        sup.cfg.clean_stop_timeout = .01
+        with self.assertRaises(JobFailed):
+            await sup.job_clean(self.job, "restart", False)
+        self.assertTrue(sup._restart_by_shutdown("pc1"))
+        self.assertFalse(sup._restart_by_shutdown("pc2"))
+        sup.qmp.execute.side_effect = self.finish_shutdown
+        await sup.job_clean(self.job, "shutdown", False)
+        sup.app.panel.show_stopped.assert_awaited_once_with("Windows is shut down.")
+        sup.start_guest.assert_not_awaited()
+        sup.poweroff.assert_not_awaited()
+
+    async def test_disconnected_control_does_not_leave_windows_stopping(self):
+        sup = self.sup
+        sup.qmp.connected = False
+        with self.assertRaises(JobFailed):
+            await sup.job_clean(self.job, "restart", False)
+        self.assertEqual(sup.state, "running")
+        self.assertIsNone(sup.restart_by_shutdown)
+        sup.qmp.execute.assert_not_awaited()
+
+    async def test_cancelled_restart_during_send_forgets_pending_restart(self):
+        sup = self.sup
+        sup.qmp.execute.side_effect = asyncio.CancelledError
+        with self.assertRaises(asyncio.CancelledError):
+            await sup.job_clean(self.job, "restart", False)
+        self.assertEqual(sup.state, "running")
+        self.assertIsNone(sup.intent)
+        self.assertIsNone(sup.restart_by_shutdown)
+
+    async def test_late_shutdown_holds_at_the_windows_panel(self):
+        sup = self.sup
+        sup.cfg.clean_stop_timeout = .01
+        with self.assertRaises(JobFailed):
+            await sup.job_clean(self.job, "shutdown", False)
+        await self.finish_shutdown()
+        sup.app.panel.show_stopped.assert_awaited_once_with("Windows is shut down.")
+        sup.start_guest.assert_not_awaited()
+        sup.poweroff.assert_not_awaited()
 
 
 class WinpcBackendTests(unittest.TestCase):
@@ -386,17 +476,23 @@ class WinpcBackendTests(unittest.TestCase):
             self.assertIn(("execute", "system_powerdown", None), qmp.calls)
 
             qmp.calls.clear()
-            with mock.patch("retroboot.power_winpc.KEY_DELAY_S", 0.0):
+            with mock.patch("retroboot.power_winpc.asyncio.sleep",
+                            side_effect=lambda seconds: qmp.calls.append(("sleep", seconds))):
                 r95 = await power_winpc.request_shutdown(qmp, "win95")
             self.assertEqual(r95["method"], "start_menu_apm")
-            self.assertIn(("send_key", ("ctrl", "esc")), qmp.calls)
-            self.assertIn(("tap_key", "u"), qmp.calls)
+            self.assertEqual(qmp.calls, [
+                ("send_key", ("ctrl", "esc")), ("sleep", 1.2),
+                ("tap_key", "u"), ("sleep", 0.25), ("tap_key", "ret"),
+            ])
 
             qmp.calls.clear()
-            with mock.patch("retroboot.power_winpc.KEY_DELAY_S", 0.0):
+            with mock.patch("retroboot.power_winpc.asyncio.sleep",
+                            side_effect=lambda seconds: qmp.calls.append(("sleep", seconds))):
                 r311 = await power_winpc.request_shutdown(qmp, "win311")
             self.assertEqual(r311["method"], "progman_alt_f4")
-            self.assertIn(("send_key", ("alt", "f4")), qmp.calls)
+            self.assertEqual(qmp.calls, [
+                ("send_key", ("alt", "f4")), ("sleep", 1.2), ("tap_key", "ret"),
+            ])
 
             qmp.calls.clear()
             cad = await power_winpc.send_ctrl_alt_del(qmp)
@@ -1106,6 +1202,25 @@ class WinpcBackendTests(unittest.TestCase):
 
         asyncio.run(run())
 
+    def test_winpc_guest_sizes_follow_desktop_driver_limits(self):
+        from retroboot import display
+
+        for mode, scale, size, target in (
+                ((3840, 2160), "1", "auto", (1920, 1080)),
+                ((3840, 2160), "1", "3840x2160", (1920, 1080)),
+                ((3840, 2160), "auto", "auto", (960, 540)),
+                ((2160, 3840), "1", "auto", (1080, 1920)),
+                ((1080, 1920), "auto", "auto", (1080, 1920)),
+                ((768, 1024), "1", "800x600", (800, 600)),
+                ((768, 1024), "1", "1024x768", (768, 1024)),
+                ((480, 800), "1", "auto", (640, 800)),
+                ((2560, 1600), "1", "auto", (2560, 1600)),
+                ((3200, 1800), "1", "auto", (1600, 900))):
+            with self.subTest(mode=mode, scale=scale, size=size):
+                self.assertEqual(display.guest_geometry({"mode": mode}, size, scale, WINPC), target)
+        self.assertIn("Windows", display.unavailable_reason(3840, 2160, 1, WINPC))
+        self.assertEqual(display.guest_geometry({"mode": [3840, 2160]}, "auto", "1"), (3840, 2160))
+
     def test_winpc_vgamem_and_rb_display_device(self):
         td, root = helpers.scratch()
         with td:
@@ -1123,6 +1238,11 @@ class WinpcBackendTests(unittest.TestCase):
             # Auto geometry uses presenter display mode
             argv_auto = build_argv(m98, schema.defaults(), paths, {"mode": [1920, 1080]}, LaunchOptions())
             self.assertIn("rb-display,id=rbdisp,width=960,height=540", argv_auto)
+
+            # Saved 1x from a smaller monitor must also be safe on cold boot.
+            saved = {**schema.defaults(), "display.pixel_scale": "1"}
+            argv_4k = build_argv(m98, saved, paths, {"mode": [3840, 2160]}, LaunchOptions())
+            self.assertIn("rb-display,id=rbdisp,width=1920,height=1080", argv_4k)
 
             # win311 does not attach rb-display
             argv311 = build_argv(m311, settings, paths, {"mode": [1920, 1080]}, LaunchOptions())

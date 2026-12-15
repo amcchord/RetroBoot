@@ -45,6 +45,15 @@ BUTTONS = (
     ((154, 75, 198, 90), "dark", "3e71222e38df3410f472988b3baab80be691f09c5993507fb8d70fab2fe8f0f9"),
 )
 
+# The blue default button pulses while the alert is open. Panther 7W98
+# changes two edge pixels in the Shut Down label as it pulses. Only these
+# measured masks qualify, with the same question and Panther Cancel label.
+PANTHER_SHUT_DOWN = (
+    BUTTONS[0][2],
+    "7b02f60f8ed60dffff6170b5bee85e61becd1f2275fb345e37a2a4fca5ccc7b6",
+    "2991e286b7dfd450096cb95327c7bf8b9691e4189cad45cf98d925aaeb2f900d",
+)
+
 # Panther 10.3.9/7W98 uses the same measured text and alert geometry, with
 # its own Aqua Apple-menu highlight and striped selection background.
 REFERENCES = {
@@ -62,8 +71,8 @@ REFERENCES = {
          *SHARED[1:]),
         (SELECTED[0], (SELECTED[1][0], "blue",
                        "e9be69478cad544430d39b29ef193ea55b50e29ee9e2df68edbaa1f895a37514")),
-        (BUTTONS[0], (BUTTONS[1][0], "dark",
-                      "81181007aa2a9836039635e99ea607dc04d4f1898e1a3d2386629a082b02e418")),
+        ((BUTTONS[0][0], "dark", PANTHER_SHUT_DOWN),
+         (BUTTONS[1][0], "dark", "81181007aa2a9836039635e99ea607dc04d4f1898e1a3d2386629a082b02e418")),
     ),
 }
 
@@ -139,8 +148,12 @@ def _box_diff_stats(width: int, height: int, before: bytes, current: bytes,
     total = (x1 - x0) * (y1 - y0)
     for y in range(y0, y1):
         row = y * width * 3
-        for x in range(x0, x1):
-            off = row + x * 3
+        start, stop = row + x0 * 3, row + x1 * 3
+        # The desktop outside the menu is usually still. Compare its rows
+        # in native code before doing any per-pixel work on the event loop.
+        if before[start:stop] == current[start:stop]:
+            continue
+        for off in range(start, stop, 3):
             if (abs(before[off] - current[off]) + abs(before[off + 1] - current[off + 1]) +
                     abs(before[off + 2] - current[off + 2])) > threshold:
                 changed += 1
@@ -154,10 +167,10 @@ def detect_menu_opened(width: int, height: int, before: bytes, current: bytes) -
     if before == current:
         return False
     menu_changed, menu_total = _box_diff_stats(width, height, before, current, (0, 22, min(260, width), min(340, height)))
-    rest_changed, rest_total = _box_diff_stats(width, height, before, current, (min(300, width), 22, width, height))
-    if menu_total == 0 or menu_changed < 300:
+    if menu_total == 0 or menu_changed < 300 or menu_changed / menu_total < 0.03:
         return False
-    return (menu_changed / menu_total) >= 0.03 and (rest_total == 0 or (rest_changed / rest_total) < 0.20)
+    rest_changed, rest_total = _box_diff_stats(width, height, before, current, (min(300, width), 22, width, height))
+    return rest_total == 0 or rest_changed / rest_total < 0.20
 
 
 def detect_menu_selection_moved(width: int, height: int, prev_menu: bytes, current: bytes) -> bool:
@@ -167,8 +180,10 @@ def detect_menu_selection_moved(width: int, height: int, prev_menu: bytes, curre
     if prev_menu == current:
         return False
     changed, total = _box_diff_stats(width, height, prev_menu, current, (4, 180, min(250, width), min(340, height)))
+    if not total or changed < 80:
+        return False
     rest_changed, rest_total = _box_diff_stats(width, height, prev_menu, current, (min(300, width), 22, width, height))
-    return total > 0 and changed >= 80 and (rest_total == 0 or (rest_changed / rest_total) < 0.15)
+    return rest_total == 0 or rest_changed / rest_total < 0.15
 
 
 def detect_confirmation_dialog(width: int, height: int, before: bytes, current: bytes) -> bool:
@@ -194,18 +209,31 @@ def detect_confirmation_dialog(width: int, height: int, before: bytes, current: 
     return center_total > 0 and center_changed >= 2000 and (edge_total == 0 or (edge_changed / edge_total) < 0.25)
 
 
+_DARK_CHANNEL = bytes(value < 96 for value in range(256))
+
+
 def _mask(width: int, height: int, rgb: bytes, box: tuple, kind: str) -> bytes | None:
     x0, y0, x1, y1 = box
-    if x0 < 0 or y0 < 0 or x1 > width or y1 > height:
+    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height) or len(rgb) != width * height * 3:
         return None
     data = bytearray()
+    if kind == "dark":
+        # The alert search covers a full-height stripe. Translate each
+        # channel to 0 or 1 and AND the three packed rows, preserving one
+        # byte per pixel (including trailing zeros) for the reference hash.
+        for y in range(y0, y1):
+            start = (y * width + x0) * 3
+            row = rgb[start:start + (x1 - x0) * 3].translate(_DARK_CHANNEL)
+            r = int.from_bytes(row[0::3], "little")
+            g = int.from_bytes(row[1::3], "little")
+            b = int.from_bytes(row[2::3], "little")
+            data.extend((r & g & b).to_bytes(x1 - x0, "little"))
+        return bytes(data)
     for y in range(y0, y1):
         for x in range(x0, x1):
             offset = (y * width + x) * 3
             r, g, b = rgb[offset], rgb[offset + 1], rgb[offset + 2]
-            if kind == "dark":
-                data.append(r < 96 and g < 96 and b < 96)
-            elif kind == "black":
+            if kind == "black":
                 data.append(r < 16 and g < 16 and b < 16)
             elif kind == "light":
                 data.append(r > 220 and g > 220 and b > 220)

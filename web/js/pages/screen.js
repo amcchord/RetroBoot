@@ -116,6 +116,7 @@ export function render() {
       if (state !== 'live') {
         audioOn = false;
         mutePending = false;
+        audioSink.flush();
       }
       if (state === 'refused') overlay = refusedOverlay(detail);
       else if (state === 'insecure') overlay = insecureOverlay();
@@ -124,7 +125,7 @@ export function render() {
     },
     onMessage: (msg) => onMessage(msg),
     onFrame: (frame, at) => input.frameDrawn(frame, at),
-    onAudio: (frame) => { if (audioOn) audioSink.feed(frame); },
+    onAudio: (frame) => { if (audioOn && !privateNow) audioSink.feed(frame); },
     onResize: () => layout(),
   });
   const swapPref = pref(SWAP_KEY, null);
@@ -385,7 +386,10 @@ export function render() {
       case 'state':
         if ('private' in msg) privateNow = !!msg.private;
         if ('display' in msg) displayDown = msg.display === 'unavailable';
-        if (privateNow) input.releaseAll();
+        if (privateNow) {
+          input.releaseAll();
+          audioSink.flush();
+        }
         break;
       case 'typing':
         typing = msg.state === 'running' ? msg : null;

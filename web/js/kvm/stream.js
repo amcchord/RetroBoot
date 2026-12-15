@@ -38,14 +38,13 @@ async function inflate(bytes) {
 
 /** BGRX rows (little-endian XRGB8888) -> ImageData (RGBA). */
 function bgrxToImage(bytes, w, h) {
-  const img = new ImageData(w, h);
-  const src = new Uint32Array(bytes.buffer, bytes.byteOffset, w * h);
-  const dst = new Uint32Array(img.data.buffer);
-  for (let i = 0; i < src.length; i++) {
-    const v = src[i];
-    dst[i] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff);
+  // inflate() gives this tile its own buffer. Reuse it for the canvas.
+  const pixels = new Uint32Array(bytes.buffer, bytes.byteOffset, w * h);
+  for (let i = 0; i < pixels.length; i++) {
+    const v = pixels[i];
+    pixels[i] = 0xff000000 | ((v & 0xff) << 16) | (v & 0xff00) | ((v >>> 16) & 0xff);
   }
-  return img;
+  return new ImageData(new Uint8ClampedArray(bytes.buffer, bytes.byteOffset, bytes.byteLength), w, h);
 }
 
 export function parseFrame(buf) {
@@ -73,7 +72,8 @@ export function parseAudioFrame(buf) {
   if (dv.byteLength < 6 || dv.getUint8(0) !== AUDIO_MAGIC) return null;
   const sampleRate = dv.getUint32(1, false);
   const channels = dv.getUint8(5);
-  if (!sampleRate || !channels || channels > 8) return null;
+  if (sampleRate < 8000 || sampleRate > 96000 || !channels || channels > 8 ||
+      (dv.byteLength - 6) % (channels * 2)) return null;
   const sampleFrames = Math.floor((dv.byteLength - 6) / (channels * 2));
   if (sampleFrames <= 0) return null;
   return { sampleRate, channels, sampleFrames, dv, offset: 6 };
@@ -85,6 +85,7 @@ export class WebAudioSink {
     this.ctx = null;
     this.gain = null;
     this.enabled = false;
+    this.sources = new Set();
     this.nextTime = 0;
   }
 
@@ -103,9 +104,21 @@ export class WebAudioSink {
     return true;
   }
 
+  flush() {
+    // Suspending the context also freezes its clock. Stop future sources
+    // explicitly so they cannot play alongside new audio when it resumes.
+    for (const src of this.sources) {
+      src.onended = null;
+      src.stop();
+      src.disconnect();
+    }
+    this.sources.clear();
+    this.nextTime = 0;
+  }
+
   disable() {
     this.enabled = false;
-    this.nextTime = 0;
+    this.flush();
     if (this.gain && this.ctx && this.ctx.state !== 'closed') {
       this.gain.gain.value = 0;
     }
@@ -126,17 +139,20 @@ export class WebAudioSink {
       }
     }
     const now = this.ctx.currentTime;
-    if (this.nextTime < now || this.nextTime > now + 0.35) this.nextTime = now + 0.04;
+    if (this.nextTime > now + 0.35) this.flush();
+    if (!this.nextTime || this.nextTime < now) this.nextTime = now + 0.04;
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.gain);
+    src.onended = () => this.sources.delete(src);
     src.start(this.nextTime);
+    this.sources.add(src);
     this.nextTime += buf.duration;
   }
 
   destroy() {
     this.enabled = false;
-    this.nextTime = 0;
+    this.flush();
     if (this.ctx && this.ctx.state !== 'closed') {
       this.ctx.close().catch(() => {});
     }
@@ -162,7 +178,7 @@ export class ScreenStream {
     this.onFrame = onFrame || (() => {});
     this.onResize = onResize || (() => {});
     this.onAudio = onAudio || (() => {});
-    this.resizeTo = null;     // a new picture size, applied with that picture's first frame
+    this.awaitingPicture = true;
     this.source = source;
     this.platform = browserPlatform();
     this.swap = null;
@@ -240,6 +256,9 @@ export class ScreenStream {
     clearTimeout(this.timer);
     this.timer = null;
     if (this.ws) return; // one socket at a time (a retry timer or a session refresh may race start())
+    this.surface = null;
+    this.awaitingPicture = true;
+    this.queue = Promise.resolve();
     this.setState(this.retry ? 'reconnecting' : 'connecting');
     let ws;
     try {
@@ -270,7 +289,7 @@ export class ScreenStream {
           if (this.audioWanted) this.send({ t: 'audio', on: true });
           this.setState('live', msg);
         } else if (msg.t === 'surface') {
-          this.queue = this.queue.then(() => this.applySurface(msg));
+          this.queue = this.queue.then(() => { if (ws === this.ws) this.applySurface(msg); });
         } else if (msg.t === 'error') {
           refused = msg;
         }
@@ -283,9 +302,16 @@ export class ScreenStream {
         return;
       }
       const frame = parseFrame(ev.data);
-      if (!frame) return;
+      if (!frame) {
+        ws.close(4000, 'invalid frame');
+        return;
+      }
       this.stats.bytes += ev.data.byteLength;
-      this.queue = this.queue.then(() => this.draw(frame, ws)).catch(() => {});
+      this.queue = this.queue.then(() => this.draw(frame, ws)).catch(() => {
+        // A later damage rectangle cannot rebuild a missing tile. Reconnect
+        // to request a full picture, leaving the last good canvas in place.
+        if (ws === this.ws) ws.close(4000, 'frame decode failed');
+      });
     };
     ws.onclose = (ev) => {
       if (ws !== this.ws) return;
@@ -332,30 +358,36 @@ export class ScreenStream {
    */
   applySurface(s) {
     this.surface = s;
-    this.resizeTo = s.w > 0 && s.h > 0 && (this.canvas.width !== s.w || this.canvas.height !== s.h) ? s : null;
+    this.awaitingPicture = true;
   }
 
   /** Draw one frame, then acknowledge it on the socket it came from (never on a newer one). */
   async draw(frame, ws) {
-    const current = () => this.surface && frame.gen === this.surface.gen;
+    const current = () => ws === this.ws && ws.readyState === WebSocket.OPEN &&
+      this.surface?.w > 0 && this.surface.h > 0 && frame.gen === this.surface.gen;
     let drawn = false;
     const decoded = [];
     try {
       if (current()) {
         // Decode every tile first, then resize (a new picture's first frame) and paint in one
         // step: the page never shows a cleared or half-painted canvas.
+        if (!frame.tiles.length) throw new Error('Empty picture');
         for (const t of frame.tiles) {
+          if (!current()) return;
+          if (!t.w || !t.h || t.x + t.w > this.surface.w || t.y + t.h > this.surface.h) throw new Error('Invalid rectangle');
           if (t.enc === ENC_ZLIB) {
             const raw = await inflate(t.data);
-            if (raw.byteLength >= t.w * t.h * 4) decoded.push({ t, img: bgrxToImage(raw, t.w, t.h) });
+            if (raw.byteLength !== t.w * t.h * 4) throw new Error('Invalid tile length');
+            decoded.push({ t, img: bgrxToImage(raw, t.w, t.h) });
           } else if (t.enc === ENC_PNG) {
-            decoded.push({ t, bmp: await createImageBitmap(new Blob([t.data], { type: 'image/png' })) });
-          }
+            const bmp = await createImageBitmap(new Blob([t.data], { type: 'image/png' }));
+            decoded.push({ t, bmp });
+            if (bmp.width !== t.w || bmp.height !== t.h) throw new Error('Invalid PNG dimensions');
+          } else throw new Error('Unknown encoding');
         }
         if (current()) {
-          const r = this.resizeTo;
-          if (r && r.gen === frame.gen) {
-            this.resizeTo = null;
+          const r = this.surface;
+          if (this.awaitingPicture && (this.canvas.width !== r.w || this.canvas.height !== r.h)) {
             this.canvas.width = r.w;
             this.canvas.height = r.h;
             this.onResize(r);
@@ -364,6 +396,7 @@ export class ScreenStream {
             if (d.img) this.ctx.putImageData(d.img, d.t.x, d.t.y);
             else this.ctx.drawImage(d.bmp, d.t.x, d.t.y);
           }
+          this.awaitingPicture = false;
           drawn = true;
         }
       }

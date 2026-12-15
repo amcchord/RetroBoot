@@ -128,6 +128,9 @@ class FakeCompactQMP:
                 was_down = self.down
                 self.down = bool(data["down"])
                 if not was_down and self.down:
+                    if self.spec.get("busy_clicks", 0):
+                        self.spec["busy_clicks"] -= 1
+                        continue
                     items = finder._compact_layout(*self.desktop)["items"]
                     self.opened_menu = next(
                         (i for i, (x0, x1) in enumerate(items) if x0 <= self.x <= x1 and self.y <= 19),
@@ -176,6 +179,18 @@ class FakeCompactQMP:
 
 
 class PowerCompactHelpersTests(unittest.TestCase):
+    def test_early_system_1_menu_needs_more_than_the_watch_cursor(self):
+        width, height, rgb = _draw_compact_finder()
+        buf = bytearray(rgb)
+        for y in range(20, height):
+            offset = y * width * 3
+            pair = bytes(3) + b"\xff" * 3
+            buf[offset:offset + width * 3] = (pair if y % 2 else pair[::-1]) * (width // 2)
+        _fill_rect(buf, width, 240, 180, 256, 196, 0)
+        self.assertIsNone(finder.finder_on_screen(width, height, bytes(buf)))
+        _fill_rect(buf, width, 450, 36, 482, 68, 255)
+        self.assertIsNotNone(finder.finder_on_screen(width, height, bytes(buf)))
+
     def test_safe_switch_off_detection_and_row_divider(self):
         desk = _draw_compact_finder()
         self.assertIsNotNone(power_compact.find_special_span(desk))
@@ -224,6 +239,14 @@ class PowerCompactFlowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(qmp.exit_reason, "guest-reset")
         self.assertTrue(armed)
         self.assertFalse(qmp.quit_called)
+
+    async def test_floppy_mount_ignores_initial_clicks(self):
+        for clicks, expected in ((3, True), (4, False)):
+            qmp, armed, ok, err = await self._run({"by1": 90, "busy_clicks": clicks}, "shutdown")
+            self.assertEqual(ok, expected)
+            self.assertEqual(bool(armed), expected)
+            self.assertEqual(qmp.quit_called, expected)
+            self.assertEqual(err, None if expected else "no-response")
 
     async def test_system_3_2_restart_does_not_arm_clean_quit(self):
         qmp, armed, ok, err = await self._run({"by1": 140, "has_restart": False}, "restart")
@@ -402,11 +425,12 @@ def _fill_rgb(buf: bytearray, w: int, h: int, x0: int, y0: int, x1: int, y1: int
             buf[off], buf[off + 1], buf[off + 2] = r, g, b
 
 
-def _draw_desktop_finder(w: int = 800, h: int = 600, bg: tuple[int, int, int] = (70, 120, 175)) -> tuple[int, int, bytes]:
+def _draw_desktop_finder(w: int = 800, h: int = 600, bg: tuple[int, int, int] = (70, 120, 175),
+                         titles: list[tuple[int, int]] | None = None) -> tuple[int, int, bytes]:
     buf = bytearray(bg * (w * h))
     _fill_rgb(buf, w, h, 0, 0, w, 19, (255, 255, 255))
     _fill_rgb(buf, w, h, 0, 19, w, 20, (0, 0, 0))
-    titles = [(12, 26), (38, 66), (78, 106), (118, 152), (164, 200), (212, 266)]
+    titles = titles or [(12, 26), (38, 66), (78, 106), (118, 152), (164, 200), (212, 266)]
     for x0, x1 in titles:
         for x in range(x0, x1 + 1):
             if (x - x0) % 2 == 0:
@@ -524,6 +548,37 @@ class FakeDesktopQMP:
 
 
 class DesktopSpecialPowerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mac_os_81_special_precedes_help(self):
+        # Finder's stock English titles. Use letter strokes, not guest assets.
+        titles = [(15, 29), (43, 63), (78, 100), (114, 144), (159, 203), (218, 244)]
+        for kind, expected in (("shutdown", "guest-shutdown"), ("restart", "guest-reset")):
+            q = FakeDesktopQMP()
+            q.desktop = _draw_desktop_finder(titles=titles)
+            q.items = power_compact.find_desktop_special_items(q.desktop)
+            self.assertEqual(q.items[-1], (158, 204))
+            q.by1 = 114
+            with patch("retroboot.power_compact.asyncio.sleep", new=AsyncMock()):
+                result = await power_compact.execute_desktop_power_action(q, kind, q.dump_frame, lambda: q.alive)
+            self.assertEqual(result, (True, None))
+            self.assertEqual(q.exit_reason, expected)
+            self.assertFalse(q.down)
+
+    async def test_short_desktop_dropdown_cancels_without_selecting_a_row(self):
+        for kind in ("shutdown", "restart"):
+            q = FakeDesktopQMP()
+            q.by1 = 82  # Height of the 8.1 Help menu, even if both rows have text.
+            with patch("retroboot.power_compact.asyncio.sleep", new=AsyncMock()):
+                result = await power_compact.execute_desktop_power_action(q, kind, q.dump_frame, lambda: q.alive)
+            self.assertEqual(result, (False, "no-response"))
+            self.assertTrue(q.alive)
+            self.assertFalse(q.down)
+            self.assertEqual(q.y, 0)
+
+    def test_reject_unknown_desktop_titles(self):
+        prefix = [(15, 29), (43, 63), (78, 100), (114, 144)]
+        for suffix in ([(159, 185)], [(159, 185), (199, 225)], [(159, 203), (218, 244), (257, 299)]):
+            self.assertIsNone(power_compact.find_desktop_special_items(_draw_desktop_finder(titles=prefix + suffix)))
+
     def test_find_desktop_special_items_at_multiple_resolutions(self):
         for w, h in ((512, 384), (800, 600), (1024, 768)):
             items = power_compact.find_desktop_special_items(_draw_desktop_finder(w, h))

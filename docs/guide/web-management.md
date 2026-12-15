@@ -2,11 +2,13 @@
 
 For a Windows startup disk, use **Start** to open a settings window. Use the arrow keys and Enter to select a command, or Esc to dismiss the menu. See [Windows controls](../manual/14-windows-311-95-98.md) for display and sound settings.
 
+When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).
+
 Every RetroBoot serves its own management page. Open it from a phone or another computer on the same network. You don't need a cloud account, an internet connection or even a working Mac OS: the page keeps working while Mac OS is frozen, because it doesn't run inside the emulator.
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 7.2.1 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
+<sub>Rendered from RetroBoot 7.2.2 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
 The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
 

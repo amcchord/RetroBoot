@@ -762,7 +762,7 @@ def fixed_size_note(values: dict, mode: tuple[int, int] | None, pixel_scale: str
     if not mode or guest_size == "auto" or values.get("display.scaling") == "fit":
         return None
     W, H = mode
-    gw, gh = dpolicy.oriented_size(W, H, *parse_size(guest_size))   # on its side on a portrait display
+    gw, gh = dpolicy.oriented_size(W, H, *parse_size(guest_size), family)
     if gw > W or gh > H:
         return (f"{gw} × {gh} is larger than this display, so it is reduced smoothly to fit.")
     if pixel_scale == "auto":

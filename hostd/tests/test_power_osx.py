@@ -11,6 +11,69 @@ from retroboot.supervisor import Supervisor
 
 
 class Masks(unittest.TestCase):
+    def test_panther_pulse_masks_are_profile_specific(self):
+        ref = power_osx.REFERENCES[("macosx-10.3", "10.3.9", "7W98")]
+        shut, cancel = ref[3]
+        self.assertEqual(shut[:2], power_osx.BUTTONS[0][:2])
+        self.assertEqual(shut[2][0], power_osx.BUTTONS[0][2])
+        self.assertEqual(len(set(shut[2])), 3)
+        self.assertEqual(cancel[2], "81181007aa2a9836039635e99ea607dc04d4f1898e1a3d2386629a082b02e418")
+        # A different profile never gets Panther's set of accepted labels.
+        for key, other in power_osx.REFERENCES.items():
+            if key[0] != "macosx-10.3":
+                self.assertNotEqual(other[3][0][2], shut[2])
+
+    def test_alternate_label_masks_cannot_replace_missing_cancel_or_changed_text(self):
+        # Two synthetic phases of one button, followed by a static Cancel.
+        dark = b"\x01\x00\x00"
+        pulse = b"\x01\x01\x00"
+        phases = tuple(hashlib.sha256(mask).hexdigest() for mask in (dark, pulse))
+        checks = (((0, 0, 3, 1), "dark", phases),
+                  ((3, 0, 6, 1), "dark", hashlib.sha256(dark).hexdigest()))
+        for mask in (dark, pulse):
+            pixels = b"".join(b"\0\0\0" if bit else b"\xff\xff\xff" for bit in mask + dark)
+            self.assertTrue(power_osx._matches(6, 1, pixels, checks))
+            self.assertFalse(power_osx._matches(6, 1, pixels[:9] + b"\xff" * 9, checks))
+            self.assertFalse(power_osx._matches(6, 1, pixels[:6] + b"\0\0\0" + pixels[9:], checks))
+
+    def test_dark_stripe_matches_per_pixel_threshold_and_exact_bounds(self):
+        # Exercise edges at 95 and 96 in each channel, clipped columns,
+        # repeated rows and a non-byte-aligned count of pixels.
+        colors = [(0, 0, 0), (95, 95, 95), (255, 255, 255)]
+        for channel in range(3):
+            for value in range(256):
+                pixel = [1, 90, 95]
+                pixel[channel] = value
+                colors.append(tuple(pixel))
+        colors += [(0, 0, 96), (255, 255, 255)]
+        w = len(colors)
+        row = b"".join(map(bytes, colors))
+        rgb = row * 4
+        box = (1, 1, w - 1, 3)
+        expected = bytes(max(pixel) < 96 for pixel in colors[1:-1]) * 2
+        self.assertEqual(power_osx._mask(w, 4, rgb, box, "dark"), expected)
+        self.assertIsNone(power_osx._mask(w, 4, rgb[:-1], box, "dark"))
+        self.assertIsNone(power_osx._mask(w, 4, rgb, (2, 1, 1, 3), "dark"))
+
+    def test_menu_diff_counts_all_pixels_but_only_changes_over_threshold(self):
+        width, height = 1440, 900
+        base = bytes([100]) * (width * height * 3)
+        changed = bytearray(base)
+        for x, y, color in ((299, 40, (255, 255, 255)), (300, 22, (90, 110, 104)),
+                            (340, 41, (90, 110, 105)), (1439, 899, (100, 125, 100))):
+            offset = (y * width + x) * 3
+            changed[offset:offset + 3] = bytes(color)
+        box = (300, 22, width, height)
+        self.assertEqual(power_osx._box_diff_stats(width, height, base, bytes(changed), box),
+                         (2, (width - 300) * (height - 22)))
+        self.assertFalse(power_osx.detect_menu_opened(width, height, base, bytes(changed)))
+        self.assertFalse(power_osx.detect_menu_selection_moved(width, height, base, bytes(changed)))
+        # Full-screen changes include the menu region but must never
+        # authorize an automatic Return.
+        blank = bytes(len(base))
+        self.assertFalse(power_osx.detect_menu_opened(width, height, base, blank))
+        self.assertFalse(power_osx.detect_menu_selection_moved(width, height, base, blank))
+
     def test_sleep_reference_variant_is_restricted_to_exact_tiger_build(self):
         rgb = bytes(640 * 480 * 3)
         for profile, version, build in (("macosx-10.4", "10.4.11", "8S165"),

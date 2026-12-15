@@ -9,18 +9,52 @@
 #include "region.h"
 #include "scale.h"
 
+static void test_winpc_targets(void)
+{
+    struct {
+        int w, h, req, cfg_w, cfg_h, s, gw, gh;
+    } cases[] = {
+        {3840, 2160, 1, 0, 0, 2, 1920, 1080},
+        {3840, 2160, 1, 3840, 2160, 2, 1920, 1080},
+        {3840, 2160, 0, 0, 0, 4, 960, 540},
+        {2160, 3840, 1, 0, 0, 2, 1080, 1920},
+        {1080, 1920, 0, 0, 0, 1, 1080, 1920},
+        {768, 1024, 1, 800, 600, 1, 800, 600},
+        {768, 1024, 1, 1024, 768, 1, 768, 1024},
+        {480, 800, 1, 0, 0, 1, 640, 800},
+        {2560, 1600, 1, 0, 0, 1, 2560, 1600},
+        {3200, 1800, 1, 0, 0, 2, 1600, 900},
+    };
+    int gw, gh;
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
+        int s = rb_guest_scale(cases[i].w, cases[i].h, cases[i].req, true);
+        CHECK_EQ(s, cases[i].s);
+        rb_winpc_guest_size(cases[i].w, cases[i].h, s, cases[i].cfg_w, cases[i].cfg_h, &gw, &gh);
+        CHECK_EQ(gw, cases[i].gw);
+        CHECK_EQ(gh, cases[i].gh);
+    }
+    CHECK_EQ(rb_guest_scale(3840, 2160, 1, false), 1);
+    rb_guest_size_for(3840, 2160, 1, 0, 0, &gw, &gh);
+    CHECK_EQ(gw, 3840);
+    CHECK_EQ(gh, 2160);
+}
+
 static void test_policy(void)
 {
     CHECK_EQ(rb_suggested_scale(1024, 768), 1);
     CHECK_EQ(rb_suggested_scale(1280, 800), 1);
     CHECK_EQ(rb_suggested_scale(1366, 768), 1);
     CHECK_EQ(rb_suggested_scale(1440, 900), 1);
-    CHECK_EQ(rb_suggested_scale(1280, 1024), 2);
-    CHECK_EQ(rb_suggested_scale(1680, 1050), 2);
+    CHECK_EQ(rb_suggested_scale(1280, 1024), 1);
+    CHECK_EQ(rb_suggested_scale(1680, 1050), 1);
+    CHECK_EQ(rb_suggested_scale(1439, 1080), 1);
+    CHECK_EQ(rb_suggested_scale(1440, 1079), 1);
+    CHECK_EQ(rb_suggested_scale(1440, 1080), 2);
     CHECK_EQ(rb_suggested_scale(1920, 1080), 2);
     CHECK_EQ(rb_suggested_scale(1920, 1200), 2);
-    CHECK_EQ(rb_suggested_scale(2560, 1440), 3);
-    CHECK_EQ(rb_suggested_scale(2560, 1600), 3);
+    CHECK_EQ(rb_suggested_scale(2560, 1440), 2);
+    CHECK_EQ(rb_suggested_scale(2560, 1600), 2);
+    CHECK_EQ(rb_effective_scale(2560, 1440, 3), 3);
     CHECK_EQ(rb_suggested_scale(3840, 2160), 4);
     CHECK_EQ(rb_suggested_scale(640, 480), 1);
     int w, h;
@@ -35,6 +69,9 @@ static void test_policy(void)
     CHECK_EQ(h, 540);
     /* clamped to the emulator's -g range, like hostd's guest_geometry */
     rb_auto_guest_size(5120, 1440, rb_suggested_scale(5120, 1440), &w, &h);
+    CHECK_EQ(w, 2560);
+    CHECK_EQ(h, 720);
+    rb_auto_guest_size(5120, 1440, 3, &w, &h);
     CHECK_EQ(w, 1704);
     CHECK_EQ(h, 480);
     rb_auto_guest_size(5120, 1440, 2, &w, &h);
@@ -712,6 +749,7 @@ static void test_panel_layout(void)
 int main(void)
 {
     test_policy();
+    test_winpc_targets();
     test_layout_geometry();
     test_render();
     check_fit_pixels(29, 19, 1, 2);

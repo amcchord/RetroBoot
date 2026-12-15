@@ -12,7 +12,7 @@ This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete*
 
 For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.1**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.2**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
 
 <table>
   <tr>
@@ -113,6 +113,14 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 
 ---
 
+### First start on Power Mac 7500
+
+When HFS tools are available, RetroBoot checks and repairs the disk before registering a new **Mac OS 7.6.1** or **Mac OS 8.1** Power Mac 7500 download. For 8.1, it also clears a stale shutdown notice after the disk check and applies the system’s Energy Saver defaults. Change those settings in **Apple menu → Control Panels → Energy Saver**. This step leaves existing Macs and USB or uploaded archives alone.
+
+**System 7.5.5 v2** for the Power Mac 7500 repairs the disk catalog and sets the Energy Saver defaults. On an older copy, press **Return** to dismiss the recurring Energy Saver reminder. You can keep that installation and download v2 as a separate Mac.
+
+If a Power Mac 7500 shows a divide-by-zero alert during startup, choose **Restart** after other tasks finish. This has occurred under load on both versions of System 7.5.5 and on Mac OS 8.6. Replacing the disk does not resolve the timing issue.
+
 ### Laptop defaults for Mac OS 9.2.2
 
 When RetroBoot detects a battery, the installer, local panel and web catalog start new **Deluxe v11**, **SuperDeluxe v8** and **Mega Deluxe v7** downloads with After Dark off. This applies even when the computer is plugged in. The screen saver and modules stay installed. Desktop downloads, uploaded archives, existing Macs and repairs retain their own settings. See [After Dark and battery use](05-everyday-use-and-peripherals.md#after-dark-and-battery-use).
@@ -162,7 +170,7 @@ All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalo
 | `mac-os-7-6-1-ppc-v1` | **Mac OS 7.6.1 (Power Mac 7500)** (`7.6.1`, Power Mac) | `6,147,404` bytes (`5.9 MiB`) | `2,147,524,342` bytes (`2 GiB` cap) | `23,068,672` bytes (`22.0 MiB`) | Clean PowerPC Mac OS 7.6.1 on Power Mac 7500 (`604e`, `128 MB`) with fast MESH SCSI boot |
 | `mac-os-7-5-5-deluxe-v4` | **Mac OS 7.5.5 Deluxe v4** (`7.5.5`, Color 68k) | `331,983,299` bytes (`316.6 MiB`) | `2,148,532,748` bytes (`2 GiB` cap) | `714,080,256` bytes (`681.0 MiB`) | **Updated in 6.1.0:** 5-tab Apple Launcher with **93 verified titles** (72 games + 21 apps/utilities, incl. Color *The Oregon Trail*, *SimCity 2000*, *Prince of Persia*, ClarisWorks 5, Kid Pix 2.5, After Dark), tuned for **64 MB RAM / Pi Zero 2 W** |
 | `mac-os-7.5.5-v2` | **Mac OS 7.5.5 (v2)** (`7.5.5`, Color 68k) | `11,025,260` bytes (`10.5 MiB`) | `2,148,532,739` bytes (`2 GiB` cap) | `41,943,040` bytes (`40.0 MiB`) | Streamlined System 7.5.5 on Color 68k Quadra 800, cleaned extensions/PRAM, fast boot with Ethernet & DHCP |
-| `mac-os-7-5-5-ppc-v1` | **System 7.5.5 (Power Mac 7500)** (`7.5.5`, Power Mac) | `20,439,313` bytes (`19.5 MiB`) | `2,147,498,319` bytes (`2 GiB` cap) | `69,206,016` bytes (`66.0 MiB`) | Native PowerPC System 7.5.5 on Power Mac 7500 (`604e`, `128 MB`) with Apple Control Strip |
+| `mac-os-7-5-5-ppc-v2` | **System 7.5.5 (Power Mac 7500)** (`7.5.5`, Power Mac) | `20,439,325` bytes (`19.5 MiB`) | `2,147,498,319` bytes (`2 GiB` cap) | `69,206,016` bytes (`66.0 MiB`) | Native PowerPC System 7.5.5 on Power Mac 7500 (`604e`, `128 MB`) with Apple Control Strip |
 | `system-7-1-deluxe-v1` | **System 7.1 Deluxe (Quadra 800)** (`7.1`, Color 68k) | `227,190,378` bytes (`216.7 MiB`) | `2,148,532,721` bytes (`2 GiB` cap) | `478,150,656` bytes (`456.0 MiB`) | **New in 6.1.0:** 1992–1994 Color 68k desktop with **40+ verified color games** (*SimCity 2000*, *Prince of Persia*, *Lemmings*, *Civilization*), Kid Pix 2.5, ClarisWorks 5, SoundEdit 16, HyperCard, and After Dark Flying Toasters |
 | `system-7-1-v2` | **System 7.1 (Macintosh Classic)** (`7.1`, Compact Mac) | `2,790,738` bytes (`2.7 MiB`) | `41,992,675` bytes (`40 MB` SCSI HD) | `9,437,184` bytes (`9.0 MiB`) | **Updated in 6.1.0:** Full 40 MB hard-drive System 7.1 installation on Macintosh Classic (`4 MB` RAM) with TeachText, Disk First Aid, and Apple Desk Accessories |
 

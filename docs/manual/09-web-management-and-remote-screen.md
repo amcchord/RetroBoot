@@ -130,6 +130,10 @@ Pair your browser while a display is connected. After a restart without a monito
 
 ### Video Stream, Audio & Display Controls
 
+When the guest changes resolution, **Screen** keeps the last picture until the new one is ready. Wait for the new picture before clicking. In **Trackpad** mode, the pointer starts in the middle of the new screen. If the connection drops, the browser requests a fresh picture automatically.
+
+Muting, hiding the tab or opening the local pairing screen discards queued sound. When playback resumes, it starts with the current audio.
+
 - **Lossless tile stream:** `hostd` taps the presenter's sealed shared-memory surface (`/run/retroboot/remote.sock`) and sends only changed screen rectangles encoded losslessly as `zlib`-compressed BGRX tiles (or `png` fallback for browsers without `DecompressionStream`). Pacing adapts automatically—if a browser falls behind, intermediate frames are dropped rather than queued so latency stays low. (In lab measurements on a 1024×768 Mac OS 9.2.1 session with Chromium, the stream ran around 27 fps with ~19 ms median pointer latency; Safari 16.4+ and Firefox are supported in the protocol though lab timing measurements were recorded on Chromium.)
 - **Browser sound.** Select **Sound: Off** to listen to the current Mac or Windows guest. The button shows **Starting…** until the host confirms the connection, then **Sound: On**. Select it again to stop. Each paired browser controls its own playback.
 - **Silent desktop.** Leave sound on while the game loads. The browser stays connected through silence and resumes playback with the next sound.

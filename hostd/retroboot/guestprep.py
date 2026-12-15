@@ -62,6 +62,23 @@ _AFTER_DARK_IMAGES = {
     "os922-mega-deluxe-v7": "191778f4611cd2ed3840c374b342e053876fa1974cdf05624d31cf9cb8009557",
 }
 
+# CatalogClient checks the full archive digest before either install path
+# extracts a new machine. Never run this on an existing disk or user upload.
+_OLDWORLD_IMAGES = {
+    "mac-os-7-6-1-ppc-v1": ("7e964454ac5ffb5f51600ff15fad3e9b2caf158e926199f9790ec1a8ea1e3c82", "7.6.1"),
+    "mac-os-8-1-ppc-v1": ("87ccbbb730382e283ec1e71d9d89cfdbb2491296a4c89fbc06d1ddc1635bb9db", "8.1"),
+}
+
+
+def catalog_disk_defaults(app, source: dict) -> Callable[[Path], None] | None:
+    """Choose a one-time operation for a verified, unregistered download."""
+    if source.get("type") != "catalog":
+        return None
+    oldworld = _OLDWORLD_IMAGES.get(source.get("template_id"))
+    if oldworld and source.get("archive_sha256") == oldworld[0]:
+        return lambda path: app.guestprep.prepare_oldworld_download(path, oldworld[1])
+    return laptop_disk_defaults(app, source)
+
 
 def laptop_disk_defaults(app, source: dict) -> Callable[[Path], None] | None:
     """Select a one-time default for a new catalog download, even on AC.
@@ -111,6 +128,16 @@ class GuestPrep:
             raise RuntimeError(self._load_error)
         afterdark = importlib.import_module("rbguestprep.afterdark")
         afterdark.prepare(str(disk), off=True)
+
+    def prepare_oldworld_download(self, disk: Path, version: str) -> None:
+        """Run only in catalog.install_machine's staging directory."""
+        if disk.name != "disk.img" or not disk.parent.name.startswith(".staging-"):
+            raise RuntimeError("A new, staged Power Mac disk is required")
+        if self.module() is None:
+            raise RuntimeError(self._load_error)
+        oldworld = importlib.import_module("rbguestprep.oldworld")
+        if not oldworld.prepare(str(disk), version):
+            log.warning("HFS support unavailable. Keeping the original Power Mac download.")
 
     def available(self) -> tuple[bool, str | None]:
         if self.module() is None:

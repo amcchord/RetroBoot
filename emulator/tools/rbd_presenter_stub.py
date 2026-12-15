@@ -40,6 +40,9 @@ import zlib
 
 # Message types (docs/ARCHITECTURE.md section 3).
 HELLO, SURFACE, DAMAGE, GUEST_EVENT = 1, 2, 3, 4
+CURSOR, MOUSE = 5, 6
+CURSOR_MAX = 64
+DRM_FORMAT_ARGB8888 = 0x34325241
 KEY, POINTER_ABS, BUTTON, RESIZE, RELEASE_ALL, REFRESH_RATE = 16, 17, 18, 19, 20, 21
 POINTER_REL = 22
 DRM_FORMAT_XRGB8888 = 0x34325258
@@ -374,6 +377,25 @@ class Presenter:
                 self.events.append({'mono': now, 'connection': cid, **event})
                 self.lock.notify_all()
             self.record('guest_event', connection=cid, **event)
+        elif mtype == MOUSE:
+            if len(payload) != 12:
+                self.record('protocol_error', connection=cid, error='MOUSE length')
+            else:
+                x, y, visible = struct.unpack('=iiI', payload)
+                self.record('mouse', connection=cid, x=x, y=y, visible=bool(visible))
+        elif mtype == CURSOR:
+            # Follow presenter/src/guest.c, including the empty cursor used to hide it.
+            if len(payload) < 20:
+                self.record('protocol_error', connection=cid, error='short CURSOR')
+            else:
+                w, h, hx, hy, fmt = struct.unpack_from('=IIIII', payload)
+                if not w or not h:
+                    w = h = 0
+                if (len(payload) != 20 + 4 * w * h or w > CURSOR_MAX or h > CURSOR_MAX
+                        or (w and (fmt != DRM_FORMAT_ARGB8888 or hx > w or hy > h))):
+                    self.record('protocol_error', connection=cid, error='invalid CURSOR')
+                else:
+                    self.record('cursor', connection=cid, width=w, height=h, hot_x=hx, hot_y=hy)
         else:
             self.record('protocol_error', connection=cid, error=f'unknown type {mtype}')
         for fd in fds if mtype != SURFACE else []:

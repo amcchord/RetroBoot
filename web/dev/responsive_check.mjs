@@ -355,7 +355,10 @@ async function run() {
 
     // 6. Storage catalog OS groups, filter pills, tags, Recommended, Paused Resume, SHA-256 <details>, Fresh Install
     await cdp.eval(() => { location.hash = '#/storage'; });
-    await cdp.waitFor(() => !!document.querySelector('.catalog-os-group') && !!document.querySelector('.catalog-item'));
+    // Storage loads the Pippin catalog and checkpoints separately from Mac disks.
+    await cdp.waitFor(() => !!document.querySelector('.catalog-item')
+      && !!document.querySelector('.era-pill[data-os-pill="pippin"]')
+      && !!document.querySelector('.cp'));
     const st = await cdp.eval(() => {
       const pills = [...document.querySelectorAll('.catalog-eras .era-pill')].map((b) => b.dataset.osPill);
       const os9Group = document.querySelector('.catalog-os-group[data-os-group="os9"]');
@@ -613,7 +616,9 @@ async function run() {
       chk.checked = false;
       dlg.querySelector('button[value="ok"]').click();
     });
-    await cdp.waitFor(() => !document.querySelector('dialog.dlg[open]') && document.body.innerText.includes('Studio_Color_Laser'));
+    // The success toast can arrive before the refreshed printer list.
+    await cdp.waitFor(() => !document.querySelector('dialog.dlg[open]')
+      && !!document.querySelector('[data-focus-key="use-printer-Studio_Color_Laser"]'));
 
     // Switch target with Use for Mac
     await cdp.eval(() => {
@@ -688,14 +693,22 @@ async function run() {
     // 14. 4.0.0 Web UI: MIT pippin/powermac_g5 icons, G5 switcher & ROM modal, Pippin Storage manager, Game Controllers
     const iconSvgCheck = await cdp.eval(async () => {
       const { pixelIcon } = await import('/js/icons.js');
-      const pip = pixelIcon('pippin', 32);
-      const g5 = pixelIcon('powermac_g5', 32);
-      return {
-        pipOk: pip.includes('<svg') && (pip.includes('<path') || pip.includes('<rect')) && pip.includes('pippin'),
-        g5Ok: g5.includes('<svg') && (g5.includes('<path') || g5.includes('<rect')) && g5.includes('powermac_g5'),
-      };
+      const { builtinIconSvg, bundleIcon } = await import('/js/platinum.js');
+      async function renders(name) {
+        const slot = document.createElement('div');
+        slot.innerHTML = builtinIconSvg(name, 32);
+        if (!slot.querySelector('svg path[d]')) return false;
+        slot.innerHTML = pixelIcon(name, 32);
+        const expected = bundleIcon(name, 32);
+        if (!expected) return !!slot.querySelector(`svg[data-platinum-icon="${name}"] path[d]`);
+        const image = slot.querySelector('img.pt-icon');
+        if (image?.getAttribute('src') !== expected.src) return false;
+        await image.decode();
+        return image.naturalWidth === expected.px && image.naturalHeight === expected.px;
+      }
+      return { pipOk: await renders('pippin'), g5Ok: await renders('powermac_g5') };
     });
-    check('4.0.0 MIT pippin and powermac_g5 pixel icons render', iconSvgCheck.pipOk && iconSvgCheck.g5Ok, JSON.stringify(iconSvgCheck));
+    check('Pippin and Power Mac G5 icons render with the active theme and fallback', iconSvgCheck.pipOk && iconSvgCheck.g5Ok, JSON.stringify(iconSvgCheck));
 
     await cdp.eval(() => { location.hash = '#/devices'; });
     await cdp.waitFor(() => document.body.innerText.includes('Bluetooth & USB Game Controllers') && document.body.innerText.includes('8BitDo Pro 2'));
@@ -1000,7 +1013,8 @@ async function run() {
     await cdp.eval(() => {
       document.querySelector('[data-focus-key="bar-apply-later"]')?.click();
     });
-    await cdp.waitFor(() => !document.querySelector('[data-focus-key="bar-apply-later"]') && document.body.innerText.includes('will take effect after'));
+    await cdp.waitFor(() => !!document.querySelector('[data-focus-key="bar-discard-pending"]:enabled')
+      && document.body.innerText.includes('will take effect after'));
     const pfSaved = await cdp.eval(() => ({
       hasPending: document.body.innerText.includes('will take effect after'),
       rowCount: document.querySelectorAll('.pf-list .pf-row').length,
@@ -1009,9 +1023,10 @@ async function run() {
       const rm = document.querySelector('.pf-list .pf-row button');
       rm?.click();
     });
-    await cdp.waitFor(() => document.querySelectorAll('.pf-list .pf-row').length === 0 && !!document.querySelector('[data-focus-key="bar-apply-later"], [data-focus-key="bar-apply"]'));
+    await cdp.waitFor(() => document.querySelectorAll('.pf-list .pf-row').length === 0
+      && !!document.querySelector('[data-focus-key="bar-apply-later"]:enabled, [data-focus-key="bar-apply"]:enabled'));
     await cdp.eval(() => {
-      document.querySelector('[data-focus-key="bar-apply"]')?.click() || document.querySelector('[data-focus-key="bar-apply-later"]')?.click();
+      document.querySelector('[data-focus-key="bar-apply"]:enabled, [data-focus-key="bar-apply-later"]:enabled').click();
     });
     await cdp.waitFor(() => !document.querySelector('.changes-bar .is-dirty, [data-focus-key="bar-discard"]'));
     check('Platinum #/network Port Forwarding validates <1024, reserved, duplicates, saves rule, and removes cleanly',

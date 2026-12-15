@@ -229,15 +229,15 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.2.1-final/audit/vm360-ship-welcome.png"),
+    ("installer-welcome.png", "7.2.2/audit/vm360-ship-welcome.png"),
     ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
-    ("installer-disk.png", "7.2.1-final/audit/vm360-ship-disk.png"),
-    ("installer-erase.png", "7.2.1-final/audit/vm360-ship-erase.png"),
-    ("installer-macs.png", "7.2.1-final/audit/vm360-ship-systems.png"),
-    ("installer-display.png", "7.2.1-final/audit/vm360-ship-display.png"),
-    ("installer-timezone.png", "7.2.1-final/audit/vm360-ship-timezone.png"),
-    ("installer-progress.png", "7.2.1-final/audit/vm360-ship-progress.png"),
-    ("installer-done.png", "7.2.1-final/audit/vm360-ship-check.png"),
+    ("installer-disk.png", "7.2.2/audit/vm360-ship-disk.png"),
+    ("installer-erase.png", "7.2.2/audit/vm360-ship-erase.png"),
+    ("installer-macs.png", "7.2.2/audit/vm360-ship-systems.png"),
+    ("installer-display.png", "7.2.2/audit/vm360-ship-display.png"),
+    ("installer-timezone.png", "7.2.2/audit/vm360-ship-timezone.png"),
+    ("installer-progress.png", "7.2.2/audit/vm360-ship-progress.png"),
+    ("installer-done.png", "7.2.2/audit/vm360-ship-check.png"),
     ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
@@ -396,8 +396,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.2.1-20261214T040226Z-ca8d3189"
-PREVIOUS_BUILD = "7.2.0-20261213T231120Z-f0f40af5"
+CURRENT_BUILD = "7.2.2-20261215T171518Z-f0eb70e6"
+PREVIOUS_BUILD = "7.2.1-20261214T040226Z-ca8d3189"
 
 
 def manual_update_status() -> dict:
@@ -753,7 +753,9 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
     m.status_json = patched_status_json
 
     # Serve real Mega Deluxe v7 Finder frame for live screen previews & WebSocket stream
-    finder_png = (MAIN_REPO / "private" / "releases" / "mega-deluxe-v7" / "finder-mega-deluxe-v7.png").read_bytes()
+    finder_path = MAIN_REPO / "private" / "releases" / "mega-deluxe-v7" / "finder-mega-deluxe-v7.png"
+    finder_w, finder_h = verify_png(finder_path)
+    finder_png = finder_path.read_bytes()
     orig_screenshot = m.screenshot
 
     def patched_screenshot(what: str) -> bytes:
@@ -843,13 +845,13 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
                         _ws_send(self.connection, 1, json.dumps({
                             "t": "surface",
                             "gen": 1,
-                            "w": 1280,
-                            "h": 800,
+                            "w": finder_w,
+                            "h": finder_h,
                             "view": "guest",
                             "kind": "guest",
                         }).encode())
                         frame_hdr = struct.pack("<BBHIII", 0x46, 1, 1, 1, 1, 0)
-                        tile_hdr = struct.pack("<HHHHB3sI", 0, 0, 1280, 800, 2, b"\x00\x00\x00", len(finder_png))
+                        tile_hdr = struct.pack("<HHHHB3sI", 0, 0, finder_w, finder_h, 2, b"\x00\x00\x00", len(finder_png))
                         _ws_send(self.connection, 2, frame_hdr + tile_hdr + finder_png)
                         # Keep stream open until client closes
                         while True:

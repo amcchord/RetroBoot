@@ -81,7 +81,14 @@ def find_desktop_special_items(frame: Frame) -> list[tuple[int, int]] | None:
         if left and it[0] - left[-1][1] > 17:
             break
         left.append(it)
-    if len(left) < 5 or left[0][0] >= finder.APPLE_X:
+    if len(left) not in (5, 6) or left[0][0] >= finder.APPLE_X:
+        return None
+    # System 7 ends in Label, Special. Mac OS 8.1 ends in Special, Help.
+    # In the stock English Finder the two titles on 8.1 span 46 and 28
+    # pixels. Never drive the last row of the shorter Help menu.
+    if len(left) == 6 and 23 <= left[-1][1] - left[-1][0] + 1 <= 33:
+        left.pop()
+    if not 40 <= left[-1][1] - left[-1][0] + 1 <= 60:
         return None
     return left
 
@@ -274,7 +281,9 @@ async def _open_special_menu(
     sp = items[-1]
     target_x = (sp[0] + sp[1]) // 2
     scale = 1.0
-    for attempt in range(3):
+    # A Compact Mac can ignore early clicks while mounting its second
+    # floppy. Retry at the true title center after probing acceleration.
+    for attempt in range(3 if allow_color else 4):
         if not alive():
             return None
         await _home_pointer(qmp)
@@ -311,6 +320,8 @@ async def _open_special_menu(
             scale = 0.8
         elif attempt == 1:
             scale = 1.15
+        else:
+            scale = 1.0
     return None
 
 
@@ -446,8 +457,14 @@ async def execute_desktop_power_action(
     w, h, _ = desktop
     cx = (sp[0] + sp[1]) // 2
 
-    has_restart = _row_has_text(pressed, bx0, bx1, by1 - 30, by1 - 18)
-    if kind == "restart" and not has_restart:
+    # Both supported desktop Finders end Special with Restart and Shut Down.
+    # A partial draw or an unrelated dropdown is not permission to click.
+    has_power_rows = (
+        by1 - by0 >= 5 * ROW_H
+        and _row_has_text(pressed, bx0, bx1, by1 - 30, by1 - 18)
+        and _row_has_text(pressed, bx0, bx1, by1 - 14, by1 - 3)
+    )
+    if not has_power_rows:
         if used_abs:
             await _send_abs(qmp, cx, 0, w, h)
         else:

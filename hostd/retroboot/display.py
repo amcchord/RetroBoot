@@ -43,6 +43,9 @@ SIZE_68K = "512x384"
 GUEST_MAX = (3840, 2160)
 GUEST_PMIN = (512, 640)
 GUEST_PMAX = (2160, 3840)
+# RBDISP9X ignores widths below 640. Windows 98 SE with a desktop
+# background faults on larger 32-bit surfaces at 3200x1800 and UHD.
+WINPC_MAX = (2560, 1600)
 PIXEL_SCALES = (1, 2, 3, 4)
 
 
@@ -56,6 +59,8 @@ def is_68k(family: str | None) -> bool:
 
 def guest_limits(width: int, height: int, family: str | None = None) -> tuple[tuple[int, int], tuple[int, int]]:
     """(min, max) Mac screen for a display of this orientation (and startup Mac family)."""
+    if family == "winpc":
+        return ((640, 640), WINPC_MAX[::-1]) if portrait(width, height) else (GUEST_MIN, WINPC_MAX)
     if portrait(width, height):
         return GUEST_PMIN, GUEST_PMAX
     return (GUEST_MIN_68K if is_68k(family) else GUEST_MIN), GUEST_MAX
@@ -108,7 +113,9 @@ def requested_scale(value) -> int:
 def effective_scale(width: int, height: int, pixel_scale="auto", family: str | None = None) -> int:
     req = requested_scale(pixel_scale)
     if not req:
-        return suggested_scale(width, height)
+        req = suggested_scale(width, height)
+        if family != "winpc" or req > PIXEL_SCALES[-1]:
+            return req
     for s in list(range(req, 0, -1)) + list(range(req + 1, PIXEL_SCALES[-1] + 1)):
         if pixel_scale_valid(width, height, s, family):
             return s
@@ -131,11 +138,12 @@ def presenter_pixel_scale(width: int, height: int, pixel_scale="auto", family: s
     return pixel_scale if pixel_scale_valid(width, height, s) else "auto"
 
 
-def oriented_size(width: int, height: int, gw: int, gh: int) -> tuple[int, int]:
+def oriented_size(width: int, height: int, gw: int, gh: int, family: str | None = None) -> tuple[int, int]:
     """A configured classic size on a display of this orientation: on its side on
     a portrait display when that is a valid portrait size (presenter
     rb_guest_size_for)."""
-    if portrait(width, height) and gw > gh and gh % 8 == 0 and gh >= GUEST_PMIN[0] and gw >= GUEST_PMIN[1]:
+    min_w = 640 if family == "winpc" else GUEST_PMIN[0]
+    if portrait(width, height) and gw > gh and gh % 8 == 0 and gh >= min_w and gw >= GUEST_PMIN[1]:
         return gh, gw
     return gw, gh
 
@@ -155,6 +163,8 @@ def unavailable_reason(width: int, height: int, s: int, family: str | None = Non
         nw, nh = needed_display(width, height, s, family)
         return f"{s}× needs a display of at least {nw} × {nh}; this display is {width} × {height}."
     if gw > hi[0] or gh > hi[1]:
+        if family == "winpc":
+            return f"{s}× would exceed the Windows desktop limit of {hi[0]} × {hi[1]}."
         return (f"{s}× would make the Mac screen {gw} × {gh}; RetroBoot supports up to "
                 f"{hi[0]} × {hi[1]}.")
     return None
@@ -192,7 +202,11 @@ def guest_geometry(display: dict | None, guest_size: str, pixel_scale="auto",
     guest_size = resolved_guest_size(guest_size, family)
     if guest_size and guest_size != "auto":
         gw, gh = (int(v) for v in guest_size.split("x"))
-        return oriented_size(int(mode[0]), int(mode[1]), gw, gh) if mode else (gw, gh)
+        if mode:
+            gw, gh = oriented_size(int(mode[0]), int(mode[1]), gw, gh, family)
+        # Stale fixed sizes must also respect the Windows driver limits.
+        if family != "winpc" or clamp_guest(gw, gh, guest_limits(gw, gh, family)) == (gw, gh):
+            return gw, gh
     if not mode:
         return 1024, 768
     w, h = int(mode[0]), int(mode[1])

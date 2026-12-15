@@ -36,7 +36,7 @@ enum rb_scaling { RB_SCALING_INTEGER = 0, RB_SCALING_FIT = 1 };
 #define RB_GUEST_PMIN_H 640
 #define RB_GUEST_PMAX_W 2160
 #define RB_GUEST_PMAX_H 3840
-/* Automatic scale: the largest s with long/s >= 640 and short/s >= 480
+/* Automatic scale: the largest s with long/s >= 720 and short/s >= 540
  * (orientation-independent, so a rotation keeps the scale). */
 int rb_suggested_scale(int w, int h);
 void rb_auto_guest_size(int w, int h, int s, int *gw, int *gh);
@@ -59,6 +59,9 @@ void rb_guest_size_for(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *
 void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh);
 bool rb_pixel_scale_valid(int w, int h, int s);
 int rb_effective_scale(int w, int h, int requested);
+/* Windows 9x's desktop helper has a narrower range than the Mac driver. */
+int rb_guest_scale(int w, int h, int requested, bool winpc);
+void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *gh);
 /* "retroboot.pixel_scale=auto|1..4" on a kernel command line (GRUB passes the
  * configured scale so the splash and the presenter draw GRUB's checkerboard);
  * returns 0 for auto, absent or invalid. */

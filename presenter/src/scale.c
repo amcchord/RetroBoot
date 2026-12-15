@@ -14,21 +14,35 @@ int rb_suggested_scale(int w, int h)
     int lng = w > h ? w : h, sht = w > h ? h : w;
     int s = 1;
     for (int c = 2; c <= 16; c++)
-        if (lng >= 640 * c && sht >= 480 * c)
+        if (lng >= 720 * c && sht >= 540 * c)
             s = c;
     return s;
 }
 
-void rb_guest_limits(int w, int h, int *min_w, int *min_h, int *max_w, int *max_h)
+static void guest_limits(int w, int h, bool winpc, int *min_w, int *min_h, int *max_w, int *max_h)
 {
     bool portrait = h > w;
+    if (winpc) {
+        /* Match display.py. RBDISP9X ignores widths under 640 and can
+         * fault on large 32-bit surfaces in Windows 98 SE. */
+        *min_w = 640;
+        *min_h = portrait ? 640 : 480;
+        *max_w = portrait ? 1600 : 2560;
+        *max_h = portrait ? 2560 : 1600;
+        return;
+    }
     *min_w = portrait ? RB_GUEST_PMIN_W : RB_GUEST_MIN_W;
     *min_h = portrait ? RB_GUEST_PMIN_H : RB_GUEST_MIN_H;
     *max_w = portrait ? RB_GUEST_PMAX_W : RB_GUEST_MAX_W;
     *max_h = portrait ? RB_GUEST_PMAX_H : RB_GUEST_MAX_H;
 }
 
-void rb_auto_guest_size(int w, int h, int s, int *gw, int *gh)
+void rb_guest_limits(int w, int h, int *min_w, int *min_h, int *max_w, int *max_h)
+{
+    guest_limits(w, h, false, min_w, min_h, max_w, max_h);
+}
+
+static void auto_guest_size(int w, int h, int s, bool winpc, int *gw, int *gh)
 {
     if (s < 1)
         s = 1;
@@ -37,7 +51,7 @@ void rb_auto_guest_size(int w, int h, int s, int *gw, int *gh)
     /* The emulator's -g range (hostd uses the same rule for -g, so a new
      * guest starts at exactly this size). */
     int mnw, mnh, mxw, mxh;
-    rb_guest_limits(w, h, &mnw, &mnh, &mxw, &mxh);
+    guest_limits(w, h, winpc, &mnw, &mnh, &mxw, &mxh);
     if (*gw < mnw)
         *gw = mnw;
     if (*gw > mxw)
@@ -46,6 +60,11 @@ void rb_auto_guest_size(int w, int h, int s, int *gw, int *gh)
         *gh = mnh;
     if (*gh > mxh)
         *gh = mxh;
+}
+
+void rb_auto_guest_size(int w, int h, int s, int *gw, int *gh)
+{
+    auto_guest_size(w, h, s, false, gw, gh);
 }
 
 void rb_guest_size_for(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *gh)
@@ -62,6 +81,25 @@ void rb_guest_size_for(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *
     }
 }
 
+void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *gh)
+{
+    if (cfg_w <= 0 || cfg_h <= 0) {
+        auto_guest_size(w, h, s, true, gw, gh);
+        return;
+    }
+    rb_guest_size_for(w, h, s, cfg_w, cfg_h, gw, gh);
+    if (*gw < 640 && cfg_w >= 640) {
+        /* Keep 800x600 on a rotated display. 600x800 is too narrow. */
+        *gw = cfg_w;
+        *gh = cfg_h;
+    }
+    /* Stale fixed sizes can also arrive from early boot. */
+    int min_w, min_h, max_w, max_h;
+    guest_limits(*gw, *gh, true, &min_w, &min_h, &max_w, &max_h);
+    if (*gw < min_w || *gh < min_h || *gw > max_w || *gh > max_h)
+        auto_guest_size(w, h, s, true, gw, gh);
+}
+
 void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh)
 {
     if (s < 1)
@@ -70,31 +108,44 @@ void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh)
     *gh = h / s;
 }
 
-bool rb_pixel_scale_valid(int w, int h, int s)
+static bool scale_valid(int w, int h, int s, bool winpc)
 {
     if (s < 1 || s > RB_PIXEL_SCALE_MAX)
         return false;
     int gw, gh, mnw, mnh, mxw, mxh;
     rb_scaled_guest_size(w, h, s, &gw, &gh);
-    rb_guest_limits(w, h, &mnw, &mnh, &mxw, &mxh);
+    guest_limits(w, h, winpc, &mnw, &mnh, &mxw, &mxh);
     return gw >= mnw && gh >= mnh && gw <= mxw && gh <= mxh;
 }
 
-int rb_effective_scale(int w, int h, int requested)
+bool rb_pixel_scale_valid(int w, int h, int s)
 {
-    if (requested <= 0)
-        return rb_suggested_scale(w, h);
+    return scale_valid(w, h, s, false);
+}
+
+int rb_guest_scale(int w, int h, int requested, bool winpc)
+{
+    if (requested <= 0) {
+        requested = rb_suggested_scale(w, h);
+        if (!winpc || requested > RB_PIXEL_SCALE_MAX)
+            return requested;
+    }
     if (requested > RB_PIXEL_SCALE_MAX)
         requested = RB_PIXEL_SCALE_MAX;
     /* the nearest valid scale, preferring smaller (larger Mac pixels never
      * push the Mac screen below 640x480) */
     for (int s = requested; s >= 1; s--)
-        if (rb_pixel_scale_valid(w, h, s))
+        if (scale_valid(w, h, s, winpc))
             return s;
     for (int s = requested + 1; s <= RB_PIXEL_SCALE_MAX; s++)
-        if (rb_pixel_scale_valid(w, h, s))
+        if (scale_valid(w, h, s, winpc))
             return s;
     return rb_suggested_scale(w, h);
+}
+
+int rb_effective_scale(int w, int h, int requested)
+{
+    return rb_guest_scale(w, h, requested, false);
 }
 
 int rb_cmdline_pixel_scale(const char *cmdline)

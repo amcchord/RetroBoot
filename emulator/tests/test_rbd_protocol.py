@@ -157,6 +157,26 @@ class FakeQemuHandshake(unittest.TestCase):
         self.assertEqual(got[4], struct.pack('=II', stub.RELEASE_ALL, 0))
         self.assertEqual(got[5], struct.pack('=III', stub.REFRESH_RATE, 4, 33))
 
+    def test_cursor_and_signed_mouse_messages(self):
+        cursor = struct.pack('=IIIII', 2, 1, 1, 0, 0x34325241)
+        self.send(6, struct.pack('=iiI', -7, 103, 1))
+        self.send(5, cursor + bytes(8))
+        self.send(5, bytes(20))
+        self.send(6, bytes(8))
+        self.send(5, bytes(16))
+        self.send(5, cursor)
+        self.send(5, struct.pack('=IIIII', 65, 1, 0, 0, 0x34325241) + bytes(65 * 4))
+        self.send(5, struct.pack('=IIIII', 2, 1, 0, 0, 0) + bytes(8))
+        self.send(5, struct.pack('=IIIII', 2, 1, 3, 0, 0x34325241) + bytes(8))
+        self.send(stub.GUEST_EVENT, b'{"event":"done"}')
+        self.assertTrue(self.p.wait_for(lambda: self.p.events, 5))
+        rows = [json.loads(line) for line in (Path(self.tmp.name) / 'log.jsonl').read_text().splitlines()]
+        mouse, = [r for r in rows if r['kind'] == 'mouse']
+        self.assertEqual((mouse['x'], mouse['y'], mouse['visible']), (-7, 103, True))
+        cursors = [(r['width'], r['height'], r['hot_x']) for r in rows if r['kind'] == 'cursor']
+        self.assertEqual(cursors, [(2, 1, 1), (0, 0, 0)])
+        self.assertEqual(sum(r['kind'] == 'protocol_error' for r in rows), 6)
+
     def test_new_connection_replaces_old(self):
         self.send(stub.HELLO, struct.pack('=II40s', 1, 1, b''))
         self.assertTrue(self.p.wait_for(lambda: self.p.hello, 5))

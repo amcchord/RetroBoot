@@ -15,14 +15,15 @@ globalThis.document = { documentElement: { classList: { contains: () => false } 
 globalThis.window = { addEventListener() {}, removeEventListener() {} };
 globalThis.WebSocket = { OPEN: 1 };
 globalThis.ImageData = class {
-  constructor(w, h) {
+  constructor(data, w, h) {
+    if (!(data instanceof Uint8ClampedArray) || data.length !== w * h * 4) throw new Error('Bad pixels');
     this.width = w;
     this.height = h;
-    this.data = new Uint8ClampedArray(w * h * 4);
+    this.data = data;
   }
 };
 
-const { ScreenStream, parseAudioFrame } = await import('../js/kvm/stream.js');
+const { ScreenStream, WebAudioSink, parseAudioFrame } = await import('../js/kvm/stream.js');
 
 let failures = 0;
 function check(name, ok, detail = '') {
@@ -32,6 +33,7 @@ function check(name, ok, detail = '') {
 
 // A canvas that records what the page would show: its size and every operation in order.
 const ops = [];
+let firstPixel;
 const canvas = {
   _w: 640,
   _h: 480,
@@ -41,7 +43,10 @@ const canvas = {
   set height(v) { this._h = v; ops.push(`height=${v}`); },
   getContext() {
     return {
-      putImageData: (img, x, y) => ops.push(`put ${img.width}x${img.height}@${x},${y}`),
+      putImageData: (img, x, y) => {
+        firstPixel = img.data.slice(0, 4);
+        ops.push(`put ${img.width}x${img.height}@${x},${y}`);
+      },
       drawImage: () => ops.push('drawImage'),
       fillRect: () => ops.push('fillRect'),
     };
@@ -64,6 +69,7 @@ const frame = (seq, gen, tiles) => ({ seq, gen, flags: 0, tiles });
 stream.applySurface({ gen: 1, w: 640, h: 480, view: 'guest', kind: 'guest' });
 await stream.draw(frame(1, 1, [tile(0, 0, 640, 480, 0x5c5c99)]), ws);
 check('the first picture is drawn at its size', canvas.width === 640 && ops.join() === 'put 640x480@0,0', ops.join());
+check('BGRX converts to opaque RGBA in the decoded buffer', firstPixel.join() === '92,92,153,255');
 ops.length = 0;
 
 // Mac OS switches to 832 x 624: the presenter holds, hostd announces no picture.
@@ -94,6 +100,24 @@ check('the same size is not reset', ops.join() === 'put 832x624@0,0' && resized.
 
 check('every frame is acknowledged, drawn or not', acks.join() === '1,2,3,4,5', acks.join());
 
+ops.length = 0;
+stream.applySurface({ gen: 5, w: 640, h: 480, view: 'guest', kind: 'guest' });
+const late = stream.draw(frame(6, 5, [tile(0, 0, 640, 480, 0)]), ws);
+stream.ws = { readyState: 1, send: () => ops.push('wrong socket') };
+await late;
+check('a disconnect during decode discards the previous connection’s picture',
+  !ops.length && canvas.width === 832 && acks.length === 5, ops.join());
+stream.ws = ws;
+ops.length = 0;
+const short = { ...tile(0, 240, 640, 1, 0), h: 240 };
+await stream.draw(frame(7, 5, [tile(0, 0, 640, 240, 0), short]), ws).catch(() => {});
+check('a short tile never clears or partially paints the display', !ops.length && acks.at(-1) === 7);
+let closed = 0;
+globalThis.createImageBitmap = async () => ({ width: 640, height: 480, close() { closed++; } });
+await stream.draw(frame(8, 5, [{ x: 0, y: 0, w: 640, h: 480, enc: 2, data: new Uint8Array() }]), ws);
+check('a complete PNG restores the screen and releases the bitmap',
+  ops.join() === 'width=640,height=480,drawImage' && closed === 1 && !stream.awaitingPicture);
+
 // Audio frame (0x41 'A', uint32be rate=44100, uint8 ch=2, int16le samples)
 const ab = new ArrayBuffer(6 + 8);
 const dv = new DataView(ab);
@@ -105,10 +129,46 @@ dv.setInt16(8, -16384, true);
 dv.setInt16(10, 8192, true);
 dv.setInt16(12, -8192, true);
 const af = parseAudioFrame(ab);
+check('a truncated PCM sample is discarded', parseAudioFrame(ab.slice(0, -1)) === null);
+dv.setUint32(1, 1, false);
+check('an invalid playback rate does not reach Web Audio', parseAudioFrame(ab) === null);
+dv.setUint32(1, 44100, false);
 check('parses 0x41 PCM audio frame header and samples',
   af && af.sampleRate === 44100 && af.channels === 2 && af.sampleFrames === 2
   && af.dv.getInt16(af.offset, true) === 16384 && af.dv.getInt16(af.offset + 2, true) === -16384,
   JSON.stringify(af));
+
+// Deterministic audio clock. Suspended contexts retain scheduled sources until stopped.
+const scheduled = new Set();
+window.AudioContext = class {};
+const audio = new WebAudioSink();
+audio.ctx = {
+  state: 'running', currentTime: 1,
+  createBuffer: (_, frames, rate) => ({ duration: frames / rate, getChannelData: () => new Float32Array(frames) }),
+  createBufferSource: () => ({
+    connect() {}, disconnect() {},
+    start(at) { this.at = at; scheduled.add(this); },
+    stop() { scheduled.delete(this); this.onended?.(); },
+  }),
+  async suspend() { this.state = 'suspended'; },
+  async resume() { this.state = 'running'; },
+  async close() { this.state = 'closed'; },
+};
+audio.gain = { gain: { value: 0 } };
+await audio.enable();
+audio.feed(af);
+audio.feed(af);
+check('steady PCM is scheduled back to back', scheduled.size === 2 &&
+  [...scheduled][1].at === [...scheduled][0].at + 2 / 44100);
+audio.disable();
+await audio.enable();
+audio.feed(af);
+check('unmuting cannot replay audio from before mute', scheduled.size === 1);
+audio.nextTime = audio.ctx.currentTime + 0.36;
+audio.feed(af);
+check('a playback backlog is discarded before sound restarts', scheduled.size === 1);
+audio.destroy();
+check('leaving Screen clears queued audio', scheduled.size === 0);
 
 // Mount the Screen page with an in-memory toolbar and socket. Exercise the
 // actual click handler, host replies and audio sink without a browser or sound card.

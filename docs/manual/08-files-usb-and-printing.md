@@ -64,7 +64,7 @@ RetroBoot automatically inspects uploaded files and converts them cleanly before
 - **In-browser previews (up to 32 MB):** Select a file and click **Preview** (or double-click it) to inspect **Apple `PICT`** (`.pict`, `.pct`, `PICT` type—decoded server-side for modern browsers), **JPEG**, **PNG**, **GIF**, **PDF**, and **plain text** (UTF-8 or Mac OS Roman) directly in the browser.
 - **Organizing files:** Use **New Folder**, **Move…** (or drag items onto the parent-folder drop target), **Rename…**, and **Delete…**. Files currently held open by QEMU/Mac OS are detected and protected from being moved, renamed, or deleted while in use.
 - **Downloading files & `.zip` folders:** Click **Download** on a file (files with resource forks download as `.bin` MacBinary by default, with a link to download the data fork alone). Selecting a folder downloads the entire folder as a **`.zip` archive** (up to **512 MB** / **10,000 items**).
-- **Mount as CD:** Dropping a disc image (`.iso`, `.toast`, `.cdr`, `.dmg`, or `.img`) offers **Put it in the CD-ROM drive (Mount as CD)**, which imports it into the Media Library and offers to restart Mac OS with the disc inserted.
+- **Mount as CD** adds a compatible disc image (`.iso`, `.toast`, `.cdr`, `.dmg`, or `.img`) to the Media Library and inserts it in the running guest. If the drive is locked, eject the current disc in Mac OS or Windows first. If the guest is off, the disc appears at the next start.
 
 ---
 

@@ -15,6 +15,9 @@ from typing import Any
 log = logging.getLogger("retroboot.power_winpc")
 
 KEY_DELAY_S = 0.25
+# During startup, 3.11's Exit Windows dialog and 95's Start menu can
+# miss the next key if it arrives just 250 ms after the shortcut.
+SHELL_DELAY_S = 1.2
 
 
 async def send_ctrl_alt_del(qmp: Any) -> dict[str, Any]:
@@ -41,7 +44,7 @@ async def shutdown_win98(qmp: Any, *, use_start_fallback: bool = False) -> dict[
 async def shutdown_win95(qmp: Any) -> dict[str, Any]:
     """Request clean shutdown on Windows 95 via Start menu (Ctrl+Esc -> U -> Enter)."""
     await qmp.send_key("ctrl", "esc")
-    await asyncio.sleep(KEY_DELAY_S)
+    await asyncio.sleep(SHELL_DELAY_S)
     await qmp.tap_key("u")
     await asyncio.sleep(KEY_DELAY_S)
     await qmp.tap_key("ret")
@@ -51,7 +54,7 @@ async def shutdown_win95(qmp: Any) -> dict[str, Any]:
 async def shutdown_win311(qmp: Any) -> dict[str, Any]:
     """Request clean exit on Windows for Workgroups 3.11 (Program Manager Alt+F4 -> Enter)."""
     await qmp.send_key("alt", "f4")
-    await asyncio.sleep(KEY_DELAY_S)
+    await asyncio.sleep(SHELL_DELAY_S)
     await qmp.tap_key("ret")
     return {"method": "progman_alt_f4", "profile": "win311"}
 

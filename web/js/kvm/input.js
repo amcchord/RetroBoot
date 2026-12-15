@@ -130,7 +130,7 @@ export class InputController {
 
   pos(e) {
     const s = this.stream.surface;
-    if (!s || !s.w) return null;
+    if (!s?.w || !s.h || this.stream.awaitingPicture) return null;
     const r = this.canvas.getBoundingClientRect();
     if (!r.width || !r.height) return null;
     const x = Math.min(s.w - 1, Math.max(0, Math.floor(((e.clientX - r.left) * s.w) / r.width)));
@@ -325,7 +325,7 @@ export class InputController {
     if (notches) {
       this.wheelAcc -= notches * 60;
       const p = this.pos(e);
-      this.stream.send(p ? { t: 'wheel', dy: notches, x: p.x, y: p.y, gen: p.gen } : { t: 'wheel', dy: notches });
+      if (p) this.stream.send({ t: 'wheel', dy: notches, x: p.x, y: p.y, gen: p.gen });
     }
   }
 
@@ -460,6 +460,8 @@ export class InputController {
   touchDown(e) {
     e.preventDefault();
     if (!this.canControl()) return;
+    const s = this.stream.surface;
+    if (!s?.w || !s.h || this.stream.awaitingPicture) return;
     try {
       this.canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -472,7 +474,7 @@ export class InputController {
       this.touchStart = p;
       if (this.trackpad) {
         this.touchState = now - this.lastTapEnd < DOUBLE_TAP_MS ? 'tapdrag' : 'pending';
-        if (!this.vp && this.stream.surface) this.vp = { x: this.stream.surface.w >> 1, y: this.stream.surface.h >> 1, gen: this.stream.surface.gen };
+        if (this.vp?.gen !== s.gen) this.vp = { x: s.w >> 1, y: s.h >> 1, gen: s.gen };
       } else {
         this.touchState = 'pending';
         clearTimeout(this.touchTimer);
@@ -547,7 +549,7 @@ export class InputController {
     if (this.trackpad) {
       const s = this.stream.surface;
       const r = this.canvas.getBoundingClientRect();
-      if (!s || !r.width || !this.vp) return;
+      if (!s?.w || !s.h || !r.width || this.stream.awaitingPicture || this.vp?.gen !== s.gen) return;
       const speed = Math.hypot(dx, dy);
       const gain = (s.w / r.width) * (1 + Math.min(2, speed / 12));
       this.vp = { x: Math.min(s.w - 1, Math.max(0, this.vp.x + dx * gain)), y: Math.min(s.h - 1, Math.max(0, this.vp.y + dy * gain)), gen: s.gen };

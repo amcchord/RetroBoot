@@ -168,6 +168,13 @@ def _compact_layout(width: int, height: int, rgb: bytes) -> dict | None:
     )
     if empty_white < int(empty_tot * 0.95):
         return None
+    # System 1.1 paints the menu titles while it still ignores clicks. Wait
+    # for more than the 16-row watch cursor on its bare checkerboard.
+    black, white = bytes(3), b"\xff" * 3
+    patterns = ((black + white) * (span // 2), (white + black) * (span // 2))
+    if sum(not rgb.startswith(patterns, (y * width + inner_x0) * 3)
+           for y in range(24, height - 8)) <= 16:
+        return None
     return {
         "finder": True,
         "menus": (left[0][0], left[-1][1]),

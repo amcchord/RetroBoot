@@ -17,6 +17,7 @@ RetroBoot is built so that neither an update nor a frozen Mac OS can strand your
 - If Quake on Mac OS 9.2.2 returns to 640×480, [check the memory assigned to Quake](06-display-and-3d-graphics.md#quake-on-mac-os-922-mega-deluxe-v7).
 - On System 6.0.8, Brickles 7.0 can run through five balls in under two seconds. The game’s Slower setting and the host CPU limit did not fix the timing or sound in testing. Glider+ responded normally on the same system.
 - On a Quadra running System 7.1, color depth can change immediately. If a new resolution does not take effect, save your work and restart the guest. We tested 800×600 and 640×480.
+- If a shutdown request on a Quadra running Mac OS 8.1 opens Help, close Help and choose **Special → Shut Down** in the Finder. Updating RetroBoot corrects the menu selection when the power dialog does not appear.
 - On Windows 3.11 or 95, select Sound Blaster effects and AdLib music in the game’s setup. On Windows 98, check the AudioPCI mixer and update the host before retesting.
 - In Tiger Deluxe, the Quake III Arena intro may appear black or green while the music plays. Press Escape during the long movie to reach the next screen. Use your own license key when prompted.
 - If Power Mac G5 audio drops out, stop other demanding workloads and replay the same passage. In the G5 machine’s options, try **Processors → 1 CPU**, save and restart the guest. This reduced interruptions on Tiger in testing. If performance gets worse, restore the previous value. The default is **2 CPUs**.
@@ -52,7 +53,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.1-product.rbu` (x86-64 PC), `retroboot-update-7.2.1-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.1-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.2.2-product.rbu` (x86-64 PC), `retroboot-update-7.2.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.2.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.2.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

@@ -128,6 +128,25 @@ c.pointerUp(touch(4, 140, 100));
 await sleep(80);
 check('trackpad two-finger tap', 'b2+ b2-');
 
+// After a guest resolution switch, the first tap has no move to refresh the coordinates.
+c.vp = { x: 620, y: 410, gen: 1 };
+stream.surface = { w: 512, h: 342, gen: 2 };
+c.pointerDown(touch(11));
+c.pointerUp(touch(11));
+await sleep(80);
+const down = sent.find((m) => m.t === 'button' && m.down);
+if (!down || down.gen !== 2 || down.x !== 256 || down.y !== 171) {
+  console.log('FAIL trackpad used a position from the previous display');
+  failures++;
+}
+check('first trackpad tap on the new display', 'b0+ b0-');
+stream.surface = { w: 0, h: 0, gen: 3 };
+c.pointerDown(touch(12));
+c.pointerUp(touch(12));
+await sleep(80);
+check('a held picture during a mode switch accepts no tap', '');
+stream.surface = { w: 640, h: 480, gen: 4 };
+
 // direct mode two-finger tap is right-click too
 c.trackpad = false;
 c.pointerDown(touch(5, 100, 100));
