@@ -61,7 +61,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 build/test_lego
 ```
 
-For a guest test, use a disposable copy of your Windows 98 SE Deluxe disk. Record the same LEGO Island intro before and after installing the update. Use the RetroBoot x86 emulator with `-audiodev wav,id=snd0,path=capture.wav` and `-device ES1370,audiodev=snd0,addr=0x4`. Use a different filename for each run. Let the game play for at least a minute.
+Use disposable copies of Windows 98 SE Deluxe for the guest test. Compare the same LEGO Island intro on an original v4 disk and a fresh v5 download. The v5 game already includes the update. Use the RetroBoot x86 emulator with `-audiodev wav,id=snd0,path=capture.wav` and `-device ES1370,audiodev=snd0,addr=0x4`. Use a different filename for each run. Let the game play for at least a minute.
 
 ```sh
 python3 apps/windows/win98/check_audio.py capture.wav

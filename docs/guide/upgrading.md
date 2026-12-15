@@ -19,7 +19,7 @@ A normal 7.2.1 update applies the display, Radeon and idle interrupt changes to 
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v2** or **Deluxe v2** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
-Updating the host corrects the Windows 98 AudioPCI playback rate. For **LEGO Island** on Windows 98 SE Deluxe, [run the sound update in Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v4 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include an installer for your Encarta CD. Keep the older disk until you have copied your saved games and documents.
+Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v5 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v5 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v3 for Encarta 97 or Windows 98 SE Deluxe v5 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
 
 ## x86 PC
 

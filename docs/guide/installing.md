@@ -54,11 +54,13 @@ On erase confirmation, **Cancel** is always the default safe button:
 
 <img src="../images/manual/installer-erase.png" width="428" alt="Erase disk confirmation alert with Cancel as the default button">
 
-### 4. Choose the Macs to install
+### 4. Choose the systems to install
 
 **Choose Systems to Install** lists compatible Macs and Windows PCs by operating system from the built-in RetroBoot catalog (plus any **Image Servers…** or **USB disk** archives you add). Right near the top you can choose between **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with focused productivity/audio apps, Color Oregon Trail, Kid Pix Studio Deluxe, Zoombinis, clean ACTION Menus™, GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot) or **Clean Mac OS 9.2.2**, or check multiple Macs and set **Starts first**.
 
-| Source | Where the Mac comes from |
+For Encarta 97 or 98, choose Windows 95 Deluxe or Windows 98 SE Deluxe respectively. Both editions include the encyclopedia on disk. To play LEGO Island, select **Windows 98 SE Deluxe** from the Internet catalog. The v5 download includes the sound fix. After Windows starts, open **Games → 3dfx 3D Games → LEGO Island**.
+
+| Source | Where the system comes from |
 | --- | --- |
 | On this disc | Pre-bundled Macs in private custom installer images |
 | Internet | The built-in RetroBoot 29-Mac library (free, public HTTPS, SHA-256 verified) |

@@ -21,9 +21,12 @@ RetroBoot is a sister project to **[ClassicMac](https://github.com/amcchord/Clas
 2. **Flash to USB or SD:** Write it with **balenaEtcher**, **Raspberry Pi Imager**, **Fedora Media Writer**, or **Rufus** in **DD Image** mode.
 3. **Boot & pick a system:** Choose **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with a focused 13-app `Applications` tab, pre-personalized color *The Oregon Trail* v1.2, clean ACTION Menus™ with corner menus removed, ACTION GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot—featuring Kid Pix Studio Deluxe & Logical Journey of the Zoombinis), **Mac OS 9.2.2 (Classic Clean desktop)**, **Windows 3.11 / 95 / 98 SE** ([Chapter 14](docs/manual/14-windows-311-95-98.md)), or browse the **OS-grouped Mac & Windows library** (*Mac OS 9*, *Mac OS 8*, *System 7*, *System 6*, *Early Macs (System 1–5)*, *Mac OS X*, *Windows 98*, *Windows 95*, *Windows 3.11*, plus *Apple / Bandai Pippin*).
 
-## What's new in RetroBoot 7.2.1
+## Windows Deluxe downloads for RetroBoot 7.2.1
 
-**LEGO Island sound on Windows 98 SE Deluxe.** To fix repeating gaps or missing game audio, start Windows, quit the game and open **Sound** in the paired browser. Choose **Copy Sound Update to Z:** and run `Z:\RBFIX.EXE` inside Windows. A normal RetroBoot update leaves the game files in place. [Install or undo the sound update](docs/manual/14-windows-311-95-98.md#lego-island-sound).
+- **Windows 95 Deluxe v3** includes **Encarta 97**. **Windows 98 SE Deluxe v5** includes **Encarta 98**. Double-click Encarta on the desktop to read articles, play media or use MindMaze offline. [Using Encarta](docs/manual/14-windows-311-95-98.md#using-encarta).
+- **LEGO Island** on Windows 98 SE Deluxe v5 includes the sound fix. Open **Games → 3dfx 3D Games → LEGO Island**. If sound skips on an older disk, [install the sound update in Windows](docs/manual/14-windows-311-95-98.md#lego-island-sound).
+
+These are new disk downloads. A RetroBoot update keeps installed disks and saved games.
 
 ## Changes in RetroBoot 7.2.0
 
@@ -53,7 +56,7 @@ Windows 98 SE could stop responding after a period of inactivity. RetroBoot now 
 
 - **Windows 95** uses the PCI slots expected by the Base and Deluxe disks. New v2 downloads use Windows Logon and can change desktop resolution while running. Updating RetroBoot leaves existing disks in place.
 - **Windows 98** plays AudioPCI sound at the intended sample rate. Deluxe v4 adds game audio fixes for LEGO Island, Quake II Test and Need for Speed II SE, plus eight Entertainment Pack shortcuts.
-- **Windows 95 and 98 Deluxe** include **Start → Programs → Install Encarta**. Use your Encarta 97 CD on Windows 95 or your Encarta 98 CD on Windows 98. Encarta media is separate.
+- The earlier **Windows 95 Deluxe v2** and **Windows 98 SE Deluxe v4** disks include **Start → Programs → Install Encarta** for a separate CD.
 - **Windows 3.11 and 95** now have AdLib FM music alongside Sound Blaster 16 effects. Muting the host keeps the guest sound devices connected. The pointer follows changes between relative and absolute input. Display settings report the current game or desktop resolution.
 - **Mac and PC display** scaling uses less CPU when enlarging whole pixels. Fit mode maps clicks to the pixels on screen, including at the edges.
 - **Remote Screen** streams guest audio directly to paired browsers. The player shows whether sound started and offers a retry if it failed.

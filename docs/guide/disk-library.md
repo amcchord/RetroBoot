@@ -17,8 +17,8 @@ RetroBoot automatically filters the library to editions your hardware can run an
 | **Early Macs (System 1–5)** *(5 editions)* | **System 1.1 (`v2`, English MacWrite & MacPaint + games)**, System 3.2, **System 3.2 Deluxe**, System 5.0, **System 5.0 Deluxe** | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 | **Mac OS X** *(4 editions)* | Jaguar 10.2.8 (G4), Panther 10.3.9 (G4), Tiger 10.4.11 Period Edition & **Tiger Deluxe** (**Power Mac G5 + ATI Radeon 9800** recommended for Tiger) | x86-64 PCs |
 | **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
-| **Windows 98 SE** *(Base v2 & Deluxe v4)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
-| **Windows 95 OSR2.5** *(Base v2 & Deluxe v2)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
+| **Windows 98 SE** *(Base v2 & Deluxe v5)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
+| **Windows 95 OSR2.5** *(Base v2 & Deluxe v3)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 | **Windows 3.11 for Workgroups** *(Base & Deluxe)* | Pre-installed Windows 3.11, Cirrus VGA, ORiNOCO Wi-Fi, SB16 audio and the `Z:` share. Deluxe v2 leaves `POWER.EXE` off for SkiFree | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 
 ## Featured & curated editions
@@ -50,8 +50,8 @@ Downloading an edition imports it as a separate machine alongside your existing 
 | Native Mac OS X games | Tiger Deluxe | Open **Games** on the desktop. Use **Game Files and Manuals** for instructions. The selection includes trials and demos. |
 | Windows puzzles and DOS classics | Windows 3.11 Deluxe v2 | Open **Games** in Program Manager for JezzBall and SkiFree. Open **DOS Games** for Commander Keen 4, Civilization or Scorched Earth. |
 | Late 1990s PC strategy and action | Windows 95 Deluxe | Open **Start → Programs → Games** for Age of Empires, SimCity 2000 SE and Tomb Raider. |
-| 3dfx games and demos | Windows 98 SE Deluxe | Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |
+| 3dfx games and demos | Windows 98 SE Deluxe | Deluxe v5 includes the LEGO Island sound fix. Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |
 
 On supported PowerPC Macs, turn on ATI graphics and restart the guest for the Quake III demo, Cro-Mag Rally or Nanosaur. Switch back to standard graphics for games that need a low color depth. For Windows, see [game sound, mouse and display settings](../manual/14-windows-311-95-98.md#before-starting-a-game).
 
-Windows 95 Deluxe v2 and Windows 98 SE Deluxe v4 include **Start → Programs → Install Encarta**. [Use your own Encarta 97 or 98 CD](../manual/14-windows-311-95-98.md#install-encarta-from-your-cd). Age of Empires single-player also requires the original game disc.
+Windows 95 Deluxe v3 includes Encarta 97. Windows 98 SE Deluxe v5 includes Encarta 98. [Open Encarta on the desktop](../manual/14-windows-311-95-98.md#using-encarta) to explore the encyclopedia offline. Age of Empires single-player also requires the original game disc.

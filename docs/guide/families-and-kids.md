@@ -11,6 +11,14 @@ When setting up a PC or choosing a system in **Download a System** (`Ctrl+Alt+De
 
 If you have a **Raspberry Pi Zero 2 W**, choose **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher tuned for `64 MB` RAM), **Mac OS 7.5.5 Deluxe v4**, or **Mac OS 8.1 Deluxe v3** (23 classic 68k games including After Dark Flying Toasters and ClarisWorks 5).
 
+## Explore Encarta
+
+Choose **Windows 95 Deluxe** for the 1997 encyclopedia or **Windows 98 SE Deluxe** for the 1998 edition. Double-click Encarta on the Windows desktop. Pick a subject in **Encyclopedia articles** and compare it to a current reference. Try the videos in **Media features** or play **MindMaze**.
+
+## Play LEGO Island on Windows 98
+
+Choose **Windows 98 SE Deluxe** on a supported computer. The v5 download includes the sound fix. From the Windows desktop, double-click **Games**, open **3dfx 3D Games**, then double-click **LEGO Island**. Wait for Windows to return to the desktop before closing the PC.
+
 ## Automatic "Fresh Install" safety checkpoints
 
 Kids love experimenting—moving system folders, trying control panels, or switching off the power strip. RetroBoot protects your setup automatically:

@@ -2,7 +2,7 @@
 
 RetroBoot updates itself without erasing anything. Your Mac, its documents, your settings, Wi-Fi networks and paired browsers stay as they are. Mac OS keeps running while an update installs; at the end you choose **Restart to Update**, Mac OS shuts down the usual way, and the computer starts again with the new version: checkerboard, then Mac OS.
 
-For **LEGO Island** on Windows 98 SE Deluxe, [install the sound update inside Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot.
+Windows 98 SE Deluxe v5 includes the **LEGO Island** sound fix. If speech or music cuts out on an older disk, [install the sound update inside Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot.
 
 The version you had before stays on the computer. If the new one doesn't start properly, the computer goes back to the old one by itself, and you can also go back on purpose.
 
