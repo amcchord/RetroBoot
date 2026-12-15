@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -188,7 +189,6 @@ def test_dbus_marshalling_roundtrip():
 @pytest.mark.skipif(not shutil.which("dbus-daemon"), reason="needs dbus-daemon")
 def test_sensor_proxy_on_a_private_bus(tmp_path):
     from fakes.fake_sensor_proxy import FakeSensorProxy, start_private_bus
-    proc, address = start_private_bus(tmp_path / "bus")
     seen = []
 
     async def body():
@@ -222,11 +222,27 @@ def test_sensor_proxy_on_a_private_bus(tmp_path):
         await asyncio.sleep(0.1)
         assert await o2.probe() is None
         await o2.stop()
-    try:
-        run(body())
-    finally:
-        proc.terminate()
-        proc.wait(5)
+
+    # A nested pytest directory can exceed the Unix socket path limit.
+    with tempfile.TemporaryDirectory(prefix="rb-sensor-", dir="/tmp") as bus:
+        proc, address = start_private_bus(bus)
+        try:
+            run(body())
+        finally:
+            proc.terminate()
+            proc.wait(5)
+
+
+def test_failed_sensor_bus_never_falls_back_to_system_bus(monkeypatch, tmp_path):
+    from io import StringIO
+    from unittest.mock import Mock
+    from fakes import fake_sensor_proxy
+
+    proc = Mock(stdout=StringIO(""))
+    monkeypatch.setattr(fake_sensor_proxy.subprocess, "Popen", Mock(return_value=proc))
+    with pytest.raises(RuntimeError, match="Private sensor bus"):
+        fake_sensor_proxy.start_private_bus(tmp_path / "bus")
+    proc.wait.assert_called_once()
 
 
 # -- the auto rotation policy and what hostd sends -----------------------------------------

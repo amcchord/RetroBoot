@@ -1,7 +1,7 @@
 """Unit tests for the image workstream's pure-Python pieces (no root, no network).
 
     python3 -m unittest discover -s image/tests -v
-    (the classifier test needs numpy + Pillow: run it with the lab venv)
+    (the classifier test needs NumPy)
 """
 import importlib.machinery
 import importlib.util
@@ -540,13 +540,10 @@ except ImportError:
     HAVE_NUMPY = False
 
 
-@unittest.skipUnless(HAVE_NUMPY, 'needs numpy/Pillow (lab venv)')
+@unittest.skipUnless(HAVE_NUMPY, 'needs NumPy')
 class ClassifierTest(unittest.TestCase):
     def setUp(self):
-        sys.path.insert(0, str(IMAGE / 'lab'))
-        sys.path.insert(0, str(IMAGE.parent))
-        import boot_capture
-        self.classify = boot_capture.classify
+        self.classify = load(IMAGE / 'scripts/boot_classifier.py', 'boot_classifier').classify
 
     def checker(self, w=320, h=200, s=1):
         import numpy as np
@@ -1072,6 +1069,12 @@ class GuestConfigTest(unittest.TestCase):
     def test_default_and_regression_guests(self):
         import re
         default = self.cfg('guest_default')
+        config = (IMAGE / 'config/image.conf').read_text()
+        if '# Supply a locally authorized machine with --embed-machine DIR.' in config:
+            self.assertEqual(default, '')
+            self.assertNotRegex(config, r'(?m)^\s*guest_')
+            self.assertNotIn('/srv/retroboot/', config)
+            return
         self.assertEqual(default, 'os922-full-v5')
         for gid in (default, 'os921-full-v3', 'os922-full-v2', 'os922-full-v1', 'os921-full-v2', 'os921-full', 'classicmac-os9-921-v2'):
             self.assertTrue(self.cfg(f'guest_{gid}_dir').startswith('/srv/retroboot/'))

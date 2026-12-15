@@ -1,7 +1,10 @@
 from pathlib import Path
 import struct
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from appledouble_tree import convert
 from rbapps.tree import Tree, TreeError

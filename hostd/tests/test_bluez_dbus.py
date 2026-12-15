@@ -34,6 +34,20 @@ GONE = "C8:2B:96:1A:4E:08"
 
 
 @unittest.skipUnless(HAVE and shutil.which("dbus-daemon"), "needs python3-dbus-fast and dbus-daemon")
+class PrivateBusStartup(unittest.TestCase):
+    def test_no_system_bus_fallback_on_startup_failure(self):
+        from io import StringIO
+        from unittest.mock import patch
+
+        with patch("fakes.fake_bluez.subprocess.Popen") as launch:
+            proc = launch.return_value
+            proc.stdout = StringIO("")
+            with self.assertRaisesRegex(RuntimeError, "Private Bluetooth bus"):
+                private_bus()
+            proc.wait.assert_called_once()
+
+
+@unittest.skipUnless(HAVE and shutil.which("dbus-daemon"), "needs python3-dbus-fast and dbus-daemon")
 class BluezOverDbus(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.proc, self.addr, self.bus_dir = private_bus()

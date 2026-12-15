@@ -21,9 +21,10 @@ From the repository root on Debian 13:
 sudo apt-get install python3-aiohttp python3-cryptography python3-pytest python3-qrcode
 python3 -m pytest -q hostd/tests/test_catalogs.py hostd/tests/test_image_picker.py
 python3 -m unittest discover -s guestprep/tests
+python3 -m pytest -q apps/tests
 ```
 
-The catalog and installer tests use local HTTPS fixtures. Guest preparation tests skip cases that require a private disk image when none is configured.
+The catalog and installer tests use local HTTPS fixtures. Guest preparation tests skip cases that require a private disk image when none is configured. The application tests use synthetic HFS and AppleDouble data to check file contents, resource forks and Finder metadata.
 
 ## Build the presenter
 

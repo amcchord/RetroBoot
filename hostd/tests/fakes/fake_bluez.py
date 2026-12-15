@@ -69,6 +69,11 @@ def private_bus() -> tuple[subprocess.Popen, str, tempfile.TemporaryDirectory]:
     proc = subprocess.Popen([exe, "--config-file", conf, "--nofork", "--print-address"],
                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     addr = proc.stdout.readline().strip()
+    if not addr:
+        proc.terminate()
+        proc.wait(timeout=5)
+        td.cleanup()
+        raise RuntimeError("Private Bluetooth bus failed to start")
     return proc, addr, td
 
 

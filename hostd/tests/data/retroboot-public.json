@@ -1,0 +1,1133 @@
+{
+  "schemaVersion": 1,
+  "machines": [
+    {
+      "id": "system-1-1-v2",
+      "name": "System 1.1 (Macintosh 512K)",
+      "summary": "The original 1984 Macintosh System 1.1 experience, ready to start on a Macintosh 512K with MacWrite, MacPaint, classic Desk Accessories, and a bonus disk of 1984 games.",
+      "osVersion": "1.1",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "classic"
+      ],
+      "highlights": [
+        "Authentic 1984 Macintosh 512K black-and-white desktop",
+        "Includes MacWrite & MacPaint ready to open from the startup disk",
+        "Includes bonus classic games disk and Desk Accessories"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "mac512k",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-1-1-v2.thin.tar.gz",
+      "archiveBytes": 278296,
+      "installedBytes": 819662,
+      "sha256": "94cb5eb56281e2cb5e1fe04bcd54c9b63db43938d38c922ec3efd220d03155bf",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-1-1-v2.thin.tar.gz",
+        "archiveBytes": 278296,
+        "sha256": "94cb5eb56281e2cb5e1fe04bcd54c9b63db43938d38c922ec3efd220d03155bf"
+      },
+      "recommendedSettings": {
+        "model": "mac512k",
+        "ram_kb": 512,
+        "rom_disk": false
+      }
+    },
+    {
+      "id": "system-3-2-v1",
+      "name": "System 3.2 (Macintosh Plus)",
+      "summary": "The classic 1986 Macintosh Plus startup experience with crisp black-and-white graphics, Desk Accessories like Calculator and Note Pad, and an instant boot.",
+      "osVersion": "3.2",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "classic"
+      ],
+      "highlights": [
+        "Authentic 1986 Macintosh Plus startup disk",
+        "Includes classic Desk Accessories & Control Panel",
+        "Light, fast, and faithful to the original 1986 Mac"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macplus",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-3-2-v1.thin.tar.gz",
+      "archiveBytes": 226570,
+      "installedBytes": 416426,
+      "sha256": "c9958005cc24caeb967bd6a5068274bf92b60505f3a2a98eb5dbf3c3b66f109d",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-3-2-v1.thin.tar.gz",
+        "archiveBytes": 226570,
+        "sha256": "c9958005cc24caeb967bd6a5068274bf92b60505f3a2a98eb5dbf3c3b66f109d"
+      }
+    },
+    {
+      "id": "system-3-2-deluxe-v1",
+      "name": "System 3.2 Deluxe (Macintosh Plus)",
+      "summary": "A ready-to-play 1986 Macintosh Plus hard drive packed with classic productivity apps (MacWrite, MacPaint, MacDraw, Microsoft Word) and verified early black-and-white games.",
+      "osVersion": "3.2",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "Tested 1984-1986 classics including Dark Castle & Lode Runner",
+        "Includes MacWrite, MacPaint, MacDraw & Microsoft Word",
+        "Organized Games, Productivity, and Utilities folders"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macplus",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-3-2-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 1311785,
+      "installedBytes": 41992669,
+      "sha256": "68a56be799a6de6de20a4d0f8bff507522e623a183cde45f0db8b31250969789",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-3-2-deluxe-v1.thin.tar.gz",
+        "archiveBytes": 1311785,
+        "sha256": "68a56be799a6de6de20a4d0f8bff507522e623a183cde45f0db8b31250969789"
+      },
+      "recommendedSettings": {
+        "model": "macplus",
+        "ram_kb": 4096,
+        "rom_disk": false
+      },
+      "diskCapacityBytes": 41992192,
+      "requiredStorageBytes": 6291456
+    },
+    {
+      "id": "system-5-0-v1",
+      "name": "System 5.0 (Macintosh SE)",
+      "summary": "Clean 1987 System 5.0 desktop for the Macintosh SE with early MultiFinder multitasking so you can switch smoothly between classic apps and Desk Accessories.",
+      "osVersion": "5.0",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "classic"
+      ],
+      "highlights": [
+        "Authentic 1987 Macintosh SE hard-drive desktop",
+        "Early MultiFinder multitasking support",
+        "Clean starting point for 1980s monochrome Mac software"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macse",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-5-0-v1.thin.tar.gz",
+      "archiveBytes": 708667,
+      "installedBytes": 5172624,
+      "sha256": "fd222a2c32465259230becc613a47048cd041842515152f8c6ee1d517d84f0ad",
+      "requiredStorageBytes": 6291456,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-5-0-v1.thin.tar.gz",
+        "archiveBytes": 708667,
+        "sha256": "fd222a2c32465259230becc613a47048cd041842515152f8c6ee1d517d84f0ad"
+      },
+      "diskCapacityBytes": 5169152
+    },
+    {
+      "id": "system-5-0-deluxe-v1",
+      "name": "System 5.0 Deluxe (Macintosh SE)",
+      "summary": "A curated 1987 Macintosh desktop loaded with MultiFinder multitasking, HyperCard with interactive stacks, MacWrite, MacPaint, PowerPoint, and verified 1980s games.",
+      "osVersion": "5.0",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "Verified 1980s classics including Shufflepuck Cafe & Crystal Quest",
+        "HyperCard with classic stacks, PowerPoint, MacWrite & MacPaint",
+        "Clean desktop with organized Games, Productivity & Utilities"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macse",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-5-0-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 6773157,
+      "installedBytes": 41992665,
+      "sha256": "78066f0d0da0aee6b47b0acaabfd17e0c98080e82616e3f05c00c0810f45a083",
+      "requiredStorageBytes": 18874368,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-5-0-deluxe-v1.thin.tar.gz",
+        "archiveBytes": 6773157,
+        "sha256": "78066f0d0da0aee6b47b0acaabfd17e0c98080e82616e3f05c00c0810f45a083"
+      },
+      "diskCapacityBytes": 41992192,
+      "recommendedSettings": {
+        "model": "macse",
+        "ram_kb": 4096,
+        "rom_disk": false
+      }
+    },
+    {
+      "id": "system-6-0-3-classic-v1",
+      "name": "System 6.0.3 (Classic Built-In)",
+      "summary": "Instant-booting System 6.0.3 stored right inside the Macintosh Classic \u2014 starts up in seconds with no virtual hard drive required.",
+      "osVersion": "6.0.3",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "clean"
+      ],
+      "highlights": [
+        "Boots straight from the Macintosh Classic built-in startup disk",
+        "Zero hard-drive setup \u2014 starts in seconds",
+        "Authentic compact monochrome Mac desktop"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macclassic",
+      "romDisk": true,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-3-classic-v1.thin.tar.gz",
+      "archiveBytes": 2234,
+      "installedBytes": 3683,
+      "sha256": "4630c0d9f610f4235e30a3e6ee197bb9f5a38deeb4429f2f4b7735213aa07266",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-3-classic-v1.thin.tar.gz",
+        "archiveBytes": 2234,
+        "sha256": "4630c0d9f610f4235e30a3e6ee197bb9f5a38deeb4429f2f4b7735213aa07266"
+      }
+    },
+    {
+      "id": "system-6-0-8-v1",
+      "name": "System 6.0.8 (Macintosh Classic)",
+      "summary": "Apple's beloved, rock-solid System 6.0.8 on a Macintosh Classic hard drive with MultiFinder multitasking and classic Desk Accessories.",
+      "osVersion": "6.0.8",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "classic"
+      ],
+      "highlights": [
+        "Final, rock-solid System 6 release on a Macintosh Classic",
+        "Fast startup straight to the classic desktop",
+        "Multitasking support and timeless monochrome Desk Accessories"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macclassic",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-8-v1.thin.tar.gz",
+      "archiveBytes": 10217653,
+      "installedBytes": 41995664,
+      "sha256": "c7ca8bd94e6d2e3fc7a34502094996c6d75d319f1781c2a2172e20821b5c8273",
+      "requiredStorageBytes": 25165824,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-8-v1.thin.tar.gz",
+        "archiveBytes": 10217653,
+        "sha256": "c7ca8bd94e6d2e3fc7a34502094996c6d75d319f1781c2a2172e20821b5c8273"
+      },
+      "diskCapacityBytes": 41992192
+    },
+    {
+      "id": "system-6-0-8-deluxe-v1",
+      "name": "System 6.0.8 Deluxe (Macintosh Classic)",
+      "summary": "The quintessential late-1980s monochrome Mac! Packed with 35+ verified black-and-white games, After Dark Flying Toasters, HyperCard stacks, and classic writing and drawing tools.",
+      "osVersion": "6.0.8",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "35+ tested black-and-white games: Oregon Trail, SimCity, Tetris & Dark Castle",
+        "Classic apps: MacWrite, MacPaint, MacDraw II & Microsoft Word",
+        "After Dark Flying Toasters screensaver & HyperCard stacks"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macclassic",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-8-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 26840709,
+      "installedBytes": 104907235,
+      "sha256": "1d025680b9a83ce982f79aa859328b3d2bbff2ce9760f8805d5bd2b905a3642c",
+      "requiredStorageBytes": 55574528,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-6-0-8-deluxe-v1.thin.tar.gz",
+        "archiveBytes": 26840709,
+        "sha256": "1d025680b9a83ce982f79aa859328b3d2bbff2ce9760f8805d5bd2b905a3642c"
+      },
+      "diskCapacityBytes": 104906752,
+      "recommendedSettings": {
+        "model": "macclassic",
+        "ram_kb": 4096,
+        "rom_disk": false
+      }
+    },
+    {
+      "id": "system-7-1-v2",
+      "name": "System 7.1 (Macintosh Classic)",
+      "summary": "A clean, full hard-drive installation of Apple System 7.1 for the Macintosh Classic, complete with standard Apple utilities, Desk Accessories, and room for your own software.",
+      "osVersion": "7.1",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "68k",
+        "compact",
+        "classic"
+      ],
+      "highlights": [
+        "Full hard-drive System 7.1 installation",
+        "Includes TeachText, Disk First Aid & classic Apple accessories",
+        "Clean starting point for early-1990s Mac software"
+      ],
+      "machineFamily": "compact68k",
+      "compactModel": "macclassic",
+      "romDisk": false,
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-7-1-v2.thin.tar.gz",
+      "archiveBytes": 2790738,
+      "installedBytes": 41992675,
+      "sha256": "b533c8aa3296a0c1898808c78b3fe5a52e66d631ad3487ae170f69acebab7cae",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-7-1-v2.thin.tar.gz",
+        "archiveBytes": 2790738,
+        "sha256": "b533c8aa3296a0c1898808c78b3fe5a52e66d631ad3487ae170f69acebab7cae"
+      },
+      "recommendedSettings": {
+        "model": "macclassic",
+        "ram_kb": 4096,
+        "rom_disk": false
+      },
+      "diskCapacityBytes": 41992192,
+      "requiredStorageBytes": 9437184
+    },
+    {
+      "id": "mac-os-7-5-5-ppc-v2",
+      "name": "System 7.5.5 (Power Mac 7500)",
+      "summary": "System 7.5.5 v2 for Power Mac 7500 includes Apple Control Strip, a repaired disk catalog and Energy Saver defaults.",
+      "osVersion": "7.5.5",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "ppc",
+        "oldworld",
+        "clean"
+      ],
+      "highlights": [
+        "Native PowerPC System 7.5.5 on Power Mac 7500",
+        "Generous free storage with Apple Control Strip ready to use",
+        "Clean PowerPC starting point verified to the desktop"
+      ],
+      "machineFamily": "oldworldPpc",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-5-5-ppc-v2.thin.tar.gz",
+      "archiveBytes": 20439325,
+      "installedBytes": 2147498319,
+      "sha256": "9d1c6c58d35db61ed76c292b59528cb51c584fdab86bbb16ff272df941b755aa",
+      "requiredStorageBytes": 69206016,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-5-5-ppc-v2.thin.tar.gz",
+        "archiveBytes": 20439325,
+        "sha256": "9d1c6c58d35db61ed76c292b59528cb51c584fdab86bbb16ff272df941b755aa"
+      },
+      "diskCapacityBytes": 2147483648
+    },
+    {
+      "id": "mac-os-7-6-1-ppc-v1",
+      "name": "Mac OS 7.6.1 (Power Mac 7500)",
+      "summary": "Clean PowerPC Mac OS 7.6.1 on an emulated Power Macintosh 7500 with fast startup and generous free drive space for classic PowerPC apps and games.",
+      "osVersion": "7.6.1",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "ppc",
+        "oldworld",
+        "clean"
+      ],
+      "highlights": [
+        "Native PowerPC Mac OS 7.6.1 on Power Mac 7500",
+        "Fast startup straight to a clean Finder desktop",
+        "Generous free drive space for your own apps"
+      ],
+      "machineFamily": "oldworldPpc",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-6-1-ppc-v1.thin.tar.gz",
+      "archiveBytes": 6147404,
+      "installedBytes": 2147524342,
+      "sha256": "7e964454ac5ffb5f51600ff15fad3e9b2caf158e926199f9790ec1a8ea1e3c82",
+      "requiredStorageBytes": 23068672,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-6-1-ppc-v1.thin.tar.gz",
+        "archiveBytes": 6147404,
+        "sha256": "7e964454ac5ffb5f51600ff15fad3e9b2caf158e926199f9790ec1a8ea1e3c82"
+      },
+      "diskCapacityBytes": 2147483648
+    },
+    {
+      "id": "mac-os-8-1-ppc-v1",
+      "name": "Mac OS 8.1 (Power Mac 7500)",
+      "summary": "Clean PowerPC Mac OS 8.1 Platinum desktop on an emulated Power Macintosh 7500 with generous free space and a fast boot straight to Finder.",
+      "osVersion": "8.1",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "ppc",
+        "oldworld",
+        "clean"
+      ],
+      "highlights": [
+        "Native PowerPC Mac OS 8.1 Platinum desktop",
+        "Generous free storage on Power Mac 7500",
+        "Clean installation verified straight to the desktop"
+      ],
+      "machineFamily": "oldworldPpc",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-ppc-v1.thin.tar.gz",
+      "archiveBytes": 37485509,
+      "installedBytes": 2147576464,
+      "sha256": "87ccbbb730382e283ec1e71d9d89cfdbb2491296a4c89fbc06d1ddc1635bb9db",
+      "requiredStorageBytes": 113246208,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-ppc-v1.thin.tar.gz",
+        "archiveBytes": 37485509,
+        "sha256": "87ccbbb730382e283ec1e71d9d89cfdbb2491296a4c89fbc06d1ddc1635bb9db"
+      },
+      "diskCapacityBytes": 2147483648
+    },
+    {
+      "id": "mac-os-8-6-ppc-v1",
+      "name": "Mac OS 8.6 (Power Mac 7500)",
+      "summary": "Clean PowerPC Mac OS 8.6 Platinum desktop on an emulated Power Macintosh 7500 with generous free space and a fast boot straight to Finder.",
+      "osVersion": "8.6",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "ppc",
+        "oldworld",
+        "clean"
+      ],
+      "highlights": [
+        "Native PowerPC Mac OS 8.6 Platinum desktop",
+        "Generous free storage on Power Mac 7500",
+        "Clean installation verified straight to the desktop"
+      ],
+      "machineFamily": "oldworldPpc",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-6-ppc-v1.thin.tar.gz",
+      "archiveBytes": 63572284,
+      "installedBytes": 2147492221,
+      "sha256": "a4fb88e3773b4368ee0f170e8d5e8934f1a778dc5ac3373ef631a70f13c83ec4",
+      "requiredStorageBytes": 209715200,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-6-ppc-v1.thin.tar.gz",
+        "archiveBytes": 63572284,
+        "sha256": "a4fb88e3773b4368ee0f170e8d5e8934f1a778dc5ac3373ef631a70f13c83ec4"
+      },
+      "diskCapacityBytes": 2147483648
+    },
+    {
+      "id": "mac-os-8-6-deluxe-v1",
+      "name": "Mac OS 8.6 Deluxe (Power Mac 7500)",
+      "summary": "PowerPC Mac OS 8.6 with 87 games and 34 applications and utilities, including ClarisWorks, After Dark, Classilla and iCab on a crisp multisync display.",
+      "osVersion": "8.6",
+      "minimumAppVersion": "6.0.0",
+      "tags": [
+        "ppc",
+        "oldworld",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "87 classic PowerPC & 68k games with one-click Launcher tabs",
+        "ClarisWorks, SoundEdit 16, Audion, After Dark & BBEdit Lite",
+        "Classilla, iCab & full Apple system utilities at 800x600 or higher"
+      ],
+      "machineFamily": "oldworldPpc",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-6-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 685946595,
+      "installedBytes": 2147492271,
+      "sha256": "6b517d1724de852d4477a8d97b5dbcc2df62b64caa1fee9eef180efac573f02e",
+      "requiredStorageBytes": 1665138688,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-6-deluxe-v1.thin.tar.gz",
+        "archiveBytes": 685946595,
+        "sha256": "6b517d1724de852d4477a8d97b5dbcc2df62b64caa1fee9eef180efac573f02e"
+      },
+      "diskCapacityBytes": 2147483648
+    },
+    {
+      "id": "mac-os-7.5.5-v2",
+      "name": "Mac OS 7.5.5 (v2)",
+      "summary": "Clean, streamlined System 7.5.5 desktop for a 1990s color Quadra 800 Mac with ready-to-use Ethernet networking and fast startup even on a Raspberry Pi Zero 2 W.",
+      "osVersion": "7.5.5",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "clean",
+        "classic"
+      ],
+      "highlights": [
+        "Streamlined 1990s color desktop on Quadra 800",
+        "Clean system extensions for reliable startup",
+        "Ready-to-use Ethernet networking & fast boot"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7.5.5-retroboot-v2.thin.tar.gz",
+      "archiveBytes": 11025260,
+      "installedBytes": 2148532739,
+      "sha256": "8fd1a39109e3f35cb7538ba8182c10b0f6756b78907e0d21b2937fb5dedc5b59",
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 41943040,
+      "machineFamily": "quadra800",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 11025260,
+        "sha256": "8fd1a39109e3f35cb7538ba8182c10b0f6756b78907e0d21b2937fb5dedc5b59",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7.5.5-retroboot-v2.thin.tar.gz"
+      }
+    },
+    {
+      "id": "system-7-1-deluxe-v1",
+      "name": "System 7.1 Deluxe (Quadra 800)",
+      "summary": "Classic 1992-1994 color Mac desktop on System 7.1 with 40+ verified color games, Kid Pix, ClarisWorks 5, HyperCard with stacks, and After Dark Flying Toasters.",
+      "osVersion": "7.1",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "40+ verified color games: SimCity 2000, Prince of Persia, Lemmings & Civilization",
+        "Kid Pix, ClarisWorks 5, SoundEdit 16 & HyperCard with stacks",
+        "After Dark Flying Toasters screensaver & clean utilities"
+      ],
+      "machineFamily": "quadra800",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-7-1-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 227190378,
+      "sha256": "56e5310aa676e2d19670c4b4c44361e6feead0f1568275e18f4ae46d07923d39",
+      "installedBytes": 2148532721,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 478150656,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/system-7-1-deluxe-v1.thin.tar.gz",
+        "archiveBytes": 227190378,
+        "sha256": "56e5310aa676e2d19670c4b4c44361e6feead0f1568275e18f4ae46d07923d39"
+      }
+    },
+    {
+      "id": "mac-os-7-5-5-deluxe-v4",
+      "name": "Mac OS 7.5.5 Deluxe v4",
+      "summary": "Mac OS 7.5.5 with a five-tab Launcher, 72 games and 21 applications and utilities (Color Oregon Trail, SimCity 2000, Prince of Persia), ClarisWorks, Kid Pix, After Dark Flying Toasters, and idle power savings for Raspberry Pi Zero 2 W.",
+      "osVersion": "7.5.5",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "72 games and 21 applications and utilities in five Launcher tabs",
+        "Color Oregon Trail, SimCity 2000, ClarisWorks & Kid Pix",
+        "After Dark Flying Toasters & smooth performance on Pi Zero 2 W"
+      ],
+      "machineFamily": "quadra800",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-5-5-deluxe-v4.thin.tar.gz",
+      "archiveBytes": 331983299,
+      "sha256": "e00a07a83d93df9c5c8cf0d44256d84a76e93531893fa8f61d8b0da81cd4c72d",
+      "installedBytes": 2148532748,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 714080256,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-7-5-5-deluxe-v4.thin.tar.gz",
+        "archiveBytes": 331983299,
+        "sha256": "e00a07a83d93df9c5c8cf0d44256d84a76e93531893fa8f61d8b0da81cd4c72d"
+      }
+    },
+    {
+      "id": "mac-os-8.1-v3",
+      "name": "Mac OS 8.1 (v3)",
+      "summary": "Streamlined Mac OS 8.1 Platinum desktop on an emulated Quadra 800 with Ethernet networking, Apple Control Strip (volume, color depth, resolution, CD controls), and fast, reliable startup.",
+      "osVersion": "8.1",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "clean",
+        "classic"
+      ],
+      "highlights": [
+        "Clean Mac OS 8 Platinum desktop with Apple Control Strip",
+        "Ready-to-use Ethernet networking and generous free space",
+        "Clean system extensions & fast startup on Pi Zero 2 W"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v3.thin.tar.gz",
+      "archiveBytes": 45661621,
+      "installedBytes": 2148532737,
+      "sha256": "fbdb78fdfc3e3a01d82a7ba209c841f1f951eccfd713115f7d02c019abb73b37",
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 182452224,
+      "machineFamily": "quadra800",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 45661621,
+        "sha256": "fbdb78fdfc3e3a01d82a7ba209c841f1f951eccfd713115f7d02c019abb73b37",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8.1-retroboot-v3.thin.tar.gz"
+      }
+    },
+    {
+      "id": "mac-os-8-1-mega-deluxe-v1",
+      "name": "Mac OS 8.1 Mega Deluxe",
+      "summary": "Kids & Family favorite on Mac OS 8.1: 99 curated classic games, educational titles, and creative apps in an 8-tab Apple Launcher sized for standard screens and tuned to run smoothly even on a Raspberry Pi Zero 2 W.",
+      "osVersion": "8.1",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "recommended",
+        "family",
+        "kids",
+        "games",
+        "educational",
+        "mega-deluxe"
+      ],
+      "highlights": [
+        "99 curated classic apps, games & educational favorites",
+        "8-tab Apple Launcher (fits standard & widescreen displays)",
+        "Tuned to run smoothly on Raspberry Pi Zero 2 W"
+      ],
+      "machineFamily": "quadra800",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-mega-deluxe-v1.thin.tar.gz",
+      "archiveBytes": 607195578,
+      "sha256": "296b1d3128b4f0e79b1c8a39801f53d104b12cddf0364c8d22b0d163f5108fe0",
+      "installedBytes": 2148532748,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 1413480448,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 607195578,
+        "sha256": "296b1d3128b4f0e79b1c8a39801f53d104b12cddf0364c8d22b0d163f5108fe0",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-mega-deluxe-v1.thin.tar.gz"
+      }
+    },
+    {
+      "id": "mac-os-8-1-deluxe-v3",
+      "name": "Mac OS 8.1 Deluxe v3",
+      "summary": "23 classic Mac games, ClarisWorks 5, After Dark screensavers, retro web browsers, and clean system extensions on Mac OS 8.1 with automatic color switching for older games.",
+      "osVersion": "8.1",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "68k",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "23 classic 1990s games with automatic color switching",
+        "ClarisWorks 5 & After Dark screensavers",
+        "Clean desktop & smooth performance on Pi Zero 2 W"
+      ],
+      "machineFamily": "quadra800",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-deluxe-v3.thin.tar.gz",
+      "archiveBytes": 219298341,
+      "sha256": "1eb20f7a19ac9ca04cdb3bb38db74dea436381faf55ba8a2257ae0c978f6d55c",
+      "installedBytes": 2148532748,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 687865856,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 219298341,
+        "sha256": "1eb20f7a19ac9ca04cdb3bb38db74dea436381faf55ba8a2257ae0c978f6d55c",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-8-1-deluxe-v3.thin.tar.gz"
+      }
+    },
+    {
+      "id": "os921-full-v5",
+      "name": "Mac OS 9.2.1 (v5)",
+      "summary": "Clean Mac OS 9.2.1 desktop with smooth graphics, easy display resolution switching, QuickTime 5, Time Synchronizer, classic wireless networking, and USB controller support.",
+      "osVersion": "9.2.1",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "clean",
+        "classic",
+        "retro"
+      ],
+      "highlights": [
+        "Clean Mac OS 9.2.1 with smooth graphics & display switching",
+        "QuickTime 5, Time Synchronizer & classic wireless support",
+        "StuffIt Expander, retro browsers & USB Overdrive"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.1-full-retroboot-v5.thin.tar.gz",
+      "archiveBytes": 206952753,
+      "installedBytes": 34359738656,
+      "sha256": "a0ba545088d1f35332e2bd857070a778cfdd5a94cc24da4ef1c11e9c10298fe9",
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 523239424,
+      "machineFamily": "powerMacG4",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 206952753,
+        "sha256": "a0ba545088d1f35332e2bd857070a778cfdd5a94cc24da4ef1c11e9c10298fe9",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.1-full-retroboot-v5.thin.tar.gz"
+      }
+    },
+    {
+      "id": "os922-full-v6",
+      "name": "Mac OS 9.2.2",
+      "summary": "Fast, clean Mac OS 9.2.2 desktop with QuickTime 6, classic wireless networking, Classilla & iCab web browsers, Acrobat Reader 5, and crisp display resolution switching.",
+      "osVersion": "9.2.2",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "clean",
+        "classic"
+      ],
+      "highlights": [
+        "Fast, clean Mac OS 9.2.2 desktop",
+        "QuickTime 6, Classilla, iCab & Acrobat Reader 5",
+        "Smooth graphics & automatic display adjustment"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-full-retroboot-v6.thin.tar.gz",
+      "archiveBytes": 207112803,
+      "installedBytes": 34359738656,
+      "sha256": "10457f25b9f0e1214d5556ca8adb72e6688ddd25cd40e528e862eec561355815",
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 533725184,
+      "machineFamily": "powerMacG4",
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 207112803,
+        "sha256": "10457f25b9f0e1214d5556ca8adb72e6688ddd25cd40e528e862eec561355815",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-full-retroboot-v6.thin.tar.gz"
+      }
+    },
+    {
+      "id": "os922-deluxe-v11",
+      "name": "Mac OS 9.2.2 Deluxe v11",
+      "summary": "Curated Mac OS 9.2.2 desktop with 16 classic Mac games, Audion music player, After Dark screensavers, QuickTime movies, clean Start bar and menus, and automatic game disc mounting.",
+      "osVersion": "9.2.2",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "games",
+        "audio",
+        "deluxe"
+      ],
+      "highlights": [
+        "16 classic Mac games with automatic Myst disc mounting",
+        "Audion music player (with internet radio) & QuickTime movies",
+        "Clean Start bar, battery indicator & tidy desktop"
+      ],
+      "machineFamily": "powerMacG4",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-deluxe-v11.thin.tar.gz",
+      "archiveBytes": 1014404499,
+      "sha256": "c2ed2e3fceb0553ae4d4b303434ad65ff1e0fe7b23e951929af1d2116b30d6af",
+      "installedBytes": 34359738739,
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 1655701504,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 1014404499,
+        "sha256": "c2ed2e3fceb0553ae4d4b303434ad65ff1e0fe7b23e951929af1d2116b30d6af",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-deluxe-v11.thin.tar.gz"
+      }
+    },
+    {
+      "id": "os922-superdeluxe-v8",
+      "name": "Mac OS 9.2.2 SuperDeluxe v8",
+      "summary": "59 classic Mac games plus ClarisWorks 5, Claris Home Page 3, SoundEdit 16, Audion music player, After Dark screensavers, Color Oregon Trail, and ready-to-use printing.",
+      "osVersion": "9.2.2",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "games",
+        "audio",
+        "creative",
+        "superdeluxe"
+      ],
+      "highlights": [
+        "59 classic games including Color Oregon Trail",
+        "ClarisWorks 5, Home Page 3, SoundEdit 16 & After Dark",
+        "Clean Start bar, battery indicator & working text printing"
+      ],
+      "machineFamily": "powerMacG4",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-superdeluxe-v8.thin.tar.gz",
+      "archiveBytes": 1383420401,
+      "sha256": "640ee6c68183b37cccd0494c5dbf265f2de839a76c153b6afef213105fd538e3",
+      "installedBytes": 34359738743,
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 2251292672,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 1383420401,
+        "sha256": "640ee6c68183b37cccd0494c5dbf265f2de839a76c153b6afef213105fd538e3",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-superdeluxe-v8.thin.tar.gz"
+      }
+    },
+    {
+      "id": "os922-mega-deluxe-v7",
+      "name": "Mac OS 9.2.2 Mega Deluxe v7",
+      "summary": "Our ultimate Kids & Family edition! 126 curated titles across an organized 8-tab Launcher and Start bar \u2014 highlighted by Kid Pix Studio Deluxe, Logical Journey of the Zoombinis, Color Oregon Trail, SimCity, and ClarisWorks \u2014 with clean menus, battery indicator, automatic virtual discs, and crisp display resolution.",
+      "osVersion": "9.2.2",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "recommended",
+        "kids",
+        "family",
+        "games",
+        "creative",
+        "ppc",
+        "os9"
+      ],
+      "highlights": [
+        "Color Oregon Trail, Kid Pix Studio Deluxe & Zoombinis",
+        "Organized 8-tab Launcher (126 apps & games) + Start bar",
+        "Clean desktop with automatic virtual discs & sharp display"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-mega-deluxe-v7.classic.tar.gz",
+      "archiveBytes": 4288866001,
+      "sha256": "6e9cedf4db5bda36f02b6795e831ed187615caa59762861ad573e5f81e69bbef",
+      "installedBytes": 34359738771,
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 6848249856,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-9.2.2-mega-deluxe-v7.thin.tar.gz",
+        "archiveBytes": 4254239361,
+        "sha256": "191778f4611cd2ed3840c374b342e053876fa1974cdf05624d31cf9cb8009557"
+      }
+    },
+    {
+      "id": "mac-os-x-10-2-8-jaguar-period-v1",
+      "name": "Mac OS X 10.2.8 Jaguar \u00b7 Period Edition",
+      "summary": "Classic 2002 Aqua-era Mac OS X 10.2.8 with period favorites including Camino web browser, VLC media player, BBEdit Lite, GLtron lightcycle game, and OnyX (for desktop PCs).",
+      "osVersion": "10.2.8",
+      "osBuild": "6R73",
+      "guestOS": "macosx-10.2",
+      "machineFamily": "powerMacOSX",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "osx",
+        "jaguar",
+        "period"
+      ],
+      "highlights": [
+        "Classic 2002 Aqua Mac OS X 10.2.8 desktop",
+        "Camino, VLC, BBEdit Lite & GLtron"
+      ],
+      "archiveBytes": 561636513,
+      "sha256": "f7dfefd3c31a701e8c37d9b6e76ad8ac2b56e982246f5a2e8be605d5c2faffe8",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-2-8-jaguar-period-v1.thin.tar.gz",
+      "installedBytes": 17179885838,
+      "diskCapacityBytes": 17179869184,
+      "requiredStorageBytes": 1513095168,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 561636513,
+        "sha256": "f7dfefd3c31a701e8c37d9b6e76ad8ac2b56e982246f5a2e8be605d5c2faffe8",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-2-8-jaguar-period-v1.thin.tar.gz"
+      }
+    },
+    {
+      "id": "mac-os-x-10-3-9-panther-period-v1",
+      "name": "Mac OS X 10.3.9 Panther \u00b7 Period Edition",
+      "summary": "Classic brushed-metal Mac OS X 10.3.9 Panther with Expose window switching, Camino browser, Smultron text editor, VLC media player, Fugu, Maelstrom, and GLtron (for desktop PCs).",
+      "osVersion": "10.3.9",
+      "osBuild": "7W98",
+      "guestOS": "macosx-10.3",
+      "machineFamily": "powerMacOSX",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "osx",
+        "panther",
+        "period"
+      ],
+      "highlights": [
+        "Classic 2004 Panther desktop with Expose",
+        "Maelstrom, GLtron, Camino & VLC"
+      ],
+      "recommendedSettings": {
+        "osx_ram_mb": 1024,
+        "graphics": "ati-radeon"
+      },
+      "archiveBytes": 1275715952,
+      "sha256": "f8b2cb0f3aa2fbb977b41a9de9e142a64c94da71c0706881ecb7bc8ebe30d25e",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-3-9-panther-period-v1.thin.tar.gz",
+      "installedBytes": 17179885838,
+      "diskCapacityBytes": 17179869184,
+      "requiredStorageBytes": 3510632448,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 1275715952,
+        "sha256": "f8b2cb0f3aa2fbb977b41a9de9e142a64c94da71c0706881ecb7bc8ebe30d25e",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-3-9-panther-period-v1.thin.tar.gz"
+      }
+    },
+    {
+      "id": "mac-os-x-10-4-11-tiger-period-v1",
+      "name": "Mac OS X 10.4.11 Tiger \u00b7 Period Edition",
+      "summary": "Clean Mac OS X 10.4.11 Tiger with Spotlight search, Dashboard widgets, Camino browser, Audacity audio editor, Smultron, VLC media player, and GLtron (for desktop PCs).",
+      "osVersion": "10.4.11",
+      "osBuild": "8S165",
+      "guestOS": "macosx-10.4",
+      "machineFamily": "powerMacOSX",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "osx",
+        "tiger",
+        "period"
+      ],
+      "highlights": [
+        "Mac OS X 10.4.11 Tiger with Spotlight & Dashboard",
+        "Audacity, Camino, VLC & GLtron"
+      ],
+      "recommendedSettings": {
+        "osx_ram_mb": 1024,
+        "graphics": "ati-radeon"
+      },
+      "archiveBytes": 1155121688,
+      "sha256": "41eca7b55cbe57253b080b7f3bc4a32ea1eb7d8deb214fdf267c2427c6a665bb",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-4-11-tiger-period-v1.thin.tar.gz",
+      "installedBytes": 34359755020,
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 3078619136,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 1155121688,
+        "sha256": "41eca7b55cbe57253b080b7f3bc4a32ea1eb7d8deb214fdf267c2427c6a665bb",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-4-11-tiger-period-v1.thin.tar.gz"
+      }
+    },
+    {
+      "id": "mac-os-x-10-4-11-tiger-deluxe-v1",
+      "name": "Mac OS X 10.4.11 Tiger Deluxe",
+      "summary": "Loaded Mac OS X 10.4.11 Tiger edition featuring iLife '06, Quake III Arena, classic games, creative tools, and screensavers (automatically uses enhanced graphics and memory on capable desktop PCs).",
+      "osVersion": "10.4.11",
+      "osBuild": "8S165",
+      "guestOS": "macosx-10.4",
+      "machineFamily": "powerMacOSX",
+      "minimumAppVersion": "3.0.0",
+      "tags": [
+        "osx",
+        "tiger",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "iLife '06, Quake III Arena & classic PowerPC games",
+        "Enhanced graphics & memory on capable desktop PCs"
+      ],
+      "recommendedSettings": {
+        "osx_ram_mb": 2048,
+        "graphics": "ati-radeon"
+      },
+      "archiveBytes": 8419440145,
+      "sha256": "54be12e040a05002cac0740be442226f323d46ae5b44bd55cf33582c1d420aa6",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-4-11-tiger-deluxe-v1.thin.tar.gz",
+      "installedBytes": 34359755072,
+      "diskCapacityBytes": 34359738368,
+      "requiredStorageBytes": 12509511680,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 8419440145,
+        "sha256": "54be12e040a05002cac0740be442226f323d46ae5b44bd55cf33582c1d420aa6",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/mac-os-x-10-4-11-tiger-deluxe-v1.thin.tar.gz"
+      }
+    },
+    {
+      "id": "win-98-deluxe-v5",
+      "name": "Windows 98 SE Deluxe with Encarta 98",
+      "summary": "Double-click Encarta 98 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. LEGO Island includes the sound fix. Open Games, then 3dfx 3D Games. Microsoft Encarta 98 Encyclopedia \u00a9 1993\u20131997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "osVersion": "98 SE",
+      "guestOS": "win98",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.1.1",
+      "tags": [
+        "windows",
+        "win98",
+        "3dfx",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "Plus! 98, Office 97 Pro, Netscape 4.7 and Winamp 2.95",
+        "LEGO Island sound fix preinstalled, Quake II Test and NFS II SE",
+        "Eight additional game shortcuts including Fuji Golf and TriPeaks",
+        "Encarta 98 preinstalled with articles and multimedia"
+      ],
+      "archiveBytes": 1989267225,
+      "sha256": "cb6a7f17b7134743375ec40ca0d0e00ed5928f413a504ba70894f36a517db22a",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-deluxe-v5.thin.tar.gz",
+      "installedBytes": 4294967508,
+      "diskCapacityBytes": 4294967296,
+      "requiredStorageBytes": 2757754880,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-deluxe-v5.thin.tar.gz",
+        "archiveBytes": 1989267225,
+        "sha256": "cb6a7f17b7134743375ec40ca0d0e00ed5928f413a504ba70894f36a517db22a"
+      }
+    },
+    {
+      "id": "win-98-base-v2",
+      "name": "Windows 98 SE",
+      "summary": "Clean Windows 98 Second Edition desktop preconfigured with dynamic display resizing, zero-prompt logon, DirectX 8.1b, 3dfx Voodoo2 3D, ORiNOCO PCI Wi-Fi bridging, Ensoniq ES1370 audio, ACPI battery gauge, SMB1 Z: share, IE5 Modern Web Helper, and RetroBoot PDF printing.",
+      "osVersion": "98 SE",
+      "guestOS": "win98",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.0.0",
+      "tags": [
+        "windows",
+        "win98",
+        "3dfx"
+      ],
+      "highlights": [
+        "Clean Windows 98 SE ready for your own software and PC games",
+        "3dfx Voodoo2 hardware/software 3D & DirectX 8.1b preinstalled",
+        "Dynamic display resize, zero-prompt logon, ORiNOCO Wi-Fi, Z: share & PDF print"
+      ],
+      "archiveBytes": 323798371,
+      "sha256": "acccf14424ead8d37dd4cab099fb1508d02647f9ba36c342a0b1c2599cb798e6",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-base-v2.thin.tar.gz",
+      "installedBytes": 4294967499,
+      "diskCapacityBytes": 4294967296,
+      "requiredStorageBytes": 553648128,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 323798371,
+        "sha256": "acccf14424ead8d37dd4cab099fb1508d02647f9ba36c342a0b1c2599cb798e6",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-base-v2.thin.tar.gz"
+      }
+    },
+    {
+      "id": "win-95-deluxe-v3",
+      "name": "Windows 95 OSR2.5 Deluxe with Encarta 97",
+      "summary": "Double-click Encarta 97 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. Includes Windows Logon, Office 97, Hover!, Fuji Golf and SimCity 2000 SE. Microsoft Encarta 97 Encyclopedia \u00a9 1993\u20131996 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "osVersion": "95",
+      "guestOS": "win95",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.1.1",
+      "tags": [
+        "windows",
+        "win95",
+        "3dfx",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "Windows Logon, live resizing and ActiveMovie MPEG playback",
+        "Quake II, Hover!, Fuji Golf, 3DMark 99 MAX and DOS games",
+        "Office 97, Netscape 4.7 and Winamp",
+        "Encarta 97 preinstalled with articles and multimedia"
+      ],
+      "archiveBytes": 1316929848,
+      "sha256": "3a3bea4665b66e227daf4327e6b5ccfae0b5caa60517a5359150e5774ccbd788",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-95-deluxe-v3.thin.tar.gz",
+      "installedBytes": 2147483860,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 1937768448,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-95-deluxe-v3.thin.tar.gz",
+        "archiveBytes": 1316929848,
+        "sha256": "3a3bea4665b66e227daf4327e6b5ccfae0b5caa60517a5359150e5774ccbd788"
+      }
+    },
+    {
+      "id": "win-95-base-v2",
+      "name": "Windows 95 OSR2.5",
+      "summary": "Clean Windows 95 OSR2.5 desktop preconfigured with DirectX 7.0a, live desktop resizing, 3dfx Voodoo2 3D, ORiNOCO PCI Wi-Fi bridging, Sound Blaster 16 audio, APM 1.2 battery meter, SMB1 Z: share, and RetroBoot Web Helper (runs on PC, Pi 4/5, Gemini PDA & Pi Zero 2 W).",
+      "osVersion": "95",
+      "guestOS": "win95",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.1.1",
+      "tags": [
+        "windows",
+        "win95",
+        "3dfx"
+      ],
+      "highlights": [
+        "Clean Windows 95 OSR2.5 ready for your own software",
+        "DirectX 7.0a, 3dfx Voodoo2, SB16 audio & ORiNOCO Wi-Fi preinstalled",
+        "Z: SMB1 share, APM 1.2 battery & Pi Zero 2 W support (128 MB max RAM)",
+        "Windows Logon and live desktop resolution changes"
+      ],
+      "archiveBytes": 286548955,
+      "sha256": "1787715f0623b32328ace104f6ee015ce1011b774aca0e817d901d618251f656",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-95-base-v2.thin.tar.gz",
+      "installedBytes": 2147483786,
+      "diskCapacityBytes": 2147483648,
+      "requiredStorageBytes": 439353344,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 286548955,
+        "sha256": "1787715f0623b32328ace104f6ee015ce1011b774aca0e817d901d618251f656",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-95-base-v2.thin.tar.gz"
+      }
+    },
+    {
+      "id": "win-311-deluxe-v2",
+      "name": "Windows 3.11 for Workgroups Deluxe",
+      "summary": "Windows for Workgroups 3.11 with Office 4.3 Pro, Netscape 3.01, After Dark, Paint Shop Pro, Win32s, ORiNOCO Wi-Fi, Sound Blaster 16 and classic games. SkiFree can pause and resume. Prince of Persia uses EGA and AdLib. The DOS power manager stays off.",
+      "osVersion": "3.11",
+      "guestOS": "win311",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.1.1",
+      "tags": [
+        "windows",
+        "win311",
+        "games",
+        "deluxe"
+      ],
+      "highlights": [
+        "Office 4.3 Pro, Netscape 3.01, After Dark 3.2 & Paint Shop Pro 3.12",
+        "40 classic Win16 & DOS games (Entertainment Pack 1-4, DOOM, Keen 4, Civ)",
+        "Cirrus 800\u00d7600, ORiNOCO Wi-Fi, SB16, AdLib and the shared Z: drive"
+      ],
+      "archiveBytes": 189158951,
+      "sha256": "84f49fabb8904fe5e61cf66f84d85573eec2c6f4b47aba3d759bea9b89b6606b",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v2.thin.tar.gz",
+      "installedBytes": 1073741920,
+      "diskCapacityBytes": 1073741824,
+      "requiredStorageBytes": 465567744,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 189158951,
+        "sha256": "84f49fabb8904fe5e61cf66f84d85573eec2c6f4b47aba3d759bea9b89b6606b",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v2.thin.tar.gz"
+      }
+    },
+    {
+      "id": "win-311-base-v1",
+      "name": "Windows 3.11 for Workgroups",
+      "summary": "Clean Windows for Workgroups 3.11 desktop with Cirrus 800x600 SVGA graphics, Win32s 1.30, ORiNOCO Wi-Fi bridging, Sound Blaster 16 audio, APM POWER.EXE battery meter, and SMB1 Z: drive (runs on PC, Pi 4/5, Gemini PDA & Pi Zero 2 W).",
+      "osVersion": "3.11",
+      "guestOS": "win311",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.0.0",
+      "tags": [
+        "windows",
+        "win311"
+      ],
+      "highlights": [
+        "Clean 16-bit Program Manager desktop with Win32s 1.30 FreeCell",
+        "Cirrus 800x600 SVGA, SB16 audio & ORiNOCO Wi-Fi preconfigured",
+        "SMB1 Z: share, APM POWER.EXE battery & clean shutdown (incl. Zero 2 W)"
+      ],
+      "archiveBytes": 40279242,
+      "sha256": "e0c799d37607415bf68adc7cfd209f565a89834b974fb6cb612f8e1364aff6b1",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v1.thin.tar.gz",
+      "installedBytes": 1073741920,
+      "diskCapacityBytes": 1073741824,
+      "requiredStorageBytes": 71303168,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveBytes": 40279242,
+        "sha256": "e0c799d37607415bf68adc7cfd209f565a89834b974fb6cb612f8e1364aff6b1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v1.thin.tar.gz"
+      }
+    }
+  ]
+}

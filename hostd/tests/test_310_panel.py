@@ -34,6 +34,9 @@ from retroboot.settings import NothingToConfirm
 
 
 PUBLIC_CATALOG = Path(__file__).resolve().parents[2] / "lab" / "catalogs" / "retroboot-public.json"
+if not PUBLIC_CATALOG.exists():
+    # Public source releases carry a copy of the published catalog for offline tests.
+    PUBLIC_CATALOG = Path(__file__).resolve().parent / "data" / "retroboot-public.json"
 
 
 def _walk(node):

@@ -54,6 +54,10 @@ def start_private_bus(directory: str | Path) -> tuple[subprocess.Popen, str]:
     proc = subprocess.Popen(["dbus-daemon", f"--config-file={conf}", "--nofork", "--print-address"],
                             stdout=subprocess.PIPE, text=True)
     address = proc.stdout.readline().strip()
+    if not address:
+        proc.terminate()
+        proc.wait(timeout=5)
+        raise RuntimeError("Private sensor bus failed to start")
     return proc, address
 
 
