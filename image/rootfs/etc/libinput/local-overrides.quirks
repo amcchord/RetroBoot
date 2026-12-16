@@ -1,0 +1,8 @@
+# RetroBoot (ARCHITECTURE 4.8): a pen on a built-in display points at the Mac
+# pixel under its tip. libinput smooths the coordinates of non-Wacom pens over
+# their last few reports, which leaves the pointer behind the tip after a
+# quick move; built-in display pens (I2C) report precise positions anyway.
+[RetroBoot built-in display pens]
+MatchUdevType=tablet
+MatchBus=i2c
+AttrTabletSmoothing=0

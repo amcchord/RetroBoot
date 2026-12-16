@@ -1,0 +1,43 @@
+# RetroBoot changes to upstream's lean Gemini config (devices/planet-geminipda/kernel/config).
+# build-kernel.sh merges this fragment, sets CONFIG_CMDLINE from ./cmdline, runs
+# olddefconfig and fails if any line below does not hold in the final .config.
+# Every delta is explained in README.md.
+
+# Linux stays invisible on the panel: no framebuffer console on geminipda-fb (it would
+# repaint LK's logo and draw kernel text and a cursor) and no boot logo. The VT layer
+# stays (dummy console) because the presenter puts its VT in KD_GRAPHICS.
+# CONFIG_FRAMEBUFFER_CONSOLE is not set
+# CONFIG_LOGO is not set
+
+# uname -r is exactly 6.6.157 (no suffix from setlocalversion).
+CONFIG_LOCALVERSION=""
+
+# hostd's offline guest-disk repair (guestprep) mounts the Mac OS disk through the
+# hfsplus module. Module only; nothing loads it at boot.
+CONFIG_HFSPLUS_FS=m
+
+# Upstream's pruned config says "# CONFIG_DEBUG_INFO is not set" but leaves the choice at
+# DWARF_TOOLCHAIN_DEFAULT, which selects DEBUG_INFO again under olddefconfig (also in the
+# Nix build). Honour the intent: no debug info (no effect on generated code; faster build,
+# small modules). Modules are also installed with INSTALL_MOD_STRIP=1.
+CONFIG_DEBUG_INFO_NONE=y
+# CONFIG_DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT is not set
+
+# nftables for RetroBoot userspace. hostd's retroboot-guestnet table: inet, filter hook
+# output, meta skuid, fib daddr type local, meta l4proto, th dport, counter, reject with
+# tcp reset / icmpx. The Modern Web Helper: nat hook output, redirect to :port. In 6.6
+# meta, payload and counter are part of the nf_tables core. The core and NAT come built in
+# through the structured config, as in upstream's Nix kernel; the fib lookups are modules
+# (IPV6=m caps the IPv6 parts at m). Listed here so a future upstream change cannot drop them.
+CONFIG_NF_TABLES=y
+CONFIG_NF_TABLES_INET=y
+CONFIG_NF_TABLES_IPV4=y
+CONFIG_NF_TABLES_IPV6=y
+CONFIG_NFT_NAT=y
+CONFIG_NFT_REDIR=y
+CONFIG_NFT_MASQ=y
+CONFIG_NFT_REJECT=m
+CONFIG_NFT_REJECT_INET=m
+CONFIG_NFT_FIB_IPV4=m
+CONFIG_NFT_FIB_IPV6=m
+CONFIG_NFT_FIB_INET=m
