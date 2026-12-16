@@ -112,14 +112,16 @@ def valid_osx_egl_selection(spec: dict) -> bool:
                 not {osx_graphics.RAM_SOURCE_FEATURE,
                      osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features):
             return False
+    yuv_view = [x for x in options if x.startswith("x-yuv16-aperture-view=")]
     yuv_ram = [x for x in options if x.startswith("x-yuv-ram-byte-order=")]
+    if yuv_view:
+        if yuv_view != ["x-yuv16-aperture-view=on"] or osx_graphics.YUV_VIEW_FEATURE not in features:
+            return False
+        if spec["guest_os"] == "macosx-10.3" and not yuv_ram:
+            return False
     if yuv_ram:
-        if yuv_ram != ["x-yuv-ram-byte-order=on"] or \
-                (spec.get("guest_os"), spec.get("os_build")) != ("macosx-10.4", "8S165") or \
-                not {osx_graphics.YUV_RAM_FEATURE, osx_graphics.YUV_VIEW_FEATURE,
-                     osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features) or \
-                [x for x in options if x.startswith("x-yuv16-aperture-view=")] != \
-                ["x-yuv16-aperture-view=on"]:
+        if yuv_ram != ["x-yuv-ram-byte-order=on"] or not yuv_view or \
+                not {osx_graphics.YUV_RAM_FEATURE, osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features):
             return False
     if "x-texture-sampling=on" in options:
         return False

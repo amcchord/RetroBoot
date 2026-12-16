@@ -149,12 +149,18 @@ class OSXLauncherBoundary(IsolatedAsyncioTestCase):
         features = self.features | required
         self.write_manifest({**self.manifest, 'features': sorted(features)})
         await self.boundary(spec, True)
+        panther = {**spec, 'guest_os': 'macosx-10.3', 'os_build': '7W98'}
+        await self.boundary(panther, True)
+        view_only = [a.replace(',x-yuv-ram-byte-order=on', '') for a in spec['argv']]
+        await self.boundary({**panther, 'argv': view_only}, False)
+        await self.boundary({**spec, 'argv': view_only}, True)
         for feature in features:
             with self.subTest(missing=feature):
                 self.write_manifest({**self.manifest, 'features': sorted(features-{feature})})
                 await self.boundary(spec, False)
+                await self.boundary(panther, False)
         self.write_manifest({**self.manifest, 'features': sorted(features)})
-        for profile, build in [('macosx-10.3', '7W98'), ('macosx-10.4', '8S164'),
+        for profile, build in [('macosx-10.3', '7W97'), ('macosx-10.4', '8S164'),
                                ('macosx-10.4', '7W98'), ('macosx-10.2', '6R73')]:
             await self.boundary({**spec, 'guest_os': profile, 'os_build': build}, False)
         for old, new in [('x-yuv-ram-byte-order=on', 'x-yuv-ram-byte-order=off'),
