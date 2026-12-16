@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "x86",
   "package": "linux-x86",
-  "package_revision": "r4",
+  "package_revision": "r5",
   "target_list": "i386-softmmu",
   "binary": "qemu-system-i386",
   "note": "x86 PC (i440FX/PIIX4 & Q35) emulator package for Windows 3.11/95/98 SE. Uses pinned QEMU 11.0.2 and ClassicMac pins with RetroBoot display backend, TCG hot-data/notdirty fast paths, 3dfx Voodoo 2 PCI (121a:0002, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux), rb-wifi-pci (ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873), rb-battery (0x5300 I/O + power.sock), quiet SeaBIOS (APM 1.2), and ACPI SSDT.",
@@ -169,6 +169,18 @@
       "files": [
         "hw/audio/es1370.c"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-wheel.patch",
+      "sha256": "680c3d888ce4f99018824bcd84515ea5ce6a8e13c4bd7dfd3556bb5ed3c25828",
+      "shared_with_ppc": false,
+      "purpose": "Optional exclusive wheel receiver for Windows controls, ISA ports 0x5320..0x5323",
+      "files": [
+        "hw/misc/meson.build",
+        "hw/misc/rb_wheel.c",
+        "include/hw/misc/rb_wheel.h",
+        "ui/input.c"
+      ]
     }
   ],
   "firmware": {
@@ -234,6 +246,7 @@
     "x86-seabios-quiet-apm-1",
     "x86-acpi-battery-1",
     "rb-display-1",
-    "x86-es1370-subword-1"
+    "x86-es1370-subword-1",
+    "rb-wheel-1"
   ]
 }

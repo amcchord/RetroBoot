@@ -236,6 +236,8 @@ export class InputController {
   }
 
   releaseAll() {
+    this.wheelAcc = 0;
+    this.touchWheelAcc = 0;
     this.flushMove();
     for (const code of [...this.pressed]) this.key(code, false);
     for (const b of [...this.buttons]) this.button(b, false);
@@ -318,14 +320,30 @@ export class InputController {
 
   wheel(e) {
     if (!this.canControl()) return;
+    const pc = this.stream.surface?.winpc;
+    if (pc && this.canvas.ownerDocument.activeElement !== this.canvas) return;
     e.preventDefault();
-    const unit = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? 400 : 1;
-    this.wheelAcc += e.deltaY * unit;
-    const notches = Math.trunc(this.wheelAcc / 60);
+    const p = this.pos(e);
+    if (!p || !Number.isFinite(e.deltaY)) {
+      this.wheelAcc = 0;
+      return;
+    }
+    // Normalize common 100 and 120 pixel detents, three lines or one page.
+    // Preserve the Mac scaling and accumulate high-resolution motion.
+    const threshold = pc ? 100 : 60;
+    let delta = e.deltaY;
+    if (e.deltaMode === 1) delta *= threshold / 3;
+    else if (e.deltaMode === 2) delta *= pc ? threshold : 400;
+    else if (pc && delta % 120 === 0 && delta % 100 !== 0) delta = (delta / 120) * threshold;
+    if (this.wheelGen !== p.gen || (pc && this.wheelAcc * delta < 0)) this.wheelAcc = 0;
+    this.wheelGen = p.gen;
+    this.wheelAcc += delta;
+    const notches = Math.trunc(this.wheelAcc / threshold);
     if (notches) {
-      this.wheelAcc -= notches * 60;
-      const p = this.pos(e);
-      if (p) this.stream.send({ t: 'wheel', dy: notches, x: p.x, y: p.y, gen: p.gen });
+      this.wheelAcc -= notches * threshold;
+      // A queued pointermove must not overwrite the wheel's newer target.
+      this.pending = null;
+      this.stream.send({ t: 'wheel', dy: notches, x: p.x, y: p.y, gen: p.gen });
     }
   }
 
@@ -489,6 +507,7 @@ export class InputController {
       clearTimeout(this.touchTimer);
       if (this.touchState === 'drag' && this.buttons.has(0)) this.button(0, false);
       this.touchState = 'two';
+      this.touchWheelAcc = 0;
       this.twoAt = now;
       this.twoMoved = 0;
       this.twoMode = null;
@@ -534,11 +553,15 @@ export class InputController {
         } else if (this.twoMode === 'pan' && this.onPinch) {
           this.onPinch({ phase: 'move', scaleRatio: 1, midX: mid.x, midY: mid.y, dx: midDx, dy: midDy });
         } else {
-          this.wheelAcc += dy;
-          const notches = Math.trunc(this.wheelAcc / 24);
+          const pc = this.stream.surface?.winpc;
+          if (pc && this.touchWheelAcc * midDy < 0) this.touchWheelAcc = 0;
+          this.touchWheelAcc += pc ? midDy : dy;
+          const notches = Math.trunc(this.touchWheelAcc / 24);
           if (notches) {
-            this.wheelAcc -= notches * 24;
-            this.stream.send({ t: 'wheel', dy: -notches });
+            this.touchWheelAcc -= notches * 24;
+            const p = pc && !this.trackpad ? this.twoCenter : null;
+            if (!this.stream.awaitingPicture && this.twoCenter?.gen === this.stream.surface?.gen)
+              this.stream.send({ t: 'wheel', dy: -notches, ...p });
           }
         }
         this.twoDistLast = dist;

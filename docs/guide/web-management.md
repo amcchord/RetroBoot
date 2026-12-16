@@ -4,6 +4,8 @@ For a Windows startup disk, use **Start** to open a settings window. Use the arr
 
 When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).
 
+To [scroll in Windows](../manual/14-windows-311-95-98.md#mouse-wheel), click inside the guest picture first. Click outside it to scroll the browser page.
+
 Every RetroBoot serves its own management page. Open it from a phone or another computer on the same network. You don't need a cloud account, an internet connection or even a working Mac OS: the page keeps working while Mac OS is frozen, because it doesn't run inside the emulator.
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">

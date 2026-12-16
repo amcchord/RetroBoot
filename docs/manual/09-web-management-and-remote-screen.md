@@ -148,6 +148,8 @@ Muting, hiding the tab or opening the local pairing screen discards queued sound
 
 ### Keyboard, Mouse, Touch & Access Control
 
+For Windows, select **View and control**, click inside the guest picture, then scroll over the active document. Click outside the picture or select **View only** to scroll the browser page again. Small wheel or trackpad movements add up to a notch. For older disks, see [Windows mouse wheel setup](14-windows-311-95-98.md#mouse-wheel).
+
 On Tiger G5, click inside **Screen** and check that the Finder menu bar is active. Use **Command-N** to open a window. The local and browser keyboards both send input to the same USB keyboard in the Mac.
 
 - **Desktop mouse & keyboard:** Click the canvas to focus. Right-click sends contextual clicks, scroll wheel scrolls, and keys map by physical keyboard position (`Windows` / `Command` acts as `⌘`, `Alt` as `Option`, with an **Alt is Command** checkbox on non-Apple platforms).

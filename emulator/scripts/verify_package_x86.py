@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the RetroBoot x86 (linux-x86-r4) package contract without proprietary media."""
+"""Verify the RetroBoot x86 (linux-x86-r5) package contract without proprietary media."""
 import array
 import fcntl
 import hashlib
@@ -254,6 +254,56 @@ def make_voodoo2_boot_sector(path: Path) -> None:
     path.write_bytes(bytes(sector))
 
 
+def verify_wheel(qemu: Path, share: Path) -> None:
+    """Exercise actual mouse routing without a Windows disk or guest code."""
+    with tempfile.TemporaryDirectory(prefix='rb-wheel-') as tmp:
+        path = Path(tmp) / 'monitor'
+        proc = subprocess.Popen([
+            str(qemu), '-machine', 'pc', '-accel', 'tcg', '-nodefaults', '-display', 'none',
+            '-L', str(share), '-usb', '-device', 'usb-tablet', '-device', 'rb-wheel',
+            '-qmp', f'unix:{path},server=on,wait=off',
+        ])
+        try:
+            qmp = QMP(path)
+            mice = qmp('query-mice')
+            tablet = next(m['index'] for m in mice if m['absolute'])
+            relative = next(m['index'] for m in mice if not m['absolute'])
+
+            def read(port=0x5322):
+                return int(qmp.hmp(f'i /h {port:#x}').split('=')[1].strip(), 0)
+
+            def claim():
+                qmp.hmp('o /h 0x5320 0x5752')
+
+            def wheel():
+                qmp('input-send-event', events=[
+                    {'type': 'btn', 'data': {'button': button, 'down': down}}
+                    for button in ('wheel-up', 'wheel-down', 'wheel-down', 'wheel-up')
+                    for down in (True, False)])
+
+            assert read(0x5320) == 0x5752
+            qmp.hmp(f'mouse_set {tablet}')
+            wheel()
+            assert read() == 0  # unclaimed
+            claim()
+            wheel()
+            assert [read() for _ in range(5)] == [0xffff, 1, 1, 0xffff, 0]
+            qmp.hmp(f'mouse_set {relative}')
+            claim()
+            wheel()
+            assert read() == 0
+            qmp.hmp(f'mouse_set {tablet}')
+            claim()
+            wheel()
+            time.sleep(0.6)
+            claim()
+            assert read() == 0  # expired input cannot reach a new helper
+            qmp.close()
+        finally:
+            proc.terminate()
+            proc.wait(timeout=10)
+
+
 def verify_es1370(qemu: Path, share: Path) -> None:
     """Replay the Windows 98 AudioPCI driver's split clock and enable writes."""
     with tempfile.TemporaryDirectory(prefix='rb-es1370-') as tmpd:
@@ -318,7 +368,7 @@ def main() -> None:
         assert drv in aud, drv
 
     assert 'hostdevice=' in output('-device', 'usb-host,help')
-    for dev in ('voodoo2', 'rb-wifi-pci', 'rb-battery', 'vmmouse', 'usb-tablet',
+    for dev in ('voodoo2', 'rb-wifi-pci', 'rb-battery', 'rb-wheel', 'vmmouse', 'usb-tablet',
                 'sb16', 'ES1370', 'pcnet'):
         output('-device', f'{dev},help')
 
@@ -328,6 +378,8 @@ def main() -> None:
     bat_h = output('-device', 'rb-battery,help')
     assert 'chardev=' in bat_h and 'iobase=' in bat_h and 'gpe-bit=' in bat_h, bat_h
     checks['devices'] = 'pass'
+    verify_wheel(q, share)
+    checks['wheel'] = 'pass'
     verify_es1370(q, share)
     checks['es1370_split_registers'] = 'pass'
 

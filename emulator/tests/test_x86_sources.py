@@ -34,7 +34,7 @@ class X86Sources(unittest.TestCase):
         self.assertEqual(X86['qemu'], PPC['qemu'])
         self.assertEqual(X86['target_list'], 'i386-softmmu')
         self.assertEqual(X86['package'], 'linux-x86')
-        self.assertEqual(X86['package_revision'], 'r4')
+        self.assertEqual(X86['package_revision'], 'r5')
 
     def test_shared_patches_match_ppc_and_all_hashes_valid(self):
         ppc = {e['path']: e['sha256'] for e in PPC['retroboot_patches']}
@@ -49,6 +49,11 @@ class X86Sources(unittest.TestCase):
             self.assertEqual(sha(ROOT / e['path']), e['sha256'], e['path'])
 
     def test_x86_patches_carry_canonical_sources(self):
+        wheel = (ROOT / 'emulator/patches/retroboot-x86-wheel.patch').read_text()
+        for path in ('hw/misc/rb_wheel.c', 'include/hw/misc/rb_wheel.h'):
+            self.assertEqual(patch_file(wheel, path),
+                             (ROOT / 'emulator/x86' / path.replace('/', '_')).read_text())
+
         bat = (ROOT / 'emulator/patches/retroboot-x86-battery.patch').read_text()
         self.assertEqual(
             patch_file(bat, 'hw/misc/rb_battery.c'),
@@ -153,7 +158,7 @@ class X86Sources(unittest.TestCase):
                      'tcg-hot-data-pages', 'x86-voodoo2-1',
                      'x86-voodoo2-egl-1', 'x86-wifi-pci-1',
                      'x86-battery-1', 'x86-seabios-quiet-apm-1',
-                     'x86-acpi-battery-1', 'rb-display-1', 'x86-es1370-subword-1'):
+                     'x86-acpi-battery-1', 'rb-display-1', 'rb-wheel-1', 'x86-es1370-subword-1'):
             self.assertIn(feat, X86['features'])
 
 

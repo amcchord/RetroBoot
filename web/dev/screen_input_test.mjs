@@ -211,4 +211,59 @@ const standOk = textMsgs === '!' && keyLog === 'Backspace+ Backspace-';
 if (!standOk) failures++;
 console.log(`${standOk ? 'ok  ' : 'FAIL'} direct text & backspace: ${JSON.stringify(textMsgs)} / ${keyLog}`);
 
+// An input release or a new picture cannot complete an old gesture.
+sent.length = 0;
+let captured = true;
+let prevented = 0;
+c.canControl = () => captured;
+c.pos = () => ({ x: 12, y: 34, gen: stream.surface.gen });
+stream.surface.winpc = true;
+canvas.ownerDocument = { activeElement: canvas };
+const wheel = (deltaY, deltaMode = 0) =>
+  c.wheel({ deltaY, deltaMode, preventDefault() { prevented++; } });
+wheel(100);
+wheel(300);
+wheel(-3, 1);
+wheel(-1, 2);
+for (let i = 0; i < 10; ++i) wheel(10);
+wheel(90);
+wheel(-100);
+wheel(90);
+c.releaseAll();
+captured = false;
+wheel(100);
+captured = true;
+wheel(10);
+stream.surface.gen++;
+wheel(90);
+wheel(10);
+for (let i = 0; i < 5; ++i) wheel(120);
+canvas.ownerDocument.activeElement = null;
+wheel(100);
+const messages = sent.filter((e) => e.t === 'wheel');
+if (prevented !== 25 || messages.map((e) => e.dy).join() !== '1,3,-1,-1,1,-1,1,1,1,1,1,1' ||
+    messages.some((e) => e.x !== 12 || e.y !== 34) || messages.at(-1).gen !== stream.surface.gen || log()) {
+  console.error('FAIL wheel', prevented, sent);
+  failures++;
+}
+
+sent.length = 0;
+c.canPan = () => false;
+c.trackpad = false;
+c.touchDown(touch(1, 120, 150));
+c.touchDown(touch(2, 200, 150));
+for (let y = 148; y >= 126; y -= 2) {
+  c.touchMove(touch(1, 120, y));
+  c.touchMove(touch(2, 200, y));
+}
+if (sent.length !== 1 || sent[0].t !== 'wheel' || sent[0].dy !== 1 || sent[0].x !== 12) {
+  console.error('FAIL two-finger scroll', sent);
+  failures++;
+}
+c.releaseAll();
+sent.length = 0;
+stream.surface.winpc = false;
+wheel(-60);
+if (sent.length !== 1 || sent[0].dy !== -1) failures++;
+
 process.exit(failures ? 1 : 0);

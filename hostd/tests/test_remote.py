@@ -13,6 +13,7 @@ import time
 import unittest
 import zlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import aiohttp
 from aiohttp.test_utils import TestServer
@@ -415,7 +416,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scene_changes_follow(self):
         ws = await self.open()
-        await self.recv(ws, "surface")
+        self.assertFalse((await self.recv(ws, "surface"))["winpc"])
         f = await self.recv(ws, "frame")
         await ws.send_json({"t": "ack", "seq": f[0]})
         self.fp.handle({"cmd": "set_scene", "scene": "splash", "id": 1})
@@ -426,9 +427,11 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         raw = zlib.decompress(tiles[0][2])
         self.assertNotEqual(raw[0:4], raw[4:8])          # a checkerboard
         # the raw guest instead of the composed picture
+        self.app.supervisor.machine = SimpleNamespace(family="winpc")
         await ws.send_json({"t": "source", "source": "guest"})
         s = await self.recv(ws, "surface")
         self.assertEqual(s["view"], "guest")
+        self.assertTrue(s["winpc"])
 
     # -- input -------------------------------------------------------------------
     async def test_resize_drops_old_clicks_but_releases_held_buttons(self):

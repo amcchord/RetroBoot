@@ -482,7 +482,10 @@ class RemoteScreen:
         for v in list(self.viewers.values()):
             if v.need_surface and not v.closed:
                 v.need_surface = False
+                # A browser may stay connected across a Mac / PC switch.
+                machine = self.app.supervisor.machine or self.app.supervisor.active_machine()
                 v.post({"t": "surface", "gen": s.gen if s else 0, "w": s.w if s else 0,
+                        "winpc": getattr(machine, "family", None) == "winpc",
                         "h": s.h if s else 0, "view": s.view if s else "none", "kind": s.kind if s else "none"})
             if v.private_sent is not private:
                 v.private_sent = private
