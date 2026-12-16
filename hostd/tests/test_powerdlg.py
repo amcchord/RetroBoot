@@ -149,13 +149,21 @@ def test_guest_load_reads_this_process(tmp_path):
     import os
     import time
     load = powerdlg.GuestLoad(os.getpid())
-    load.sample(time.monotonic())
-    end = time.monotonic() + 0.3
-    while time.monotonic() < end:
+    start = time.monotonic()
+    load.sample(start)
+    cpu_start = time.process_time()
+    while time.process_time() - cpu_start < 0.15:
         pass
-    load.sample(time.monotonic())
+    stop = time.monotonic()
+    load.sample(stop)
+    cpu_used = time.process_time() - cpu_start
     if load.samples:                    # Linux (/proc); elsewhere nothing is measurable
-        assert load.source == "process" and load.busy(time.monotonic(), 0.2) > 0.5
+        # A busy test process can get much less than one core on a shared
+        # builder. Compare CPU seconds with the process clock, allowing
+        # for user and system time rounding in /proc/<pid>/stat.
+        assert load.source == "process"
+        measured = load.busy(stop, 0.2) * (stop - start)
+        assert abs(measured - cpu_used) <= 3 / os.sysconf("SC_CLK_TCK")
 
 
 def test_dimmed_menus_count_as_something_appeared():

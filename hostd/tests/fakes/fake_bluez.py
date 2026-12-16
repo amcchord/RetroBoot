@@ -213,22 +213,26 @@ class Device(ServiceInterface):
             raise DBusError("org.bluez.Error.Failed", "Page Timeout")
         if self.method == "passkey":
             passkey = 314159
+            # The test can type or cancel as soon as the agent displays the
+            # code, before its D-Bus reply reaches the fake keyboard.
+            self.typed = asyncio.get_running_loop().create_future()
             reply = await b.ask("DisplayPasskey", "ouq", [self.path, passkey, 0])
             if reply.message_type == MessageType.ERROR:
                 raise DBusError("org.bluez.Error.AuthenticationRejected", "Authentication Rejected")
-            self.typed = asyncio.get_running_loop().create_future()
             typed = await asyncio.wait_for(self.typed, 30)
             if typed == "cancel":
                 raise DBusError("org.bluez.Error.AuthenticationCanceled", "Authentication Canceled")
             if typed != f"{passkey:06d}":
                 raise DBusError("org.bluez.Error.AuthenticationFailed", "Authentication Failed")
         elif self.method == "pin":
+            keyboard = self.props.get("Class", 0) & 0xC0 == 0x40
+            if keyboard:
+                self.typed = asyncio.get_running_loop().create_future()
             reply = await b.ask("RequestPinCode", "o", [self.path])
             if reply.message_type == MessageType.ERROR:
                 raise DBusError("org.bluez.Error.AuthenticationRejected", "Authentication Rejected")
             b.pins.append(reply.body[0])
-            if self.props.get("Class", 0) & 0xC0 == 0x40:      # a keyboard: the PIN is typed on it
-                self.typed = asyncio.get_running_loop().create_future()
+            if keyboard:
                 if await asyncio.wait_for(self.typed, 30) != reply.body[0]:
                     raise DBusError("org.bluez.Error.AuthenticationFailed", "Authentication Failed")
             elif reply.body[0] != "0000":
