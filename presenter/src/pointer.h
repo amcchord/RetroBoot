@@ -63,7 +63,8 @@ struct rb_pointer_router {
     bool legacy_mouse;
     bool relative_supported;
     bool relative_pointer;
-    bool relative_only;
+    bool relative_only, extended;
+    int main_x, main_y; /* Origin in the combined Remote Screen surface. */
     bool native_cursor;
     bool pointer_dirty;
     bool pointer_sent;
@@ -79,7 +80,7 @@ struct rb_pointer_router {
 
 static inline bool rb_pointer_abs_as_relative(const struct rb_pointer_router *r)
 {
-    return r->relative_only && r->relative_pointer;
+    return (r->relative_only || r->extended) && r->relative_pointer;
 }
 
 void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative);

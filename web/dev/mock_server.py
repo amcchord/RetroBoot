@@ -871,7 +871,7 @@ class Mock:
         # hostd's capabilities (Hostd.capabilities) for this profile; "screenshots" is the mock's own.
         laptop = args.profile == "laptop"
         self.caps = {
-            "display_modes": True, "presenter": True,
+            "display_modes": True, "second_display": False, "presenter": True,
             "audio": not args.no_audio, "audio_output": not args.no_audio,
             "share": True, "wifi": laptop, "guest_prep": True, "emulator": True, "web": True,
             "checkpoints": True, "airport": True, "ati_radeon": True,

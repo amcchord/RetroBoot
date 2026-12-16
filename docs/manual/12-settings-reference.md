@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 76 Keys)
+## Settings Schema Reference (All 82 Keys)
 
-Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 76 settings keys (`72` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 82 settings keys (`78` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -43,6 +43,12 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size. The display helper handles desktop changes in all current Windows 95 and 98 catalog editions. Windows 3.11 and older disks without the helper use their own display controls. |
 | `display.scaling` | Scaling | `"integer"` | `"integer"` (Sharp, whole pixels), `"fit"` (Fill the screen, smooth) | Live | Scales the image on all families. Games may change guest resolution independently. |
 | `display.primary` | Main display | `"internal"` | `"internal"` (Built-in display), `"external"` (External display when connected) | Live | Requires `internal_display` capability (laptops/portable panels). |
+| `display.main_port` | Main connector | `"auto"` | `"auto"` or a connected output name | **Timed 15s** | Overrides Main display while the connector is available. |
+| `display.second_mode` | Second display resolution | `"auto"` | `"auto"` or `WxH@R` offered by the second output | **Timed 15s** | Requires `second_display`. |
+| `display.desktop` | Two displays | `"mirror"` | `"mirror"`, `"extend"` | Mac OS Restart | Extend needs two active outputs and a Quadra 800 with System 7.5.5 or Mac OS 8.1. |
+| `display.second_size` | Second Mac screen size | `"800x600"` | `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Mac OS Restart | Extended Quadra desktop. |
+| `display.second_scaling` | Second screen scaling | `"integer"` | `"integer"`, `"fit"` | Live | Extended Quadra desktop. |
+| `display.arrangement` | Second screen position | `"left"` | `"left"`, `"right"`, `"above"`, `"below"` | Live | Match the Mac’s layout for Remote Screen and recovery. |
 | `display.rotation` | Rotation | `"auto"` | `"auto"`, `"0"`, `"90"`, `"180"`, `"270"` | Live | Rotates the primary display (`90`/`270` give Mac OS a portrait screen). |
 | `display.rotation_lock` | Rotation Lock | `false` | `true`, `false` | Live | Requires `accelerometer` capability; freezes orientation when `display.rotation` is `"auto"`. |
 | `display.graphics` | Graphics card | `"standard"` | `"standard"`, `"ati-radeon"` (3D acceleration) | Mac OS Restart | PowerPC (`powermac`) only; requires capable emulator package, host OpenGL render node, and guest ATI software (Classic) or qualified Tiger (`8S165`). |

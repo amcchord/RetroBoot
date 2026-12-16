@@ -318,6 +318,11 @@ function current() {
     [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : isWinTheme() && guestRunning() ? 'Waiting for video' : 'Not running'],
     isWinTheme() && d.target_size && (!d.guest_size || d.target_size.some((n, i) => n !== d.guest_size[i]))
       ? ['Requested size', d.target_size.join(' × ')] : null,
+    d.combined ? ['Desktop', 'Both screens on one display'] : null,
+    ...(d.outputs || []).filter((o) => o.role !== 'primary').map((o) => [
+      o.connector, o.on === false ? 'Off' : [d.combined ? 'Combined' : o.role === 'extended' ? 'Extended' : 'Mirrored',
+        o.mode?.slice(0, 2).join(' × '), o.guest_size && ('Guest ' + o.guest_size.join(' × '))].filter(Boolean).join(' · '),
+    ]),
     ['Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,

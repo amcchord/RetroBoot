@@ -2,7 +2,7 @@
 
 # Chapter 6: Display Scaling & 3D Graphics
 
-Classic Mac OS was drawn pixel-by-pixel for crisp 72-dpi displays. RetroBoot preserves that razor-sharp look on modern high-DPI monitors, laptops, and Raspberry Pi screens by aligning the bootloader checkerboard, the local Platinum panel, and Mac OS itself onto a single shared integer pixel grid. This chapter explains integer pixel scaling, hardware cursor compositing, the anchored checkerboard, per-Mac screen sizes and physical display modes, **G4 ATI Radeon (`ATY,Rage6p`)** and **Power Mac G5 ATI Radeon 9800 / 7000 (`OpenGL 3.3 Core`)** acceleration, **Standard VGA live resize**, **Raspberry Pi DSI/DPI displays**, and **screen rotation and multi-display mirroring**.
+Classic Mac OS was drawn pixel-by-pixel for crisp 72-dpi displays. RetroBoot preserves that razor-sharp look on modern high-DPI monitors, laptops, and Raspberry Pi screens by aligning the bootloader checkerboard, the local Platinum panel, and Mac OS itself onto a single shared integer pixel grid. This chapter explains integer pixel scaling, hardware cursor compositing, the anchored checkerboard, per-Mac screen sizes and physical display modes, **G4 ATI Radeon (`ATY,Rage6p`)** and **Power Mac G5 ATI Radeon 9800 / 7000 (`OpenGL 3.3 Core`)** acceleration, **Standard VGA live resize**, **Raspberry Pi DSI/DPI displays**, and **screen rotation, mirroring and extended desktops**.
 
 ---
 
@@ -19,7 +19,7 @@ flowchart LR
     G5["G5 ATI Radeon 9800 / 7000 (Host EGL OpenGL 3.3 Core + 128 KB FCode ROM)"]
     RBD["RetroBoot Display Startup (Sets Target Size from 640x480 Boot)"]
     PRES["rb-presenter (Hardware Cursor, 1x-4x Integer Scale or Sharp-Bilinear Fit)"]
-    OUT["Physical Display (DRM/KMS Scanout + Primary/Mirror Outputs)"]
+    OUT["Physical Display (DRM/KMS Scanout + Primary, Mirrored or Extended Outputs)"]
 
     HOST --> DISP
     DISP --> STD
@@ -50,7 +50,7 @@ Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input**
       <img src="../images/manual/panel-display-sound.png" width="390" alt="Local Display & Sound Monitor page showing Pixel Size, Scaling, Resolution, and 3D acceleration">
     </td>
     <td align="center">
-      <img src="../images/manual/web-display.png" width="390" alt="Web UI Display & Input page showing Pixel Size, Mac screen size, Scaling, and Graphics card">
+      <img src="../images/manual/web-display.png" width="390" alt="Web UI Display & Input page showing Pixel Size, the main connector, mirroring and extended screen settings">
     </td>
   </tr>
 </table>
@@ -229,6 +229,27 @@ Open **Display & Sound → Monitor → Rotation** (or Web **Display & Input**) t
   - **`Standard` (`0°`)**, **`90° clockwise` (`90°`)**, **`180°` (`180°`)**, and **`90° counterclockwise` (`270°`)**.
 - **Rotation Lock (`display.rotation_lock`):** Shown only when an accelerometer is detected; locks the current orientation while **Automatic** is selected.
 - **Portrait Mac OS screens:** At `90°` or `270°`, **Mac OS itself switches to a portrait resolution** (`536 × 960` at `2×` on 1080p, `800 × 1280` on `1280 × 800`; fixed sizes `1024 × 768`, `800 × 600`, and `1280 × 1024` turn to `768 × 1024`, `600 × 800`, and `1024 × 1280`, while `640 × 480` and `1152 × 870` stay centered). On subsequent boots, the checkerboard and Happy Mac also start in the saved rotation.
-- **Primary vs. Mirror Outputs (`display.primary`):** On laptops or multi-display systems, **Main** selects whether Mac OS takes its resolution from the **Built-in display** or **External display when connected**. The secondary display mirrors the Mac screen scaled to fit (upright with pillarbox bars if the primary display is rotated to portrait).
+
+## Two displays
+
+Connect both monitors before starting the guest. RetroBoot mirrors the startup screen and the local panel. The default **Mirror** setting also shows the same desktop on both monitors. The first two outputs can use different resolutions. This requires two active outputs on the same supported graphics device.
+
+| Startup disk | Guest screens | Second monitor |
+| --- | --- | --- |
+| Quadra 800 with System 7.5.5 or Mac OS 8.1, including Deluxe editions | One or two | Mirror or Extend |
+| Quadra 800 with System 7.1 | One | Mirror |
+| Compact Macintosh, Power Mac 7500, G4 or G5, including Mac OS X | One | Mirror |
+| Windows 3.11, 95 or 98 SE, or Apple/Bandai Pippin | One | Mirror |
+
+1. Open **Display & Sound → Displays** or **Display & Input** in the paired browser. Choose **Main connector** for the screen with the Mac menu bar. **Automatic** uses the **Main** preference on the Monitor tab.
+2. Choose the output resolution on **Monitor** for the main display and **Displays** for the second. Confirm a connector or resolution change within 15 seconds to keep it. If the screen goes blank, wait for the previous setting.
+3. On a supported Quadra, choose **Extend** and the **Second Mac screen** size. Apply the change and restart the Mac. Drag a Finder window across the left edge. On the tested catalog disks, the second screen started on the left.
+4. To change the layout, arrange the screens in the Mac’s **Monitors** control panel. Align their top edges for left or right, or their left edges for above or below. Set **Position** in RetroBoot to match. This sets the layout for Remote Screen and recovery. It does not move the screens inside the Mac.
+5. Choose **Sharp** or **Fill the screen** separately on each screen. The main screen uses the Monitor tab. The second screen uses the Displays tab. Additional outputs mirror the main screen.
+
+<img src="../images/manual/panel-displays.png" width="571" alt="Displays tab with Extend selected and the second Mac screen set to 800 by 600 on the left">
+
+If either monitor disappears during an extended session, the remaining display shows both screens together. Reconnect the monitor to restore separate pictures. With only one display at startup, the Mac starts with one video card. Connect the second monitor and restart the Mac to use the saved Extend setting. See the [catalog and test results](../dev/multiple-displays.md).
+
 
 [← Previous](05-everyday-use-and-peripherals.md) · [Table of Contents](README.md) · [Next →](07-networking-airport-and-web-helper.md)

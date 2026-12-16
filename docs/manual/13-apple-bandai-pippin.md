@@ -8,6 +8,8 @@ RetroBoot **4.0.0** adds full **Apple / Bandai Pippin** (`-M pippin`) console em
 
 ## Hardware Architecture & Platform Support
 
+Pippin sends one picture. A second monitor mirrors the game or the Game Chooser. See [Two displays](06-display-and-3d-graphics.md#two-displays).
+
 | Component | Pippin Specification in RetroBoot (`hostd/retroboot/pippin.py`) |
 | --- | --- |
 | **QEMU Machine** | `qemu-system-ppc -M pippin` (`pippin-runtime-1` and Red Book audio `pippin-cdda-1` features in `/usr/lib/retroboot/qemu/` `linux-ppc-r28`) |

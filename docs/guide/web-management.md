@@ -2,6 +2,8 @@
 
 For a Windows startup disk, use **Start** to open a settings window. Use the arrow keys and Enter to select a command, or Esc to dismiss the menu. See [Windows controls](../manual/14-windows-311-95-98.md) for display and sound settings.
 
+Use **Display & Input** to choose the main connector and the resolution of each monitor. On a Quadra 800 with System 7.5.5 or Mac OS 8.1, **Extend** gives Finder two screens after a Mac restart. **Screen** shows both in one view. See [Two displays](../manual/06-display-and-3d-graphics.md#two-displays).
+
 When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).
 
 To [scroll in Windows](../manual/14-windows-311-95-98.md#mouse-wheel), click inside the guest picture first. Click outside it to scroll the browser page.

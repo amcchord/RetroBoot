@@ -308,7 +308,7 @@ GROUP_C_SHOTS = [
     ("web-screen.png", "/#/screen", (1280, 860), 1, True),
     ("web-files.png", "/#/files", (1280, 860), 1, True),
     ("web-machine.png", "/#/machine", (1280, 860), 1, True),
-    ("web-display.png", "/#/display", (1280, 960), 1, True),
+    ("web-display.png", "/#/display", (1280, 1080), 1, True),
     ("web-sound.png", "/#/sound", (1280, 760), 1, True),
     ("web-printers.png", "/#/printers", (1280, 920), 1, True),
     ("web-storage.png", "/#/storage", (1280, 980), 1, True),
@@ -650,7 +650,9 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
             machine_families={k: v.get("family", "powermac") for k, v in m.machines.items()},
             machine_guest_os={k: v.get("guest_os", "classic") for k, v in m.machines.items()},
             host_modes=[f"{mw}x{mh}@{mr}" for mw, mh, mr in m.host_modes],
-            capabilities=dict(m.caps),
+            capabilities={**m.caps, "second_display": m.applied.get("machine.active") == "os81-deluxe-v2"},
+            display_ports=("Virtual-1", "Virtual-2"),
+            second_modes=["1024x768@60", "800x600@60"],
             media_cds={x["id"]: x["label"] for x in m.MEDIA if x["can_insert"]},
             display_mode=(w, h),
             values=dict(m.desired),
@@ -726,6 +728,11 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
         d = orig_status_json()
         d["host"]["version"] = __version__
         active_id = m.applied.get("machine.active")
+        if active_id == "os81-deluxe-v2":
+            d["display"]["outputs"] = [
+                {"connector": "Virtual-1", "role": "primary", "on": True, "mode": [1280, 800, 60]},
+                {"connector": "Virtual-2", "role": "mirror", "on": True, "mode": [1024, 768, 60]},
+            ]
         active_m = m.machines.get(active_id) or {}
         if active_m:
             d["guest"]["machine"] = active_id
@@ -938,8 +945,9 @@ def capture_web_group(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
             for out_name, route, size, scale, paired in shots:
                 if not win98_bundle:
-                    # Highlight Power Mac G5 + ATI Radeon 9800 on Machine & Display captures
-                    active = "osx-tiger" if out_name in ("web-machine.png", "web-display.png") else "os922-mega-deluxe-v7"
+                    active = {"web-machine.png": "osx-tiger", "web-display.png": "os81-deluxe-v2"}.get(
+                        out_name, "os922-mega-deluxe-v7")
+                    m.caps["second_display"] = out_name == "web-display.png"
                     m.desired["machine.active"] = m.applied["machine.active"] = active
                 login = "__mock/login?name=Desk%20PC&" if win98_bundle else "__mock/login?"
                 url = (
@@ -1324,6 +1332,17 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # 38. Display & Sound (Monitor tab)
         ds = c.DisplaySound(p, page="monitor")
         ds_doc = ds.doc()
+        app.presenter.display["outputs"] = [
+            {"connector": "Virtual-1", "role": "primary", "on": True, "mode": [1280, 800, 60]},
+            {"connector": "Virtual-2", "role": "extended", "on": True, "mode": [1024, 768, 60],
+             "modes": [[1024, 768, 60], [800, 600, 60]]},
+        ]
+        app.settings.applied["machine.active"] = app.settings.desired["machine.active"] = "os81-deluxe-v2"
+        app.settings.applied["display.desktop"] = app.settings.desired["display.desktop"] = "extend"
+        screens_doc = c.DisplaySound(p, page="screens").doc()
+        app.settings.applied["machine.active"] = app.settings.desired["machine.active"] = "os922-mega-deluxe-v7"
+        app.settings.applied["display.desktop"] = app.settings.desired["display.desktop"] = "mirror"
+        del app.presenter.display["outputs"]
         # Display & Sound (Keyboard & Mouse tab): recovery-key choices (GitHub issue #12)
         # and the Close button (#11); a fresh render replaces the 3.2.0 live capture.
         km_doc = c.DisplaySound(p, page="keyboard").doc()
@@ -1533,6 +1552,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-startup-disk.png", sd_doc),
             ("panel-direct-usb.png", usb.doc()),
             ("panel-display-sound.png", ds_doc),
+            ("panel-displays.png", screens_doc),
             ("panel-keyboard-mouse.png", km_doc),
             ("panel-speed-limit.png", speed_doc),
             ("panel-software-update.png", su_doc),

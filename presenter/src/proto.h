@@ -1,5 +1,6 @@
 /* Control-protocol request parsing (pure functions, unit tested). */
 #pragma once
+#include "desktop.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -53,6 +54,11 @@ struct rb_display_req {
     bool enforce; /* enforce_guest_size */
     bool has_pixel_scale;
     int pixel_scale; /* 0 = auto, 1..RB_PIXEL_SCALE_MAX */
+    bool has_second_mode, has_arrangement, has_second_scaling;
+    int second_mode[3];
+    enum rb_scaling second_scaling;
+    enum rb_position arrangement;
+    char main_port[32];
     bool has_primary;
     bool primary_external; /* "primary": "internal" (default) | "external" */
     bool has_rotation;

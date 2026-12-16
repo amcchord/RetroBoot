@@ -124,6 +124,10 @@ Every setting in the Web UI follows a transactional draft-and-apply model shared
 
 Open **Screen** from the navigation sidebar, the **Go** menu, or **Use Mac OS from This Browser** on **Overview**. Remote Screen requires an `https://` connection (`wss://.../api/v1/screen/stream`).
 
+### Two Mac screens
+
+With **Extend**, Remote Screen shows both guest screens in one view. Move the pointer across their common edge to drag a window between screens. Black space beside a smaller screen is outside the desktop. If clicks land on the wrong display, match **Second screen position** in **Display & Input** to the Mac’s Monitors layout. The local settings panel uses one mirrored picture. See [Two displays](06-display-and-3d-graphics.md#two-displays).
+
 ### Starting without a monitor
 
 Pair your browser while a display is connected. After a restart without a monitor, open **Screen** to use the guest at its own resolution. Choose **Recovery…** on the key bar for an 800×600 control panel. A connected monitor takes over display sizing. A new browser still needs the code shown on the local display.

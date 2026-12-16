@@ -358,6 +358,40 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(s2.applied["input.recovery_chord"], "ctrl+alt+delete")
         self.assertEqual(s2.desired["audio.volume"], 30)
 
+    def test_extend_depends_on_selected_disk(self):
+        ctx = schema.ValidationContext(extend_machines={"quadra81"}, machines={"quadra81", "quadra71"},
+                                       values={**schema.defaults(), "machine.active": "quadra71"})
+        self.assertFalse(schema.BY_KEY["display.desktop"].describe(ctx)["available"])
+        with self.assertRaises(schema.ValidationError):
+            schema.validate_changes(ctx.values, {"display.desktop": "extend"}, ctx)
+        candidate = schema.validate_changes(ctx.values, {"machine.active": "quadra81", "display.desktop": "extend"}, ctx)
+        self.assertEqual(candidate["display.desktop"], "extend")
+
+    def test_two_monitors_confirm_revert_and_undock(self):
+        ctx = schema.ValidationContext(host_modes=["1920x1080@60"], second_modes=["1024x768@60"],
+                                       capabilities={"display_modes": True, "second_display": True},
+                                       display_ports=("eDP-1", "HDMI-A-1"))
+        s = self.svc()
+        for key, value in (("display.main_port", "DP-4"), ("display.main_port", "../bad"),
+                           ("display.second_mode", "1920x1080@60"), ("display.host_mode", "1024x768@60")):
+            with self.subTest(key=key), self.assertRaises(schema.ValidationError):
+                s.patch(s.revision, {key: value}, ctx)
+        change = {"display.main_port": "HDMI-A-1", "display.second_mode": "1024x768@60"}
+        previous = {k: "auto" for k in change}
+        for confirm in (False, True):
+            s.patch(s.revision, change, ctx)
+            s.mark_applied(list(change))
+            s.begin_confirm(previous, 15)
+            if confirm:
+                s.confirm()
+            s = self.svc()
+            if not confirm:
+                self.assertEqual(s.revert_pending_confirm(), previous)
+            for key, value in (change if confirm else previous).items():
+                self.assertEqual(s.desired[key], value)
+                self.assertEqual(s.applied[key], value)
+        s.patch(s.revision, {"display.main_port": "auto"}, schema.ValidationContext())
+
     def test_confirm_and_revert(self):
         s = self.svc()
         r = s.patch(0, {"display.host_mode": "1280x800@60"}, None)

@@ -662,6 +662,24 @@ class SettingsApply(Base):
         self.assertFalse(self.app.settings.applied["input.legacy_mouse"])
         self.assertFalse(self.fp.requests_of("input_config")[-1]["legacy_mouse"])
 
+    async def test_two_display_changes_revert_together(self):
+        await self.running()
+        self.app.presenter.display["outputs"] = [
+            {"role": "primary", "connector": "eDP-1", "on": True},
+            {"role": "mirror", "connector": "HDMI-A-1", "on": True, "modes": [[1024, 768, 60]]},
+        ]
+        s = self.app.settings
+        change = {"display.main_port": "HDMI-A-1", "display.second_mode": "1024x768@60"}
+        rev = s.patch(s.revision, change, self.app.validation_context())
+        job = await self.job(self.app.apply_job(rev, False, origin="web"))
+        self.assertCountEqual(job.result["confirm"]["keys"], change)
+        cfg = self.fp.requests_of("display_config")[-1]
+        self.assertEqual((cfg["main_port"], cfg["second_mode"]), ("HDMI-A-1", [1024, 768, 60]))
+        await self.until_event("settings_reverted", 1, 5)
+        restored = self.fp.requests_of("display_config")[-1]
+        self.assertEqual((restored["main_port"], restored["second_mode"]), ("auto", None))
+        self.assertTrue(all(s.applied[k] == "auto" for k in change))
+
     async def test_display_mode_reverts_unless_kept(self):
         await self.running()
         s = self.app.settings

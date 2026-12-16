@@ -260,7 +260,12 @@ bool rb_pointer_router_send(struct rb_pointer_router *r, struct rb_guest *guest,
     r->pointer_dirty = false;
     r->relative_remainder = (struct rb_pointer_delta){0};
     if (can_send && guest) {
-        if (rb_pointer_abs_as_relative(r)) {
+        if (r->extended) {
+            /* The dual Quadra backend accepts signed desktop coordinates.
+             * Keep physical mouse reports relative for native ADB tracking. */
+            rb_guest_send_pointer(guest, (uint32_t)((int)r->gx - r->main_x),
+                                  (uint32_t)((int)r->gy - r->main_y));
+        } else if (rb_pointer_abs_as_relative(r)) {
             struct rb_pointer_delta move;
             if (rb_pointer_abs_to_rel(&r->rel_at, r->gx, r->gy, guest_w, guest_h, r->speed, &move)) {
                 r->rel_pending.x += move.x;

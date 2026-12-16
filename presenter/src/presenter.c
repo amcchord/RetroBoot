@@ -159,7 +159,16 @@ struct presenter {
     enum rb_panel_bg panel_bg;
     enum view view;
     /* guest */
-    struct rb_guest guest;
+    struct rb_guest guest, second;
+    struct rb_desktop desktop;
+    enum rb_position arrangement;
+    enum rb_scaling second_scaling;
+    rb_layout second_layout, overview;
+    uint32_t *second_frame;
+    bool split, folded, second_dirty;
+    char main_port[32], automatic_port[32];
+    int second_mode[3];
+    struct rb_watch *virtual_watch;
     rb_layout layout;
     bool layout_ok;
     /* A pixel-scale change that sent a RESIZE keeps the current surface's
@@ -482,7 +491,19 @@ static cJSON *output_json(struct presenter *p, struct rb_output *o, bool primary
 {
     cJSON *j = cJSON_CreateObject();
     cJSON_AddStringToObject(j, "connector", o->conn_name);
-    cJSON_AddStringToObject(j, "role", primary ? "primary" : "mirror");
+    bool extended = !primary && o == &p->heads[0] && p->desktop.pixels;
+    cJSON_AddStringToObject(j, "role", primary ? "primary" : extended ? "extended" : "mirror");
+    if (extended) {
+        int size[] = {p->second.width, p->second.height};
+        cJSON_AddItemToObject(j, "guest_size", int_array(2, size));
+    }
+    if (!primary && o == &p->heads[0]) {
+        cJSON *modes = cJSON_AddArrayToObject(j, "modes");
+        for (int i = 0; i < o->nmodes; i++) {
+            int mode[] = {o->modes[i].hdisplay, o->modes[i].vdisplay, rb_mode_refresh(&o->modes[i])};
+            cJSON_AddItemToArray(modes, int_array(3, mode));
+        }
+    }
     cJSON_AddBoolToObject(j, "internal", o->internal);
     int mode[3] = {o->w, o->h, o->refresh};
     cJSON_AddItemToObject(j, "mode", int_array(3, mode));
@@ -566,6 +587,10 @@ static void display_fill(struct presenter *p, cJSON *d)
     cJSON_AddStringToObject(d, "mode_source", o->mode_source ? o->mode_source : "unknown");
     cJSON_AddBoolToObject(d, "page_flip", o->flip_ok);
     cJSON_AddStringToObject(d, "primary_preference", p->prefer_external ? "external" : "internal");
+    cJSON_AddBoolToObject(d, "second_socket", p->second.listen_fd >= 0);
+    cJSON_AddBoolToObject(d, "extended", p->desktop.pixels != NULL);
+    cJSON_AddBoolToObject(d, "combined", p->desktop.pixels &&
+                          (!p->nheads || o->off || p->heads[0].off));
     cJSON *outs = cJSON_AddArrayToObject(d, "outputs");
     cJSON_AddItemToArray(outs, output_json(p, o, true));
     for (int i = 0; i < p->nheads; i++)
@@ -759,6 +784,7 @@ static void guest_target_size(struct presenter *p, int *w, int *h);
 static void publish_display(struct presenter *p);
 static void land_end(struct presenter *p, const char *why);
 static void compose(struct presenter *p);
+static void route_displays(struct presenter *p);
 static void fade_end(struct presenter *p, const char *why);
 static void overlay_end(struct presenter *p, const char *why, bool fade);
 
@@ -1008,6 +1034,11 @@ static void compose_crt_bezel(struct presenter *p, rb_rect r, rb_rect d)
 
 static void compose_guest(struct presenter *p, rb_rect r)
 {
+    if (p->folded && p->desktop.pixels) {
+        fill_black(p, r);
+        rb_layout_render(&p->overview, p->shadow, p->W, p->desktop.pixels, p->desktop.w, r);
+        return;
+    }
     rb_rect d = p->layout.dst;
     uint32_t band_px = osx_letterbox_color(p, rb_mono_ms());
     /* letterbox: up to four bands of r outside dst */
@@ -1263,6 +1294,7 @@ static void compose(struct presenter *p)
 {
     if (!p->shadow)
         return;
+    route_displays(p);
     panel_update(p);
     diag_prepare(p);
     rb_rect hint_fr = diag_hint_shown(p) ? rb_diag_hint_rect(p->W, p->H, p->s) : (rb_rect){0, 0, 0, 0};
@@ -1293,7 +1325,7 @@ static void compose(struct presenter *p)
         osd_compose(p, r);
         if (p->have_out)
             rb_output_damage(&p->out, r);
-        for (int h = 0; h < p->nheads; h++)
+        for (int h = p->split ? 1 : 0; h < p->nheads; h++)
             rb_output_damage(&p->heads[h], r);
     }
     rb_region_clear(&p->dirty);
@@ -1373,6 +1405,7 @@ static bool dsi_left_off(struct rb_output *o, const char *when)
 static void fail_primary(struct presenter *p, const char *why)
 {
     drain_flips(p);
+    p->split = false;
     mark_failed(p, &p->out, why);
     struct rb_output dead = p->out;
     p->out = p->heads[0];
@@ -1389,6 +1422,8 @@ static void fail_primary(struct presenter *p, const char *why)
 static void fail_head(struct presenter *p, int i, const char *why)
 {
     drain_flips(p);
+    if (i == 0)
+        p->split = false;
     mark_failed(p, &p->heads[i], why);
     rb_output_abandon(&p->heads[i]);
     p->heads[i] = p->heads[--p->nheads];
@@ -1406,7 +1441,9 @@ static void present_heads(struct presenter *p)
         if (!rb_output_needs_flush(o) || o->pending >= 0)
             continue;
         bool first = !o->on_screen;
-        int rc = rb_output_flush(o, p->shadow, p->W);
+        bool second = p->split && i == 0;
+        int rc = second ? rb_output_flush(o, p->second_frame, rb_output_lw(o))
+                        : rb_output_flush(o, p->shadow, p->W);
         if (rc > 0 && first) {
             log_first_present(p, o, "mirror");
             if (!o->mode_inherited && dsi_stalled(o, "first present"))
@@ -1737,11 +1774,14 @@ static void guest_button(struct presenter *p, uint32_t b, bool down)
     guest_button_send(p, b, down);
 }
 
+static int pointer_width(struct presenter *p) { return p->desktop.pixels ? p->desktop.w : p->guest.width; }
+static int pointer_height(struct presenter *p) { return p->desktop.pixels ? p->desktop.h : p->guest.height; }
+
 static void send_pointer(struct presenter *p)
 {
     bool can_send = p->scene == RB_SCENE_GUEST && rb_guest_connected(&p->guest) && p->guest.px && p->guest_input;
     bool need_rel = false;
-    rb_pointer_router_send(&p->ptr, &p->guest, can_send, p->guest.width, p->guest.height, &need_rel);
+    rb_pointer_router_send(&p->ptr, &p->guest, can_send, pointer_width(p), pointer_height(p), &need_rel);
     if (need_rel && !rb_timer_armed(p->rel_timer))
         rel_report(p);
 }
@@ -1749,6 +1789,45 @@ static void send_pointer(struct presenter *p)
 static void badge_update(struct presenter *p);
 
 static void diag_publish(struct presenter *p);
+
+/* The panel, splash and diagnostics always mirror. Losing a connector (or
+ * closing the lid) must not strand a window on a still-attached guest card. */
+static void route_displays(struct presenter *p)
+{
+    bool dual = p->desktop.pixels && p->view == VIEW_GUEST && !p->diag.visible;
+    struct rb_output *o = p->nheads ? &p->heads[0] : NULL;
+    bool split = dual && o && !o->off && !p->out.off;
+    if (split) {
+        int w = rb_output_lw(o), h = rb_output_lh(o);
+        rb_layout *l = &p->second_layout;
+        if (!p->split || w != l->screen_w || h != l->screen_h || l->src_w != p->second.width ||
+            l->src_h != p->second.height || l->requested != p->second_scaling ||
+            o->xf.src_w != w || o->xf.src_h != h) {
+            free(p->second_frame);
+            p->second_frame = calloc((size_t)w * h, 4);
+            split = p->second_frame && !rb_layout_compute(l, w, h, p->second.width, p->second.height,
+                                                           p->second_scaling) && !rb_output_set_frame(o, w, h, false);
+            p->second_dirty = true;
+        }
+        if (split && p->second_dirty) {
+            rb_layout_render(l, p->second_frame, w, p->second.px, p->second.stride_px, l->dst);
+            rb_output_damage_all(o);
+            p->second_dirty = false;
+        }
+    }
+    if (p->split && !split && o)
+        rb_output_set_frame(o, p->W, p->H, true);
+    bool fold = dual && !split;
+    if (fold && (!p->folded || p->overview.screen_w != p->W || p->overview.screen_h != p->H ||
+                 p->overview.src_w != p->desktop.w || p->overview.src_h != p->desktop.h)) {
+        fold = !rb_layout_compute(&p->overview, p->W, p->H, p->desktop.w, p->desktop.h, RB_SCALING_FIT);
+        mark_all(p);
+    }
+    if (fold != p->folded || split != p->split)
+        mark_all(p);
+    p->folded = fold;
+    p->split = split;
+}
 
 static void idle(void *data)
 {
@@ -2240,8 +2319,10 @@ static void drm_ready(void *data, int fd, uint32_t events)
     (void)fd;
     (void)events;
     struct presenter *p = data;
-    if (p->have_out)
+    if (p->have_out && fd == p->out.fd)
         rb_output_dispatch(&p->out);
+    else if (p->nheads && fd == p->heads[0].fd)
+        rb_output_dispatch(&p->heads[0]);
 }
 
 static void close_output(struct presenter *p, const char *why)
@@ -2252,6 +2333,10 @@ static void close_output(struct presenter *p, const char *why)
     if (p->drm_watch)
         rb_watch_remove(p->drm_watch);
     p->drm_watch = NULL;
+    if (p->virtual_watch)
+        rb_watch_remove(p->virtual_watch);
+    p->virtual_watch = NULL;
+    p->split = false;
     for (int i = 0; i < p->nheads; i++)
         rb_output_close(&p->heads[i]); /* shared file: closed with the primary */
     p->nheads = 0;
@@ -2281,9 +2366,14 @@ static void drain_flips(struct presenter *p)
             pending |= p->heads[i].pending >= 0;
         if (!pending)
             return;
-        struct pollfd pfd = {.fd = p->out.fd, .events = POLLIN};
-        if (poll(&pfd, 1, 20) > 0)
-            rb_output_dispatch(&p->out);
+        struct pollfd fds[] = {{.fd = p->out.fd, .events = POLLIN},
+                               {.fd = p->virtual_watch && p->nheads ? p->heads[0].fd : -1, .events = POLLIN}};
+        if (poll(fds, 2, 20) > 0) {
+            if (fds[0].revents)
+                rb_output_dispatch(&p->out);
+            if (fds[1].revents)
+                rb_output_dispatch(&p->heads[0]);
+        }
     }
     p->out.pending = -1;
     for (int i = 0; i < p->nheads; i++)
@@ -2293,6 +2383,8 @@ static void drain_flips(struct presenter *p)
 static void remove_head(struct presenter *p, int i, const char *why)
 {
     drain_flips(p);
+    if (i == 0)
+        p->split = false;
     tl_add(p, "mirror_removed", "%s (%s)", p->heads[i].conn_name, why);
     rb_output_close_head(&p->heads[i]);
     p->heads[i] = p->heads[--p->nheads];
@@ -2301,6 +2393,14 @@ static void remove_head(struct presenter *p, int i, const char *why)
 
 static bool wants_primary(struct presenter *p, const struct rb_output *o)
 {
+    const char *port = p->main_port[0] ? p->main_port : p->automatic_port;
+    if (port[0]) {
+        if (!strcmp(p->out.conn_name, port))
+            return o == &p->out;
+        for (int i = 0; i < p->nheads; i++)
+            if (!strcmp(p->heads[i].conn_name, port))
+                return o == &p->heads[i];
+    }
     return p->prefer_external ? !o->internal : o->internal;
 }
 
@@ -2317,8 +2417,14 @@ static bool elect_primary(struct presenter *p, const char *why)
         p->out = p->heads[i];
         p->heads[i] = t;
         p->out.shared_fd = false; /* the primary owns the DRM file */
-        p->heads[i].shared_fd = true;
-        tl_add(p, "primary", "%s is now primary, %s mirrors (%s)", p->out.conn_name, p->heads[i].conn_name, why);
+        p->heads[i].shared_fd = !p->out.virt;
+        if (p->out.virt) {
+            struct rb_watch *watch = p->drm_watch;
+            p->drm_watch = p->virtual_watch;
+            p->virtual_watch = watch;
+        }
+        p->split = false;
+        tl_add(p, "primary", "%s is now primary, %s secondary (%s)", p->out.conn_name, p->heads[i].conn_name, why);
         /* A panel the firmware ran as a scaled clone of an external display
          * (N5105 laptop, RTC cold boot with HDMI: eDP 2160x1440 at 1920x1080)
          * gets its native mode, as a panel opened as primary does. */
@@ -2335,6 +2441,8 @@ static bool elect_primary(struct presenter *p, const char *why)
  * when that fits, else the largest that does. */
 static void fit_mirror_mode(struct presenter *p, struct rb_output *h)
 {
+    if (h == &p->heads[0] && p->second_mode[0])
+        return;
     int ow = h->w, oh = h->h;
     /* A portrait frame (a turned laptop) never changes a landscape mirror's
      * mode: it is shown upright and pillarboxed at the mode it has. */
@@ -2349,6 +2457,36 @@ static void fit_mirror_mode(struct presenter *p, struct rb_output *h)
                strerror(-rc));
 }
 
+/* A previously chosen mode can disappear when docking or unplugging.
+ * Use the current mode in that case and retain the preference. */
+static int apply_second_mode(struct presenter *p)
+{
+    if (!p->nheads)
+        return 0;
+    struct rb_output *o = &p->heads[0];
+    const int *request = p->second_mode;
+    const drmModeModeInfo *mode = NULL;
+    if (request[0])
+        mode = rb_output_find_mode(o, request[0], request[1], request[2]);
+    else {
+        for (int i = 0; i < o->nmodes; i++)
+            if (o->modes[i].type & DRM_MODE_TYPE_PREFERRED) {
+                mode = &o->modes[i];
+                break;
+            }
+        if (!mode && o->have_boot_mode)
+            mode = &o->boot_mode;
+    }
+    if (!mode || (mode->hdisplay == o->w && mode->vdisplay == o->h && mode->clock == o->mode.clock))
+        return 0;
+    drmModeModeInfo next = *mode;
+    drain_flips(p);
+    if (rb_output_set_mode(o, &next) < 0)
+        return -1;
+    rb_output_set_frame(o, p->W, p->H, true);
+    return 1;
+}
+
 /* Bring heads[] in line with the card's connected connectors. Emits the
  * display event when something changed (emit_always: in any case). */
 static void sync_heads(struct presenter *p, const char *why, bool emit_always)
@@ -2357,6 +2495,8 @@ static void sync_heads(struct presenter *p, const char *why, bool emit_always)
         return;
     uint32_t ids[16];
     int n = rb_output_connected(&p->out, ids, 16);
+    if (p->out.virt && p->virtual_watch && p->nheads)
+        ids[n++] = p->heads[0].conn_id;
     bool changed = false;
     for (int i = 0; i < p->nheads; i++) {
         bool still = false;
@@ -2409,8 +2549,11 @@ static void sync_heads(struct presenter *p, const char *why, bool emit_always)
     update_borders(p);
     if (changed)
         p->nedid = 0;
-    if (elect_primary(p, why))
-        return; /* display_changed emitted the display event */
+    bool elected = elect_primary(p, why);
+    if (p->second_mode[0] && apply_second_mode(p) > 0)
+        changed = true;
+    else if (elected)
+        return;
     if (changed || emit_always)
         emit_display(p);
 }
@@ -2441,6 +2584,23 @@ static int open_output(struct presenter *p, const char *node, const char *conn)
     p->drm_watch = rb_loop_watch(p->loop, p->out.fd, EPOLLIN, drm_ready, p);
     display_changed(p, "acquired");
     sync_heads(p, "acquired", false);
+    /* Lab only. Two independent timerfds exercise the normal submission
+     * and recovery paths without requiring a particular KMS device. */
+    const char *second = getenv("RB_VIRTUAL_SECOND");
+    if (p->out.virt && second && !strncmp(second, "virtual:", 8)) {
+        const char *record = rb_virtual_record;
+        rb_virtual_record = getenv("RB_VIRTUAL_SECOND_RECORD");
+        struct rb_output *o = &p->heads[0];
+        if (!rb_output_open(o, second, NULL, NULL, err, sizeof err)) {
+            p->nheads = 1;
+            o->conn_id = o->crtc_id = 2;
+            strcpy(o->conn_name, "Virtual-2");
+            p->virtual_watch = rb_loop_watch(p->loop, o->fd, EPOLLIN, drm_ready, p);
+            rb_output_set_frame(o, p->W, p->H, true);
+            emit_display(p);
+        }
+        rb_virtual_record = record;
+    }
     return 0;
 }
 
@@ -2545,6 +2705,27 @@ static void retry_timer_fn(void *data)
     }
 }
 
+/* Promote the surviving connector before releasing the old primary.
+ * Physical heads share the DRM file. Virtual heads own separate timers. */
+static void primary_disconnected(struct presenter *p)
+{
+    drain_flips(p);
+    struct rb_output gone = p->out;
+    p->out = p->heads[0];
+    p->out.shared_fd = false;
+    p->heads[0] = gone;
+    p->heads[0].shared_fd = !gone.virt;
+    if (gone.virt) {
+        rb_watch_remove(p->drm_watch);
+        p->drm_watch = p->virtual_watch;
+        p->virtual_watch = NULL;
+    }
+    remove_head(p, 0, "primary disconnected");
+    tl_add(p, "primary", "%s is now primary (previous primary disconnected)", p->out.conn_name);
+    display_changed(p, "hotplug");
+    sync_heads(p, "hotplug", false);
+}
+
 static void udev_ready(void *data, int fd, uint32_t events)
 {
     (void)fd;
@@ -2570,18 +2751,7 @@ static void udev_ready(void *data, int fd, uint32_t events)
             if (p->have_out && node && !strcmp(node, p->out.devnode)) {
                 int rc = rb_output_reprobe(&p->out);
                 if (rc == 0 && p->nheads > 0) {
-                    /* The primary (an external display) went away: a mirror
-                     * becomes primary, the old primary is released. */
-                    drain_flips(p);
-                    struct rb_output gone = p->out;
-                    p->out = p->heads[0];
-                    p->out.shared_fd = false;
-                    p->heads[0] = gone;
-                    p->heads[0].shared_fd = true;
-                    remove_head(p, 0, "primary disconnected");
-                    tl_add(p, "primary", "%s is now primary (previous primary disconnected)", p->out.conn_name);
-                    display_changed(p, "hotplug");
-                    sync_heads(p, "hotplug", false);
+                    primary_disconnected(p);
                 } else if (rc <= 0) {
                     close_output(p, rc < 0 ? "device error" : "connector disconnected");
                     scan_outputs(p);
@@ -3123,6 +3293,65 @@ static void content_timer_fn(void *data)
         rb_timer_arm(p->content_timer, CONTENT_POLL_MS);
 }
 
+static void desktop_changed(void *data)
+{
+    struct presenter *p = data;
+    int x = p->desktop.main.x, y = p->desktop.main.y;
+    bool changed = rb_desktop_sync(&p->desktop, &p->guest, &p->second, p->arrangement);
+    if (p->desktop.pixels) {
+        rb_rect all = {0, 0, p->desktop.w, p->desktop.h};
+        /* A remapped surface need not change size or send damage. */
+        if (!changed) {
+            rb_desktop_copy(&p->desktop, &p->guest, false, all);
+            rb_desktop_copy(&p->desktop, &p->second, true, all);
+        }
+        rb_remote_damage(&p->remote, RB_REMOTE_GUEST, &all, 1);
+        p->second_dirty = true;
+        mark_all(p);
+    }
+    if (!changed)
+        return;
+    p->ptr.main_x = p->desktop.main.x;
+    p->ptr.main_y = p->desktop.main.y;
+    p->ptr.extended = p->desktop.pixels != NULL;
+    p->ptr.rel_at.x += p->desktop.main.x - x;
+    p->ptr.rel_at.y += p->desktop.main.y - y;
+    p->ptr.gx += p->desktop.main.x - x;
+    p->ptr.gy += p->desktop.main.y - y;
+    p->ptr.pointer_dirty = false;
+    p->second_dirty = true;
+    mark_all(p);
+    if (p->have_out)
+        emit_display(p);
+}
+
+static void second_disconnected(void *data, const char *reason)
+{
+    (void)reason;
+    desktop_changed(data);
+}
+
+static void desktop_damage(struct presenter *p, bool second, const rb_rect *rects, int n)
+{
+    for (int i = 0; i < n; i++) {
+        rb_rect r = rb_desktop_copy(&p->desktop, second ? &p->second : &p->guest, second, rects[i]);
+        if (!rb_rect_empty(r)) {
+            rb_remote_damage(&p->remote, RB_REMOTE_GUEST, &r, 1);
+            if (p->folded && p->view == VIEW_GUEST)
+                mark_dirty(p, rb_layout_map_damage(&p->overview, r));
+        }
+    }
+}
+
+static void second_damage(void *data, const rb_rect *rects, int n)
+{
+    struct presenter *p = data;
+    if (p->desktop.pixels) {
+        desktop_damage(p, true, rects, n);
+        p->second_dirty = true;
+    }
+}
+
 static void guest_connected(void *data)
 {
     struct presenter *p = data;
@@ -3175,6 +3404,7 @@ static void guest_connected(void *data)
 static void guest_disconnected(void *data, const char *reason)
 {
     struct presenter *p = data;
+    desktop_changed(p);
     rel_reset(p);
     p->ptr.relative_pointer = false;
     p->ptr.relative_remainder = (struct rb_pointer_delta){0};
@@ -3242,6 +3472,7 @@ static void guest_log_frame(struct presenter *p, const rb_rect *rects, int n, bo
 static void guest_surface(void *data)
 {
     struct presenter *p = data;
+    desktop_changed(p);
     p->damage_seq++;
     p->badge_scan = true;
     p->last_damage_mono = rb_mono_ms();
@@ -3286,10 +3517,7 @@ static void guest_surface(void *data)
     } else {
         end_switch_hold(p, "new surface");
     }
-    if (p->ptr.gx >= p->guest.width)
-        p->ptr.gx = p->guest.width - 1;
-    if (p->ptr.gy >= p->guest.height)
-        p->ptr.gy = p->guest.height - 1;
+    rb_pointer_router_clamp(&p->ptr, pointer_width(p), pointer_height(p), true);
     if (isfinite(p->ptr.rel_at.x) && p->ptr.rel_at.x >= p->guest.width)
         p->ptr.rel_at.x = p->guest.width - 1;
     if (isfinite(p->ptr.rel_at.y) && p->ptr.rel_at.y >= p->guest.height)
@@ -3338,7 +3566,10 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
                 (unsigned long long)rb_mono_us(), p->guest.pid, p->guest.last_seq, n);
     p->last_damage_mono = rb_mono_ms();
     guest_log_frame(p, rects, n, false);
-    rb_remote_damage(&p->remote, RB_REMOTE_GUEST, rects, n);
+    if (p->desktop.pixels)
+        desktop_damage(p, false, rects, n);
+    else
+        rb_remote_damage(&p->remote, RB_REMOTE_GUEST, rects, n);
     if (p->badge_on && !rb_timer_armed(p->badge_timer))
         for (int i = 0; i < n; i++)
             if (rects[i].y < RB_BADGE_MENU_H) {
@@ -4059,7 +4290,7 @@ static void on_key(void *data, uint32_t code, bool down, uint32_t keysym, const 
 
 static void clamp_guest_pointer(struct presenter *p)
 {
-    rb_pointer_router_clamp(&p->ptr, p->guest.width, p->guest.height, p->guest.px != NULL);
+    rb_pointer_router_clamp(&p->ptr, pointer_width(p), pointer_height(p), p->guest.px != NULL);
 }
 
 static void panel_pointer(struct presenter *p)
@@ -4083,10 +4314,13 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
     if (p->px > p->W - 1) p->px = p->W - 1;
     if (p->py > p->H - 1) p->py = p->H - 1;
     if (p->layout_ok) {
-        double ratio = rb_layout_ratio(&p->layout);
+        rb_rect b = p->desktop.second;
+        bool over_second = p->split && p->ptr.gx >= b.x && p->ptr.gx < b.x + b.w &&
+                           p->ptr.gy >= b.y && p->ptr.gy < b.y + b.h;
+        double ratio = rb_layout_ratio(p->folded ? &p->overview : over_second ? &p->second_layout : &p->layout);
         bool need_rel = false;
         rb_pointer_router_motion(&p->ptr, &p->guest, guest_routing(p), p->guest.px != NULL,
-                                 p->guest.width, p->guest.height, dx, dy, ratio, mouse, &need_rel);
+                                 pointer_width(p), pointer_height(p), dx, dy, ratio, mouse, &need_rel);
         if (need_rel && !rb_timer_armed(p->rel_timer))
             rel_report(p);
     }
@@ -4107,10 +4341,29 @@ static void on_motion_abs(void *data, double x, double y)
     p->py = y < 0 ? 0 : (y > p->H - 1 ? p->H - 1 : y);
     if (p->layout_ok && (!p->ptr.native_cursor || guest_routing(p))) {
         int gx, gy;
-        rb_layout_screen_to_src(&p->layout, (int)lround(p->px), (int)lround(p->py), &gx, &gy);
+        rb_layout_screen_to_src(p->folded ? &p->overview : &p->layout, (int)lround(p->px),
+                                (int)lround(p->py), &gx, &gy);
+        if (p->folded && p->desktop.pixels)
+            rb_desktop_clamp(&p->desktop, &gx, &gy);
+        else {
+            gx += p->desktop.main.x;
+            gy += p->desktop.main.y;
+        }
         rb_pointer_router_motion_abs(&p->ptr, true, gx, gy);
     }
     panel_pointer(p);
+}
+
+static void output_point(struct presenter *p, struct rb_output *o, double x, double y)
+{
+    if (p->desktop.pixels && p->split && o == &p->heads[0] && guest_routing(p)) {
+        int gx, gy;
+        touch_input(p);
+        rb_layout_screen_to_src(&p->second_layout, (int)lround(x), (int)lround(y), &gx, &gy);
+        rb_pointer_router_motion_abs(&p->ptr, true, gx + p->desktop.second.x, gy + p->desktop.second.y);
+    } else {
+        on_motion_abs(p, x, y);
+    }
 }
 
 /* Absolute pointers (tablets, KVM consoles) and touchscreens: a touchscreen
@@ -4131,7 +4384,7 @@ static void on_abs_norm(void *data, double nx, double ny, bool direct)
         }
     double fx = nx * o->w, fy = ny * o->h, x, y;
     rb_xform_fb_to_frame(&o->xf, fx, fy, &x, &y);
-    on_motion_abs(p, x, y);
+    output_point(p, o, x, y);
 }
 
 static void on_button(void *data, uint32_t code, bool down)
@@ -4384,7 +4637,8 @@ static bool preboot_view(struct presenter *p)
 
 static void g_point(void *data, double x, double y)
 {
-    on_motion_abs(data, floor(x), floor(y));
+    struct presenter *p = data;
+    output_point(p, output_by_conn(p, p->touch_conn), floor(x), floor(y));
 }
 
 static void g_button(void *data, int b, bool down)
@@ -4505,15 +4759,21 @@ static void on_tablet(void *data, const struct rb_input_dev *d, bool prox, doubl
         if (d->direct) {
             double x, y;
             rb_touch_transform_apply(p->touch_transform, &nx, &ny);
-            touch_frame_point(touch_output_for(p, d), nx, ny, &x, &y);
-            g_point(p, x, y);
+            struct rb_output *o = touch_output_for(p, d);
+            touch_frame_point(o, nx, ny, &x, &y);
+            output_point(p, o, floor(x), floor(y));
+        } else if (p->desktop.pixels && guest_routing(p)) {
+            int x = (int)(nx * p->desktop.w), y = (int)(ny * p->desktop.h);
+            touch_input(p);
+            rb_desktop_clamp(&p->desktop, &x, &y);
+            rb_pointer_router_motion_abs(&p->ptr, true, x, y);
         } else {
             double x, y;
             bool guest_active = p->scene == RB_SCENE_GUEST && p->layout_ok && p->guest.px;
             rb_tablet_map_indirect(nx, ny, guest_active, p->guest.width, p->guest.height,
                                    p->layout.dst.x, p->layout.dst.y, p->layout.dst.w, p->layout.dst.h,
                                    p->W, p->H, &x, &y);
-            g_point(p, x, y);
+            on_motion_abs(p, floor(x), floor(y));
         }
     }
     if (tip >= 0)
@@ -4616,7 +4876,10 @@ static void remote_source(void *data, int source, struct rb_remote_src *s)
     bool guest = rb_guest_connected(&p->guest) && p->guest.px;
     s->scale = p->s > 0 ? p->s : 1;
     if (source == RB_REMOTE_SRC_GUEST || p->view == VIEW_GUEST) {
-        if (guest) {
+        if (guest && p->desktop.pixels) {
+            struct rb_desktop *d = &p->desktop;
+            rb_remote_guest_source(s, d->pixels, d->w, d->h, d->w, p->switch_hold && p->view == VIEW_GUEST);
+        } else if (guest) {
             rb_remote_guest_source(s, p->guest.px, p->guest.width, p->guest.height, p->guest.stride_px,
                                    p->switch_hold && p->view == VIEW_GUEST);
         } else {
@@ -4763,6 +5026,8 @@ static void remote_pointer(void *data, enum rb_remote_kind kind, int x, int y)
     if (kind == RB_REMOTE_GUEST) {
         if (!guest_routing(p) || !p->guest.px)
             return;
+        if (p->desktop.pixels)
+            rb_desktop_clamp(&p->desktop, &x, &y);
         p->ptr.gx = x;
         p->ptr.gy = y;
         clamp_guest_pointer(p);
@@ -5347,27 +5612,6 @@ static void apply_pippin_config(struct presenter *p, const struct rb_set_config_
 
 static void apply_display_config(struct presenter *p, const cJSON *id, const struct rb_display_req *d)
 {
-    const drmModeModeInfo *target = NULL;
-    if (d->has_host_mode && p->have_out) {
-        if (d->host_w) {
-            /* host_mode is as reported in "modes" (the panel's mounting): unrotate it. */
-            bool rot = rb_rotation_swaps(p->out.panel_rot);
-            target = rb_output_find_mode(&p->out, rot ? d->host_h : d->host_w, rot ? d->host_w : d->host_h,
-                                         d->host_refresh);
-            if (!target) {
-                reply_error(p, id, "host_mode is not offered by the connector");
-                return;
-            }
-        } else if (p->out.have_boot_mode) {
-            target = &p->out.boot_mode;
-        } else {
-            for (int i = 0; i < p->out.nmodes; i++)
-                if (p->out.modes[i].type & DRM_MODE_TYPE_PREFERRED)
-                    target = &p->out.modes[i];
-            if (!target && p->out.nmodes)
-                target = &p->out.modes[0];
-        }
-    }
     if (d->has_scaling && d->scaling != p->scaling) {
         p->scaling = d->scaling;
         relayout(p);
@@ -5390,11 +5634,30 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
         p->resize_attempts = 0;
         schedule_resize_check(p);
     }
-    if (d->has_primary && d->primary_external != p->prefer_external) {
-        p->prefer_external = d->primary_external;
+    if (d->has_arrangement && p->arrangement != d->arrangement) {
+        p->arrangement = d->arrangement;
+        desktop_changed(p);
+    }
+    if (d->has_second_scaling)
+        p->second_scaling = d->second_scaling;
+    const char *port = !strcmp(d->main_port, "auto") ? "" : d->main_port;
+    if ((d->has_primary && d->primary_external != p->prefer_external) ||
+        (d->main_port[0] && strcmp(port, p->main_port))) {
+        /* On desktops both outputs may have the same internal/external
+         * classification. Remember which one Automatic used for timeout. */
+        if (!p->main_port[0] && port[0] && p->have_out)
+            snprintf(p->automatic_port, sizeof p->automatic_port, "%s", p->out.conn_name);
+        if (d->main_port[0])
+            strcpy(p->main_port, port);
+        if (d->has_primary && p->prefer_external != d->primary_external) {
+            p->prefer_external = d->primary_external;
+            p->automatic_port[0] = 0;
+        }
         tl_add(p, "display_config", "primary %s", p->prefer_external ? "external" : "internal");
         if (p->have_out && !elect_pi_card(p, "primary setting") && !elect_primary(p, "primary setting"))
             emit_display(p);
+        if (!p->main_port[0])
+            p->automatic_port[0] = 0;
     }
     if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg)) {
         p->guest_w_cfg = d->guest_w;
@@ -5409,6 +5672,40 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
     if (d->has_rotation && (d->rotation != p->rot_req || (d->rotation != p->user_rot && !p->rot_deferred))) {
         tl_add(p, "display_config", "rotation %d", d->rotation);
         set_rotation(p, d->rotation);
+    }
+    const drmModeModeInfo *target = NULL;
+    if (d->has_host_mode && p->have_out) {
+        if (d->host_w) {
+            /* host_mode is as reported in "modes" (the panel's mounting): unrotate it. */
+            bool rot = rb_rotation_swaps(p->out.panel_rot);
+            target = rb_output_find_mode(&p->out, rot ? d->host_h : d->host_w, rot ? d->host_w : d->host_h,
+                                         d->host_refresh);
+            /* Saved modes are per role. A newly elected connector may
+             * have a different mode list. Keep its current safe timing. */
+            if (!target && !d->main_port[0]) {
+                reply_error(p, id, "host_mode is not offered by the connector");
+                return;
+            }
+        } else if (p->out.have_boot_mode) {
+            target = &p->out.boot_mode;
+        } else {
+            for (int i = 0; i < p->out.nmodes; i++)
+                if (p->out.modes[i].type & DRM_MODE_TYPE_PREFERRED)
+                    target = &p->out.modes[i];
+            if (!target && p->out.nmodes)
+                target = &p->out.modes[0];
+        }
+    }
+    if (d->has_second_mode && (memcmp(p->second_mode, d->second_mode, sizeof p->second_mode) ||
+                               p->second_mode[0])) {
+        memcpy(p->second_mode, d->second_mode, sizeof p->second_mode);
+        int status = apply_second_mode(p);
+        if (status < 0) {
+            reply_error(p, id, "second display modeset failed");
+            return;
+        }
+        if (status > 0)
+            emit_display(p);
     }
     if (d->has_host_mode) {
         if (d->host_w) {
@@ -5518,6 +5815,12 @@ static void on_request(void *data, const cJSON *req)
             return;
         }
         apply_display_config(p, id, &d);
+    } else if (!strcmp(cmd, "virtual_unplug_primary") && p->have_out && p->out.virt &&
+               p->virtual_watch && p->nheads == 1) {
+        primary_disconnected(p);
+        cJSON *r = reply_new(id, true);
+        cJSON_AddItemToObject(r, "display", display_json(p));
+        reply_ok(p, r);
     } else if (!strcmp(cmd, "display_power")) {
         struct rb_power_req pw;
         if (rb_parse_display_power(req, &pw, err, sizeof err) < 0) {
@@ -5529,6 +5832,7 @@ static void on_request(void *data, const cJSON *req)
             return;
         }
         int matched = 0, failed = 0;
+        bool power_changed = false;
         for (int i = -1; i < p->nheads; i++) {
             struct rb_output *o = i < 0 ? &p->out : &p->heads[i];
             bool m = !strcmp(pw.output, "all") || !strcmp(pw.output, o->conn_name) ||
@@ -5540,9 +5844,13 @@ static void on_request(void *data, const cJSON *req)
             bool was_off = o->off;
             if (rb_output_set_power(o, pw.on) < 0)
                 failed++;
-            else if (was_off != o->off)
+            else if (was_off != o->off) {
+                power_changed = true;
                 tl_add(p, "display_power", "%s %s", o->conn_name, pw.on ? "on" : "off");
+            }
         }
+        if (power_changed)
+            emit_display(p);
         if (failed) {
             reply_error(p, id, "DPMS change failed");
             return;
@@ -6037,6 +6345,7 @@ int rb_presenter_main(const struct rb_opts *opts)
         struct rb_gesture_cb gcb = {g_point, g_button, g_pan, g_menu};
         rb_gesture_init(&p->gesture, &gcb, p);
     }
+    p->second.fd = p->second.listen_fd = -1;
     p->badge_gx = -1;
     p->remote.fd = p->remote.listen_fd = p->remote.memfd = -1;
 
@@ -6152,6 +6461,12 @@ int rb_presenter_main(const struct rb_opts *opts)
                               guest_cursor, guest_mouse};
     if (rb_guest_listen(&p->guest, p->loop, opts->display_socket, opts->socket_group, &gcb, p) < 0)
         rb_log("display socket unavailable");
+    char path[sizeof p->second.path];
+    struct rb_guest_cb second_cb = {.surface = desktop_changed, .damage = second_damage,
+                                     .disconnected = second_disconnected};
+    if (snprintf(path, sizeof path, "%s.2", opts->display_socket) < (int)sizeof path &&
+        rb_guest_listen(&p->second, p->loop, path, opts->socket_group, &second_cb, p) < 0)
+        rb_log("second display socket unavailable");
     struct rb_ctl_cb ccb = {ctl_connected, ctl_disconnected, on_request};
     if (rb_ctl_listen(&p->ctl, p->loop, opts->control_socket, &ccb, p) < 0)
         rb_log("control socket unavailable");
@@ -6191,7 +6506,12 @@ int rb_presenter_main(const struct rb_opts *opts)
     release_guest_input(p, "exit");
     if (p->remote.loop)
         rb_remote_shutdown(&p->remote);
+    rb_guest_shutdown(&p->second);
     rb_guest_shutdown(&p->guest);
+    rb_desktop_free(&p->desktop);
+    rb_layout_free(&p->second_layout);
+    rb_layout_free(&p->overview);
+    free(p->second_frame);
     rb_ctl_shutdown(&p->ctl);
     rb_input_free(p->input);
     if (p->have_out) {

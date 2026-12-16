@@ -97,7 +97,7 @@ struct rb_guest {
     int fd;
     struct rb_watch *watch;
     bool hello;
-    uint32_t version, pid;
+    uint32_t version, pid, peer_pid;
     char session[41];
     uint64_t connect_mono_ms;
     /* current surface */
