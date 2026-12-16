@@ -28,7 +28,7 @@ The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the
 
 A code works once and expires after 5 minutes. After too many wrong codes it's retired, and **New Code** makes another. Paired browsers are listed under **Paired Devices**, where you can sign them out one by one:
 
-<img src="../images/manual/web-devices.png" width="760" alt="Devices and Controllers: connected Bluetooth and USB game controllers plus paired browsers with Remove and Sign Out buttons">
+<img src="../images/manual/web-devices.png" width="760" alt="Paired Devices with Direct USB, connected Bluetooth and USB game controllers plus paired browsers with Remove and Sign Out buttons">
 
  Unticking **Allow web management** turns the web page off entirely; the panel on the computer always keeps working.
 
@@ -58,7 +58,7 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **Diagnostics** | Versions, host graphics card(s) / VRAM / 3D acceleration status, screenshots, the startup timeline, logs and evidence bundles |
 | **Recovery** | Clean and forced restarts and shutdowns, the last settings that worked, and hidden **Developer Tools** unlock (5-tap version badge) |
 | **[Software Update](software-update.md)** | Installing a newer RetroBoot, or going back |
-| **Devices & Controllers** | Connected USB & Bluetooth game controllers (`AppleJack` link) and the browsers paired to manage this RetroBoot |
+| **Paired Devices** | [Attach and release a USB device](../manual/08-files-usb-and-printing.md#direct-usb) for the running guest. Connected USB & Bluetooth game controllers (`AppleJack` link) and the browsers paired to manage this RetroBoot |
 
 The menu bar works like Mac OS's. The **Mac OS** menu has Start, Restart, Shut Down and the force actions. The RetroBoot menu (the little Mac at the left) has **About RetroBoot**, **Software Update…**, **Restart RetroBoot…** and **Turn Off RetroBoot…**. **View ▸ Browser Pixel Size** chooses how many screen pixels each Mac pixel gets in this browser. Automatic matches your screen, and only sizes your screen can draw exactly are offered.
 

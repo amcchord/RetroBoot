@@ -79,6 +79,41 @@ Plug a USB thumb drive into the RetroBoot computer to browse and exchange files 
 - **Safe eject:** Mounted drives appear in a dedicated banner at the top of Web **Files** with **Open** and **Eject USB** buttons. Always click **Eject USB** (which flushes buffers, unmounts, and keeps the device ignored until physically unplugged) before pulling the drive. If Mac OS has a file open on the drive, RetroBoot warns that the drive is busy.
 - **Toggle:** USB sharing can be turned on or off live under **Storage & Media ▸ USB flash drives in Share** (`usb_share.enabled`).
 
+### Direct USB
+
+Use **Direct USB** when a program needs to communicate with the device itself. The running guest gets exclusive access to the whole device and can change or erase its contents. For file transfers, use **RetroBoot Share** above. Keyboard, pointer and game controller mapping also work independently of Direct USB.
+
+1. Start the guest. Press **Ctrl+Alt+Delete** and open **Direct USB…**, or open **Paired Devices → Direct USB** in web management. Check the system name and driver requirements.
+2. On Mac OS 8.6 or Windows 95, choose **Enable Controller** and restart that guest once. Install the required guest drivers. Wait for the desktop.
+3. If a drive appears in Share, close its files and eject it in **Startup Disk** or web **Files**. If eject takes the drive offline, turn off **USB flash drives in Share** under **Storage & Media** before reconnecting it.
+4. Choose **Refresh**, identify the device by name and port, then choose **Attach…** and confirm. **Attached** means the controller accepted the connection. Check the guest for a volume, a driver prompt or a device in its system information.
+5. Before unplugging, restarting or switching systems, stop the program using the device. For storage, **eject every volume in the guest** and wait for writes to finish. Choose **Release…**, confirm and wait for the attachment to clear. RetroBoot cannot check whether the guest finished writing.
+6. After a restart, disconnect or system switch, choose **Refresh** and attach again. There is no automatic capture. If a crash leaves a device unavailable, disconnect and reconnect it after the guest has stopped.
+
+<img src="../images/manual/panel-direct-usb.png" width="594" alt="Direct USB with a flash drive selected and the host keyboard reserved">
+
+**Reserved** protects startup, installer and recovery storage, mounted or busy drives, optical drives, hubs, internal devices marked fixed, network and Bluetooth adapters, audio and host controls. Select a reserved entry to see the reason. Never unplug a startup drive. If a device is busy, close other programs using it and refresh. The supported device classes are idle USB disks, printers, non-input HID devices and unclaimed vendor-specific devices. Mixed functions and multiple configurations are excluded. A device must also work at the speed of the emulated controller.
+
+#### Controller and driver compatibility
+
+The table groups all 35 catalog entries by machine and OS, including Base, Full and Deluxe editions. It also covers the Macintosh 128K, Power Mac G5 and Pippin. Live attachment requires a running guest, a free port and an emulator built with Direct USB. The guest must provide both the controller driver and a driver for the device. Driver installers are separate.
+
+| Machine and guest | Controller and live attachment | Guest requirements and verification |
+| --- | --- | --- |
+| Macintosh 128K, 512K, Plus, SE, Classic · System 1.1 through 7.1 | None | No USB stack. Use mapped input. |
+| Quadra 800 · System 7.1, 7.5.5, Mac OS 8.1 | None | No supported 68k USB stack. |
+| Power Mac 7500 · System 7.5.5, Mac OS 7.6.1, 8.1 | Disabled | No supported USB card driver on these systems. |
+| Power Mac 7500 · Mac OS 8.6 | Optional PCI OHCI, USB 1.1, live after restart | Requires USB Adapter Card Support and a compatible device extension. Controller attachment tested. |
+| Power Mac G4 · Mac OS 9.2.1 and 9.2.2 | OHCI, USB 1.1, live | Enable the USB extensions and device driver. Tested mounting, writing and ejecting a virtual FAT drive in 9.2.1. Other editions remain unverified. |
+| Power Mac G4 · Mac OS X 10.2.8, 10.3.9, 10.4.11 | OHCI, USB 1.1, live | Built-in USB support. Check for a PowerPC device driver. Tested opening, writing and ejecting a virtual FAT drive in Jaguar. Panther and Tiger remain unverified. |
+| Power Mac G5 · Tiger and Leopard | NEC EHCI with OHCI companions, up to USB 2.0, live | Requires the Mac OS X controller and device drivers. Virtual controller attachment tested at full speed only. |
+| Windows 3.11 | None | No native USB stack. Use shared files and emulated input. |
+| Windows 95 OSR2.5 | Optional PIIX UHCI, USB 1.1, live after restart | Requires the OSR2 USB Supplement and a Windows 95 device driver. Controller attachment tested. |
+| Windows 98 SE | PIIX UHCI, USB 1.1, live | Built-in USB support. Flash drives usually require a Windows 98 driver. Controller attachment tested. |
+| Apple / Bandai Pippin | None | Use AppleJack mapping for gamepads and import disc images from USB. |
+
+Virtual controller tests establish that the emulator accepted and released the selected device. They do not establish guest file access or compatibility with a physical peripheral.
+
 ---
 
 ## 8.4 CD-ROM Drives & Disc Images

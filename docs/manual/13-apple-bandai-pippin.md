@@ -60,6 +60,8 @@ Pippin requires a 4 MB (`4,194,304` bytes) boot ROM stored in `/var/lib/retroboo
 
 Displays all currently connected USB and Bluetooth gamepads along with battery percentages and the **AppleJack** button mapping overview; **All AppleJack Buttons…** opens the full [AppleJack button chart](#applejack-button-chart). Click **Pair Bluetooth Controller…** to connect wireless controllers (Xbox, PlayStation DualShock/DualSense, Nintendo Switch Pro, 8BitDo) right inside setup. Generic USB pads with numbered buttons, such as the Logitech Dual Action, work too (see [Chapter 5](05-everyday-use-and-peripherals.md#supported-controllers)).
 
+Pippin has no USB controller. RetroBoot maps input to AppleJack and can copy game discs from a USB drive. [Direct USB](08-files-usb-and-printing.md#direct-usb) is unavailable for this system.
+
 ### Step 4 — Archive.org & USB Game Library (`pippin-games`)
 
 Browse and queue one or more Pippin titles from two sources:

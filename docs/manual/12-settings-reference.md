@@ -33,6 +33,8 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | `startup.autostart` | Start Mac OS automatically | `true` | `true`, `false` | Live | When `false`, opens Startup Options instead of auto-starting Mac OS at boot. |
 | `startup.progress_indicator` | Show startup progress | `true` | `true`, `false` | Live | Shows the Happy Mac progress bar on the checkerboard; takes effect on the next startup. |
 
+**Per-machine USB controller.** Mac OS 8.6 on a Power Mac 7500 and Windows 95 have a separate `usb_controller` setting. It defaults to `false`. Choose **Enable Controller** or **Disable Controller** under [Direct USB](08-files-usb-and-printing.md#direct-usb) and restart that guest. The setting saves only the controller choice. Attached devices are never saved.
+
 ### Display (`display`)
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |

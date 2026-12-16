@@ -316,7 +316,7 @@ GROUP_C_SHOTS = [
     ("web-diagnostics.png", "/#/diagnostics", (1280, 860), 1, True),
     ("web-recovery.png", "/#/recovery", (1280, 860), 1, True),
     ("web-update.png", "/#/update", (1280, 920), 1, True),
-    ("web-devices.png", "/#/devices", (1280, 720), 1, True),
+    ("web-devices.png", "/#/devices", (1280, 960), 1, True),
     ("web-phone-overview.png", "/#/overview", (390, 844), 2, True),
 ]
 
@@ -754,6 +754,8 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
     # Serve real Mega Deluxe v7 Finder frame for live screen previews & WebSocket stream
     finder_path = MAIN_REPO / "private" / "releases" / "mega-deluxe-v7" / "finder-mega-deluxe-v7.png"
+    if not finder_path.is_file():
+        finder_path = OUT_DIR / finder_path.name
     finder_w, finder_h = verify_png(finder_path)
     finder_png = finder_path.read_bytes()
     orig_screenshot = m.screenshot
@@ -1308,6 +1310,17 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             sd = c.StartupDisk(p, back=lambda: None, selected="os922-mega-deluxe-v7")
             sd_doc = sd.doc()
 
+        from retroboot.panel.usb import UsbDevices
+        usb = UsbDevices(p, back=lambda: None)
+        usb.state = {"name": "Mac OS 9.2.2", "reason": "",
+                     "note": "This Mac needs the USB extensions and a compatible USB 1.1 device driver (OHCI).",
+                     "devices": [
+                         {"id": "a" * 32, "name": "USB Flash Drive (46f4:0001, port 1-1)", "reason": "", "attached": False},
+                         {"id": "b" * 32, "name": "USB Keyboard (0627:0001, port 2-1)", "attached": False,
+                          "reason": "Host input is reserved for controls and recovery."},
+                     ]}
+        usb.selected = "a" * 32
+
         # 38. Display & Sound (Monitor tab)
         ds = c.DisplaySound(p, page="monitor")
         ds_doc = ds.doc()
@@ -1518,6 +1531,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         docs = [
             ("panel-network-web-access.png", net_doc),
             ("panel-startup-disk.png", sd_doc),
+            ("panel-direct-usb.png", usb.doc()),
             ("panel-display-sound.png", ds_doc),
             ("panel-keyboard-mouse.png", km_doc),
             ("panel-speed-limit.png", speed_doc),
@@ -1668,6 +1682,7 @@ def verify_all(include_windows: bool = True) -> None:
         + [
             "panel-network-web-access.png",
             "panel-startup-disk.png",
+            "panel-direct-usb.png",
             "panel-display-sound.png",
             "panel-keyboard-mouse.png",
             "panel-speed-limit.png",

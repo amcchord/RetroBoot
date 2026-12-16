@@ -90,9 +90,9 @@ When Windows 98 is active, **Sound** also offers **Copy Sound Update to Z:**. Fo
 
 <img src="../images/manual/web-update.png" width="760" alt="Web Software Update page showing current slot version, update check, manual bundle upload, and rollback controls">
 
-13. **Devices & Controllers (`#/devices`)** — Lists connected **Bluetooth & USB Game Controllers** (connection bus, battery percentage, device node, and quick link to **AppleJack Controller Mapping…**), inline Bluetooth pairing & scan controls, and all **Paired Browsers** authorized to manage this RetroBoot (with pairing date, last active timestamp, user agent, **Sign Out…**, and **Remove…**).
+13. **Paired Devices (`#/devices`)** — Use [Direct USB](08-files-usb-and-printing.md#direct-usb) to attach or release one selected device for the running system. The page also lists connected **Bluetooth & USB Game Controllers** (connection bus, battery percentage, device node, and quick link to **AppleJack Controller Mapping…**), inline Bluetooth pairing & scan controls, and all **Paired Browsers** authorized to manage this RetroBoot (with pairing date, last active timestamp, user agent, **Sign Out…**, and **Remove…**).
 
-<img src="../images/manual/web-devices.png" width="760" alt="Web Devices and Controllers page showing connected Bluetooth and USB game controllers plus paired browsers">
+<img src="../images/manual/web-devices.png" width="760" alt="Paired Devices showing Direct USB, connected game controllers and paired browsers">
 
 ### Mobile Layout
 

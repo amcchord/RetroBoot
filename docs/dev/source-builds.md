@@ -26,6 +26,19 @@ python3 -m pytest -q apps/tests
 
 The catalog and installer tests use local HTTPS fixtures. Guest preparation tests skip cases that require a private disk image when none is configured. The application tests use synthetic HFS and AppleDouble data to check file contents, resource forks and Finder metadata.
 
+### Direct USB checks
+
+Run `python3 -m pytest -q hostd/tests/test_usbguest.py hostd/tests/test_web_api.py hostd/tests/test_compact68k_oldworld.py hostd/tests/test_winpc.py`. These tests use synthetic device trees, monitors and HTTP requests. The catalog test checks the [controller matrix](../manual/08-files-usb-and-printing.md#controller-and-driver-compatibility) against the checked-in catalog fixture. Recheck the matrix when adding a guest profile.
+
+For a runtime check, use a disposable VM with an emulated USB keyboard and a USB mass-storage device backed by a scratch FAT disk. Use separate disposable copies of the guest disks. The rebuilt classic PowerPC, OS X, G5 and Windows binaries each need `hostdevice` in `-device usb-host,help`. Run the emulator under the guest account without granting it USB bus permissions.
+
+1. Check that the keyboard is reserved and a mounted disk is busy. Unmount the disk. Confirm that a fresh guest starts without the disk.
+2. Attach the selected drive through Direct USB. Check the named device in the guest monitor and check that the host disk disappears. Verify the guest driver independently by opening the volume, creating a folder, ejecting every volume and releasing the device. Check the folder on the backing image after shutdown.
+3. With a disposable idle fixture, simulate unplug. Check that the USB object disappears. Reconnect an identical device on the same port, reject the stale selection, then attach explicitly. Check that restarting and switching systems restore host ownership.
+4. Stop all fixture processes before removing the disk copies. Keep guest images and guest screenshots outside the source tree.
+
+Hostd sends one open USB device descriptor over the local QMP socket. The emulator duplicates it from a temporary descriptor set. The `usb-host-fdset.patch` change releases the duplicate on device removal and on failed attachment. Avoid USB address filters, automatic device matching, controller assignment or persistent guest access to USB device nodes.
+
 ## Build the presenter
 
 ```sh
