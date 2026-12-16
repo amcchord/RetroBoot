@@ -1660,6 +1660,7 @@ class Supervisor:
         if self.content_seen:          # adopted while starting: the last-resort start rule too
             self._watch_started()
         self._spawn(self._watchdog(session, q), "qmp-watchdog")
+        self._spawn(self.app.guest_usb.watch(q, session), "usb-watch")
         self._spawn(self._load_sampler(session), "guest-load")
         if self.cfg.frozen_check and self.cfg.display_backend == "retroboot":
             self.freeze_check = FrozenGuestCheck(self)

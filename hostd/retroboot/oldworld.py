@@ -205,6 +205,9 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     if options.lab_qmp is not None:
         args += ["-qmp", f"unix:{safe_path(options.lab_qmp, 'lab qmp', 'output')},server=on,wait=off"]
 
+    if machine.optional_usb and machine.settings().get("usb_controller") is True:
+        # The first Bandit PCI slot maps to Grand Central's PCI A IRQ.
+        args += ["-device", "pci-ohci,id=direct-usb,addr=0xd"]
     if machine.disk.is_file():
         args += [
             "-drive", f"file={safe_path(machine.disk, 'disk')},if=none,id=hd0,format=raw",

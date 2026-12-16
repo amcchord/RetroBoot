@@ -974,6 +974,11 @@ class Mock:
             ],
             "os904": [],
         }
+        self.direct_usb = [
+            {"id": "a" * 32, "name": "USB Flash Drive (46f4:0001, port 1-1)", "reason": "", "attached": False},
+            {"id": "b" * 32, "name": "USB Keyboard (0627:0001, port 2-1)", "attached": False,
+             "reason": "Host input is reserved for controls and recovery."},
+        ]
         self.usb_drives = [
             {"device": "/dev/sdb1", "name": "KIDS USB", "label": "KIDS USB", "fstype": "vfat", "mountpoint": "/mnt/usb/sdb1", "share_path": None, "bytes": 16 * 1024 ** 3, "free_bytes": 12 * 1024 ** 3, "read_only": False},
         ]
@@ -3359,6 +3364,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if mo and method == "POST":
             self._body()
             return self._json(202, m.reset_fresh(mo.group(1)).to_json())
+        if path == "/api/v1/usb/devices" and method == "GET":
+            active = m.applied.get("machine.active")
+            return self._json(200, {"machine": active, "name": m.machines.get(active, {}).get("name", ""),
+                                    "note": "This Mac needs the USB extensions and a compatible USB 1.1 device driver (OHCI).",
+                                    "devices": m.direct_usb, "reason": ""})
+        if path in ("/api/v1/usb/attach", "/api/v1/usb/release") and method == "POST":
+            body = self._body()
+            release = path.endswith("release")
+            item = next((d for d in m.direct_usb if d["id"] == body.get("id")), None)
+            if not item or item["reason"] or item["attached"] != release or (release and not body.get("ejected")):
+                raise ApiError(409, "usb-busy", "Refresh and select the device again.")
+            item["attached"] = not release
+            return self._json(200, {"ok": True})
         if path == "/api/v1/usb/drives" and method == "GET":
             return self._json(200, {"drives": list(m.usb_drives)})
         if path == "/api/v1/usb/eject" and method == "POST":

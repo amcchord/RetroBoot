@@ -448,6 +448,9 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     # Pointer / USB (-M pc auto-attaches vmmouse when vmport=on; explicit -device vmmouse fails)
     if spec["supports_usb"]:
         args += ["-usb", "-device", "usb-tablet"]
+    elif machine.optional_usb and machine.settings().get("usb_controller") is True:
+        # Preserve the Win95 PS/2 pointer and factory PCI slot order.
+        args += ["-device", "piix3-usb-uhci,id=direct-usb"]
 
     # Battery passthrough (ACPI SSDT on Win98; APM 1.2 + rb-battery on all WinPC profiles)
     aml_path = Path(package) / ACPI_BATTERY_AML

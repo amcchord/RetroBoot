@@ -7,9 +7,11 @@ reachable from the management API.
 """
 from __future__ import annotations
 
+import array
 import asyncio
 import json
 import logging
+import socket
 import struct
 import zlib
 from pathlib import Path
@@ -108,7 +110,8 @@ class QMPClient:
                     fut.set_exception(QMPError("QMP connection closed"))
             self._pending.clear()
 
-    async def execute(self, command: str, arguments: dict | None = None, timeout: float = 15.0) -> Any:
+    async def execute(self, command: str, arguments: dict | None = None, timeout: float = 15.0,
+                      *, fd: int | None = None) -> Any:
         if self.writer is None or self.closed.is_set():
             raise QMPError("QMP not connected")
         req_id = self._next
@@ -118,13 +121,26 @@ class QMPClient:
         msg: dict[str, Any] = {"execute": command, "id": req_id}
         if arguments:
             msg["arguments"] = arguments
-        self.writer.write((json.dumps(msg) + "\n").encode())
-        await self.writer.drain()
+        packet = (json.dumps(msg) + "\n").encode()
         try:
+            if fd is not None:
+                # No await between checking the queue and writing. Ancillary
+                # data must accompany this request, never a buffered tail.
+                if command != "add-fd" or self.writer.transport.get_write_buffer_size():
+                    raise QMPError("Cannot pass a descriptor on a busy connection")
+                with self.writer.get_extra_info("socket").dup() as sock:
+                    n = sock.sendmsg([packet], [(socket.SOL_SOCKET, socket.SCM_RIGHTS,
+                                                 array.array("i", [fd]))])
+                    if not n:
+                        raise QMPError("Descriptor transfer failed")
+                    packet = packet[n:]
+            self.writer.write(packet)
+            await self.writer.drain()
             resp = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            self._pending.pop(req_id, None)
             raise QMPError(f"QMP {command} timed out")
+        finally:
+            self._pending.pop(req_id, None)
         if "error" in resp:
             raise QMPError(resp["error"])
         return resp.get("return")

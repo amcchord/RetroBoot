@@ -52,7 +52,7 @@ class UsbShare:
         self._mount_fn = mount_fn
         self._umount_fn = umount_fn
         self._statvfs_fn = statvfs_fn or os.statvfs
-        self._lock = asyncio.Lock()
+        self.ownership_lock = asyncio.Lock()
         self._mounted: dict[str, dict] = {}
         self._ejected: set[str] = set()
         self._task: asyncio.Task | None = None
@@ -211,7 +211,7 @@ class UsbShare:
             return int(size_fallback or 0), 0
 
     async def refresh(self) -> list[dict]:
-        async with self._lock:
+        async with self.ownership_lock:
             if not self.is_enabled():
                 await self._unmount_all_locked()
                 return []
@@ -269,7 +269,7 @@ class UsbShare:
                     for info in self._mounted.values()]
 
     async def unmount_all(self) -> None:
-        async with self._lock:
+        async with self.ownership_lock:
             await self._unmount_all_locked()
 
     async def _unmount_all_locked(self) -> None:
@@ -281,7 +281,7 @@ class UsbShare:
         if not isinstance(device, str) or not device.strip():
             raise UsbDriveError("Specify a USB drive to eject.", "invalid")
         key = device.strip()
-        async with self._lock:
+        async with self.ownership_lock:
             hit = None
             for dev, info in self._mounted.items():
                 if key in (dev, info["name"], info["share_path"], Path(info["mountpoint"]).name):

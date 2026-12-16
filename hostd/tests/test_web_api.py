@@ -115,6 +115,21 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.patch("/api/v1/settings", json=body, headers=self.h(extra={"Origin": f"http://{host}"}))
         self.assertEqual(r.status, 200, await r.text())
 
+    async def test_usb_requires_pairing_csrf_and_opaque_selection(self):
+        path = "/api/v1/usb/"
+        self.assertEqual((await self.client.get(path + "devices")).status, 401)
+        await self.pair()
+        r = await self.client.get(path + "devices", headers=self.h())
+        self.assertEqual(r.status, 200, await r.text())
+        self.assertEqual((await r.json())["devices"], [])
+        r = await self.client.post(path + "attach", json={"id": "x"}, headers=self.h(csrf=False))
+        self.assertEqual(r.status, 403)
+        for operation, data, expected in (("attach", {"id": "/dev/bus/usb/001/003"}, 409),
+                                          ("attach", {"id": "a" * 32, "hostbus": 1}, 422),
+                                          ("release", {"id": "a" * 32}, 422)):
+            r = await self.client.post(path + operation, json=data, headers=self.h())
+            self.assertEqual(r.status, expected, await r.text())
+
     async def test_pixel_scale_api(self):
         """display.pixel_scale over the API: per-display choices with the Mac
         screen, disabled sizes rejected with a reason, status capability."""

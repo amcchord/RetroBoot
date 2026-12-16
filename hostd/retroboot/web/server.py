@@ -149,6 +149,8 @@ class WebServer:
         r.add_post("/api/v1/machines/{id}/reset-fresh", self.checkpoints_reset_fresh)
         r.add_get("/api/v1/audio/outputs", self.audio_outputs)
         r.add_post("/api/v1/audio/test", self.audio_test)
+        r.add_get("/api/v1/usb/devices", self.usb_devices)
+        r.add_post("/api/v1/usb/{operation:attach|release}", self.usb_change)
         r.add_get("/api/v1/usb/drives", self.usb_drives)
         r.add_post("/api/v1/usb/eject", self.usb_eject)
         r.add_get("/api/v1/network", self.network)
@@ -1027,6 +1029,21 @@ class WebServer:
         if out is not None and (not isinstance(out, str) or not schema.AUDIO_OUTPUT_RE.fullmatch(out)):
             raise ApiError(422, "invalid", "Choose a valid sound output.", {"output": "Invalid audio output."})
         return web.json_response(await self.hostd.test_sound(out))
+
+    async def usb_devices(self, request):
+        return web.json_response(await self.hostd.guest_usb.status(), headers={"Cache-Control": "no-store"})
+
+    async def usb_change(self, request):
+        from ..usbdevices import UsbError
+        data = await self.body(request)
+        release = request.match_info["operation"] == "release"
+        if set(data) != ({"id", "ejected"} if release else {"id"}):
+            raise ApiError(422, "invalid", "Specify a USB device and confirm release when ejecting.")
+        try:
+            await self.hostd.guest_usb.change(data["id"], release=release, ejected=data.get("ejected"))
+        except UsbError as exc:
+            raise ApiError(409, "usb-busy", str(exc))
+        return web.json_response({"ok": True})
 
     async def usb_drives(self, request):
         enabled = bool(self.hostd.settings.applied.get("usb_share.enabled", True))

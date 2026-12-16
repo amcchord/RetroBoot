@@ -671,6 +671,7 @@ class RetroBootWindow(Screen):
 
     def panes(self) -> list[dict]:
         webproxy = getattr(self.app, "webproxy", None)
+        usb = ui.row("usb", "Direct USB…", "Attach or release a device", "disk")
         if self._is_pippin():
             rows = [
                 ui.row("pippin-switch", "Switch Game…", "Pippin Game Chooser", "pippin"),
@@ -688,6 +689,7 @@ class RetroBootWindow(Screen):
                 ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
                 ui.row("diagnostics", "Diagnostics", self._diagnostics_summary(), "profiler"),
             ]
+            rows.append(usb)
             if self.installer:
                 rows.append(ui.row("installer", "Start Installer", "RetroBoot's installer on this card", "cd"))
             return rows
@@ -708,6 +710,7 @@ class RetroBootWindow(Screen):
                  ui.row("update", "Software Update", self._update_summary(), "update"),
                  ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
                  ui.row("diagnostics", "Diagnostics", self._diagnostics_summary(), "profiler")]
+        rows.append(usb)
         if self.installer:
             rows.append(ui.row("installer", "Start Installer", "RetroBoot's installer on this card", "cd"))
         return rows
@@ -854,6 +857,9 @@ class RetroBootWindow(Screen):
         self.selected = None
         if pane == "disk":
             await p.show(StartupDisk(p, back=p.show_recovery))
+        elif pane == "usb":
+            from .usb import UsbDevices
+            await UsbDevices(p, back=p.show_recovery).load()
         elif pane == "cdrom":
             screen = CdRomDrive(p, back=p.show_recovery)
             await screen._load()
@@ -912,7 +918,7 @@ class RetroBootWindow(Screen):
             await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
-PANES = ("disk", "cdrom", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
+PANES = ("disk", "cdrom", "usb", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
          "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 

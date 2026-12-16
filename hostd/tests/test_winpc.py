@@ -257,6 +257,13 @@ class WinpcBackendTests(unittest.TestCase):
                 )
                 settings = schema.defaults({"network.guest": "nat", "network.guest_adapter": "airport"})
                 argv = build_argv(m, settings, paths, None, opts)
+                self.assertFalse(any("direct-usb" in a or "usb-host" in a for a in argv))
+                if prof == "win95":
+                    m.meta.setdefault("settings", {})["usb_controller"] = True
+                    enhanced = build_argv(m, settings, paths, None, opts)
+                    self.assertIn("piix3-usb-uhci,id=direct-usb", enhanced)
+                    self.assertNotIn("usb-tablet", enhanced)
+                    del m.meta["settings"]["usb_controller"]
                 self.assertEqual(Path(argv[0]).name, "qemu-system-i386")
                 self.assertEqual(argv[argv.index("-m") + 1], exp_ram)
                 self.assertEqual(argv[argv.index("-cpu") + 1], exp_cpu)

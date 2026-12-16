@@ -610,6 +610,11 @@ class Machine:
             self.meta["schema_version"] = OSX_SCHEMA
         atomic_write_json(self.dir / "machine.json", self.meta)
 
+    @property
+    def optional_usb(self) -> bool:
+        return ((self.winpc and self.guest_os == "win95") or
+                (self.oldworld and self.meta.get("os_version") == "8.6"))
+
     def settings(self) -> dict:
         raw = self.meta.get("settings")
         return dict(raw) if isinstance(raw, dict) else {}
@@ -860,12 +865,18 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
         allowed = {"graphics", "guest_adapter", "ram_mb"}
     else:
         allowed = {"graphics", "guest_adapter", "ram_mb", "cpu"}
+    if machine.optional_usb:
+        allowed.add("usb_controller")
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"Unsupported per-machine setting(s): {', '.join(sorted(unknown))}.")
     merged = dict(cur)
     for k, v in changes.items():
-        if machine.winpc and k in ("winpc_ram_mb", "ram_mb"):
+        if k == "usb_controller":
+            if type(v) is not bool:
+                raise ValueError("Choose whether to install the USB controller.")
+            merged[k] = v
+        elif machine.winpc and k in ("winpc_ram_mb", "ram_mb"):
             max_ram = quadra_max_mb if quadra_max_mb is not None else 512
             valid = tuple(c for c in _WINPC_RAM_CHOICES if c == "auto" or (isinstance(c, int) and c <= max_ram))
             if v != "auto" and (type(v) is not int or v not in valid):

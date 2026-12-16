@@ -280,6 +280,12 @@ class OldWorldPpcTests(unittest.TestCase):
             LaunchOptions(cd_image=cd, tb_size_mb=256),
         )
         self.assertTrue(oldworld.in_argv(argv))
+        self.assertFalse(any("direct-usb" in arg for arg in argv))
+        m.meta["os_version"] = "8.6"
+        m.meta["settings"]["usb_controller"] = True
+        self.assertIn("pci-ohci,id=direct-usb,addr=0xd",
+                      build_argv(m, _base_settings(), self.paths, None, LaunchOptions()))
+        del m.meta["settings"]["usb_controller"]
         self.assertEqual(Path(argv[0]).name, "qemu-system-ppc")
         self.assertEqual(argv[argv.index("-M") + 1], "pmac7500,audiodev=snd0")
         self.assertEqual(argv[argv.index("-m") + 1], "256")

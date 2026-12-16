@@ -247,6 +247,7 @@ class Hostd:
         from .cups import CupsManager
         from .printer import PrintServer
         from .usbshare import UsbShare
+        from .usbguest import GuestUSB
         self.cups = CupsManager()
         self.printer = PrintServer(
             self.paths.share,
@@ -260,6 +261,7 @@ class Hostd:
             self.paths.share,
             enabled=lambda: bool(self.settings.applied.get("usb_share.enabled", True)),
             poll_s=5.0 if self.cfg.allow_network_tools else 0.0)
+        self.guest_usb = GuestUSB(self)
         self.diagnostics.guest_shot = self.supervisor.guest_screenshot
         self.diagnostics.composed_shot = self.composed_screenshot
         self.diagnostics.status_provider = self.status
