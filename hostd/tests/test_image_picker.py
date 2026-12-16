@@ -124,6 +124,8 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
         # The lab server: /lab/ needs Basic auth, /pub/ doesn't.
         self.token = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
         self.seen: list[tuple[str, str | None]] = []
+        self.stall = False
+        self.resume = asyncio.Event()
         self.fail_archive = 0          # answer HTTP 500 for this many archive requests
         self.files: dict[str, bytes] = {}
         self.catalogs: dict[str, str] = {}
@@ -135,6 +137,13 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
             if request.path in self.catalogs:
                 return web.Response(text=self.catalogs[request.path])
             if request.path in self.files:
+                if self.stall:
+                    self.stall = False
+                    reply = web.StreamResponse(headers={"Content-Length": str(len(self.files[request.path]))})
+                    await reply.prepare(request)
+                    await reply.write(self.files[request.path][:64])
+                    await self.resume.wait()
+                    return reply
                 if self.fail_archive:
                     self.fail_archive -= 1
                     return web.Response(status=500)
@@ -196,6 +205,7 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
         async def addresses():
             return list(self.online)
         self.app.network.all_addresses = addresses
+        self.app.network.wifi_hardware = lambda: asyncio.sleep(0, result={"label": "Test adapter"})
         self.app.settings.store.load()
         helpers.install_fake_prep(self.app)
         await self.app.start()
@@ -233,16 +243,12 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
         self.fp.click("continue", {"disk": "/dev/vda"})
         await self.doc("installer-erase")
         self.fp.click("erase")
-        await self.doc("installer-macs", "On this disc")
+        await self.doc("installer-macs", "On this disc" if self.embedded_macs else "Recommended")
 
     async def to_install(self, values=None, button="continue"):
         self.fp.click(button, values or {})
-        await self.doc("installer-display")
-        self.fp.click("continue")
         await self.doc("timezone")
         self.fp.click("set", {"zone": "Europe/Paris"})
-        await self.doc("installer-network")
-        self.fp.click("continue")
         await self.doc("installer-ready")
         ready = json.dumps(self.fp.doc, ensure_ascii=False)
         self.fp.click("install")
@@ -272,6 +278,81 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
 
 
 class PickerTests(PickerBase):
+    async def test_download_stop_keeps_disk_and_retry_finishes(self):
+        await self.to_macs()
+        key = "lab:os921-full-v4"
+        await self.doc("installer-macs", key)
+        self.fp.click("macs", {"macs": key})
+        await helpers.wait_for(lambda: self.rows()[key]["checked"])
+        self.stall = True
+        try:
+            await self.to_install({"startup": key})
+            await self.doc("installer-progress", "Stop Download", 20)
+            self.fp.click("stop")
+            await self.doc("installer-download-problem", "Download stopped")
+            self.assertEqual(len(list((self.data / "machines").iterdir())), 2)
+            self.assertTrue(list((self.data / "downloads").glob("*.part")))
+        finally:
+            self.resume.set()
+        self.fp.click("retry")
+        await self.doc("installer-done", "After restart", 30)
+        self.assertEqual(self.seed()["machine.active"], "mac-os-9-2-1-v4")
+        self.assertEqual(len(helpers.events(self.app, "install_started")), 1)
+
+    async def test_unusable_disks_and_network_failure(self):
+        tool = self.app.paths.installer_dir / "list-disks"
+        tool.write_text(LIST_DISKS.format(py=sys.executable, size=4 * GiB).replace(
+            '"is_boot_medium": False', '"is_boot_medium": False, "eligible": False, "reason": "too-small"'))
+        async def unavailable():
+            raise OSError()
+        self.app.network.all_addresses = unavailable
+        await self.doc("installer-welcome")
+        self.fp.click("continue")
+        await self.doc("installer-hardware", "at least 8 GiB")
+        self.assertTrue(self.button("continue")["disabled"])
+        self.assertEqual(self.app.panel.screen.candidates(), [])
+        tool.write_text(LIST_DISKS.format(py=sys.executable, size=self.disk_size))
+        self.fp.click("rescan")
+        await self.doc("installer-hardware", "1 disk available")
+        self.assertFalse(self.button("continue").get("disabled"))
+        self.assertFalse(self.record.exists())
+
+    async def test_changed_disk_stops_before_writing(self):
+        await self.to_macs()
+        await self.doc("installer-macs", "Mac OS 9.2.1 (v4)")
+        st = self.app.panel.st
+        async def replacement():
+            return [dict(st.target, serial="replacement")]
+        self.app.panel.list_disks = replacement
+        await self.to_install()
+        await self.doc("message", "disk changed")
+        self.assertFalse(st.erase_confirmed)
+        self.assertFalse(self.record.exists())
+
+    async def test_back_preserves_choice_and_unmatched_city_stays_on_screen(self):
+        await self.to_macs()
+        await self.doc("installer-macs", "Mac OS 9.2.1 (v4)")
+        previous = self.app.panel.screen
+        checked = set(previous.ps.checked)
+        self.fp.click("host-only")
+        await self.doc("timezone")
+        self.fp.change("search", "nonexistentcity")
+        await self.doc("timezone", "No matching city")
+        self.assertTrue(self.button("set")["disabled"])
+        self.fp.click("set")
+        self.fp.change("search", "Paris")
+        await self.doc("timezone", "Selected: Europe/Paris")
+        self.fp.click("set")
+        await self.doc("installer-ready")
+        self.assertTrue(self.button("cancel")["default"])
+        self.fp.click("cancel")
+        await self.doc("timezone", "Selected: Europe/Paris")
+        self.fp.click("cancel")
+        await self.doc("installer-macs")
+        self.assertIs(self.app.panel.screen, previous)
+        self.assertEqual(previous.ps.checked, checked)
+        self.assertFalse(self.record.exists())
+
     async def test_host_only_install_keeps_the_custom_image_server(self):
         await self.to_macs()
         custom = f"{self.base}/custom/catalog.json"
@@ -310,7 +391,7 @@ class PickerTests(PickerBase):
         self.fp.click("continue")
         await self.doc("win-oobe-welcome")
         self.fp.click("continue", {"copyright_accepted": True})
-        await self.doc("installer-display")
+        await self.doc("timezone")
         self.assertIn(key, [m["key"] for m in panel.st.plan])
         self.assertFalse(panel.win_oobe_active)
 
@@ -460,13 +541,29 @@ class PickerSignInTests(PickerBase):
         self.assertEqual([e["accepted"] for e in signins], [False, True])
         self.assert_no_secret()
 
+    async def test_no_adapter_offers_offline_install_and_rescan(self):
+        self.online = []
+        self.app.network.wifi_hardware = lambda: asyncio.sleep(0, result=None)
+        await self.doc("installer-welcome")
+        self.fp.click("continue")
+        await self.doc("installer-hardware", "Not connected (optional)")
+        self.fp.click("continue")
+        await self.doc("installer-destination")
+        self.fp.click("continue", {"disk": "/dev/vda"})
+        await self.doc("installer-erase")
+        self.fp.click("erase")
+        await self.doc("installer-macs", "Connect Ethernet to download")
+        self.assertIsNone(self.button("wifi"))
+        self.assertIsNotNone(self.button("host-only"))
+        self.assertIsNotNone(self.button("retry"))
+
     async def test_offline(self):
         self.online = []
         await self.to_macs()
         await self.doc("installer-macs", "Not connected to a network")
         self.assertTrue(self.rows()["status:lab"]["disabled"])
         self.assertIsNotNone(self.button("wifi"))
-        self.assertIn("appear when this computer is connected", json.dumps(self.fp.doc, ensure_ascii=False))
+        self.assertIn("Connect Ethernet or join Wi-Fi", json.dumps(self.fp.doc, ensure_ascii=False))
         self.online = ["192.168.1.50"]               # Wi-Fi joins: the window notices by itself
         await self.doc("installer-macs", "Sign in to see these Macs", 15)
 
@@ -500,6 +597,21 @@ class PickerSpaceTests(PickerBase):
 class PickerRecommendedTests(PickerBase):
     """The public ISO carries no Mac: a new computer gets the newest standard Mac OS checked."""
     embedded_macs = False
+
+    async def test_reconnect_restores_explicit_check_without_offering_stale_download(self):
+        await self.to_macs()
+        await self.doc("installer-macs", "Mac OS 9.2.1 (v4)")
+        ps = self.app.panel.st.picker
+        key = "lab:os921-full-v4"
+        ps.toggle(key)
+        online = self.app.network.all_addresses
+        self.app.network.all_addresses = lambda: asyncio.sleep(0, result=[])
+        await ps.load_hosted()
+        self.assertEqual(ps.chosen(), [])
+        self.app.network.all_addresses = online
+        await ps.load_hosted()
+        self.assertEqual([c.key for c in ps.chosen()], [key])
+        self.assertEqual(ps.startup_choice().key, key)
 
     async def test_recommended_mac_is_checked_once_and_install_only_stays_available(self):
         await self.doc("installer-welcome")

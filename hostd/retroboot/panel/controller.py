@@ -300,14 +300,17 @@ class Panel:
 
     async def show_setup(self) -> None:
         if callable(getattr(self.app, "oobe_pending", None)) and self.app.oobe_pending():
-            from .oobe import OobeWelcome
-            await self.show(OobeWelcome(self))
+            await self.show_rpi_oobe()
         else:
             await self.show(SetupWelcome(self))
 
     async def show_rpi_oobe(self) -> None:
         from .oobe import OobeWelcome
-        await self.show(OobeWelcome(self))
+        welcome = OobeWelcome(self)
+        if getattr(self.app, "setup_timezone_confirmed", lambda: False)():
+            await welcome.choose_system()
+        else:
+            await self.show(welcome)
 
     async def show_pippin_chooser(self, back=None) -> None:
         from .pippin_oobe import PippinGameChooser
@@ -2501,6 +2504,8 @@ class WiFi(Screen):
                     self.joined = None
         except NetworkError as exc:
             self.error = str(exc)
+        except (OSError, asyncio.TimeoutError):
+            self.error = "Could not scan for Wi-Fi networks. Try again or use Ethernet."
         self.busy = False
         if self.panel.screen is self:
             await self.panel.refresh()
@@ -4731,6 +4736,17 @@ def _catalog_hero_picks(items: list) -> tuple[Any, Any]:
 PIPPIN_CATALOG_KEY = "__pippin_console__"
 
 
+def space_for_download(app, item):
+    if item is not None and callable(getattr(app, "import_space", None)):
+        return app.import_space(item.entry)
+    return None
+
+
+def download_fits(app, item):
+    space = space_for_download(app, item)
+    return space is None or space[0] <= space[1]
+
+
 class CatalogList(Screen):
     """Download a System: RetroBoot downloads (with a stored sign-in) and the Internet catalog in
     one list (catalogs.arrange: one row per Mac, a family's older versions after "Show older
@@ -4755,7 +4771,14 @@ class CatalogList(Screen):
         self.on_installed = on_installed
         self.then = then
         self.recommended = None
-        self.app.loop.create_task(self._load())
+        self.loading = self.app.loop.create_task(self._load())
+
+    async def _reload(self):
+        if not self.loading.done():
+            self.loading.cancel()
+        self.items, self.error, self.errors = None, None, {}
+        self.loading = self.app.loop.create_task(self._load())
+        await self.panel.show(self)
 
     async def _load(self):
         cats = self.app.catalogs
@@ -4777,7 +4800,7 @@ class CatalogList(Screen):
             if rec is not None and has_922 and str(rec.entry.get("osVersion") or "").startswith("9.2.1"):
                 rec = None
             self.recommended = rec
-            deluxe, _ = _catalog_hero_picks(items)
+            deluxe, base = _catalog_hero_picks(items)
             d_id = str((deluxe.entry.get("id") if deluxe else "") or "").lower()
             prefer_hero = deluxe is not None and not deluxe.known and (
                 "mega-deluxe" in d_id or not any(str(it.entry.get("osVersion") or "").startswith("9.2.2") for it in items)
@@ -4786,14 +4809,16 @@ class CatalogList(Screen):
                 self.recommended or next((it for it in self.visible() if not it.known), None)
                 or next(iter(self.visible()), None)
             )
-            self.selected = first.key if first else None
+            if first is deluxe and base and not download_fits(self.app, deluxe):
+                first = base
+            if not self.error and not self.find(self.selected):
+                self.selected = first.key if first else None
             groups = self._available_groups()
             self.folder_selected = f"group:{groups[0][0]}" if groups else None
         except Exception:  # noqa: BLE001 -- shown as a catalog error, never a stuck progress bar
             log.exception("catalog listing failed")
             self.items, self.errors, self.error = [], {}, "The catalog could not be loaded."
             self.recommended = None
-            self.selected = None
             self.folder_selected = None
         finally:
             if self.items is None:
@@ -4942,6 +4967,7 @@ class CatalogList(Screen):
         in_folder_view = folder_mode and self.group is None
         in_group_view = folder_mode and self.group is not None
         folder_rows: list[dict] = []
+        show_lib = False
 
         if self.items is None:
             items += [ui.text("Loading the Mac library…"), ui.progress(None)]
@@ -4968,12 +4994,16 @@ class CatalogList(Screen):
             show_lib = (not hero_shown) or bool(self.show_library) or in_group_view or (
                 self.selected not in {None, deluxe.key if deluxe else None, base.key if base else None}
             )
-            if hero_shown:
+            if hero_shown and not show_lib:
                 hero_val = self.selected if self.selected in (deluxe.key, base.key) else ""
                 is_mega = d_id.startswith("os922-mega-deluxe")
                 d_label = "Mac OS 9.2.2 Mega Deluxe — Recommended" if is_mega else f"{deluxe.entry['name']} — Recommended"
                 b_label = "Mac OS 9.2.2 — Classic Clean desktop" if is_mega else f"{base.entry['name']} — Classic Clean desktop"
-                d_desc = ("Mega Deluxe: Kids & Family — Kid Pix Studio Deluxe, Zoombinis & 111 classic games · "
+                if not download_fits(self.app, deluxe):
+                    d_label = d_label.replace(" — Recommended", " — Needs more space")
+                    if download_fits(self.app, base):
+                        b_label += " — Recommended"
+                d_desc = ("Mega Deluxe includes Kid Pix Studio Deluxe and games · "
                           if is_mega else f"{deluxe.entry['name']}: {ui.clip_words(deluxe.entry.get('summary') or '', 110)} · ")
                 b_desc = ("Mac OS 9.2.2: Classic Clean Mac OS 9 desktop · "
                           if is_mega else f"{base.entry['name']}: Classic Clean desktop · ")
@@ -4986,6 +5016,8 @@ class CatalogList(Screen):
                     ui.text(b_desc + ui.human_bytes(download_of(base.entry)["archiveBytes"]) + " download", "small"),
                 ]))
                 items.append(ui.checkbox("library", f"Browse all {len(self.items)} systems", show_lib))
+            elif hero_shown:
+                items.append(ui.checkbox("library", f"Browse all {len(self.items)} systems", True))
             if show_lib:
                 if in_folder_view:
                     folder_rows = self._folder_rows(groups, pippin_ok)
@@ -5040,12 +5072,19 @@ class CatalogList(Screen):
             for sid, why in self.errors.items():
                 items.append(ui.text(f"{self.app.catalogs.label(sid)}: {why}", "small"))
 
-        sel = self.find(self.selected)
+        folders = in_folder_view and show_lib
+        sel = None if folders else self.find(self.selected)
+        space = space_for_download(self.app, sel)
+        full = bool(space and space[0] > space[1])
+        if space:
+            need, free = space
+            items.append(ui.text(f"Needs {ui.human_bytes(need)} of {ui.human_bytes(free)} free."
+                                 + (" Choose a smaller system." if full else ""), "emphasis" if full else "small"))
         pippin_sel = pippin_ok and (
             self.selected == PIPPIN_CATALOG_KEY
             or (in_folder_view and self.folder_selected == PIPPIN_CATALOG_KEY and sel is None)
         )
-        folder_open_ready = in_folder_view and not (sel is not None) and bool(self.folder_selected) and not pippin_sel
+        folder_open_ready = folders and bool(self.folder_selected) and not pippin_sel
         have, _ = self._partial_info(sel)
         if pippin_sel:
             install_label = "Set Up…"
@@ -5062,8 +5101,11 @@ class CatalogList(Screen):
                                 ui.btn("retry", "Try Again") if self.error or self.errors else None,
                                 ui.btn("cancel", cancel_label),
                                 ui.btn("install", install_label, default=True,
-                                       disabled=not (sel or pippin_sel or folder_open_ready))))
-        return ui.window(self.doc_id, "Download a System", items, width=580)
+                                       disabled=full or not (sel or pippin_sel or folder_open_ready))))
+        # A new focus hint after loading makes the first arrow key change the
+        # edition, even when the presenter kept this window open during fetch.
+        focus = None if self.items is None else ("retry" if self.error else "entry" if show_lib else "hero_pick")
+        return ui.window(self.doc_id, "Download a System", items, width=580, focus=focus)
 
     async def change(self, id, value):
         if id == "hero_pick" and self.find(value):
@@ -5073,6 +5115,9 @@ class CatalogList(Screen):
             self.show_library = bool(value)
             if not self.show_library:
                 self.group = None
+                deluxe, base = _catalog_hero_picks(self.items or [])
+                if deluxe and base and self.selected not in (deluxe.key, base.key):
+                    self.selected = deluxe.key if download_fits(self.app, deluxe) else base.key
             await self.panel.refresh()
         elif id == "entry" and isinstance(value, str):
             if value.startswith("group:"):
@@ -5099,31 +5144,23 @@ class CatalogList(Screen):
             await self.back()
         elif id == "folders":
             self.group = None
+            self.show_library = True
             await p.refresh()
         elif id == "usb":
             await p.show(UsbList(p, back=lambda: p.show(self), on_installed=self.on_installed, then=self.then))
         elif id == "servers":
-            async def back():
-                self.items, self.error, self.errors = None, None, {}
-                self.group = None
-                await p.show(self)
-                await self._load()
-            await p.show(ImageServers(p, back))
+            await p.show(ImageServers(p, self._reload))
         elif id == "retry":
-            self.items, self.error, self.errors = None, None, {}
-            self.group = None
-            await p.refresh()
-            await self._load()
+            await self._reload()
         elif id == "network":
-            async def back():
-                self.items, self.error, self.errors = None, None, {}
-                self.group = None
-                await p.show(self)
-                await self._load()
-            await p.show(NetworkWeb(p, back=back))
+            await p.show(NetworkWeb(p, back=self._reload))
         elif id in ("install", "entry"):
             val_entry = values.get("entry")
-            if id == "entry":
+            if not self.show_library and self.find(values.get("hero_pick")):
+                self.selected = values["hero_pick"]
+            if self._folder_mode() and self.group is None and (self.show_library or not self.find(self.selected)):
+                chosen = val_entry or self.folder_selected
+            elif id == "entry":
                 chosen = val_entry or self.folder_selected or self.selected
             else:
                 chosen = val_entry if (isinstance(val_entry, str) and self.find(val_entry)) else (
@@ -5204,7 +5241,11 @@ class UsbList(Screen):
         self.app.loop.create_task(self._load())
 
     async def _load(self):
-        self.items = await self.app.archives.list()
+        try:
+            self.items = await self.app.archives.list()
+        except Exception:
+            log.exception("USB archive scan failed")
+            self.items = []
         self.selected = self.items[0]["id"] if self.items else None
         if self.panel.screen is self:
             await self.panel.refresh()
@@ -5221,9 +5262,10 @@ class UsbList(Screen):
             rows = [ui.row(a["id"], a["name"], f"{ui.human_bytes(a['bytes'])} · {archive_origin(a['origin'])}", "disk")
                     for a in self.items]
             items.append(ui.lst("archive", rows, self.selected, rows=5))
-        items.append(ui.buttons(ui.btn("rescan", "Look Again"), ui.btn("cancel", "Back"),
+        items.append(ui.buttons(ui.btn("rescan", "Look Again", disabled=self.items is None), ui.btn("cancel", "Back"),
                                 ui.btn("install", "Install", default=True, disabled=not self.selected)))
-        return ui.window(self.doc_id, "Install from a Disk", items, width=520)
+        return ui.window(self.doc_id, "Install from a Disk", items, width=520,
+                         focus="archive" if self.items else "rescan" if self.items == [] else None)
 
     async def change(self, id, value):
         if id == "archive":
@@ -5233,14 +5275,17 @@ class UsbList(Screen):
         p = self.panel
         if id == "cancel":
             await self.back()
-        elif id == "rescan":
-            self.items = None
+        elif id == "rescan" and self.items is not None:
+            self.items = self.selected = None
             await p.refresh()
-            await self._load()
+            self.app.loop.create_task(self._load())
         elif id == "install" and self.selected:
+            archive = values.get("archive") or self.selected
+            if not any(item["id"] == archive for item in self.items or []):
+                return
             then = self.then
-            await p.start_job(lambda: self.app.import_job({"source": "archive", "id": self.selected}, origin="panel"),
-                              "Installing Mac OS", (lambda job: then(p, job, self.back)) if then else
+            await p.start_job(lambda: self.app.import_job({"source": "archive", "id": archive}, origin="panel"),
+                              "Installing the system", (lambda job: then(p, job, self.back)) if then else
                               (lambda job: after_import(p, job, self.back, self.on_installed)))
 
 
@@ -5416,7 +5461,7 @@ class TimeZone(Screen):
         self.guessed: str | None = None
         self.guessing = False
         self.guess_note: str | None = None
-        if cur == "UTC":
+        if cur == "UTC" and not getattr(self.app, "setup_timezone_confirmed", lambda: False)():
             cached = getattr(self.app, "guessed_timezone", None)
             if isinstance(cached, str) and cached:
                 self._apply_guess(cached)
@@ -5451,10 +5496,6 @@ class TimeZone(Screen):
             await self.panel.refresh()
 
     async def _detect_now(self) -> None:
-        self.guessing = True
-        self.guess_note = None
-        if self.panel.screen is self and self.panel.visible:
-            await self.panel.refresh()
         zone: str | None = None
         if callable(getattr(self.app, "guess_timezone", None)):
             try:
@@ -5462,12 +5503,12 @@ class TimeZone(Screen):
             except Exception:
                 zone = None
         self.guessing = False
-        if zone:
-            self.search = ""
-            self.user_touched = False
-            self._apply_guess(zone)
-        else:
-            self.guess_note = "Could not detect your time zone from the network. Choose one above."
+        if not self.user_touched:
+            if zone:
+                self.search = ""
+                self._apply_guess(zone)
+            else:
+                self.guess_note = "Could not detect your time zone from the network. Choose one above."
         if self.panel.screen is self and self.panel.visible:
             await self.panel.refresh()
 
@@ -5488,6 +5529,7 @@ class TimeZone(Screen):
         computer = "PC" if _guest_noun(self.app, machine) == "Windows" else "Mac"
         intro = ("Choose RetroBoot's time zone. Mac OS X keeps its own time zone in "
                  "System Preferences → Date & Time." if osx else
+                 "Check the local time. Type a city or choose a region." if self.next_ else
                  f"Choose the time zone for the {computer} clock. Type a city, or choose a region.")
         clock = _local_clock(self.selected)
         off = _utc_offset(self.selected)
@@ -5497,26 +5539,34 @@ class TimeZone(Screen):
                  ui.columns(ui.popup("region", "Region:", [(r, r) for r in self.regions], self.region,
                                      disabled=bool(self.search.strip())),
                             ui.field("search", "Search:", self.search, placeholder="City")),
-                 ui.lst("zone", rows, sel, rows=8),
-                 ui.text(sel_line, "small")]
-        if self.guessing:
+                 ui.lst("zone", rows, sel, rows=6)]
+        if sel:
+            items.append(ui.text(sel_line, "small"))
+        if not zones:
+            items.append(ui.text("No matching city. Try a different spelling or clear Search.", "small"))
+        elif self.guessing:
             items.append(ui.text("Detecting time zone from your network…", "small"))
         elif self.guess_note:
             items.append(ui.text(self.guess_note, "small"))
-        if self.app.supervisor.active and not osx:
+        if not self.next_ and self.app.supervisor.active and not osx:
             items.append(ui.text(f"The {computer} clock changes the next time {_guest_noun(self.app)} restarts.", "small"))
         detect_btn = (
             ui.btn("detect", "Detecting…" if self.guessing else "Detect", align="left", disabled=self.guessing)
             if callable(getattr(self.app, "guess_timezone", None)) else None
         )
-        items.append(ui.buttons(detect_btn, ui.btn("cancel", "Back"),
-                                ui.btn("set", "Continue" if self.next_ else "Set Time Zone", default=True)))
+        items.append(ui.buttons(detect_btn, *self.options(), ui.btn("cancel", "Back"),
+                                ui.btn("set", "Continue" if self.next_ else "Set Time Zone", default=True, disabled=not sel)))
         return ui.window(self.doc_id, self.title, items, width=520)
+
+    def options(self):
+        return ()
 
     async def change(self, id, value):
         if id == "region" and value in self.regions:
             self.user_touched = True
             self.region = value
+            if self.selected not in self.zones() and self.zones():
+                self.selected = self.zones()[0]
         elif id == "search":
             self.user_touched = True
             self.search = str(value or "")[:40]
@@ -5528,9 +5578,12 @@ class TimeZone(Screen):
             self.user_touched = True
             if value == self.selected:
                 return
-            self.selected = value      # and the "Selected:" line follows
+            self.selected = value
         else:
             return
+        self.guess_note = None
+        if id in ("zone", "search"):
+            self.region = next((r for r, zs in self.regions.items() if self.selected in zs), "Other")
         await self.panel.refresh()
 
     async def action(self, id, values):
@@ -5538,9 +5591,18 @@ class TimeZone(Screen):
             await self.back()
             return
         if id == "detect":
-            await self._detect_now()
+            if not self.guessing:
+                self.user_touched = False
+                self.guessing = True
+                self.guess_note = None
+                await self.panel.refresh()
+                asyncio.create_task(self._detect_now())
             return
         zone = values.get("zone") or self.selected
+        if not self.zones() or (self.search.strip() and zone not in self.zones()):
+            return
+        self.selected = zone
+        self.user_touched = True
         if zone != self.app.settings.desired.get("system.timezone"):
             try:
                 await self.app.apply_engine.change_and_apply({"system.timezone": zone})
@@ -5580,14 +5642,13 @@ class RpiOobeStartupMac(Screen):
                 "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "mac"
             )
             rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=(m.id == self.selected)))
-        is_zero = bool(getattr(self.app.platform, "is_zero2w", False))
         items = [
             ui.text("Choose your startup Mac", "emphasis"),
             ui.text("Choose which Mac starts when you turn this computer on. You can switch any time "
                     "in Startup Disk (Control-Alt-Delete).", "small"),
             ui.lst("machine", rows, self.selected, rows=4),
             ui.buttons(ui.btn("download", "Download Another Mac…", align="left"),
-                       ui.btn("setup-system", "Set Up a System…", align="left") if not is_zero else None,
+                       ui.btn("setup-system", "Set Up a System…", align="left"),
                        ui.btn("cancel", "Back"),
                        ui.btn("start", "Start Mac OS", default=True, disabled=not self.selected)),
         ]

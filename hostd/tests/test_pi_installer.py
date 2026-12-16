@@ -108,12 +108,8 @@ class PiInstallerBase(unittest.IsolatedAsyncioTestCase):
     async def through_macs(self):
         await self.doc("installer-macs", "On this disc")
         self.fp.click("continue")
-        await self.doc("installer-display")
-        self.fp.click("continue")
         await self.doc("timezone")
         self.fp.click("set", {"zone": "Europe/Paris"})
-        await self.doc("installer-network")
-        self.fp.click("continue")
         await self.doc("installer-ready")
 
 

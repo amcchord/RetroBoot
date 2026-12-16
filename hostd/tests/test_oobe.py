@@ -158,7 +158,7 @@ class RaspberryPiOobeTests(unittest.IsolatedAsyncioTestCase):
         from fakes.fake_presenter import FakePresenter
         from retroboot.config import Paths
         from retroboot.hostd import Hostd
-        from retroboot.panel.controller import RpiOobeStartupMac, RpiOobeWelcome, SetupWelcome
+        from retroboot.panel.controller import RpiOobeStartupMac, RpiOobeWelcome
 
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)
@@ -232,7 +232,7 @@ class RaspberryPiOobeTests(unittest.IsolatedAsyncioTestCase):
                 await app2.shutdown()
                 await fp2.stop()
 
-            # Empty Pi 4/5 fresh SD card goes oobe-welcome -> timezone -> setup-welcome (skip_timezone=True) -> catalog
+            # Empty Pi 4/5 fresh SD card goes oobe-welcome -> timezone -> choose system -> catalog
             td2, root2 = helpers.scratch()
             self.addCleanup(td2.cleanup)
             helpers.make_device_tree(root2, "Raspberry Pi 5 Model B Rev 1.0", ["raspberrypi,5-model-b", "brcm,bcm2712"])
@@ -257,9 +257,6 @@ class RaspberryPiOobeTests(unittest.IsolatedAsyncioTestCase):
                         "id": "continue",
                         "values": {"system": "mac"},
                     })
-                self.assertIsInstance(app3.panel.screen, SetupWelcome)
-                await app3.panel.on_event({"event": "ui_action", "doc": "setup-welcome", "id": "continue",
-                                           "values": {"source": "catalog"}})
                 self.assertEqual(app3.panel.screen.doc_id, "setup-catalog")
             finally:
                 await app3.shutdown()

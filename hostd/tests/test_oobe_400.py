@@ -366,7 +366,8 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(panel.screen, TimeZone)
 
             # Confirm TimeZone finishes into ChooseSystemScreen on PC
-            await panel.screen.action("continue", {"tz": "America/New_York"})
+            await panel.screen.change("search", "New York")
+            await panel.screen.action("set", {"zone": "America/New_York"})
             self.assertIsInstance(panel.screen, ChooseSystemScreen)
             doc = panel.screen.doc()
             self.assertEqual(doc["id"], "oobe-choose-system")
@@ -375,6 +376,18 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(lst)
             vals = [opt["id"] for opt in lst["items"]]
             self.assertEqual(vals, ["mac", "winpc", "pippin"])
+
+            await panel.screen.change("system", "pippin")
+            await panel.screen.action("cancel", {})
+            self.assertIsInstance(panel.screen, TimeZone)
+            self.assertEqual(panel.screen.search, "New York")
+            await panel.screen.action("set", {})
+            self.assertEqual(panel.screen.selected, "pippin")
+            await panel.screen.change("system", "mac")
+            await panel.screen.action("usb", {})
+            self.assertEqual(panel.screen.doc_id, "setup-usb")
+            await panel.screen.action("cancel", {})
+            self.assertIsInstance(panel.screen, ChooseSystemScreen)
 
             # Non-OOBE empty setup still opens SetupWelcome directly (preserves FirstTimeSetup/bluetooth/wifi tests)
             app.first_boot = False
@@ -449,8 +462,9 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
 
             # Live installer ChooseMacs button + Tiger G5 step + install seed oobe=True
             st = InstallerState()
-            st.target = {"path": "/dev/sda", "model": "MockDisk", "size_bytes": 64 * 10**9}
+            st.target = {"is_boot_medium": False, "path": "/dev/sda", "model": "MockDisk", "size_bytes": 64 * 10**9}
             st.erase_confirmed = True
+            panel.list_disks = mock.AsyncMock(return_value=[st.target])
             panel.st = st
             app.install_state = st
             app.mode = "installer"
@@ -479,8 +493,8 @@ class TestUnifiedOobeFlow(unittest.IsolatedAsyncioTestCase):
             cm_doc = cm.doc()
             self.assertTrue(any(b.get("id") == "host-only" and b.get("label") == "Install RetroBoot Only…" for b in _buttons(cm_doc)))
 
-            with mock.patch("retroboot.panel.installer.DisplayCheck") as fake_dc:
-                fake_dc.side_effect = lambda p: cm
+            with mock.patch("retroboot.panel.installer.InstallSettings") as fake_dc:
+                fake_dc.side_effect = lambda p, picker: cm
                 await cm.action("continue", {})
                 self.assertIsInstance(panel.screen, G5HardwareGraphicsScreen)
                 await panel.screen.action("continue", {"family": "powermac-g5", "g5_graphics": "ati-radeon9800"})

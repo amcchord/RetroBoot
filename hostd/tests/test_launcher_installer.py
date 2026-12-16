@@ -228,12 +228,16 @@ class InstallerTests(unittest.IsolatedAsyncioTestCase):
         self.fp.click("erase")
         await self.doc("installer-macs", "On this disc")
         self.fp.click("continue")
+        await self.doc("timezone")
+        self.fp.click("display")
         await self.doc("installer-display", "1024 × 768")
         self.fp.click("continue")
         await self.doc("timezone")
-        self.fp.click("set", {"zone": "Europe/Paris"})
+        self.fp.click("network")
         await self.doc("installer-network")
-        self.fp.click("continue")
+        self.fp.click("back")
+        await self.doc("timezone")
+        self.fp.click("set", {"zone": "Europe/Paris"})
         await self.doc("installer-ready")
         self.fp.click("install")
 
@@ -317,6 +321,22 @@ class InstallerTwinDiskTests(InstallerTests):
 
 
 class InstalledSeedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_confirmed_utc_survives_setup_restart(self):
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        app = Hostd(helpers.make_config(root))
+        app.settings.store.load()
+        seed = app.paths.data / "config" / "install-seed.json"
+        seed.parent.mkdir(parents=True, exist_ok=True)
+        seed.write_text(json.dumps({"settings": {"system.timezone": "UTC"},
+                                    "oobe": True, "timezone_confirmed": True}))
+        app._seed_from_install()
+        self.assertTrue(app.setup_timezone_confirmed())
+        restarted = Hostd(helpers.make_config(root))
+        self.assertTrue(restarted.setup_timezone_confirmed())
+        restarted.complete_oobe()
+        self.assertFalse(restarted.setup_timezone_confirmed())
+
     async def test_first_start_adopts_seed(self):
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)

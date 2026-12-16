@@ -339,7 +339,10 @@ class Picker:
         self.status["lab"] = {"state": "loading" if base else "absent"}
         self.status["catalog"] = {"state": "loading" if public else "absent"}
         await self._changed()
-        online = bool(await self.app.network.all_addresses())
+        try:
+            online = bool(await self.app.network.all_addresses())
+        except Exception:
+            online = False
         if base:
             if not online:
                 self.status["lab"] = {"state": "offline"}
@@ -365,14 +368,25 @@ class Picker:
             await asyncio.gather(*(self._fetch_custom(src, client) for src, client in custom))
         else:
             self.status.update({src: {"state": "offline"} for src in self.custom})
+        # A failed scan must not offer a stale download. Keep the checked keys
+        # until a successful refresh tells us which systems are still offered.
+        for src in ("lab", "catalog", *self.custom):
+            if self.status[src]["state"] != "ready":
+                self.raw.pop(src, None)
         self._rebuild_hosted()
         self._prune()
+        if self.recommended not in self.checked and not self.get(self.recommended):
+            self.recommended = None
         self._recommend()
         await self._changed()
 
     def _recommend(self) -> None:
         """Check the recommended download (Mega Deluxe when offered on first boot, else the
         newest standard Mac OS this computer runs) once, when it fits."""
+        if not self.touched and self.recommended and self.checked == {self.recommended}:
+            if self.st.target and self.needed() > room_for_macs(self.st.target):
+                self.checked.clear()
+                self.recommended = None
         if self.touched or self.checked or self.recommended is not None:
             return
         from ..catalogs import recommended
@@ -475,8 +489,9 @@ class Picker:
         """Forget checks of Macs that are no longer offered (a USB disk was removed, a
         catalog no longer lists them)."""
         keys = {c.key for c in self.all()}
-        self.checked = {k for k in self.checked if k in keys or
-                        (keep_hosted and k.split(":", 1)[0] in ("lab", "catalog", *self.custom))}
+        pending = {src for src in ("lab", "catalog", *self.custom)
+                   if keep_hosted or self.status[src]["state"] in ("offline", "error")}
+        self.checked = {k for k in self.checked if k in keys or k.split(":", 1)[0] in pending}
         self._fix_startup()
 
     def _fix_startup(self) -> None:
@@ -492,6 +507,10 @@ class Picker:
     def toggle(self, key: str) -> None:
         if not self.get(key):
             return
+        # An untouched recommendation is a default, not an extra system the
+        # user requested. A second explicit selection still adds another disk.
+        if not self.touched and self.checked == {self.recommended} and key != self.recommended:
+            self.checked.clear()
         self.touched = True
         self.checked ^= {key}
         self._fix_startup()
@@ -564,7 +583,11 @@ class ChooseMacs(Screen):
         out = []
         lab, cat = self.ps.status["lab"], self.ps.status["catalog"]
         if "offline" in (lab["state"], cat["state"]):
-            out.append("Macs to download appear when this computer is connected. Click Wi-Fi… to join a network.")
+            connection = "Connect Ethernet" if self.st.has_wifi is False else "Connect Ethernet or join Wi-Fi"
+            out.append(f"{connection} to download systems. Or insert a USB disk with system archives "
+                       "and choose Check Again.")
+        if any(self.ps.status[src]["state"] == "loading" for src in ("catalog", "lab", *self.ps.custom)):
+            out.append("Looking for downloads… You can use a USB archive or install RetroBoot only.")
         if lab["state"] == "signin":
             out.append("RetroBoot downloads needs a user name and password. Click Sign In….")
         elif lab["state"] == "rejected":
@@ -593,14 +616,16 @@ class ChooseMacs(Screen):
             and ("mega-deluxe" in d_id or not has_922)
         )
         non_hero_checked = any(c.key not in {deluxe.key, base.key} for c in chosen) if hero_shown else False
-        show_lib = (not hero_shown) or bool(self.show_library) or non_hero_checked or bool(ps.found["disc"] or ps.found["usb"])
+        show_lib = not hero_shown or bool(self.show_library) or non_hero_checked or len(chosen) > 1
 
         groups = self._os_groups(all_vis)
         has_os_filter = show_lib and len(groups) > 1
         if has_os_filter:
             valid_gids = {g[0] for g in groups} | {"all"}
             if not self.os_filter_touched or self.os_filter not in valid_gids:
-                self.os_filter = "os9" if any(g[0] == "os9" for g in groups) else groups[0][0]
+                self.os_filter = choice_os_group(chosen[0]) if chosen else None
+                if self.os_filter not in valid_gids:
+                    self.os_filter = "os9" if "os9" in valid_gids else groups[0][0]
             vis = all_vis if self.os_filter == "all" else [
                 c for c in all_vis if choice_os_group(c) in (self.os_filter, None)
             ]
@@ -615,31 +640,37 @@ class ChooseMacs(Screen):
             rows = [ui.row("status:none", "Looking for systems…" if ps.status["disc"]["state"] == "loading"
                            else "No systems found", None, "mac", checked=False, disabled=True)]
         if not ps.get(self.selected) or not any(c.key == self.selected for c in vis):
-            self.selected = (ps.recommended if (ps.get(ps.recommended) and any(c.key == ps.recommended for c in vis))
-                             else (vis[0].key if vis else None))
+            self.selected = next((c.key for c in vis if c.key in ps.checked), vis[0].key if vis else None)
         sel = self.selected if ps.get(self.selected) else None
 
         items = []
-        if hero_shown:
+        if hero_shown and not show_lib:
             hero_val = deluxe.key if deluxe.key in ps.checked else (base.key if base.key in ps.checked else "")
             is_mega = d_id.startswith("os922-mega-deluxe")
-            d_label = "Mac OS 9.2.2 Mega Deluxe (Recommended)" if is_mega else f"{deluxe.name} (Recommended)"
-            b_label = "Mac OS 9.2.2 (Classic Clean desktop)" if is_mega else f"{base.name} (Classic Clean desktop)"
-            d_desc = ("Mega Deluxe: Kids & Family — Kid Pix Studio Deluxe, Zoombinis & 111 classic games · "
-                      if is_mega else f"{deluxe.name}: {ui.clip_words((deluxe.entry or {}).get('summary') or '', 110)} · ")
-            b_desc = ("Mac OS 9.2.2: Classic Clean Mac OS 9 desktop · "
-                      if is_mega else f"{base.name}: Classic Clean desktop · ")
-            items.append(ui.group("Recommended for First-Time Setup", [
+
+            def featured(c: Choice, label: str) -> tuple[str, str]:
+                required = (c.size or 0) + c.download + DOWNLOAD_RESERVE
+                if required > room_for_macs(d):
+                    label += " (needs more space)"
+                elif c.key == ps.recommended:
+                    label += " (Recommended)"
+                return c.key, label
+
+            items.append(ui.group("Choose a system", [
                 ui.radio("hero_pick", "", [
-                    (deluxe.key, d_label),
-                    (base.key, b_label),
+                    featured(deluxe, "Mac OS 9.2.2 Mega Deluxe" if is_mega else deluxe.name),
+                    featured(base, "Mac OS 9.2.2 (Clean)" if is_mega else base.name),
                 ], hero_val),
-                ui.text(d_desc + ui.human_bytes(deluxe.size), "small"),
-                ui.text(b_desc + ui.human_bytes(base.size), "small"),
+                ui.text(("Mega Deluxe includes Kid Pix Studio Deluxe and games. " if is_mega else "Deluxe includes apps and games. ")
+                        + f"Download {ui.human_bytes(deluxe.download)}.", "small"),
+                ui.text(f"Clean starts with a basic desktop. Download {ui.human_bytes(base.download)}.", "small"),
             ]))
             lib_n = len(ps.all())
             items.append(ui.checkbox("library", f"Browse all {lib_n} systems", show_lib))
 
+        elif hero_shown:
+            items.append(ui.checkbox("library", f"Browse all {len(ps.all())} systems", True,
+                                     disabled=non_hero_checked or len(chosen) > 1))
         if show_lib:
             if has_os_filter:
                 os_options = [
@@ -648,27 +679,34 @@ class ChooseMacs(Screen):
                 ]
                 total_sel = len(chosen)
                 os_options.append(("all", f"All Versions ({total_sel} selected)" if total_sel else "All Versions"))
-                items.append(ui.text("Choose an operating system, then select the editions to install."))
+                items.append(ui.text("Select another system to replace the recommendation."
+                                     if not ps.touched and ps.recommended in ps.checked else
+                                     "Select one or more editions. Press Space to add or remove one."))
                 items.append(ui.popup("os_group", "OS Version:", os_options, self.os_filter))
-            else:
+            elif all_vis:
                 items.append(ui.text("Click a system or press Space to select it for installation."))
-            items.append(ui.lst("macs", rows, sel, rows=5 if hero_shown else 6, activate="click"))
+            items.append(ui.lst("macs", rows, sel, rows=min(5, len(rows)), activate="click"))
             if ps.has_older():
                 items.append(ui.checkbox("older", "Show older versions", ps.show_older))
-        elif not all_vis:
-            items += [ui.lst("macs", rows, None, rows=3)]
 
         first = ps.startup_choice()
-        if show_lib or len(chosen) >= 2:
+        if len(chosen) >= 2:
             items.append(ui.popup("startup", "Starts first:", [(c.key, c.name) for c in chosen] or [("none", "—")],
                                   first.key if first else "none", disabled=len(chosen) < 2))
         room = room_for_macs(d)
         need = ps.needed()
         if not chosen:
-            items.append(ui.text("Choose a system now, or add one after installing RetroBoot."))
+            if all_vis:
+                items.append(ui.text("Choose a system now, or add one after installing RetroBoot."))
         elif need > room:
-            items.append(ui.text(f"These systems need {ui.human_bytes(need)}, but “{d['model']}” has room for "
-                                 f"{ui.human_bytes(room)}. Uncheck a system or choose a larger disk.", "emphasis"))
+            if len(chosen) == 1:
+                subject = "This system needs"
+                remedy = "Choose a smaller edition or a larger disk."
+            else:
+                subject = "These systems need"
+                remedy = "Uncheck a system or choose a larger disk."
+            items.append(ui.text(f"{subject} {ui.human_bytes(need)}, but “{d['model']}” has room for "
+                                 f"{ui.human_bytes(room)}. {remedy}", "emphasis"))
         else:
             n = len(chosen)
             dl = ps.download_bytes()
@@ -676,9 +714,14 @@ class ChooseMacs(Screen):
                                  f"{ui.human_bytes(room)} available on “{d['model']}”"
                                  + (f", {ui.human_bytes(dl)} to download during installation." if dl else "."),
                                  "small"))
-        for note in self.notes():
+        notes = self.notes()
+        for note in notes:
             items.append(ui.text(note, "small"))
+        if not chosen and not all_vis:
+            items.append(ui.text("Install RetroBoot Only lets you choose a system after restart.", "small"))
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
+                                ui.btn("retry", "Check Again", disabled=any(v["state"] == "loading" for v in ps.status.values()))
+                                if not all_vis or notes else None,
                                 ui.btn("host-only", "Install RetroBoot Only…")))
         sel_c = ps.get(sel)
         buttons = []
@@ -686,21 +729,27 @@ class ChooseMacs(Screen):
             buttons.append(ui.btn("toggle", "Remove" if sel_c.key in ps.checked else "Add", align="left"))
         if "offline" in (ps.status["lab"]["state"], ps.status["catalog"]["state"]) or \
                 ps.status["catalog"]["state"] == "error":
-            buttons.append(ui.btn("wifi", "Wi-Fi…"))
+            if self.st.has_wifi is not False:
+                buttons.append(ui.btn("wifi", "Wi-Fi…"))
         if ps.status["lab"]["state"] in ("signin", "rejected"):
             buttons.append(ui.btn("signin", "Sign In…"))
         buttons += [ui.btn("back", "Back"),
                     ui.btn("continue", "Continue", default=True, disabled=not chosen or need > room)]
         items.append(ui.buttons(*buttons))
-        return ui.window(self.doc_id, "Choose Systems to Install", items, width=540)
+        return ui.window(self.doc_id, "Choose Systems to Install", items, width=540,
+                         focus=("macs" if show_lib else "hero_pick") if all_vis else None)
 
     async def on_tick(self):
         if self._online_check or "offline" not in (self.ps.status["lab"]["state"], self.ps.status["catalog"]["state"]):
             return
         self._online_check = True
         try:
-            if await self.app.network.all_addresses():
-                await self.ps.load_hosted()
+            try:
+                connected = await self.app.network.all_addresses()
+            except Exception:
+                return
+            if connected:
+                self.app.loop.create_task(self.ps.load_hosted())
         finally:
             self._online_check = False
 
@@ -737,7 +786,7 @@ class ChooseMacs(Screen):
             ps.startup = value
 
     async def action(self, id, values):
-        from .installer import Destination, DisplayCheck
+        from .installer import Destination, InstallSettings
         p, ps = self.panel, self.ps
         if values.get("startup") in ps.checked:
             ps.startup = values["startup"]
@@ -750,21 +799,24 @@ class ChooseMacs(Screen):
         elif id == "toggle" and ps.get(self.selected):
             ps.toggle(self.selected)
             await p.refresh()
+        elif id == "retry":
+            if ps.loading is None or ps.loading.done():
+                ps.loading = self.app.loop.create_task(ps.load())
         elif id == "wifi":
-            await p.show(WiFi(p, back=lambda: p.show(ChooseMacs(p))))
+            async def connected():
+                await p.show(self)
+                self.app.loop.create_task(ps.load_hosted())
+            await p.show(WiFi(p, back=connected))
         elif id == "servers":
             async def back():
                 await p.show(self)
                 await ps.load_hosted()
             await p.show(ImageServers(p, back))
         elif id in ("host-only", "pippin-oobe"):
-            ps.checked.clear()
-            ps.touched = True
-            ps._fix_startup()
             self.st.plan = []
             self.st.host_only = True
             self.st.oobe_after_install = True
-            await p.show(DisplayCheck(p))
+            await p.show(InstallSettings(p, self))
         elif id == "signin":
             await p.show(SignIn(p))
         elif id == "back":
@@ -784,7 +836,7 @@ class ChooseMacs(Screen):
             await self._continue(chosen)
 
     async def _continue(self, chosen: list[Choice]) -> None:
-        from .installer import DisplayCheck
+        from .installer import InstallSettings
         p, ps = self.panel, self.ps
         if chosen != ps.chosen() or not self.fits():
             await p.show(self)
@@ -819,7 +871,7 @@ class ChooseMacs(Screen):
                     ):
                         item["family"] = fam
                         item["settings"] = dict(g5_settings)
-                await p.show(DisplayCheck(p))
+                await p.show(InstallSettings(p, self))
 
             await p.show(G5HardwareGraphicsScreen(
                 p,
@@ -829,7 +881,7 @@ class ChooseMacs(Screen):
                 os_version=osx_item["choice"].os_version,
             ))
             return
-        await p.show(DisplayCheck(p))
+        await p.show(InstallSettings(p, self))
 
 
 def recommended_detail(detail: str) -> str:

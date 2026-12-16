@@ -346,7 +346,9 @@ class CatalogClient:
             except Exception as exc:
                 if attempts >= 4:
                     raise ImportError_("The download could not finish. Check the network connection.", "network") from exc
-                await asyncio.sleep(min(10, 2 ** attempts))
+                delay = min(10, 2 ** attempts)
+                progress(have / total, f"Connection interrupted. Retrying in {delay} seconds…")
+                await asyncio.sleep(delay)
         if h.hexdigest() != entry["sha256"]:
             part.unlink(missing_ok=True)
             raise ImportError_("The downloaded file did not pass its integrity check. Please retry.", "integrity")
