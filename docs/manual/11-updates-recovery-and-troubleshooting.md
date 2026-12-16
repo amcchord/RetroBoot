@@ -31,6 +31,10 @@ Save any open documents and dismiss application alerts. If the Mac has just star
 - If Power Mac G5 audio drops out, stop other demanding workloads and replay the same passage. In the G5 machine’s options, try **Processors → 1 CPU**, save and restart the guest. This reduced interruptions on Tiger in testing. If performance gets worse, restore the previous value. The default is **2 CPUs**.
 - In Mac OS X Panther, a resolution change can leave part of the desktop temporarily undrawn. Wait for the screen to settle before clicking. If it stays incomplete, return to the previous resolution.
 
+### A window is on a disconnected monitor
+
+Wait for the combined view or open **Screen** in the paired browser. Move the window back to the main screen. To stop extending, use the recovery keys (normally **Ctrl+Alt+Delete**), open **Display & Sound → Displays**, choose **Mirror** and restart the Mac. If you selected a missing connector, choose **Automatic**. A new connector or output resolution reverts after 15 seconds without confirmation.
+
 ### Blank browser screen after starting without a monitor
 
 Open **Screen** in a browser that was paired before startup. Choose **Recovery…** to check the guest state. If the browser needs a pairing code, reconnect a display and open **Network & Web Access** on the computer.

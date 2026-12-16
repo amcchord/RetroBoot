@@ -284,7 +284,7 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
 
 - **Closing the lid:** Blanks only the built-in laptop panel (`display_power`). Mac OS continues running—and any connected external display keeps showing Mac OS normally. Opening the lid restores the built-in screen. *(Full host ACPI S3 suspend/resume is not implemented yet.)*
 - **Mac OS Sleep:** Choosing **Special ▸ Sleep** (or **Sleep** in the PowerBook power-button dialog) halts the emulated CPU and blanks displays; press any key, click, or press the power button to wake in under a second (moving the pointer alone does not wake it).
-- **Main display (`display.primary`):** When an external monitor is plugged into a laptop, **Display & Sound → Monitor → Main** lets you choose **Built-in display** or **External display when connected**. Mac OS sizes itself to the main display and plays audio through its speakers; the secondary display mirrors the picture scaled to fit.
+- **Main display** selects the built-in or external screen on laptops. **Display & Sound → Displays → Main connector** overrides that choice. With an extended Quadra desktop, closing the lid shows both Mac screens on the remaining display. Opening the lid restores the two pictures. See [Two displays](06-display-and-3d-graphics.md#two-displays).
 
 ### Touchpad, Touchscreens & Stylus Pens
 
