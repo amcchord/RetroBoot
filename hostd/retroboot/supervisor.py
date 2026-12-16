@@ -1357,7 +1357,15 @@ class Supervisor:
             before.get("content_s"), self.cfg.guest_content_timeout, self.cfg.guest_content_factor,
             self.cfg.guest_content_floor)
         self.launch_disk = None if pippin_m else disk_stamp(machine.disk)   # after prep and the AirPort hook wrote it
-        machine.set_state(clean=False, dirty_since=wall(), running_session=session)
+        trial = {}
+        win311_size = None
+        if (winpc.native_311(machine) and not boot and self.cfg.display_backend == "retroboot"
+                and any(arg.startswith("rb-display,") for arg in argv)):
+            win311_size = winpc.boot_311(machine, display, settings)
+            if win311_size == (640, 480) and before.get("win311_pending"):
+                self.log.event("win311_vga_recovery", previous=before["win311_pending"])
+            trial["win311_pending"] = list(win311_size) if win311_size != (640, 480) else None
+        machine.set_state(clean=False, dirty_since=wall(), running_session=session, **trial)
         self.machine = machine
         self.session = session
         self.family = machine.family
@@ -1416,6 +1424,8 @@ class Supervisor:
         if pippin_m:
             from . import pippin as pippin_mod
             g = pippin_mod.display_geometry(machine, settings)
+        elif win311_size:
+            g = win311_size
         elif machine.family == COMPACT_68K:
             g = power_compact.SCREEN_SIZE
         elif "-g" in argv:      # the boot framebuffer actually used (ATI's startup mode with the card)
@@ -2174,6 +2184,9 @@ class Supervisor:
         elif ev == "guest_surface":
             self.log.event("guest_surface", size=msg.get("size"))
             self.guest_surface = msg.get("size")      # Mac OS's own screen size (status display)
+            if (self.guest_surface and winpc.native_311(self.machine)
+                    and self.machine.state().get("win311_pending") == list(self.guest_surface)):
+                self.machine.set_state(win311_pending=None)
             self.manual_resize_notice = None
         elif ev == "relayout":
             detail = str(msg.get("detail") or msg.get("message") or "")

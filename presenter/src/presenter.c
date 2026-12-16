@@ -192,6 +192,7 @@ struct presenter {
     int surface_w, surface_h;   /* the connection's previous surface */
     enum rb_scaling scaling;
     int guest_w_cfg, guest_h_cfg; /* 0 = auto */
+    bool win311_boot;
     rb_content content;
     uint64_t content_mono_ms;
     struct rb_timer *content_timer;
@@ -1878,7 +1879,10 @@ static void present_timer_fn(void *data) { (void)data; }
 
 static void target_for_frame(struct presenter *p, int w, int h, int s, int *gw, int *gh)
 {
-    if (p->guest_family == RB_FAMILY_WINPC)
+    if (p->guest_family == RB_FAMILY_WINPC && p->win311_boot) {
+        *gw = p->guest_w_cfg;
+        *gh = p->guest_h_cfg;
+    } else if (p->guest_family == RB_FAMILY_WINPC)
         rb_winpc_guest_size(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
     else
         rb_guest_size_for(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
@@ -1892,6 +1896,9 @@ static void guest_target_size(struct presenter *p, int *w, int *h)
 
 static void send_resize(struct presenter *p, const char *why)
 {
+    /* Never replace the Win16 startup request with a 9x resize on connect. */
+    if (p->win311_boot && p->guest_family == RB_FAMILY_WINPC)
+        return;
     if (!rb_guest_connected(&p->guest) || !p->have_out || !p->target_w)
         return;
     rb_guest_send_resize(&p->guest, (uint32_t)p->target_w, (uint32_t)p->target_h);
@@ -5703,7 +5710,9 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
         if (!p->main_port[0])
             p->automatic_port[0] = 0;
     }
-    if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg)) {
+    if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg ||
+                              d->win311_boot != p->win311_boot)) {
+        p->win311_boot = d->win311_boot;
         p->guest_w_cfg = d->guest_w;
         p->guest_h_cfg = d->guest_h;
         ind_relayout(p);

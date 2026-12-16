@@ -221,6 +221,14 @@ int rb_parse_display_config(const cJSON *req, struct rb_display_req *out, char *
             out->guest_h = v[1];
         }
     }
+    const cJSON *boot = cJSON_GetObjectItemCaseSensitive(req, "win311_boot");
+    if (boot) {
+        if (!cJSON_IsBool(boot) || !out->has_guest_size || (cJSON_IsTrue(boot) && !out->guest_w)) {
+            snprintf(err, errlen, "win311_boot needs a fixed guest_size");
+            return -1;
+        }
+        out->win311_boot = cJSON_IsTrue(boot);
+    }
     const cJSON *enf = cJSON_GetObjectItemCaseSensitive(req, "enforce_guest_size");
     if (enf) {
         if (!cJSON_IsBool(enf)) {

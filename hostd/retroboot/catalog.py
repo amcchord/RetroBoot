@@ -610,6 +610,10 @@ def sanitize_template_config(raw: bytes) -> dict:
             keep["directFramebuffer"] = direct_framebuffer(cfg)
         except MachineError as exc:
             raise ImportError_(str(exc), "unsafe_archive") from exc
+    if "win311Display" in cfg:
+        if profile != "win311" or cfg["win311Display"] != "rb-vbe-1":
+            raise ImportError_("Unsupported Windows 3.11 display driver.", "unsafe_archive")
+        keep["win311Display"] = cfg["win311Display"]
     if "osxDisplaySetup" in cfg:
         if profile != "macosx-10.4" or cfg["osxDisplaySetup"] != "firmware-desktop-1":
             raise ImportError_("The startup display settings aren't supported for this Mac.", "unsafe_archive")

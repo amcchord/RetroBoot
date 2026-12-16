@@ -48,6 +48,31 @@ GUEST_PMAX = (2160, 3840)
 WINPC_MAX = (2560, 1600)
 PIXEL_SCALES = (1, 2, 3, 4)
 
+# Win16 uses its own restart-only choice. Never feed these modes to RBDISP9X.
+WIN311_SIZES = (
+    "auto", "640x480", "800x600", "1024x768", "1152x870", "1280x720", "1280x800",
+    "1280x1024", "1360x768", "1440x900", "1600x900", "1600x1200", "1680x1050",
+    "1920x1080", "1920x1200", "2560x1440", "2560x1600", "3200x1800", "3440x1440",
+    "3840x2160", "768x1024", "1080x1920", "2160x3840",
+)
+
+
+def win311_geometry(display: dict | None, choice: str) -> tuple[int, int]:
+    """A fixed desktop is independent of the monitor, even after rotation."""
+    if choice not in WIN311_SIZES:
+        return GUEST_MIN
+    if choice != "auto":
+        w, h = choice.split("x")
+        return int(w), int(h)
+    mode = (display or {}).get("mode")
+    if not mode:
+        return 800, 600
+    w, h = int(mode[0]), int(mode[1])
+    # DISPI masks the low three bits of X. Choose the smallest divisor
+    # that fits video memory and the input/surface limits, preserving shape.
+    scale = max(1, (max(w, h) + 3839) // 3840, (min(w, h) + 2159) // 2160)
+    return max(640, (w // scale) & ~7), max(480, h // scale)
+
 
 def portrait(width: int, height: int) -> bool:
     return height > width

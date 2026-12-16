@@ -813,6 +813,7 @@ class Hostd:
                                         display_mode=self.display_mode(),
                                         values=dict(self.settings.desired),
                                         display_family=self.apply_engine.display_family(),
+                                        win311_native=winpc.native_311(display_machine),
                                         winpc_resize_note=winpc.resize_note(display_machine),
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
@@ -1011,6 +1012,8 @@ class Hostd:
             # A game can temporarily change the video mode. Only the presenter's
             # surface describes what is on screen, even when resize is deferred.
             disp["target_size"] = None if winpc.resize_note(m) else disp.get("guest_size")
+            if winpc.native_311(m):
+                disp["target_size"] = list(dpolicy.win311_geometry(disp, applied.get("display.win311_size", "auto")))
             disp["guest_size"] = list(sup.guest_surface) if sup.active and sup.guest_surface else None
         disp["scaling"] = applied["display.scaling"]
         pkg = self.package.summary()

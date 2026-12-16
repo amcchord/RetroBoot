@@ -21,6 +21,8 @@ flowchart LR
 
 ---
 
+For Windows 3.11, use the [Win16 image builder](../../apps/windows/win311/README.md). Its `config.json` includes `"win311Display": "rb-vbe-1"` only on disks with the matching startup driver. Adding the marker to an older disk selects an incompatible adapter. The thin archive format is unchanged.
+
 ## Part 1 — Building Your Own Mac Image
 
 You can create a custom image in two ways: by doing a fresh installation inside RetroBoot (**Route A**), or by exporting and converting an existing clean disk (**Route B**).

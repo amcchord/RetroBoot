@@ -249,6 +249,7 @@ class ValidationContext:
     # The family of the Mac whose screen the display settings shape (the applied startup
     # Mac: the running one, else the next); None = machine_families of values["machine.active"].
     display_family: str | None = None
+    win311_native: bool = False
     winpc_resize_note: str | None = None  # Windows manages its own desktop resolution on this image
     second_modes: list[str] | None = None
     display_ports: tuple[str, ...] = ()
@@ -1011,6 +1012,12 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="display.pixel_scale", type="pixel_scale", default="auto", choices=PIXEL_SCALES,
        apply=LIVE, group="display", label="Pixel size",
        help=PIXEL_SCALE_HELP),
+    _s(key="display.win311_size", type="enum", default="auto", choices=dpolicy.WIN311_SIZES,
+       choice_labels={v: "Match display" if v == "auto" else v.replace("x", " × ")
+                      for v in dpolicy.WIN311_SIZES},
+       apply=GUEST_RESTART, group="display", label="Windows 3.11 desktop", families=WINPC_ONLY,
+       help="Restart Windows to change the desktop size. Match display uses the monitor at startup. "
+            "Choose 640 × 480 for recovery."),
     _s(key="display.guest_size", type="enum", default="auto", choices=GUEST_SIZES,
        choice_labels={"auto": "Best for this display"},
        apply=LIVE, group="display", label="Mac screen size",
@@ -1300,6 +1307,8 @@ def validate_changes(current: dict, changes: Any, ctx: ValidationContext | None)
         if (key == "display.desktop" and value == "extend" and ctx and ctx.check_capabilities
                 and ctx.extend_machines is not None and ctx.values.get("machine.active") not in ctx.extend_machines):
             errors[key] = "Choose a Quadra 800 with System 7.5.5 or Mac OS 8.1."
+        if key == "display.win311_size" and ctx and ctx.check_capabilities and not ctx.win311_native:
+            errors[key] = "This disk needs the Windows 3.11 RetroBoot display driver."
             continue
         if key == "display.graphics" and value == "ati-radeon" and current.get(key) != "ati-radeon" \
                 and ctx is not None and ctx.check_capabilities and ctx.graphics is not None:
@@ -1380,6 +1389,7 @@ def describe(ctx: ValidationContext | None = None) -> list[dict]:
         hidden.add("machine.ram_mb" if profile.startswith("macosx-") else "machine.osx_ram_mb")
         if display_family(ctx) == "winpc":
             hidden.update(WINPC_HIDDEN)
+        hidden.add("display.guest_size" if ctx.win311_native else "display.win311_size")
     return [s.describe(ctx) for s in SETTINGS if s.key not in hidden and not s.hidden]
 
 
