@@ -1091,8 +1091,8 @@
         "Adjustable startup resolution, ORiNOCO Wi-Fi, SB16, AdLib and the shared Z: drive",
         "Mouse wheel scrolling in supported Windows applications"
       ],
-      "archiveBytes": 189997693,
-      "sha256": "0d221e31e79a4e208659eec7fba042156608448d163960da933bcac169babdc9",
+      "archiveBytes": 189997676,
+      "sha256": "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188",
       "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v3.thin.tar.gz",
       "installedBytes": 1073742012,
       "diskCapacityBytes": 1073741824,
@@ -1100,8 +1100,8 @@
       "thinArchive": {
         "format": "retroboot-thin-1",
         "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v3.thin.tar.gz",
-        "archiveBytes": 189997693,
-        "sha256": "0d221e31e79a4e208659eec7fba042156608448d163960da933bcac169babdc9"
+        "archiveBytes": 189997676,
+        "sha256": "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188"
       }
     },
     {
@@ -1122,8 +1122,8 @@
         "SMB1 Z: share, APM POWER.EXE battery & clean shutdown (incl. Zero 2 W)",
         "Mouse wheel scrolling in supported Windows applications"
       ],
-      "archiveBytes": 40468030,
-      "sha256": "61ba139053afc5cf374bb62bfd21d01e9ff59980cd1e06c448ddf38fe09ec89c",
+      "archiveBytes": 40468031,
+      "sha256": "146979707e9a6db2d1190ec99e876506556ae1e9ebab2cbefeedd6dc0429860d",
       "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v2.thin.tar.gz",
       "installedBytes": 1073742010,
       "diskCapacityBytes": 1073741824,
@@ -1131,8 +1131,8 @@
       "thinArchive": {
         "format": "retroboot-thin-1",
         "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v2.thin.tar.gz",
-        "archiveBytes": 40468030,
-        "sha256": "61ba139053afc5cf374bb62bfd21d01e9ff59980cd1e06c448ddf38fe09ec89c"
+        "archiveBytes": 40468031,
+        "sha256": "146979707e9a6db2d1190ec99e876506556ae1e9ebab2cbefeedd6dc0429860d"
       }
     }
   ]
