@@ -264,6 +264,11 @@ class PanelTimeZoneAndHardwareTests(unittest.IsolatedAsyncioTestCase, _LocalHttp
                 self.assertIn("Suggested from your network: Chicago", tz_txt)
                 self.assertIn("Selected: America/Chicago", tz_txt)
                 self.assertIn("detect", _all_buttons(tz_doc))
+                await tz_screen.change("search", "Paris")
+                self.assertEqual(tz_screen.region, "Europe")
+                self.assertNotIn("Suggested from your network", _all_text(tz_screen.doc()))
+                await tz_screen.change("search", "")
+                self.assertEqual(tz_screen.selected, "Europe/Paris")
 
                 # 3. User touch prevents async auto-guess from overriding user selection
                 app._guessed_timezone = None
@@ -272,6 +277,21 @@ class PanelTimeZoneAndHardwareTests(unittest.IsolatedAsyncioTestCase, _LocalHttp
                 await tz2.change("zone", "Europe/London")
                 await helpers.wait_for(lambda: not tz2.guessing, timeout=3.0)
                 self.assertEqual(tz2.selected, "Europe/London")
+
+                # Explicit detection also leaves the controls usable while waiting.
+                response = asyncio.Event()
+
+                async def delayed_guess(force=False):
+                    await response.wait()
+                    return "America/Chicago"
+
+                app.guess_timezone = delayed_guess
+                await tz2.action("detect", {})
+                self.assertTrue(tz2.guessing)
+                await tz2.change("search", "Paris")
+                response.set()
+                await helpers.wait_for(lambda: not tz2.guessing, timeout=3.0)
+                self.assertEqual(tz2.selected, "Europe/Paris")
         finally:
             await runner.cleanup()
 

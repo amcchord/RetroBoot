@@ -852,6 +852,8 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertTrue(any("win95" in k for k in ed_ids))
                 self.assertTrue(any("win311" in k for k in ed_ids))
                 self.assertIn(WinEditionPickerScreen.BLANK_KEY, ed_ids)
+                self.assertIn("win95", ed_list["value"])
+                self.assertNotIn("deluxe", ed_list["value"])
 
                 # Create Blank PC Disk in Windows OOBE
                 app.platform = orig_plat

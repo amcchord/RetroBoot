@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
+import helpers
+
 from retroboot import osx as _osx, schema
 from retroboot.catalog import download_of, validate_catalog
 from retroboot.catalogs import Catalogs
@@ -440,6 +442,9 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         panel = Panel(app)
         picker = WinEditionPickerScreen(panel)
         picker.wiz.copyright_accepted = True
+        self.assertTrue(_find_id(picker.doc(), "install")["disabled"])
+        await helpers.wait_for(lambda: not picker.loading)
+        picker.usb_archives = [{"id": "test", "name": "Windows 95"}]
         release = asyncio.Event()
 
         async def importing(job):
@@ -804,7 +809,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(hero)
         self.assertIn("Mega Deluxe", _all_text(doc))
         self.assertIn("Kid Pix Studio Deluxe", _all_text(doc))
-        self.assertIn("Classic Clean", _all_text(doc))
+        self.assertIn("Clean starts with a basic desktop", _all_text(doc))
         self.assertIn("Browse all 15 systems", _all_text(doc))
         self.assertIn("host-only", _all_buttons(doc))
         # No mysteriously greyed-out Add button on hero screen.
@@ -820,6 +825,12 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(_all_buttons(ldoc)["toggle"].get("disabled", False))
         await cm.change("os_group", "all")
         self.assertEqual(len(_find_id(cm.doc(), "macs")["items"]), 15)
+        original = ps.recommended
+        alt = next(c.key for c in ps.all() if c.key != original)
+        ps.toggle(alt)
+        self.assertEqual(ps.checked, {alt})
+        ps.toggle(original)
+        self.assertEqual(ps.checked, {original, alt})
 
         # Control Panel Download a Mac: hero + OS-group folders + Paused / Resume + no 9.2.1 downgrade.
         installed_922 = _FakeMachine("m-922", "Mac OS 9.2.2", os_version="9.2.2")
@@ -838,6 +849,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(_find_id(cdoc, "hero_pick"))
         self.assertEqual(_all_buttons(cdoc)["install"]["label"], "Resume")
         await cl.change("library", True)
+        self.assertEqual(_all_buttons(cl.doc())["install"]["label"], "Open")
         folder_rows = _find_id(cl.doc(), "entry")["items"]
         self.assertTrue(any(r["id"] == "group:os9" for r in folder_rows))
         self.assertTrue(any(r["id"] == "group:os8" for r in folder_rows))
@@ -911,7 +923,9 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(pop1["options"][0]["label"], "Mac OS 8 (1 selected)")
         self.assertEqual(pop1["options"][1]["label"], "System 7")
 
-        # Also check a System 7 item and verify popup badges track both groups.
+        # Explicitly keep the recommended Mac before adding a second system.
+        await cm.change("hero_pick", cm.ps.recommended)
+        self.assertTrue(cm.ps.touched)
         await cm.change("os_group", "sys7")
         sys7_first = _find_id(cm.doc(), "macs")["items"][0]["id"]
         await cm.action("macs", {"macs": sys7_first})
@@ -1035,6 +1049,61 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         await panel.screen.action("force-reboot-host", {})
         await asyncio.sleep(0)
         self.assertIn(("host", "reboot", True, "panel"), app.power_calls)
+
+    async def test_first_arrow_after_loading_changes_the_edition_at_640x480(self):
+        import subprocess
+        from retroboot.panel.win_oobe import WinEditionPickerScreen
+
+        renderer = Path(__file__).resolve().parents[2] / "presenter/ui/build-make/rbui-render"
+        if not renderer.is_file():
+            self.skipTest("Build presenter/ui to check keyboard input across document updates")
+        app = _FakeApp(self.root)
+        app.catalogs = _FakeCatalogs(validate_catalog(json.loads(PUBLIC_CATALOG.read_text())), app)
+        panel = Panel(app)
+
+        def check(loading, ready, name, control, theme):
+            first, second = self.root / "loading.json", self.root / "ready.json"
+            first.write_text(json.dumps(dict(loading, theme=theme)))
+            second.write_text(json.dumps(dict(ready, theme=theme)))
+            output = subprocess.check_output([
+                str(renderer), str(first), str(self.root / "edition.png"), "--size", "640x480",
+                "--events", "--doc", str(second), "--keys", "down,return", "--tick", "300",
+            ], text=True)
+            events = [json.loads(line) for line in output.splitlines()]
+            self.assertEqual(events[0]["id"], control)
+            self.assertIn(name, events[0]["value"])
+            self.assertEqual(events[-1]["id"], "install")
+            self.assertEqual(events[-1]["values"][control], events[0]["value"])
+
+        mac = CatalogList(panel, back=panel.show_recovery)
+        initial = mac.doc()
+        await mac.loading
+        check(initial, mac.doc(), "os922-full", "hero_pick", "platinum")
+        win = WinEditionPickerScreen(panel)
+        win.wiz.copyright_accepted = True
+        initial = win.doc()
+        await helpers.wait_for(lambda: not win.loading)
+        check(initial, win.doc(), "win-95", "edition", "win98")
+
+    async def test_catalog_keys_after_loading_and_space_aware_default(self):
+        entries = validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))
+        app = _FakeApp(self.root)
+        app.catalogs = _FakeCatalogs(entries, app)
+        app.import_space = lambda entry: (10 if "mega-deluxe" in entry["id"] else 1, 5)
+        panel = Panel(app)
+        screen = CatalogList(panel, back=panel.show_recovery)
+        self.assertNotIn("focus", screen.doc())
+        await panel.show(screen)
+        await screen.loading
+        self.assertEqual(screen.doc()["focus"], "hero_pick")
+        self.assertIn("os922-full", screen.selected)
+        self.assertFalse(_all_buttons(screen.doc())["install"].get("disabled"))
+        mega = next(it.key for it in screen.items if "os922-mega-deluxe" in it.key)
+        await screen.change("hero_pick", mega)
+        self.assertTrue(_all_buttons(screen.doc())["install"]["disabled"])
+        await screen.action("retry", {})
+        await screen.loading
+        self.assertEqual(screen.selected, mega)
 
     async def test_catalog_list_blank_machine_show_scene_race_and_error(self):
         entries = validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))

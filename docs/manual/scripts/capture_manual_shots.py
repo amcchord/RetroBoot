@@ -2,7 +2,7 @@
 """Generate and verify user-manual screenshots under docs/images/manual/.
 
 Sources:
-  - Group A (19 images): live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
+  - Group A: live Proxmox / ARM64 captures from MAIN_REPO/private/releases/.
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
@@ -10,7 +10,7 @@ Sources:
     in-process HTTPS server wrapping web/dev/mock_server.py (Apple Platinum +
     Iconfactory Copland bundle via --platinum-bundle when present), captured with
     chromium_headless_shell (or Chrome fallback).
-  - Group D (13 images): fresh local Platinum panel renders generated from
+  - Group D: fresh local Platinum panel renders generated from
     hostd/retroboot/panel/ scripts on a scratch Hostd and rendered via
     presenter/ui/build-make/rbui-render (Apple Platinum + Iconfactory Copland via
     RBUI_ASSETS when --platinum-bundle is present, 960x540, checkerboard,
@@ -225,20 +225,11 @@ def verify_png(path: Path) -> tuple[int, int]:
 
 
 # ---------------------------------------------------------------------------
-# Group A — 20 Live Proxmox / ARM64 Captures (from MAIN_REPO/private/releases)
+# Group A — Live Proxmox / ARM64 Captures (from MAIN_REPO/private/releases)
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
     ("installer-welcome.png", "7.2.3/audit/vm361-ship-welcome.png"),
-    ("installer-hardware.png", "3.4.2/qa-350-hwcheck.png"),
-    ("installer-disk.png", "7.2.3/audit/vm361-ship-disk.png"),
-    ("installer-erase.png", "7.2.3/audit/vm361-ship-erase.png"),
-    ("installer-macs.png", "7.2.3/audit/vm361-ship-systems.png"),
-    ("installer-display.png", "7.2.3/audit/vm361-ship-display.png"),
-    ("installer-timezone.png", "7.2.3/audit/vm361-ship-timezone.png"),
-    ("installer-progress.png", "7.2.3/audit/vm361-ship-progress.png"),
-    ("installer-done.png", "7.2.3/audit/vm361-ship-check.png"),
-    ("pi45-first-setup.png", "3.5.1/qa-pi45-latest.png"),
 ]
 
 GROUP_A_FULL = [
@@ -1453,9 +1444,54 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         else:
             app.settings.desired["machine.cpu_limit"] = saved_desired_lim
 
-        # 42. Unified 4.0 OOBE: Choose Mac or Apple Pippin
-        choose_sys = oobe.ChooseSystemScreen(p, selected="mac")
-        choose_doc = choose_sys.doc()
+        # Synthetic setup data. Do not scan a real network or an attached disk.
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from retroboot.panel import installer, picker
+        from retroboot.catalog import validate_catalog
+        from retroboot.jobs import Job
+        from test_310_panel import PUBLIC_CATALOG
+
+        choose_doc = oobe.ChooseSystemScreen(p, back=lambda: None).doc()
+        ip = installer.InstallerPanel(app)
+        ip.st.target = {"path": "/dev/example", "model": "Example SSD", "size_bytes": 48 * 1024**3,
+                        "serial": "EXAMPLE0421", "is_boot_medium": False, "transport": "NVMe",
+                        "contents": "Empty", "removable": False}
+        with (patch.object(app, "loop", SimpleNamespace(create_task=lambda coro: coro.close())),
+              patch.object(installer, "keyboard_present", return_value=True)):
+            hardware = installer.HardwareCheck(ip)
+            ip.st.disks = [ip.st.target]
+            hardware.wifi = {"label": "802.11ac"}
+            hardware.addresses = []
+            hardware_doc = hardware.doc()
+        disk_doc = installer.Destination(ip).doc()
+        erase_doc = installer.EraseConfirm(ip).doc()
+        ps = ip.st.picker = picker.Picker(ip)
+        ps.loading = asyncio.current_task()
+        ps.status.update({k: {"state": "ready"} for k in ("catalog", "disc", "usb")})
+        entries = validate_catalog(json.loads(PUBLIC_CATALOG.read_text()))
+        ps.found.update(picker.hosted_choices([("catalog", entries, "https://example.com/", None)], []))
+        ps._recommend()
+        systems = picker.ChooseMacs(ip)
+        ip.st.plan = picker.plan_install(ps, app)
+        first = ip.st.plan[0]
+        transfer = Job(id="example", kind="installer.install", resources=())
+        transfer.update(.45, "Mac OS 9.2.2 Mega Deluxe v7\n50% · 2.0 of 4.0 GB · 20 MB/s · 1 min 42 sec left")
+        ip.st.download = asyncio.current_task()
+        progress = installer.InstallProgress(ip, transfer, "Installing RetroBoot", None)
+        progress.started -= 102
+        progress_doc = progress.doc()
+        ip.st.download = None
+        ip.st.results[first["key"]] = {"state": "installed"}
+        with (patch.object(app, "_guessed_timezone", "America/New_York"),
+              patch.object(c, "_local_clock", return_value="10:15 AM")):
+            zone_doc = installer.InstallSettings(ip, systems).doc()
+        with (patch.object(app, "loop", None), patch.object(app.machines, "list", return_value=[]),
+              patch.object(app.bluetooth, "capable", return_value=True)):
+            welcome = oobe.OobeWelcome(p)
+            welcome.addresses = []
+            welcome.wifi = {"label": "Wi-Fi"}
+            welcome_doc = welcome.doc()
 
         # 43. G5 Hardware & Graphics screen for Mac OS X 10.4 Tiger + Radeon 9800
         class _StubG5Graphics:
@@ -1558,6 +1594,16 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-software-update.png", su_doc),
             ("panel-bluetooth.png", bt_doc),
             ("panel-diagnostics.png", diag_doc),
+            ("installer-hardware.png", hardware_doc),
+            ("installer-disk.png", disk_doc),
+            ("installer-erase.png", erase_doc),
+            ("installer-macs.png", systems.doc()),
+            ("installer-review.png", installer.ReadyToInstall(ip, systems).doc()),
+            ("installer-display.png", installer.DisplayCheck(ip).doc()),
+            ("installer-timezone.png", zone_doc),
+            ("installer-progress.png", progress_doc),
+            ("installer-done.png", installer.Done(ip).doc()),
+            ("pi45-first-setup.png", welcome_doc),
             ("oobe-choose-system.png", choose_doc),
             ("oobe-g5-tiger.png", g5_doc),
             ("oobe-pippin-wizard.png", pip_wiz_doc),
@@ -1615,7 +1661,7 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "restart", "erase")
+GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
 
 
 async def generate_group_e_docs(doc_dir: Path) -> None:
@@ -1626,7 +1672,10 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     sys.path[:0] = [str(WORKTREE / "hostd"), str(WORKTREE / "hostd" / "tests")]
     from test_310_panel import _FakeApp, _FakeMachine
     from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
-    from retroboot.panel.win_oobe import WinWelcomeScreen
+    import helpers
+    from test_310_panel import PUBLIC_CATALOG, _FakeCatalogs
+    from retroboot.catalog import validate_catalog
+    from retroboot.panel.win_oobe import WinEditionPickerScreen, WinWelcomeScreen
     from retroboot.panel.update import ConfirmRestartUpdate
 
     machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
@@ -1650,7 +1699,13 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     home.cpu.sample = lambda: 0.41
     printers = Printers(panel)
     printers.cups_available = True
+    app.catalogs = _FakeCatalogs(validate_catalog(json.loads(PUBLIC_CATALOG.read_text())), app)
+    app.import_space = lambda entry: (2 * 1024**3, 42 * 1024**3)
+    editions = WinEditionPickerScreen(panel)
+    editions.wiz.copyright_accepted = True  # Synthetic view after the notice.
+    await helpers.wait_for(lambda: not editions.loading)
     screens = {
+        "editions": editions,
         "dialog": home,
         "display": DisplaySound(panel),
         "sound": DisplaySound(panel, page="sound"),
@@ -1719,6 +1774,16 @@ def verify_all(include_windows: bool = True) -> None:
             "panel-software-update.png",
             "panel-bluetooth.png",
             "panel-diagnostics.png",
+            "installer-hardware.png",
+            "installer-disk.png",
+            "installer-erase.png",
+            "installer-review.png",
+            "installer-macs.png",
+            "installer-timezone.png",
+            "installer-display.png",
+            "installer-progress.png",
+            "installer-done.png",
+            "pi45-first-setup.png",
             "oobe-choose-system.png",
             "oobe-g5-tiger.png",
             "oobe-pippin-wizard.png",
@@ -1730,8 +1795,7 @@ def verify_all(include_windows: bool = True) -> None:
         expected.append("win311-panel-display.png")
         expected += [f"win98-panel-{name}.png" for name in GROUP_E_PANELS]
         expected += ["win98-feedback-osd.png"] + [name for name, *_ in GROUP_F_SHOTS]
-    count = 65 if include_windows else 47
-    assert len(expected) == count, f"Expected {count} outputs, got {len(expected)}"
+    assert len(set(expected)) == len(expected), "Duplicate manual image name"
     for name in expected:
         p = OUT_DIR / name
         if not p.is_file():

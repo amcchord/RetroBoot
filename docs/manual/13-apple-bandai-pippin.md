@@ -28,7 +28,7 @@ Pippin sends one picture. A second monitor mirrors the game or the Game Chooser.
 
 ## 6-Step Pippin Console Setup Wizard
 
-On a fresh x86-64 PC or Raspberry Pi 4/5 install, RetroBoot **4.0.0** presents the unified onboarding flow (**Welcome** → **Time Zone** → **Set Up Mac or Pippin**). Choosing **Apple / Bandai Pippin**—or selecting **Download a Mac → Apple / Bandai Pippin (Set Up…)**, **Startup Disk → Set Up Mac or Pippin…**, or **Set Up Pippin… / Use at Startup** in Web **`#/storage` → Import from Catalog** anytime later after installing Mac OS (such as **Mac OS 9.2.2**)—launches the 6-step Pippin wizard (`hostd/retroboot/panel/pippin_oobe.py`) and lets you switch cleanly between Mac OS and Pippin without replacing your existing Mac disks:
+On a compatible PC, choose **Install RetroBoot Only…** in the installer. After restart, select **Apple / Bandai Pippin** and choose **Continue**. On a fresh Raspberry Pi 4 or 5, confirm the time zone first. Use **Network…** for downloads. **Back** from the software notice returns to system selection. You can also start Pippin setup later from **Startup Disk** without replacing an existing Mac or Windows disk.
 
 <img src="../images/manual/oobe-pippin-wizard.png" width="560" alt="Apple / Bandai Pippin Setup Wizard rendered in RetroBoot Platinum">
 

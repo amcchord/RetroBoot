@@ -3,8 +3,8 @@
 welcome -> hardware check -> destination disk -> explicit erase confirmation
 naming model and size -> Choose Macs to Install (every Mac on this disc, in
 RetroBoot downloads, the Internet catalog and on USB disks; one or more, and the
-one that starts first: :mod:`.picker`) -> display check -> optional network/web
-access -> install with progress (Macs to download are downloaded straight onto the
+one that starts first: :mod:`.picker`) -> time zone (optional display and network)
+-> review -> install with progress (Macs to download are downloaded straight onto the
 new disk; a failed download offers Retry or Skip, the other Macs stay installed)
 -> "Remove the installation USB stick or disc, then click Restart."
 
@@ -52,7 +52,7 @@ from ..catalog import CatalogClient, ExtractLimits, ImportError_, download_of, i
 from ..jobs import Job, JobFailed, SUCCEEDED
 from ..network import NetworkError
 from ..security import qr_matrix
-from ..util import atomic_write_json, run as run_cmd
+from ..util import atomic_write_json, mono, run as run_cmd
 from . import ui
 from .controller import JobScreen, KeepSetting, Panel, Screen, TimeZone, VM_NAT_NOTE, WiFi, is_vm_nat_only
 from .picker import ChooseMacs
@@ -84,6 +84,8 @@ class InstallerState:
         self.disk_error: str | None = None
         self.target: dict | None = None
         self.erase_confirmed = False
+        self.download: asyncio.Task | None = None
+        self.has_wifi: bool | None = None
         self.picker = None                             # picker.Picker: the Macs found and checked
         self.host_only = False
         self.oobe_after_install = False
@@ -209,7 +211,8 @@ class InstallerPanel(Panel):
             if not isinstance(d, dict) or not isinstance(d.get("path"), str) or not d["path"].startswith("/dev/"):
                 continue
             contents = d.get("contents") if isinstance(d.get("contents"), dict) else {}
-            disk = {"path": d["path"], "model": _dedupe_model(d.get("model")),
+            disk = {"eligible": d.get("eligible", True) is True, "reason": d.get("reason"),
+                    "path": d["path"], "model": _dedupe_model(d.get("model")),
                     "size_bytes": int(d.get("size_bytes") or 0), "removable": bool(d.get("removable")),
                     "transport": str(d.get("transport") or ""), "is_boot_medium": bool(d.get("is_boot_medium")),
                     "serial": str(d.get("serial") or "")[:40],
@@ -291,6 +294,23 @@ def disk_key(d: dict) -> str:
     return d.get("key") or d["path"]
 
 
+def available(d: dict) -> bool:
+    return not d["is_boot_medium"] and d.get("eligible", True)
+
+
+def disk_serial(d: dict, disks: list[dict]) -> str:
+    """Use more than four digits when the short suffix is ambiguous."""
+    serial = d.get("serial")
+    if not serial or d.get("mode") == "free-space":
+        return ""
+    peers = [x.get("serial") or "" for x in disks if x["model"] == d["model"]
+             and x["size_bytes"] == d["size_bytes"] and disk_key(x) != disk_key(d)]
+    for length in (4, 8, len(serial)):
+        if all(other[-length:] != serial[-length:] for other in peers):
+            return serial[-length:]
+    return ""
+
+
 def disk_detail(d: dict, disks: list[dict]) -> str:
     """Size, transport, what the disk holds now and, for look-alike disks, a serial suffix."""
     if d.get("mode") == "free-space":     # the window's note says that the installer is kept
@@ -299,9 +319,9 @@ def disk_detail(d: dict, disks: list[dict]) -> str:
     parts = [ui.human_bytes(d["size_bytes"]), d["transport"] or "disk"]
     if d["removable"]:
         parts.append("removable")
-    twins = [x for x in disks if x["model"] == d["model"] and x["size_bytes"] == d["size_bytes"]]
-    if len(twins) > 1 and d.get("serial"):
-        parts.append("…" + d["serial"][-4:])      # before the contents, which may be cut off
+    suffix = disk_serial(d, disks)
+    if suffix:
+        parts.append("…" + suffix)      # before the contents, which may be cut off
     if d.get("contents"):
         parts.append(d["contents"])
     return " · ".join(parts)
@@ -342,28 +362,39 @@ class HardwareCheck(IScreen):
 
     def __init__(self, panel):
         super().__init__(panel)
+        self.st.disks = None
         self.addresses: list[str] | None = None
         self.wifi: dict | None = None
         self.wifi_state: dict | None = None
-        self.app.loop.create_task(self._load())
+        self.scan = self.app.loop.create_task(self._load())
 
     async def _load(self):
         try:
-            self.st.disks = await self.panel.list_disks()
+            disks = await self.panel.list_disks()
+            if self.panel.screen is not self:
+                return
+            self.st.disks = disks
             self.st.disk_error = None
         except Exception as exc:
+            if self.panel.screen is not self:
+                return
             self.st.disks = []
             self.st.disk_error = str(exc)
             log.warning("list-disks failed: %s", exc)
-        self.addresses = await self.app.network.all_addresses()
-        try:
-            self.wifi = await self.app.network.wifi_hardware()
-        except Exception:   # an adapter problem never blocks the installer
-            self.wifi = None
-        try:
-            self.wifi_state = await self.app.network.wifi_state()
-        except Exception:
-            self.wifi_state = None
+        await self.panel.refresh()  # Disk selection can proceed while network checks run.
+
+        async def probe(method, default):
+            try:
+                return await asyncio.wait_for(method(), timeout=5)
+            except Exception:
+                return default
+
+        net = self.app.network
+        self.addresses, self.wifi, self.wifi_state = await asyncio.gather(
+            probe(net.all_addresses, []), probe(net.wifi_hardware, None), probe(net.wifi_state, None))
+        if self.panel.screen is not self:
+            return
+        self.st.has_wifi = bool(self.wifi)
         if self.addresses and callable(getattr(self.app, "prefetch_timezone", None)):
             self.app.prefetch_timezone()
         self.app.lifecycle.event("installer_hardware", disks=len(self.st.disks),
@@ -373,7 +404,7 @@ class HardwareCheck(IScreen):
             await self.panel.refresh()
 
     def candidates(self) -> list[dict]:
-        return [d for d in (self.st.disks or []) if not d["is_boot_medium"]]
+        return [d for d in (self.st.disks or []) if available(d)]
 
     def doc(self):
         d = self.app.presenter.display or {}
@@ -396,6 +427,13 @@ class HardwareCheck(IScreen):
         else:
             n = len(self.candidates())
             lines.append(("Disks", f"{n} disk{'s' if n != 1 else ''} available" if n else "No disk available"))
+        if self.st.disks is not None and not self.candidates():
+            reasons = {d.get("reason") for d in self.st.disks}
+            if "too-small" in reasons:
+                lines.append(("Storage", "Use a disk with at least 8 GiB for RetroBoot, plus room for systems."))
+            if "read-only" in reasons:
+                lines.append(("Storage", "Unlock the disk or connect a writable one."))
+            lines.append(("Next", self.st.free_note or "Connect a disk, then choose Check Again."))
         if self.addresses is None:
             lines.append(("Network", "Checking…"))
         elif self.addresses:
@@ -421,7 +459,7 @@ class HardwareCheck(IScreen):
         media = netconf.describe(self.st.media_network, self.st.media_network_error)
         if media:
             items.append(ui.text(media, "small"))
-        buttons = [ui.btn("back", "Back"), ui.btn("rescan", "Check Again")]
+        buttons = [ui.btn("back", "Back"), ui.btn("rescan", "Check Again", disabled=self.st.disks is None)]
         if self.wifi:
             buttons.append(ui.btn("wifi", "Wi-Fi…"))
         buttons.append(ui.btn("continue", "Continue", default=True, disabled=not self.candidates()))
@@ -443,14 +481,16 @@ class HardwareCheck(IScreen):
                 await self.app.apply_engine.change_and_apply({"input.swap_command_option": swap}, origin="installer")
         if id == "back":
             await self.panel.show(Welcome(self.panel))
-        elif id == "rescan":
+        elif id == "rescan" and self.st.disks is not None:
+            self.scan.cancel()
             self.st.disks = None
+            self.addresses = self.wifi_state = None
             await self.panel.refresh()
-            await self._load()
+            self.scan = self.app.loop.create_task(self._load())
         elif id == "wifi":
             p = self.panel
             await p.show(WiFi(p, back=lambda: p.show(HardwareCheck(p))))
-        elif id == "continue":
+        elif id == "continue" and self.candidates():
             await self.panel.show(Destination(self.panel))
 
 
@@ -459,15 +499,16 @@ class Destination(IScreen):
 
     def __init__(self, panel):
         super().__init__(panel)
-        cands = [d for d in (self.st.disks or []) if not d["is_boot_medium"]]
+        cands = [d for d in (self.st.disks or []) if available(d)]
         # Preselect only an unambiguous single disk: with several candidates the user
         # chooses explicitly (on the first hardware tested, two identical 2 TB disks
         # were listed and the preselected one held data, not the Windows install).
-        self.selected = disk_key(self.st.target) if self.st.target else \
+        self.st.erase_confirmed = False
+        self.selected = disk_key(self.st.target) if self.st.target in cands else \
             (disk_key(cands[0]) if len(cands) == 1 else None)
 
     def doc(self):
-        cands = [d for d in self.st.disks or [] if not d["is_boot_medium"]]
+        cands = [d for d in self.st.disks or [] if available(d)]
         rows = [ui.row(disk_key(d), d["model"], disk_detail(d, cands), "disk") for d in cands]
         pi = self.panel.board == "rpi"
         free = [d for d in cands if d.get("mode") == "free-space"]
@@ -496,7 +537,7 @@ class Destination(IScreen):
             await self.panel.show(HardwareCheck(self.panel))
         elif id == "continue":
             sel = values.get("disk") or self.selected
-            disk = next((d for d in self.st.disks or [] if disk_key(d) == sel and not d["is_boot_medium"]), None)
+            disk = next((d for d in self.st.disks or [] if disk_key(d) == sel and available(d)), None)
             if disk:
                 self.st.target = disk
                 if disk.get("retroboot") and self.panel.board != "rpi":
@@ -605,8 +646,8 @@ class EraseConfirm(IScreen):
         if d.get("mode") == "free-space":
             return self.free_space_doc(d)
         holds = f" It contains: {d['contents']}." if d.get("contents") and d["contents"] != "Empty" else ""
-        twins = [x for x in self.st.disks or [] if x.get("model") == d["model"] and x.get("size_bytes") == d["size_bytes"]]
-        which = f" (serial number ending {d['serial'][-4:]})" if len(twins) > 1 and d.get("serial") else ""
+        suffix = disk_serial(d, self.st.disks or [])
+        which = f" (serial number ending {suffix})" if suffix else ""
         return ui.alert(self.doc_id, "caution", f"Erase “{d['model']}” ({ui.human_bytes(d['size_bytes'])})?",
                         f"Everything on this disk{which} will be permanently erased and replaced with "
                         f"RetroBoot.{holds} This cannot be undone.",
@@ -665,11 +706,31 @@ def _fitting_guest_sizes(mode) -> list[str]:
     return out or ["auto"]
 
 
+class InstallSettings(TimeZone):
+    """Keep the chosen city and picker intact while visiting optional settings."""
+
+    def __init__(self, panel, picker):
+        super().__init__(panel, back=lambda: panel.show(picker),
+                         next_=lambda: panel.show(ReadyToInstall(panel, self)))
+
+    def options(self):
+        return (ui.btn("display", "Display…"), ui.btn("network", "Network…"))
+
+    async def action(self, id, values):
+        if id == "display":
+            await self.panel.show(DisplayCheck(self.panel, self))
+        elif id == "network":
+            await self.panel.show(NetworkStep(self.panel, self))
+        else:
+            await super().action(id, values)
+
+
 class DisplayCheck(IScreen):
     doc_id = "installer-display"
 
-    def __init__(self, panel):
+    def __init__(self, panel, previous=None):
         super().__init__(panel)
+        self.previous = previous
         self.mode = self.app.settings.desired["display.host_mode"]
         self.size = self.app.settings.desired["display.guest_size"]
 
@@ -693,7 +754,7 @@ class DisplayCheck(IScreen):
             ui.popup("display.guest_size", "Guest screen:", [(s, "Best for this display" if s == "auto" else
                                                             s.replace("x", " × ")) for s in fitting], cur_size),
             ui.buttons(ui.btn("back", "Back"), ui.btn("apply", "Try Resolution", disabled=not modes),
-                       ui.btn("continue", "Continue", default=True)),
+                       ui.btn("continue", "Done", default=True)),
         ], width=500)
 
     async def change(self, id, value):
@@ -707,8 +768,8 @@ class DisplayCheck(IScreen):
         self.mode = values.get("display.host_mode", self.mode)
         self.size = values.get("display.guest_size", self.size)
         if id == "back":
-            await p.show(ChooseMacs(p))
-        elif id == "apply":
+            await p.show(self.previous)
+        elif id == "apply" or (id == "continue" and self.mode != self.app.settings.desired["display.host_mode"]):
             try:
                 res = await self.app.apply_engine.change_and_apply({"display.host_mode": self.mode}, origin="installer")
             except schema.ValidationError as exc:
@@ -722,9 +783,11 @@ class DisplayCheck(IScreen):
             try:
                 if self.size != self.app.settings.desired["display.guest_size"]:
                     await self.app.apply_engine.change_and_apply({"display.guest_size": self.size}, origin="installer")
-            except schema.ValidationError:
-                pass
-            await p.show(TimeZone(p, back=lambda: p.show(DisplayCheck(p)), next_=lambda: p.show(NetworkStep(p))))
+            except schema.ValidationError as exc:
+                await p.message("caution", "That size is not available.", " ".join(exc.fields.values()),
+                                then=lambda: p.show(self))
+                return
+            await p.show(self.previous)
 
 
 class NetworkStep(IScreen):
@@ -732,16 +795,23 @@ class NetworkStep(IScreen):
     tick = 5.0
     pairing_visible = True
 
-    def __init__(self, panel):
+    def __init__(self, panel, previous=None):
         super().__init__(panel)
+        self.previous = previous
         self.addresses: list[str] = []
         self.primary = None
         self.app.pairing.current_code()
         self.app.loop.create_task(self._load())
 
     async def _load(self):
-        self.addresses = await self.app.network.all_addresses()
-        self.primary = await self.app.network.primary_address()
+        try:
+            self.addresses = await self.app.network.all_addresses()
+        except Exception:
+            self.addresses = []
+        try:
+            self.primary = await self.app.network.primary_address()
+        except Exception:
+            self.primary = None
         if self.panel.screen is self:
             await self.panel.refresh()
 
@@ -772,22 +842,24 @@ class NetworkStep(IScreen):
         media = netconf.describe(self.st.media_network, self.st.media_network_error)
         if media:
             items.append(ui.text(media, "small"))
-        items.append(ui.buttons(ui.btn("wifi", "Wi-Fi…"), ui.btn("back", "Back"),
-                                ui.btn("continue", "Install", default=True)))
+        items.append(ui.buttons(ui.btn("wifi", "Wi-Fi…") if self.st.has_wifi is not False else None,
+                                ui.btn("back", "Done", default=True)))
         return ui.window(self.doc_id, "Network", items, width=560)
 
     async def action(self, id, values):
         p = self.panel
         if id == "back":
-            await p.show(DisplayCheck(p))
+            await p.show(self.previous)
         elif id == "wifi":
-            await p.show(WiFi(p, back=lambda: p.show(NetworkStep(p))))
-        elif id == "continue":
-            await p.show(ReadyToInstall(p))
+            await p.show(WiFi(p, back=lambda: p.show(self)))
 
 
 class ReadyToInstall(IScreen):
     doc_id = "installer-ready"
+
+    def __init__(self, panel, previous=None):
+        super().__init__(panel)
+        self.previous = previous
 
     def doc(self):
         d = self.st.target
@@ -806,14 +878,14 @@ class ReadyToInstall(IScreen):
                             extra=extra)
         return ui.alert(self.doc_id, "caution", "Ready to install.",
                         f"{systems} will be installed on “{d['model']}” "
-                        f"({ui.human_bytes(d['size_bytes'])}). The disk will be erased now.",
+                        f"({disk_detail(d, self.st.disks or [])}). The disk will be erased now.",
                         ui.buttons(ui.btn("install", "Erase and Install"), ui.btn("cancel", "Back", default=True)),
                         extra=extra)
 
     async def action(self, id, values):
         p = self.panel
         if id == "cancel":
-            await p.show(NetworkStep(p))
+            await p.show(self.previous)
         elif id == "install" and self.st.erase_confirmed:
             await run_install(p, lambda: install_job(self.app, self.st), "Installing RetroBoot")
 
@@ -845,7 +917,7 @@ async def after_install(p: Panel, job: Job) -> None:
         eid = (job.result or {}).get("evidence") if isinstance(job.result, dict) else None
         await p.message("stop", "The installation did not finish.",
                         f"{job.message}" + (f" Evidence {eid}." if eid else ""),
-                        then=lambda: p.show(Destination(p)))
+                        then=lambda: p.show(HardwareCheck(p)))
         return
     if failed_macs(st):
         await p.show(DownloadProblem(p))
@@ -869,10 +941,14 @@ class InstallProgress(JobScreen):
 
     def __init__(self, panel, job: Job, title: str, then):
         super().__init__(panel, job, title, then, False)
+        self.started = mono()
 
     def doc(self):
         j, st = self.job, self.panel.st
-        items = [ui.text(self.title, "emphasis"), ui.text(j.message or "Working…"), ui.progress(j.progress)]
+        elapsed = max(0, int(mono() - self.started))
+        minutes, seconds = divmod(elapsed, 60)
+        items = [ui.text(self.title, "emphasis"), ui.text(j.message or "Working…"), ui.progress(j.progress),
+                 ui.text(f"Elapsed time {minutes}:{seconds:02d}. Keep the computer on until setup finishes.", "small")]
         if len(st.plan) > 1:
             for m in st.plan[:8]:
                 r = st.results.get(m["key"]) or {}
@@ -882,7 +958,15 @@ class InstallProgress(JobScreen):
                         f"{int(round(r['fraction'] * 100))}%" if isinstance(r.get("fraction"), (int, float)) else word
                     )
                 items.append(ui.text(f"{m['name']}: {word}", "small"))
+        if st.download and not st.download.done():
+            items.append(ui.buttons(ui.btn("stop", "Stop Download")))
         return ui.window(self.doc_id, "RetroBoot", items, width=500)
+
+    async def action(self, id, values):
+        # Never cancel the install job. Only the current network transfer is reversible.
+        transfer = self.panel.st.download
+        if id == "stop" and transfer and not transfer.done():
+            transfer.cancel()
 
 
 class DownloadProblem(IScreen):
@@ -901,7 +985,8 @@ class DownloadProblem(IScreen):
                   ". Try again, or skip " + ("it" if len(failed) == 1 else "them") +
                   " and add " + ("it" if len(failed) == 1 else "them") + " later with Download a System.")
         return ui.alert(self.doc_id, "caution", msg, detail,
-                        ui.buttons(ui.btn("wifi", "Wi-Fi…", align="left"), ui.btn("skip", "Skip"),
+                        ui.buttons(ui.btn("wifi", "Wi-Fi…", align="left") if st.has_wifi is not False else None,
+                                   ui.btn("skip", "Skip"),
                                    ui.btn("retry", "Try Again", default=True)), extra=lines, width=460)
 
     async def action(self, id, values):
@@ -934,6 +1019,14 @@ def install_job(app, st: InstallerState) -> Job:
     async def body(job: Job):
         if not (st.target and st.erase_confirmed and (st.plan or st.host_only)):
             raise JobFailed("The installation is not ready.", None, "not_ready")
+        job.update(0.0, "Checking the selected disk…")
+        try:
+            disks = await app.panel.list_disks()
+        except Exception as exc:
+            raise JobFailed("Could not check the disk. Reconnect it and try again.", None, "disk_check") from exc
+        if st.target not in disks or not available(st.target):
+            st.erase_confirmed = False
+            raise JobFailed("The selected disk changed or was disconnected. Choose a disk again.", None, "disk_changed")
         st.results = {m["key"]: {"state": "waiting", "id": m["id"]} for m in st.plan}
         local = [m for m in st.plan if not m["choice"].remote]
         remote = [m for m in st.plan if m["choice"].remote]
@@ -941,8 +1034,10 @@ def install_job(app, st: InstallerState) -> Job:
         seed = {"settings": {k: app.settings.applied[k] for k in SEED_KEYS}}
         if startup:
             seed["settings"]["machine.active"] = startup["id"]
-        if st.host_only or getattr(st, "oobe_after_install", False):
+        # A failed or interrupted first download must still offer every setup path.
+        if not local or st.oobe_after_install:
             seed["oobe"] = True
+            seed["timezone_confirmed"] = True
         seed_path = app.paths.run / "install-seed.json"
         atomic_write_json(seed_path, seed)
         tool = app.paths.installer_dir / "install-to-disk"
@@ -1141,8 +1236,17 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
             res["fraction"] = f
             status = ui.format_download_status(f, message)
             res["detail"] = status
-            progress((f or 0.0) * 0.7, f"{c.name}: {status}")
-        archive = await client.download(c.entry, dl_progress)
+            progress((f or 0.0) * 0.7, f"{c.name}\n{status}")
+        progress(0.0, f"Connecting to download {c.name}…")
+        st.download = asyncio.create_task(client.download(c.entry, dl_progress))
+        try:
+            archive = await st.download
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise ImportError_("Download stopped. Choose Try Again to resume.", "stopped") from None
+        finally:
+            st.download = None
         res["state"] = "unpacking"
         dl = download_of(c.entry)
         source = {"type": "catalog", "template_id": c.entry["id"], "archive_sha256": dl["sha256"],
@@ -1254,9 +1358,12 @@ def finalize_seed(data: Path, st: InstallerState) -> None:
     installed = [m for m in st.plan if res.get(m["key"], {}).get("state") == "installed"]
     start = next((m for m in installed if m["startup"]), installed[0] if installed else None)
     if start:
+        seed.pop("oobe", None)
+        seed.pop("timezone_confirmed", None)
         seed["settings"]["machine.active"] = res[start["key"]]["id"]
     else:
         seed["settings"].pop("machine.active", None)
+        seed["oobe"] = True
     atomic_write_json(path, seed)
 
 
@@ -1284,11 +1391,14 @@ class Done(IScreen):
         res = st.results
         missing = [m["name"] for m in st.plan if res.get(m["key"], {}).get("state") in ("skipped", "failed")]
         installed = [m for m in st.plan if res.get(m["key"], {}).get("state") == "installed"]
-        detail = f"Remove the {st.medium_name}, then click Restart."
+        detail = f"Remove the {st.medium_name}, then choose Restart."
         button = ui.btn("restart", "Restart", default=True)
         extra = []
         if self.panel.board == "rpi":
             detail, button, extra = self.pi_finish()
+        if installed and self.panel.board != "rpi":
+            first = next((m for m in installed if m["startup"]), installed[0])
+            extra.append(ui.text(f"After restart, {first['name']} starts automatically.", "small"))
         if missing and installed:
             extra.append(ui.text(f"{join_names(missing)} {'was' if len(missing) == 1 else 'were'} not installed. "
                                  "You can add systems later with Download a System (Control-Alt-Delete).", "small"))

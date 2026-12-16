@@ -247,6 +247,12 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 | *"The disk you inserted was not readable"* (macOS host) | macOS cannot mount Linux/GPT partitions on a flashed RetroBoot USB stick or SD card | Click **Ignore** (or **Eject**) — **never click Initialize** |
 | *"Windows (encrypted)"* (in installer) | Target drive uses Windows BitLocker / Device Encryption | Back up your BitLocker recovery key at `aka.ms/myrecoverykey` before disabling Secure Boot or erasing |
 
+### Setup stops before the desktop
+
+- **No disk available** means the installer has no eligible destination. Connect a writable drive of at least 8 GiB and choose **Check Again**. Allow additional space for systems. If the disk changed, verify its identity and confirm the selection again.
+- **No matching city** means the current search has no result. Clear Search and choose a region, or enter a nearby city in your time zone.
+- If a transfer stops after erasing a disk, keep the installer open. Reconnect and choose **Try Again** or **Skip**. Skipping leaves completed systems in place. When none finished, choose a system after restart. See [installation](03-installation.md) and [first start](04-first-start-and-mac-library.md).
+
 ### Platform & Hardware Caveats
 
 - **Verification boundary (Proxmox VMs vs. physical hardware):** Boot timings, A/B update power-cut tests, and virtual touch/tilt checks were validated in the Proxmox VM lab; physical hardware caveats below reflect testing on specific laptops, Raspberry Pi boards, and the Gemini PDA.

@@ -1,11 +1,4 @@
-"""RetroBoot 4.0 unified first-boot OOBE screens.
-
-Unified flow for fresh PC host-only installs and Raspberry Pi 4/5:
-``oobe-welcome`` -> ``TimeZone`` -> ``oobe-choose-system`` (Classic Mac vs
-Apple / Bandai Pippin). Raspberry Pi Zero 2 W preserves its fast 68k Mac
-onboarding while honestly explaining why Power Mac G5 and Pippin require
-x86_64 or Raspberry Pi 4/5.
-"""
+"""Local setup for prewritten images and installs without a startup system."""
 from __future__ import annotations
 
 import logging
@@ -70,6 +63,8 @@ class OobeWelcome(Screen):
 
     def __init__(self, panel):
         super().__init__(panel)
+        self.zone_screen: TimeZone | None = None
+        self.system_screen: Screen | None = None
         self.addresses: list[str] | None = None
         self.wifi: dict | None = None
         self.wifi_state: dict | None = None
@@ -99,7 +94,7 @@ class OobeWelcome(Screen):
 
     def doc(self) -> dict:
         plat = self.app.platform
-        subtitle = plat.model or "Set up your network, time zone, and pick Classic Mac or Apple / Bandai Pippin."
+        subtitle = plat.model or "Choose a time zone and a startup system."
         if self.addresses is None:
             net_line = "Network: Checking…"
         elif self.addresses:
@@ -123,8 +118,11 @@ class OobeWelcome(Screen):
             ),
             ui.text(net_line),
             ui.text(
-                "Connect to Wi-Fi or Ethernet to set your time zone automatically, download Macs or Pippin games, "
-                "or open Web Management.",
+                "Continue to choose your time zone. You can change these settings later."
+                if self.addresses else
+                "Use Ethernet or Wi-Fi for downloads. Offline, start a preloaded system or use a USB archive."
+                if self.app.machines.list() else
+                "Use Ethernet or Wi-Fi for downloads. To set up offline, insert a USB disk with a system archive.",
                 "small",
             ),
             ui.popup(
@@ -149,7 +147,7 @@ class OobeWelcome(Screen):
             util_btns.append(ui.btn("bluetooth", "Bluetooth…"))
         if util_btns:
             items.append(ui.buttons(*util_btns))
-        cont_label = "Continue" if self.addresses else "Continue Offline"
+        cont_label = "Continue" if self.addresses is None or self.addresses else "Continue Offline"
         items.append(ui.buttons(ui.btn("poweroff", "Shut Down"), ui.btn("continue", cont_label, default=True)))
         return ui.window(self.doc_id, "RetroBoot Setup", items, width=500)
 
@@ -179,23 +177,25 @@ class OobeWelcome(Screen):
         elif id == "poweroff":
             await p.show_power_alert()
         elif id == "continue":
-            from .controller import RpiOobeStartupMac, SetupWelcome
+            await self.timezone()
 
-            plat = self.app.platform
+    async def timezone(self):
+        async def confirmed():
+            if callable(getattr(self.app, "confirm_setup_timezone", None)):
+                self.app.confirm_setup_timezone()
+            await self.choose_system()
 
-            async def after_tz() -> None:
-                tz_back = lambda: p.show(TimeZone(p, back=me, next_=after_tz, title="Time Zone"))
-                if plat.is_zero2w:
-                    if self.app.machines.list():
-                        await p.show(RpiOobeStartupMac(p, back=tz_back))
-                    else:
-                        await p.show(SetupWelcome(p, back=tz_back, skip_timezone=True))
-                elif self.app.machines.list():
-                    await p.show(RpiOobeStartupMac(p, back=tz_back))
-                else:
-                    await p.show(ChooseSystemScreen(p, back=tz_back))
+        if self.zone_screen is None:
+            self.zone_screen = TimeZone(self.panel, back=lambda: self.panel.show(self), next_=confirmed)
+        await self.panel.show(self.zone_screen)
 
-            await p.show(TimeZone(p, back=me, next_=after_tz, title="Time Zone"))
+    async def choose_system(self):
+        from .controller import RpiOobeStartupMac
+
+        screen = RpiOobeStartupMac if self.app.machines.list() else ChooseSystemScreen
+        if not isinstance(self.system_screen, screen):
+            self.system_screen = screen(self.panel, back=self.timezone)
+        await self.panel.show(self.system_screen)
 
 
 class ChooseSystemScreen(Screen):
@@ -268,7 +268,7 @@ class ChooseSystemScreen(Screen):
                 ui.icon(icon_name, 32),
                 ui.stack(
                     ui.text("Choose what to set up", "emphasis"),
-                    ui.text("You can add more Classic Macs, Windows PCs, or a Pippin console anytime in Startup Disk.", "small"),
+                    ui.text("You can add other systems later in Startup Disk.", "small"),
                 ),
             ),
             ui.lst("system", rows, self.selected, rows=3, scrollbar=False),
@@ -278,39 +278,23 @@ class ChooseSystemScreen(Screen):
         if not pip_ok and pip_reason:
             items.append(ui.text(pip_reason, "small"))
         if self.selected == "winpc" and win_ok:
-            items.append(
-                ui.text(
-                    ("Guided Windows setup covers Windows 3.11 and Windows 95 (Base/Deluxe, USB archives, or blank disk) "
-                     "with isolated Shared Folder access.") if is_zero else
-                    ("Guided Windows setup switches to Windows 98 Classic chrome and installs Windows 3.11, 95, or 98 SE "
-                     "(Base/Deluxe, USB archives, or blank disk) with optional 3dfx Voodoo2 3D."),
-                    "small",
-                )
-            )
+            items.append(ui.text("Choose Base for Windows alone or Deluxe for apps and games. "
+                                 "You can also use your own installation media.", "small"))
         elif self.selected == "pippin" and pip_ok:
-            items.append(
-                ui.text(
-                    "Guided setup downloads the Pippin startup ROM, helps pair Bluetooth or USB game controllers, "
-                    "and fetches Pippin CD games from Archive.org or a USB disk.",
-                    "small",
-                )
-            )
-        elif g5_ok:
-            items.append(
-                ui.text(
-                    "Includes Early Macs (System 1–7.5), Color 68k Macs, Power Macs, and Power Mac G5 (with 3D graphics for Mac OS X 10.4 Tiger).",
-                    "small",
-                )
-            )
+            items.append(ui.text("Set up the Pippin startup ROM and a controller, then choose games "
+                                 "from the Internet or a USB disk.", "small"))
+        else:
+            items.append(ui.text("Continue to download a Mac, or choose USB Disk to install an archive offline.", "small"))
         left_btn = ui.btn("cancel", "Back") if self.back else ui.btn("poweroff", "Shut Down")
         items.append(
             ui.buttons(
                 ui.btn("network", "Network…", align="left"),
+                ui.btn("usb", "USB Disk…", align="left") if self.selected == "mac" else None,
                 left_btn,
                 ui.btn("continue", "Continue", default=True),
             )
         )
-        return ui.window(self.doc_id, "Set Up Mac, PC or Pippin", items, width=540)
+        return ui.window(self.doc_id, "Set Up Mac, PC or Pippin", items, width=540, focus="system")
 
     async def change(self, id: str, value) -> None:
         if id == "system" and value in ("mac", "winpc", "pippin"):
@@ -333,14 +317,21 @@ class ChooseSystemScreen(Screen):
         if id == "network":
             await p.show(NetworkWeb(p, back=me))
             return
+        if id == "usb":
+            from .controller import UsbList
+            await p.show(UsbList(p, back=me))
+            return
         if id in ("continue", "system"):
             choice = values.get("system") or self.selected
+            if choice not in ("mac", "pippin", "winpc"):
+                return
             if choice == "winpc":
                 if not winpc_supported(self.app)[0]:
                     await p.refresh()
                     return
                 from .win_oobe import WinWelcomeScreen
 
+                self.selected = choice
                 await p.show(WinWelcomeScreen(p, back=me))
                 return
             if choice == "pippin":
@@ -349,8 +340,10 @@ class ChooseSystemScreen(Screen):
                     return
                 from .pippin_oobe import PippinWelcomeScreen
 
+                self.selected = choice
                 await p.show(PippinWelcomeScreen(p, back=me))
                 return
-            from .controller import SetupWelcome
+            from .controller import CatalogList
 
-            await p.show(SetupWelcome(p, back=me, skip_timezone=True))
+            self.selected = choice
+            await p.show(CatalogList(p, back=me))

@@ -178,12 +178,12 @@ flowchart TD
     PiSD --> OptWifiPi["Optional: Add retroboot/network.conf & display.txt to RETROBOOT"]
 
     OptWifi --> BootPC["Boot with Secure Boot OFF & Fast Boot OFF"]
-    BootPC --> Walk["Walk Through Installer (Hardware -> Disk -> Macs -> Display -> Time Zone)"]
+    BootPC --> Walk["Walk Through Installer (Hardware -> Disk -> Systems -> Time Zone -> Review)"]
     Walk --> InstallDisk["install-to-disk Formats GPT & Copies Macs to RBDATA"]
     InstallDisk --> FinderPC["Remove Media & Restart -> Mac OS / Pippin / Windows / OOBE"]
 
     OptWifiPi --> BootPi["Insert Card & Power On Pi (RBDATA Expands Automatically)"]
-    BootPi --> PiReady["Unified OOBE (OobeWelcome -> TimeZone -> Mac, Pippin, or Windows)"]
+    BootPi --> PiReady["Setup (Welcome -> Time Zone -> Choose a system)"]
 
     Gem --> GemCmd["Run gemini-install.sh (--verify, --keep-data --activate)"]
     GemCmd --> GemBoot["Reboot Directly into RetroBoot on Gemini PDA"]
@@ -193,7 +193,7 @@ flowchart TD
 
 ## PC & Intel Mac Installer Walkthrough
 
-Boot from the USB stick (`retroboot-installer-7.2.3-product.iso`). After your computer's firmware logo, the RetroBoot checkerboard appears with the Mac OS 9.2-style *Welcome to RetroBoot* startup box while the live environment loads silently underneath.
+Boot from the USB stick. The setup examples from Hardware Check through Restart are panel renders with sample data from the current source tree. In the 7.2.3 download, Display and Network appear as separate steps. After your computer's firmware logo, the RetroBoot checkerboard appears with the Mac OS 9.2-style *Welcome to RetroBoot* startup box while the live environment loads silently underneath.
 
 ### 1. Welcome to RetroBoot
 
@@ -203,16 +203,16 @@ Nothing on your computer is modified until you explicitly confirm an erase later
 
 ### 2. Hardware Check & Wi-Fi
 
-RetroBoot inspects your display, keyboard, internal/external disks, and network interfaces. From **3.4.0** onward, connected Wi-Fi displays your active SSID and IP address right on this screen, and the **Wi-Fi…** button remains available even when already online (on Ethernet, for example) so you can configure wireless credentials before installing. Any network joined here is automatically copied to the installed system.
+You can continue as soon as RetroBoot finds a usable disk. To download a system, connect Ethernet or use **Wi-Fi…** if available. RetroBoot saves the network for first boot. You can also use a USB archive or choose a system later. If no disk qualifies, connect a writable drive with at least 8 GiB and choose **Check Again**. Leave extra room for your systems.
 
-<img src="../images/manual/installer-hardware.png" width="548" alt="Hardware Check screen showing ready status, network information, Wi-Fi button, and Continue">
+<img src="../images/manual/installer-hardware.png" width="548" alt="Hardware Check screen showing the disk count and optional Wi-Fi setup">
 
 ### 3. Choose a Disk & Confirm Erase
 
 Select the target drive (`>= 8 GiB`). The installer's own boot stick, read-only drives, and disks smaller than 8 GiB are hidden or ineligible. Existing operating systems are labeled (`Windows`, **`Windows (encrypted)`** for BitLocker/Device Encryption, `Mac OS`, `Linux`, or `RetroBoot`).
 
 - If the selected drive already has RetroBoot installed, the installer offers **Update** (default) to upgrade the inactive OS slot while preserving all Macs, checkpoints, Wi-Fi profiles, and settings.
-- Selecting **Erase and Install…** opens a confirmation alert where **Cancel** is always the default button.
+- Check model, size, contents and the serial number ending if available. Disconnect any drive you cannot distinguish and rescan. **Cancel** is the default. **Erase and Continue** opens system selection. A final review follows before any erase.
 
 <img src="../images/manual/installer-disk.png" width="544" alt="Choose a Disk window listing eligible storage drives and partition summaries">
 
@@ -220,9 +220,10 @@ Select the target drive (`>= 8 GiB`). The installer's own boot stick, read-only 
 
 ### 4. Choose Systems to Install
 
-Select **Browse all 35 systems** to see Windows and Mac editions. Use **OS Version** to switch groups. Check your selections before continuing, including any recommended Mac you want to deselect. The Mac library includes 29 editions—led by **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 curated titles, Color Oregon Trail, clean ACTION Menus, GoMac Battery Monitor, on-demand Virtual CDs) and **Clean Mac OS 9.2.2**—or add machines from **Image Servers…** or a **USB disk** (`.tar.gz` archives).
+**Mac OS 9.2.2 (Clean)** starts with a basic desktop. **Mega Deluxe** adds apps and games including Kid Pix Studio Deluxe. Compare the download size and the total space needed. The installer allows room for the largest transfer and the installed systems.
 
-- Check multiple systems and pick which one **Starts first** after installation.
+- Open **Browse all** and use **OS Version** to see more choices. The first different system you select replaces the untouched suggestion. Further selections add systems. Choose **Starts first** if you select more than one.
+- Connect a USB disk with a RetroBoot `.tar.gz` archive, or use **Image Servers…** for an additional catalog. If the catalog cannot load, check the connection and choose **Check Again**.
 - If the selection includes a Windows download, review the software license notice and confirm you have the right to use the selected software. **Back** returns to the list and keeps the selection.
 - **Mac OS X 10.4 Tiger (`Power Mac G5` + `ATI Radeon 9800`):** Selecting a Mac OS X **10.4 Tiger** edition in the installer opens RetroBoot's **Power Mac Hardware & Graphics** selector (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM)** and **ATI Radeon 9800** 3D acceleration, followed by the guided Copyright & 128 KB Mac FCode ROM download or USB import walkthrough (or **Standard VGA** fallback). *(Mac OS X 10.3.9 Panther · Period Edition is built for and runs on **Power Mac G4**.)*
 - Choose **Install RetroBoot Only…** if you want to install the base appliance now and run RetroBoot OOBE on first boot (to set up **Classic Mac / Mac OS X**, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98**).
@@ -231,35 +232,34 @@ Select **Browse all 35 systems** to see Windows and Mac editions. Use **OS Versi
 
 <img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac Hardware and Graphics selector recommending Power Mac G5 and ATI Radeon 9800 for Mac OS X 10.4 Tiger">
 
-### 5. Display Check & Time Zone
+### 5. Time zone, display and network
 
-RetroBoot automatically selects the largest integer pixel scale (`1×`–`4×`) that keeps the Mac screen at least `720 × 540`. You can preview alternatives with **Try Resolution** (automatically reverts after 14 seconds if not kept).
+Check the clock preview. **Detect** uses the network to suggest a time zone. Offline, search by city or select a region and city. Clear **Search** if there are no matches. The highlighted city is the one that **Continue** saves.
 
-Next, in **Time Zone** (enhanced in `3.4.0+`), RetroBoot automatically queries your network's time zone over HTTPS, pre-selects your city instead of defaulting to UTC, shows a live local clock preview, and provides a **Detect** button alongside region and city search filters.
+<img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone with city search and optional Display and Network buttons">
 
-<img src="../images/manual/installer-display.png" width="528" alt="Display setup screen showing detected display mode and integer pixel scale options">
+- **Display…** lets you change the automatic settings. Use **Try Resolution** and keep the new mode only if it is readable. An unconfirmed preview reverts automatically.
+- **Network…** lets you join Wi-Fi and see web access details. Pairing another device is optional.
 
-<img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone selector showing suggested city, Detect button, region filter, and live local time preview">
+<img src="../images/manual/installer-display.png" width="528" alt="Optional display settings and resolution preview">
 
-### 6. Network & Web Access (Optional)
+### 6. Review and confirm
 
-When connected to your local network, you can view the installer's HTTPS address, 6-digit pairing code, QR code, and TLS certificate SHA-256 fingerprint to monitor download progress from a phone or another computer.
+Read the selected systems and destination. **Back** is the default. Choose **Erase and Install** only when you are ready to lose everything on the named disk. If the destination changes before writing, select and confirm the disk again. On a universal card, **Install** in the free space keeps the installer on the card.
 
-<img src="../images/manual/panel-network-web-access.png" width="548" alt="Example render of the Network & Web Access window showing local HTTPS URL, pairing code, QR code, and TLS fingerprint">
+<img src="../images/manual/installer-review.png" width="480" alt="Final disk review with Back selected">
 
-<sub>Example render of RetroBoot's **Network & Web Access** pairing dialog; live installer sessions display your device's own unique pairing code and certificate fingerprint.</sub>
+### 7. Installation and restart
 
-### 7. Installing & First Boot to Finder
+Keep the computer on. The progress window shows the current task and elapsed time. During a download, transfer speed and time remaining appear as data arrives. **Stop Download** stops the transfer only. It cannot undo an erase. If a transfer stops or fails, check the network and choose **Try Again**. The installer keeps systems that finished. **Skip** finishes without the failed systems.
 
-During installation, `install-to-disk` creates the 5 GPT partitions (`RBEFI`, `BIOSBOOT`, `RBROOT_A`, `RBROOT_B`, `RBDATA` XFS reflink), copies RetroBoot, writes the GRUB bootloader, generates a unique random `/etc/machine-id` (`rb-machine-id`), and streams selected Mac catalogs directly onto the new `RBDATA` partition with live `MB/s` transfer speed and remaining-time ETA. Freshly flashed Raspberry Pi cards and Gemini PDA installs likewise generate a unique random `/etc/machine-id` on first boot/install and use MAC-based IPv4 DHCP client IDs (`ipv4.dhcp-client-id=mac`), ensuring multiple RetroBoot devices on the same LAN receive distinct IP addresses without colliding.
+<img src="../images/manual/installer-progress.png" width="480" alt="Download progress with Stop Download">
 
-<img src="../images/manual/installer-progress.png" width="480" alt="Progress bar while the installer copies RetroBoot to disk">
+Follow the final prompt. Remove the USB stick or disc when instructed. If the button says **Shut Down**, wait for power-off before removing it. Leave a card in place when RetroBoot is installed on that same card.
 
-When installation finishes, `rb-live-toram` releases the USB drive so you can pull the stick out safely and click **Restart**:
+<img src="../images/manual/installer-done.png" width="428" alt="Restart prompt naming the installed system">
 
-<img src="../images/manual/installer-done.png" width="428" alt="RetroBoot is installed dialog prompting to remove installation media and restart">
-
-After restarting, RetroBoot transitions directly from the checkerboard into your Mac OS Finder—complete with **RetroBoot Share** and an automatic **Fresh Install** checkpoint (enable **RetroBoot Printer** anytime in **Ctrl+Alt+Delete → Printers…**):
+The chosen system starts after restart. If no systems installed, [choose one on the device](04-first-start-and-mac-library.md). A working Finder responds when you open **File** and press **Escape** to close the menu.
 
 <img src="../images/manual/finder-mega-deluxe-v7.png" width="720" alt="Mac OS 9.2.2 Mega Deluxe v7 Finder desktop after first boot">
 
@@ -280,13 +280,13 @@ When flashing the dedicated Raspberry Pi SD images (`retroboot-7.2.3-rpi-product
 
 1. Flash the `.img.xz` to a **16 GB+** microSD card using Raspberry Pi Imager (with OS Customisation **OFF**), balenaEtcher, or `dd`.
 2. *(Optional)* Before inserting the card into the Pi, edit `retroboot/network.conf` for Wi-Fi or copy a display preset from `retroboot/displays/` to `retroboot/display.txt` (see `DISPLAY-SETUP.txt` on the `RETROBOOT` FAT partition).
-3. Insert the microSD card, connect keyboard/mouse/display (or a USB/Bluetooth game controller), and power on. On first boot, `retroboot-growdata` automatically expands `RBDATA` to fill the rest of the SD card while preserving existing files, and RetroBoot opens its unified **4.0 OOBE**:
+3. Insert the microSD card, connect keyboard/mouse/display (or a USB/Bluetooth game controller), and power on. On first boot, `retroboot-growdata` automatically expands `RBDATA` to fill the rest of the SD card while preserving existing files, and RetroBoot opens **RetroBoot Setup**:
    - **Step 1 — Welcome, Network & Keyboard (`OobeWelcome`):** Confirm Ethernet or join a network via **Wi-Fi…**, optionally pair **Bluetooth…** keyboards, mice, or game controllers, and choose **Mac-style** vs **PC-style** Command key.
    - **Step 2 — Time Zone (`TimeZone`):** Automatically detects your city when online (with **Detect**, search, and region filter) so the clock matches your local time.
 
 - **Raspberry Pi 4 / 5 / 400 / CM4 / CM5:** Advances to **Set Up Mac, Pippin, or Windows (`oobe-choose-system`)**, letting you choose between **Classic Mac & Mac OS X** (System 1–9 and Mac OS X 10.2–10.4, with guided copyright-confirmed ROM setup automatically shown whenever a selected Compact 68k, Quadra 800, or Old World Power Mac needs an Apple ROM), **Apple / Bandai Pippin** (launching the 6-step Pippin wizard in [Chapter 13](13-apple-bandai-pippin.md)), or **Windows 3.11 / 95 / 98** ([Chapter 14](14-windows-311-95-98.md)):
 
-  <img src="../images/manual/oobe-choose-system.png" width="540" alt="Unified RetroBoot 4.0 Set Up Mac or Pippin chooser screen">
+  <img src="../images/manual/oobe-choose-system.png" width="540" alt="Mac, PC and Pippin choices">
 
 - **Raspberry Pi Zero 2 W:** Connect your keyboard and mouse through a **USB OTG adapter or powered USB hub** (and HDMI or a compatible GPIO DPI display—the Zero 2 W has no DSI port). After Network and Time Zone setup, Zero 2 W lets you choose between its preloaded clean **System 7.5.5 (v2)** and **Mac OS 8.1 (v3)** installs (or click **Download Another Mac…** to browse 68k editions such as **Mac OS 8.1 Mega Deluxe**), then starts Mac OS cleanly and skips onboarding on future boots. *(On the Zero 2 W, PowerPC and Pippin options are disabled with a clear hardware explanation, and authentic Mac OS icons are extracted locally from your 68k disk by `rbplatinum v8`.)*
 

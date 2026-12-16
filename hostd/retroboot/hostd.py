@@ -1845,26 +1845,34 @@ class Hostd:
             params.update(id=spec["id"], catalog=spec.get("catalog"))
         return self.jobs.start("machines.import", body, resources=("machines",), params=params)
 
-    def _check_import_room(self, client, entry: dict) -> None:
-        """Refuse a catalog download before it starts when the archive and the Mac it unpacks
-        into can't both fit (install_machine checks again after the download)."""
+    def import_space(self, entry: dict, downloads: Path | None = None) -> tuple[int, int] | None:
+        """Additional bytes required and free space, including any resumable download."""
         from .catalog import RESERVE, download_of
         dl = download_of(entry)
-        cached = client.downloads / f"{dl['sha256']}.tar.gz"
-        part = client.downloads / f"{dl['sha256']}.part"
-        have = cached.stat().st_size if cached.exists() else part.stat().st_size if part.exists() else 0
-        remaining = max(0, int(dl["archiveBytes"]) - have)
-        installed = int(entry.get("requiredStorageBytes") or entry.get("installedBytes") or 0)
+        folder = downloads or self.paths.downloads
+        cached = folder / f"{dl['sha256']}.tar.gz"
+        part = folder / f"{dl['sha256']}.part"
         try:
+            total = int(dl["archiveBytes"])
+            have = cached.stat().st_size if cached.exists() else 0
+            if have != total:
+                have = part.stat().st_size if part.exists() else 0
+            if have > total:
+                have = 0
             free = shutil.disk_usage(self.paths.machines if self.paths.machines.exists() else self.paths.data).free
         except OSError:
-            return
-        need = remaining + installed + RESERVE
-        if free < need:
+            return None
+        installed = int(entry.get("requiredStorageBytes") or entry.get("installedBytes") or 0)
+        return total - have + installed + RESERVE, free
+
+    def _check_import_room(self, client, entry: dict) -> None:
+        space = self.import_space(entry, client.downloads)
+        if space and space[0] > space[1]:
             from .panel.ui import human_bytes
-            raise JobFailed(f"{entry.get('name') or 'This Mac'} needs {human_bytes(need)} of free space to download "
-                            f"and install, but this computer has {human_bytes(free)} free. Delete a Mac in "
-                            "Startup Disk, or choose a smaller one.", None, "no_space")
+            need, free = space
+            raise JobFailed(f"{entry.get('name') or 'This system'} needs {human_bytes(need)} of free space to download "
+                            f"and install, but this computer has {human_bytes(free)} free. "
+                            "Choose a smaller system or free up space in Startup Disk.", None, "no_space")
 
     def adopt_rom(self, machine) -> str | None:
         """An imported 68k Mac: keep its ROM in the ROM store ("stored"), or give it the store's
@@ -2896,6 +2904,24 @@ class Hostd:
     def oobe_pending(self) -> bool:
         return self.mode == "normal" and self.oobe_pending_path.is_file()
 
+    def setup_timezone_confirmed(self) -> bool:
+        if not self.oobe_pending():
+            return False
+        try:
+            return read_json(self.oobe_pending_path, 4096).get("timezone_confirmed") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def confirm_setup_timezone(self) -> None:
+        if self.oobe_pending():
+            try:
+                state = read_json(self.oobe_pending_path, 4096)
+                if isinstance(state, dict):
+                    state["timezone_confirmed"] = True
+                    atomic_write_json(self.oobe_pending_path, state, 0o600)
+            except (OSError, ValueError):
+                log.warning("Could not save first-start progress")
+
     def complete_oobe(self) -> None:
         if self.oobe_pending_path.is_file():
             self.oobe_pending_path.unlink(missing_ok=True)
@@ -2911,7 +2937,9 @@ class Hostd:
         if not self.store.fresh:
             return
         changes: dict = {}
+        good = {}
         seed_oobe: bool | None = None
+        timezone_confirmed = False
         ms = self.machines.list()
         seeds = [self.paths.data / "config" / "install-seed.json"] + [m.dir / "install-seed.json" for m in ms]
         for seed in seeds:
@@ -2923,6 +2951,7 @@ class Hostd:
                             changes[k] = v
                     if isinstance(data.get("oobe"), bool) and seed_oobe is None:
                         seed_oobe = data["oobe"]
+                        timezone_confirmed = data.get("timezone_confirmed") is True
                     seed.rename(seed.with_name("install-seed.applied.json"))
                 except (OSError, ValueError, AttributeError):
                     pass
@@ -2930,7 +2959,6 @@ class Hostd:
             changes["machine.active"] = ms[0].id
         if changes:
             ctx = schema.ValidationContext(machines=self.machines.ids(), host_modes=None, check_capabilities=False)
-            good = {}
             for k, v in changes.items():
                 try:
                     schema.validate_changes(self.settings.desired, {k: v}, ctx)
@@ -2947,7 +2975,10 @@ class Hostd:
             seed_oobe is True
             or (is_rpi and not ms and seed_oobe is not False)
         ):
-            atomic_write_json(self.oobe_pending_path, {"created": wall(), "board": self.platform.board}, 0o600)
+            atomic_write_json(self.oobe_pending_path, {
+                "created": wall(), "board": self.platform.board,
+                "timezone_confirmed": timezone_confirmed and "system.timezone" in good,
+            }, 0o600)
             self.lifecycle.event("oobe_scheduled", preloaded=bool(ms), board=self.platform.board)
 
 

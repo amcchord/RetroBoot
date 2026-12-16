@@ -15,6 +15,7 @@ Flow:
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 from typing import Any, Awaitable, Callable
 
@@ -23,7 +24,7 @@ from ..catalog import download_of
 from ..jobs import Busy, FAILED, SUCCEEDED
 from ..machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError
 from . import ui
-from .controller import Screen
+from .controller import NetworkWeb, Screen, download_fits, space_for_download
 
 
 class WinWizardState:
@@ -66,11 +67,8 @@ class WinWelcomeScreen(Screen):
                             "Step 1 of 2 · Welcome & Software License Notice", "small"),
                 ),
             ),
-            ui.text(
-                "This wizard sets up Classic Windows PCs (Windows for Workgroups 3.11, Windows 95, "
-                "or Windows 98 SE) with optional 3dfx Voodoo2 3D acceleration and an isolated Shared "
-                "Folder (\\\\10.0.2.4\\RETROBOOT)."
-            ),
+            ui.text("Select an edition to download, use a USB archive, or create a blank disk for your own media."
+                    if not self.on_accepted else "Your selection includes Windows software."),
             ui.group(
                 "Copyright & Software License Notice",
                 [
@@ -111,7 +109,7 @@ class WinWelcomeScreen(Screen):
                 ui.btn("continue", "Continue", default=True, disabled=not self.wiz.copyright_accepted),
             )
         )
-        return ui.window(self.doc_id, "Classic Windows PC Setup", items, width=540)
+        return ui.window(self.doc_id, "Classic Windows PC Setup", items, width=540, focus="copyright_accepted")
 
     async def change(self, id: str, value) -> None:
         if id == "copyright_accepted":
@@ -161,7 +159,8 @@ class WinEditionPickerScreen(Screen):
         self.catalog_items: list[_catalogs.Listed] | None = None
         self.usb_archives: list[dict] = []
         self.error: str | None = None
-        self.selected: str = self.wiz.selected_key or self.BLANK_KEY
+        self.selected = self.wiz.selected_key
+        self.loading = True
         if getattr(self.app, "loop", None) is not None:
             self.app.loop.create_task(self._load())
 
@@ -187,7 +186,6 @@ class WinEditionPickerScreen(Screen):
                 items = _catalogs.arrange(filtered, known_ids)
             except Exception:
                 items = []
-        self.catalog_items = items
 
         archives_src = getattr(self.app, "archives", None)
         usb: list[dict] = []
@@ -203,13 +201,20 @@ class WinEditionPickerScreen(Screen):
                         usb.append(a)
             except Exception:
                 usb = []
+        self.catalog_items = items
+        self.loading = False
         self.usb_archives = usb
 
         valid_keys = self._valid_keys()
         if self.selected not in valid_keys:
-            first_cat = next((it.key for it in items if not it.older), None)
+            editions = [it for it in items if not it.older and download_fits(self.app, it)]
+            # The newest supported Base edition is a ready-to-run, smaller download.
+            first_cat = next((it.key for profile in reversed(self._allowed_profiles()) for it in editions
+                              if _catalogs.os_group(it.entry) == profile and
+                              "deluxe" not in (it.entry["name"] + it.entry["id"]).lower()),
+                             editions[0].key if editions else None)
             first_usb = f"archive:{usb[0]['id']}" if usb else None
-            self.selected = first_cat or first_usb or self.BLANK_KEY
+            self.selected = first_cat or first_usb or next((it.key for it in items if not it.older), None)
             self.wiz.selected_key = self.selected
         if self.panel.screen is self and self.panel.visible:
             await self.panel.refresh()
@@ -237,11 +242,9 @@ class WinEditionPickerScreen(Screen):
                 continue
             e = it.entry
             dl = download_of(e)
-            grp = _catalogs.os_group(e)
-            os_name = WIN_OS_CHOICES.get(grp, e.get("osVersion") or "Windows")
             edition = "Deluxe" if "deluxe" in (e.get("name", "") + e.get("id", "")).lower() else "Base"
             size_str = ui.human_bytes(dl.get("archiveBytes") or e.get("installedBytes"))
-            detail_parts = [os_name, edition]
+            detail_parts = [edition]
             if size_str:
                 detail_parts.append(size_str)
             if it.known:
@@ -269,13 +272,23 @@ class WinEditionPickerScreen(Screen):
                 ui.icon("winpc", 32),
                 ui.stack(
                     ui.text("Choose Windows PC Edition", "emphasis"),
-                    ui.text("Step 2 of 2 · Base or Deluxe Edition, USB Archive, or Blank PC Disk", "small"),
+                    ui.text("Base includes Windows. Deluxe adds apps and games.", "small"),
                 ),
             ),
             ui.lst("edition", rows, self.selected, rows=min(6, max(3, len(rows)))),
         ]
 
-        if self.selected == self.BLANK_KEY:
+        if self.loading:
+            items = [items[0], ui.text("Looking for Windows downloads and USB archives…"), ui.progress(None)]
+        elif not self.catalog_items:
+            items.append(ui.text("No downloads found. Check your network or insert a USB archive, then try again.", "small"))
+        selected = next((it for it in self.catalog_items or [] if it.key == self.selected), None)
+        space = space_for_download(self.app, selected)
+        full = bool(space and space[0] > space[1])
+        if space and not self.loading:
+            items.append(ui.text(f"Needs {ui.human_bytes(space[0])} of {ui.human_bytes(space[1])} free."
+                                 + (" Choose a smaller edition." if full else ""), "emphasis" if full else "small"))
+        if self.selected == self.BLANK_KEY and not self.loading:
             prof_opts = [(p, WIN_OS_CHOICES.get(p, p)) for p in reversed(allowed)]
             size_opts = [(str(g), f"{g} GB") for g in (1, 2, 4, 8, 16, 32)]
             items += [
@@ -299,12 +312,15 @@ class WinEditionPickerScreen(Screen):
 
         items.append(
             ui.buttons(
+                ui.btn("network", "Network…", align="left") if not self.loading and not self.catalog_items else None,
+                ui.btn("retry", "Try Again") if not self.loading and not self.catalog_items else None,
                 ui.btn("cancel", "Back"),
                 ui.btn("install", "Create Blank Disk" if self.selected == self.BLANK_KEY else "Install Windows",
-                       default=True, disabled=not self.wiz.copyright_accepted),
+                       default=True, disabled=self.loading or full or not self.selected or not self.wiz.copyright_accepted),
             )
         )
-        return ui.window(self.doc_id, "Choose Windows PC Edition", items, width=560)
+        return ui.window(self.doc_id, "Choose Windows PC Edition", items, width=560,
+                         focus=None if self.loading else "edition")
 
     async def change(self, id: str, value) -> None:
         self.error = None
@@ -333,6 +349,20 @@ class WinEditionPickerScreen(Screen):
             else:
                 await self.panel.show(WinWelcomeScreen(self.panel, wiz=self.wiz))
             return
+        if self.loading:
+            return
+        if id == "network":
+            async def back():
+                await self.panel.show(self)
+                await self.action("retry", {})
+            await self.panel.show(NetworkWeb(self.panel, back=back))
+            return
+        if id == "retry":
+            self.loading = True
+            self.error = None
+            await self.panel.refresh()
+            asyncio.create_task(self._load())
+            return
         if id not in ("install", "edition"):
             return
         if not self.wiz.copyright_accepted:
@@ -340,6 +370,8 @@ class WinEditionPickerScreen(Screen):
             await self.panel.refresh()
             return
         choice = values.get("edition") or self.selected
+        if not choice or choice not in self._valid_keys():
+            return
         if "blank_name" in values:
             self.wiz.blank_name = str(values["blank_name"] or "")
         if "blank_profile" in values and values["blank_profile"] in self._allowed_profiles():

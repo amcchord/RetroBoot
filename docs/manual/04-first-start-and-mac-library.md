@@ -2,51 +2,38 @@
 
 # Chapter 4: First Start & The 29-Mac Library
 
-On most installs, turning on the computer plays your startup chime, shows the checkerboard with the Happy Mac progress bar, and hands seamlessly over to your chosen Mac OS desktop. When you install RetroBoot without a pre-staged Mac—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot opens **RetroBoot Setup** instead.
+A system selected during installation starts after restart. To check that the desktop responds, open a menu and press **Escape**. If you installed RetroBoot alone, choose a system on the device. Setup does not require a browser or a phone.
 
-This chapter covers first-boot setup, every icon in the local **Ctrl+Alt+Delete** Platinum control panel (including the new royal-blue Platinum **Bluetooth** icon), what RetroBoot prepares automatically on Classic Mac disks, the complete **OS-grouped 29-Mac Disk Library** specification, spotlights on **Mac OS 9.2.2 Mega Deluxe v7**, **Mac OS 8.1 Mega Deluxe v1 (68k)**, and **Mac OS 8.6 Deluxe**, and managing multiple Macs with **Startup Disk** and **Fresh Install** checkpoints.
+## First start on the device
 
----
+These examples show the current source tree. The 7.2.3 download can ask for the time zone again and has a separate Mac source screen.
 
-## Unified First-Boot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac, Pippin, or Windows`)
+1. **Welcome to RetroBoot** appears on a fresh card. Use Ethernet or **Wi-Fi…** for downloads. Choose **Continue Offline** for preloaded disks or a USB archive. **Bluetooth…** appears when an adapter is available. The Windows key acts as Command by default. To use Alt instead, choose **PC-style**.
+2. **Time Zone** suggests a city when possible. Check the clock preview, search by city or choose a region. If the installer already saved this choice, setup skips to the system list. You can go **Back** to change it. Completing this step saves your choice even if you restart before choosing a system.
+3. **Set Up Mac, PC or Pippin** lists the choices for your computer. On a Zero 2 W card with preloaded Macs you can start System 7.5.5 or Mac OS 8.1 directly. Choose **Set Up a System…** for other supported choices.
 
-For a PC, select Windows, choose a system and edition, then review the download and license information. Wait for installation to finish before starting Windows. From an existing Windows desktop, open **Ctrl+Alt+Delete** and use the system download control to add another PC. You can return to the original disk through **Startup Disk**.
+<img src="../images/manual/pi45-first-setup.png" width="540" alt="Welcome with optional Wi-Fi, Bluetooth and Continue Offline">
 
-If no Mac, Pippin console, or Windows PC is installed yet—such as choosing **Install RetroBoot Only…** on a PC or booting a fresh **Raspberry Pi 4/5** card—first boot runs RetroBoot **7.2.3**'s unified onboarding flow (`hostd/retroboot/panel/oobe.py`) using RetroBoot's built-in classic interface—no terminal or secondary computer required:
+<img src="../images/manual/oobe-choose-system.png" width="540" alt="Mac, Windows PC and Pippin choices">
 
-<table>
-  <tr>
-    <td align="center">
-      <img src="../images/manual/oobe-choose-system.png" width="390" alt="RetroBoot 4.0 Set Up Mac or Pippin screen">
-    </td>
-    <td align="center">
-      <img src="../images/manual/oobe-g5-tiger.png" width="390" alt="Power Mac G5 hardware and ATI Radeon 9800 selector for Mac OS X 10.4 Tiger">
-    </td>
-  </tr>
-</table>
+Press **Tab** or **Shift+Tab** to move between controls. Use arrows to change a selection and **Space** to activate the focused control. In Platinum, **Return** activates the default button. On confirmation screens the default may be **Cancel** or **Back**.
 
-1. **Welcome, Network & Keyboard (`oobe-welcome`):**
-   - **Command key:** Choose **Mac-style (Win = Command)** or **PC-style (Alt = Command)** right away (also changeable later).
-   - **Wi-Fi… / Network…:** Join a Wi-Fi network (or confirm wired Ethernet) before downloading a Mac or Pippin title.
-   - **Bluetooth…:** Shown when a Bluetooth adapter is present so you can pair wireless keyboards, mice, or game controllers during setup.
-2. **Time Zone Detection (`TimeZone`):**
-   - If your time zone is still `UTC` and a network connection is up, RetroBoot automatically queries HTTPS geolocation (`ipinfo.io`, `ipwho.is`, `ipapi.co`) to suggest your local IANA time zone. Click **Detect**, search by city, filter by region, and verify the live local clock preview before clicking **Continue**.
-3. **Choose Mac, Apple Pippin, or Windows PC (`oobe-choose-system`):**
-   - **Classic Mac & Mac OS X:** Opens **RetroBoot Setup** (`SetupWelcome`) to install from **The Internet** (RetroBoot's built-in **29-Mac catalog** over HTTPS with SHA-256 verification) or **A USB disk** (`.tar.gz` archive + optional `.sha256`). *(On Raspberry Pi Zero 2 W, onboarding routes straight to the preloaded **System 7.5.5 (v2)** / **Mac OS 8.1 (v3)** / **Windows 3.11 & 95** picker, explaining why G5, Pippin, and Windows 98 require x86-64 / Pi 4–5.)*
-   - **Apple / Bandai Pippin:** Launches the 6-step Pippin Console Wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump library, Chooser/Direct Boot). See [Chapter 13: Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md).
-   - **Windows 3.11 / 95 / 98:** Opens the Windows PC flow with mandatory Copyright Notice confirmation and Windows 3.11, Windows 95, or Windows 98 Base & Deluxe selection, automatically switching both the local panel and Web UI to the Windows 98 theme once installed. See [Chapter 14: Windows 3.11, Windows 95 & Windows 98 PC Mode](14-windows-311-95-98.md).
-   - **Windows games and Encarta:** On Windows 98 SE Deluxe v5, open **Games → 3dfx 3D Games → LEGO Island** to play with the sound fix installed. Double-click **Encarta 97** on Windows 95 Deluxe v3 or **Encarta 98** on Windows 98 SE Deluxe v5 to [open the encyclopedia](14-windows-311-95-98.md#using-encarta).
-4. **Pick Your Mac in `Download a System` & Power Mac G5 Recommendation for Tiger:**
-   - When **Mac OS 9.2.2 Mega Deluxe** and **Mac OS 9.2.2** are both available and not yet installed, **Download a System** highlights them as **Recommended Picks** right at the top:
-     - **Mac OS 9.2.2 Mega Deluxe — Recommended:** RetroBoot's flagship family edition with 126 curated titles across 8 Launcher tabs, Kid Pix Studio Deluxe, Zoombinis, Oregon Trail, SimCity, and ClarisWorks 5.
-     - **Mac OS 9.2.2 — Classic Clean desktop:** A fast, clean Mac OS 9.2.2 desktop ready for your own software.
-   - On 68k-only boards such as **Raspberry Pi Zero 2 W**, RetroBoot highlights **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher) alongside clean **Mac OS 8.1 (v3)**.
-   - Check **Browse all 35 systems** (or choose any OS folder) to explore every Mac organized cleanly by operating system era: **Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, and **Mac OS X** (plus **Apple / Bandai Pippin**).
-   - **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800 for 10.4 Tiger:** Selecting **Mac OS X 10.4.11 Tiger** on an `x86_64` PC opens **Power Mac Hardware & Graphics** (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, PowerPC 970FX, 2 CPUs, 2048 MB RAM)** with **ATI Radeon 9800** 3D acceleration, followed by a guided **Copyright & Software License Notice** walkthrough to download the verified 128 KB Mac FCode ROM over HTTPS (`mcchord.net`) or copy it from a USB disk (with **Standard VGA** available anytime). *(10.3.9 Panther · Period Edition runs on Power Mac G4.)*
-   - Downloads show live sliding-window transfer speed and ETA, verify SHA-256 checksums, prepare the disk offline, create an automatic **Fresh Install** checkpoint, and prompt you to click **Start Mac OS**.
+### Choose a system
 
-> [!NOTE]
-> If you stop a download partway through, RetroBoot keeps the `.part` file and offers **Resume** next time you open **Download a System**, continuing from where it left off.
+- **Classic Mac & Mac OS X** opens **Download a System**. Mac OS 9.2.2 Clean is a smaller download. Mega Deluxe includes Kid Pix and games. Use **Browse all** to open a folder for another version. If space is tight, compare the space needed with the free space shown for the selected edition.
+- **USB Disk…** with Mac selected opens local import. Connect a disk with a RetroBoot `.tar.gz` archive and choose **Look Again** if necessary. A disk image or installation CD alone is not a RetroBoot archive.
+- **Classic Windows PC** opens the [Windows setup screens](14-windows-311-95-98.md). Read the software notice before choosing a Base or Deluxe edition.
+- **Apple / Bandai Pippin** opens [Pippin setup](13-apple-bandai-pippin.md) for the startup ROM, controllers, games and console settings.
+
+For Mac OS X 10.4 Tiger on a compatible PC, review **Power Mac Hardware & Graphics**. The G5 and Radeon option may require an additional ROM. Follow the prompts for software you have the right to use. Standard VGA is also available.
+
+<img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac hardware and graphics options for Tiger">
+
+### Interrupted downloads
+
+If the library does not load, check **Network…**, then choose **Try Again**. You can also use **From a USB Disk…**. **Stop Download** returns you to the list. Choose the same system and **Resume** when available. A server that cannot resume a transfer may start it again. RetroBoot verifies the download and prepares the disk before offering to start the system.
+
+To switch systems later, open **Ctrl+Alt+Delete → Startup Disk**. Choosing another installed disk leaves your existing disks in place.
 
 ---
 

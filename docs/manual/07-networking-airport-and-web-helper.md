@@ -8,6 +8,8 @@ RetroBoot separates **how the host computer gets online** from **how Mac OS sees
 
 ## 7.1 Host Wi-Fi & Ethernet
 
+During [installation](03-installation.md), use **Wi-Fi…** in Hardware Check when an adapter is available. If you continue offline, you can still use an archive or install RetroBoot alone. After connecting, choose **Check Again** in the installer or **Try Again** in the first-start catalog. Web access is optional.
+
 RetroBoot itself connects to your network over wired **Ethernet**, **Wi-Fi**, or both. Mac OS never waits for a network connection at startup—even offline, Mac OS boots directly to the Finder.
 
 ### Connecting from the Local Panel or Web UI

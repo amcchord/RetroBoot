@@ -70,6 +70,8 @@ RetroBoot automatically inspects uploaded files and converts them cleanly before
 
 ## 8.3 Plug-and-Play USB Flash Drives
 
+For [first start](04-first-start-and-mac-library.md), put a RetroBoot system archive (`.tar.gz`) on a separate USB disk. Highlight **Classic Mac & Mac OS X** and choose **USB Disk…**, then **Look Again** if you just plugged it in. On Windows, select the archive in the edition list. Keep the USB disk connected while the system installs.
+
 Plug a USB thumb drive into the RetroBoot computer to browse and exchange files without moving them over the network. `hostd` (`UsbShare`) scans removable block devices every 5 seconds and mounts supported partitions automatically under:
 
 `RetroBoot Share/USB Drives/<drive-name>/`
