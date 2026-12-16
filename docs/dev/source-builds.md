@@ -109,7 +109,7 @@ cc -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined \
 build/test_lego
 ```
 
-Use disposable copies of Windows 98 SE Deluxe for the guest test. Compare the same LEGO Island intro on an original v4 disk and a fresh v5 download. The v5 game already includes the update. Use the RetroBoot x86 emulator with `-audiodev wav,id=snd0,path=capture.wav` and `-device ES1370,audiodev=snd0,addr=0x4`. Use a different filename for each run. Let the game play for at least a minute.
+Use disposable copies of Windows 98 SE Deluxe for the guest test. Compare the same LEGO Island intro on an original v4 disk and a fresh v6 download. The v6 game already includes the update. Use the RetroBoot x86 emulator with `-audiodev wav,id=snd0,path=capture.wav` and `-device ES1370,audiodev=snd0,addr=0x4`. Use a different filename for each run. Let the game play for at least a minute.
 
 ```sh
 python3 apps/windows/win98/check_audio.py capture.wav
@@ -143,3 +143,10 @@ The builder reads component checkouts under `$RB_WORK_ROOT/src/components`. Each
 See `image/scripts/fetch-components.sh` for package selection and optional helper stages. Board builders live in `image/rpi/` and `image/gemini/`. Add guest media only to private local builds and keep signing keys and download credentials outside Git.
 
 Use `image/NOTICES.md` and the actual package manifest when reviewing redistribution terms. Source inspection, component tests, a bootable image build and physical validation establish different results.
+
+
+## Windows 3.11 display and mouse wheel
+
+The [WINVBE build](../../apps/windows/win311/README.md) supplies the Windows 3.11 display driver. The [wheel helper build](../../apps/windows/wheel/README.md) targets 3.11, 95 and 98 SE. The archive builder expects your own licensed media. Build the wheel helpers and install them on copies after Windows setup.
+
+Test a long text file at VGA and 3840 × 2160. Scroll one notch down, five down, five up, one up and one more up. With three lines per notch the first rows should be 1, 4, 19, 4, 1, 1. Repeat while the machine is busy. For Windows 95 and 98, repeat after a live resize.

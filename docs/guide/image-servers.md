@@ -1,6 +1,6 @@
 # Host your own image catalog
 
-An image server publishes a small JSON catalog and downloadable machine archives. RetroBoot supports adding up to eight additional custom HTTPS catalogs alongside the built-in 14-Mac RetroBoot library.
+An image server publishes a small JSON catalog and downloadable machine archives. RetroBoot supports adding up to eight additional custom HTTPS catalogs alongside the built-in RetroBoot library.
 
 ## Add a server
 
@@ -10,7 +10,7 @@ An image server publishes a small JSON catalog and downloadable machine archives
 
 ![The Image Servers panel shows the public RetroBoot catalog URL](../images/image-servers.png)
 
-RetroBoot already includes the built-in 14-Mac library (`https://mcchord.net/retroboot-downloads/catalog.json`) out of the box—nothing extra is required. To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
+RetroBoot 7.3 includes 29 Mac and six Windows downloads from [the built-in catalog](https://mcchord.net/retroboot-downloads/catalog-7.3.json). Older appliances keep using the previous catalog to get compatible disks. To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
 
 Use addresses such as `https://macs.example.org/catalog.json` with a certificate trusted by RetroBoot. URLs accept no embedded credentials, query strings or fragments. Custom servers do not receive your RetroBoot downloads sign-in. Removing a server removes its listings. Macs already imported from it stay on your disk.
 

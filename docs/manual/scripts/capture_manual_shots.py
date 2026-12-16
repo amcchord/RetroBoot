@@ -387,8 +387,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.2.3-20261215T194003Z-e88b7382"
-PREVIOUS_BUILD = "7.2.2-20261215T171518Z-f0eb70e6"
+CURRENT_BUILD = "7.3.0-20261216T113803Z-48cb88eb"
+PREVIOUS_BUILD = "7.2.3-20261215T194003Z-e88b7382"
 
 
 def manual_update_status() -> dict:
