@@ -227,3 +227,30 @@ def presenter_guest_size(display: dict | None, guest_size: str, pixel_scale="aut
     if mode and presenter_pixel_scale(int(mode[0]), int(mode[1]), pixel_scale, family) != pixel_scale:
         return guest_geometry(display, "auto", pixel_scale, family)
     return None
+
+
+def secondary_output(display: dict | None) -> dict | None:
+    """The first secondary connector is paired with the second video card."""
+    return next((o for o in ((display or {}).get("outputs") or []) if o.get("role") in ("mirror", "extended")), None)
+
+
+def supports_extension(machine) -> bool:
+    return (getattr(machine, "family", None) == "quadra800"
+            and getattr(machine, "meta", {}).get("os_version") in ("7.5.5", "8.1"))
+
+
+def extended_size(machine, settings: dict, display: dict | None) -> tuple[int, int] | None:
+    """Only start two cards with a known driver, listener and two active outputs.
+
+    A saved preference is harmless when undocked. Never create a hidden screen
+    at startup or treat a 3D accelerator as another desktop.
+    """
+    if settings.get("display.desktop") != "extend" or not supports_extension(machine):
+        return None
+    if not display or not display.get("second_socket"):
+        return None
+    second = secondary_output(display)
+    if not second or not second.get("on") or not any(
+            o.get("role") == "primary" and o.get("on") for o in display["outputs"]):
+        return None
+    return guest_geometry(second, settings.get("display.second_size", "800x600"), family="quadra800")

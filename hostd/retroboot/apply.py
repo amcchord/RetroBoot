@@ -28,7 +28,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("retroboot.apply")
 
 DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.scaling", "display.host_mode",
-                "display.primary", "display.rotation", "display.rotation_lock")
+                "display.primary", "display.main_port", "display.second_mode", "display.second_scaling",
+                "display.arrangement", "display.rotation", "display.rotation_lock")
 # What GRUB's background (rb-bootdisplay) depends on: the grid, the orientation and the startup indicator.
 BOOT_DISPLAY_KEYS = ("display.pixel_scale", "display.guest_size", "display.rotation", "startup.progress_indicator")
 INPUT_KEYS = ("input.swap_command_option", "input.recovery_chord", "input.pointer_speed",
@@ -76,6 +77,10 @@ class ApplyEngine:
                 "guest_size": ati or (list(gs) if gs else None),
                 "host_mode": schema.parse_host_mode(a["display.host_mode"]),
                 "primary": a.get("display.primary", "internal"),
+                "main_port": a.get("display.main_port", "auto"),
+                "second_mode": schema.parse_host_mode(a.get("display.second_mode", "auto")),
+                "second_scaling": a.get("display.second_scaling", "integer"),
+                "arrangement": a.get("display.arrangement", "left"),
                 # display.rotation: a fixed one, or "auto" (orientation.Rotation: the tilt sensor)
                 "rotation": self.app.rotation.target() if getattr(self.app, "rotation", None) else
                 int(a["display.rotation"]) if a.get("display.rotation", "auto") != "auto" else 0}

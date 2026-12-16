@@ -582,22 +582,32 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     tb = options.tb_size_mb
     if type(tb) is not int or tb not in (32, 64, 128, 256, 512):
         raise MachineError("Unsupported translation buffer size")
-    if tb == 32:
+    from .display import extended_size
+    second = extended_size(machine, settings, display) if options.display_backend == "retroboot" else None
+    if tb == 32 or second:
         # Older packages discard all translations when the cache fills.
         try:
             manifest = read_json(root / "manifest.json", 16 * 1024 * 1024)
         except (OSError, ValueError):
             manifest = {}
         features = manifest.get("features") if isinstance(manifest, dict) else None
-        if not isinstance(features, list) or "tcg-tb-evict" not in features:
+        if not isinstance(features, list) or "display-second-console" not in features:
+            second = None
+        if tb == 32 and (not isinstance(features, list) or "tcg-tb-evict" not in features):
             tb = 64
     args = [qemu, "-accel", f"tcg,tb-size={tb}", "-M", "q800,fb=none,audiodev=snd0", "-m", str(ram),
             "-bios", rom, "-L", str(share),
             "-drive", f"file={pram},format=raw,if=mtd",
             # NuBus slot order: the virtio card (tablet, shared folder) before the framebuffer card.
             "-device", f"nubus-virtio-mmio,romfile={virtio_rom}",
-            "-device", f"nubus-qfb,width={width},height={height},depth={depth}",
-            "-device", "virtio-tablet-device"]
+            "-device", f"nubus-qfb,width={width},height={height},depth={depth}"]
+    if second:
+        # Slot E. The tablet driver maps only the main GDevice. The ADB
+        # mouse can cross display edges and keeps a single drag active.
+        sw, sh = second
+        args += ["-device", f"nubus-qfb,id=rb-second,width={sw},height={sh},depth={depth}"]
+    else:
+        args += ["-device", "virtio-tablet-device"]
     if sharing:
         share_dir = safe_path(paths.share, "share path", "dir")
         args += ["-device", f"virtio-9p-device,fsdev=share0,mount_tag={tag}",

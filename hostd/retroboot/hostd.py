@@ -45,7 +45,7 @@ from .machines import (COMPACT_68K, EXTRA_DISK_EXTENSIONS, EXTRA_DISK_NAME_RE, F
                        MachineRegistry, PackageCache, blank_sizes_gb, default_machine_settings, disk_format,
                        validate_extra_disks, validate_machine_settings)
 from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms, winpc
-from .display import M68K_FAMILIES
+from .display import M68K_FAMILIES, secondary_output, supports_extension
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
 from .optical import OpticalDrives
@@ -527,8 +527,10 @@ class Hostd:
             self._start_boot()
 
     # -- capabilities / validation ---------------------------------------------------
-    def host_modes(self) -> list[str]:
+    def host_modes(self, *, second=False) -> list[str]:
         d = self.presenter.display or {}
+        if second:
+            d = secondary_output(d) or {}
         out = []
         for m in d.get("modes") or []:
             try:
@@ -768,6 +770,7 @@ class Hostd:
                 "mac_os_keys": self.keys.capable(),
                 "web_proxy": self.webproxy.available(),
                 "media_install": self.media.install_available()[0], "remote_screen": True,
+                "second_display": bool(self.host_modes(second=True)),
                 "internal_display": any(o.get("internal") for o in
                                         (self.presenter.display or {}).get("outputs") or []),
                 # touchscreens and pens (presenter "input"), the tilt sensor (orientation.py)
@@ -798,6 +801,11 @@ class Hostd:
                                         winpc_ram_max_mb=getattr(self.platform, "winpc_ram_max_mb", 512),
                                         machine_guest_os={m.id: m.guest_os for m in machines},
                                         host_modes=self.host_modes() if self.presenter.display else None,
+                                        second_modes=self.host_modes(second=True),
+                                        extend_machines={m.id for m in machines if supports_extension(m)},
+                                        display_ports=tuple(o["connector"] for o in
+                                                            ((self.presenter.display or {}).get("outputs") or [])
+                                                            if o.get("connector")),
                                         capabilities=self.capabilities(),
                                         media_cds=self.media.cd_choices(),
                                         display_mode=self.display_mode(),

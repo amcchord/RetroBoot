@@ -277,6 +277,59 @@ class Arguments(WithRom):
         self.s = settings()
         self.display = {"mode": [1600, 1200, 60]}
 
+    def test_extended_desktop_requires_supported_guest_package_and_outputs(self):
+        def cards():
+            argv = build_argv(self.m, self.s, self.paths, self.display, LaunchOptions())
+            displays = [a for a in argv if a.startswith("nubus-qfb,")]
+            self.assertEqual("virtio-tablet-device" in argv, len(displays) == 1)
+            return displays
+
+        self.m.meta["os_version"] = "8.1"
+        self.display.update(second_socket=True, outputs=[
+            {"role": "primary", "on": True}, {"role": "mirror", "on": True}])
+        self.s.update({"display.desktop": "extend", "display.second_size": "640x480"})
+        self.assertEqual(len(cards()), 1)
+        manifest = self.pkg / "manifest.json"
+        info = json.loads(manifest.read_text())
+        info["features"].append("display-second-console")
+        manifest.write_text(json.dumps(info))
+        for version in ("8.1", "7.5.5"):
+            self.m.meta["os_version"] = version
+            self.assertEqual(cards()[1], "nubus-qfb,id=rb-second,width=640,height=480,depth=8")
+        self.m.meta["os_version"] = "7.1"
+        self.assertEqual(len(cards()), 1)
+        self.m.meta["os_version"] = "8.1"
+        self.display["second_socket"] = False
+        self.assertEqual(len(cards()), 1)
+        self.display["second_socket"] = True
+        for output in self.display["outputs"]:
+            output["on"] = False
+            self.assertEqual(len(cards()), 1)
+            output["on"] = True
+        self.s["display.desktop"] = "mirror"
+        self.assertEqual(len(cards()), 1)
+        self.s["display.desktop"] = "extend"
+        self.display["outputs"].pop()
+        self.assertEqual(len(cards()), 1)
+
+    def test_catalog_desktop_policy(self):
+        from types import SimpleNamespace
+        from retroboot.display import extended_size
+
+        catalog = json.loads((Path(__file__).parent / "data/retroboot-public.json").read_text())
+        display = {"second_socket": True, "outputs": [{"role": "primary", "on": True},
+                                                      {"role": "mirror", "on": True}]}
+        supported = set()
+        for entry in catalog["machines"]:
+            m = SimpleNamespace(family=family_of_template(entry), meta={"os_version": entry["osVersion"]})
+            with self.subTest(machine=entry["id"]):
+                self.assertIsNotNone(m.family)
+                self.assertIsNone(extended_size(m, schema.defaults(), display))
+                if extended_size(m, {"display.desktop": "extend"}, display):
+                    supported.add(entry["id"])
+        self.assertEqual(supported, {"mac-os-7.5.5-v2", "mac-os-7-5-5-deluxe-v4", "mac-os-8.1-v3",
+                                     "mac-os-8-1-deluxe-v3", "mac-os-8-1-mega-deluxe-v1"})
+
     def test_small_cache_requires_eviction(self):
         options = LaunchOptions(tb_size_mb=32)
         args = build_argv(self.m, self.s, self.paths, self.display, options)

@@ -2714,7 +2714,7 @@ class DisplaySound(Screen):
     Apply keeps the window open so settings can be tried one after another;
     Close leaves it, and reads Cancel while there are changes Apply hasn't saved."""
     doc_id = "display-sound"
-    PAGES = ("monitor", "sound", "keyboard", "pi-display")
+    PAGES = ("monitor", "sound", "keyboard", "pi-display", "screens")
     HEIGHT = 415   # the Monitor page on a desktop (laptops and tilt sensors add rows and grow it)
 
     def __init__(self, panel, back=None, page: str = "monitor"):
@@ -2732,7 +2732,8 @@ class DisplaySound(Screen):
         self._refreshed = False
 
     def sync_from_settings(self) -> None:
-        self.values["display.host_mode"] = self.app.settings.desired.get("display.host_mode", "auto")
+        for key in ("display.host_mode", "display.second_mode", "display.main_port"):
+            self.values[key] = self.app.settings.desired.get(key, "auto")
 
     def _reload(self) -> None:
         """After Apply: the window shows what is now saved (on the same page)."""
@@ -2950,6 +2951,29 @@ class DisplaySound(Screen):
             graphics = ui.text("Live resizing needs RBDISP9X in Windows. Games can use their own resolution.", "small")
         return [ui.columns(pixel, resolution), ui.columns(ui.stack(*rotation), graphics)]
 
+    def _screens_page(self, v: dict, caps: dict) -> list:
+        ctx = self.app.validation_context()
+
+        def menu(key, label):
+            spec = schema.BY_KEY[key].describe(ctx)
+            opts = [(c["value"], c["label"]) for c in spec["choices"]]
+            if v[key] not in dict(opts):
+                opts.append((v[key], f'{v[key]} (disconnected)'))
+            return ui.popup(key, label, opts, v[key], disabled=not spec["available"])
+
+        items = [menu("display.main_port", "Main connector:"),
+                 menu("display.second_mode", "Second display:")]
+        if self._display_family() == "quadra800" and schema.BY_KEY["display.desktop"].describe(ctx)["available"]:
+            items.extend([menu("display.desktop", "Two displays:"),
+                          menu("display.second_size", "Second Mac screen:"),
+                          menu("display.second_scaling", "Scaling:"),
+                          menu("display.arrangement", "Position:"),
+                          ui.text("Extend requires System 7.5.5 or Mac OS 8.1. Connect both displays before "
+                                  "starting the Mac. Match Position to the Mac’s Monitors layout.", "small")])
+        else:
+            items.append(ui.text("Connected displays mirror this system.", "small"))
+        return items
+
     def _pi_display_page(self, v: dict, caps: dict) -> list:
         d = self.app.rpi_display.public()
         if not d.get("available"):
@@ -3056,6 +3080,9 @@ class DisplaySound(Screen):
         caps = app.capabilities()
         pages = [("monitor", "Monitor", "monitor_page"), ("sound", "Sound", "sound_page"),
                  ("keyboard", "Keyboard", "keyboard")]
+        if (len((app.presenter.display or {}).get("outputs") or []) > 1 or self._display_family() == "quadra800"
+                or v.get("display.main_port", "auto") != "auto" or self.page == "screens"):
+            pages.append(("screens", "Displays", "display"))
         if self.app.rpi_display.enabled:
             pages.append(("pi-display", "Pi Display", "display"))
         win98 = getattr(app, "active_ui_theme", lambda: "platinum")() == "win98"
@@ -3065,7 +3092,7 @@ class DisplaySound(Screen):
         else:
             items = [ui.band([ui.at(ui.icon("display", 64), 10, 4),
                               ui.at(tabs, 89, 10)], 76, rule="bottom")]
-        items += {"monitor": self._monitor_page, "sound": self._sound_page,
+        items += {"monitor": self._monitor_page, "sound": self._sound_page, "screens": self._screens_page,
                   "keyboard": self._keyboard_page, "pi-display": self._pi_display_page}[self.page](v, caps)
         pending = app.settings.pending_by_policy()[schema.GUEST_RESTART]
         # restart-class changes made in this window (3D acceleration, sound) count too, so
@@ -3197,6 +3224,7 @@ class DisplaySound(Screen):
         changed = self.values.get(id) != value
         self.values[id] = value
         if changed and id in ("display.pixel_scale", "display.guest_size", "display.scaling", "display.rotation",
+                              "display.desktop", "display.second_size",
                               "display.graphics", "display.g5_graphics", "display.g5_gl_mode",
                               "audio.enabled", "audio.output", "input.legacy_mouse"):
             await self._refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note

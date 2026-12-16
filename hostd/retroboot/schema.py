@@ -26,6 +26,7 @@ HOST_REBOOT = "host_reboot"
 APPLY_POLICIES = (LIVE, GUEST_RESTART, HOST_REBOOT)
 
 # 512 x 384 is offered for 68k Macs only (display.SIZE_68K, GitHub issue #10).
+EXTENDED_KEYS = ("display.desktop", "display.second_size", "display.second_scaling", "display.arrangement")
 GUEST_SIZES = ("auto", "512x384", "640x480", "800x600", "1024x768", "1152x870", "1280x1024")
 ROTATIONS = ("auto", "0", "90", "180", "270")
 ROTATION_LABELS = {"auto": "Automatic", "0": "Standard", "90": "90° clockwise", "180": "180°",
@@ -144,7 +145,7 @@ WINPC_HELP = {
     "system.timezone": "Windows reads the local clock when it starts.",
     "startup.autostart": "Turn this off to open startup options instead of starting Windows.",
     "startup.progress_indicator": "Show startup progress until the Windows startup screen appears.",
-    "display.primary": "Choose the display to use for sizing. Other displays mirror it.",
+    "display.primary": "Choose which display sets the main screen size when the connector is Automatic.",
     "display.rotation": "Rotate the picture on the main display. Automatic follows the tilt sensor when available.",
     "input.recovery_chord": "Open RetroBoot with these keys. Windows will not receive the shortcut.",
     "input.gamepad_mode": "Use the arrow keys or WASD for Windows games that support keyboard controls.",
@@ -249,6 +250,9 @@ class ValidationContext:
     # Mac: the running one, else the next); None = machine_families of values["machine.active"].
     display_family: str | None = None
     winpc_resize_note: str | None = None  # Windows manages its own desktop resolution on this image
+    second_modes: list[str] | None = None
+    display_ports: tuple[str, ...] = ()
+    extend_machines: set[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -332,6 +336,10 @@ class Setting:
             d["available"] = bool(ctx.capabilities.get(self.capability))
         else:
             d["available"] = True
+        if (self.key in EXTENDED_KEYS and ctx and ctx.extend_machines is not None
+                and (ctx.values or {}).get("machine.active") not in ctx.extend_machines):
+            d["available"] = False
+            d["help"] = "Requires a Quadra 800 with System 7.5.5 or Mac OS 8.1."
         if self.key in DISPLAY_NOTES:
             DISPLAY_NOTES[self.key](d, ctx)
         if ctx is not None and display_family(ctx) == "winpc":
@@ -380,9 +388,12 @@ class Setting:
             return sorted(ctx.timezones if ctx and ctx.timezones is not None else available_timezones())
         if self.type == "media":
             return ["none"] + (sorted(ctx.media_cds) if ctx and ctx.media_cds is not None else [])
+        if self.key == "display.main_port":
+            return ["auto", *(ctx.display_ports if ctx else ())]
         if self.type == "host_mode":
-            if ctx and ctx.host_modes is not None:
-                return ["auto"] + [m for m in ctx.host_modes if m != "auto"]
+            modes = self.offered_modes(ctx)
+            if modes is not None:
+                return ["auto"] + [m for m in modes if m != "auto"]
             return ["auto"]
         if self.key == "machine.quadra_ram_mb" and ctx and ctx.quadra_ram_max_mb is not None:
             return tuple(c for c in self.choices if c <= ctx.quadra_ram_max_mb)
@@ -394,6 +405,11 @@ class Setting:
             return ["auto"]
         return self.choices
 
+    def offered_modes(self, ctx):
+        if ctx is None:
+            return None
+        return ctx.second_modes if self.key == "display.second_mode" else ctx.host_modes
+
     def validate(self, value: Any, ctx: ValidationContext | None = None) -> Any:
         """Return the normalized value or raise ValueError with a user-facing message."""
         if value is None:
@@ -404,6 +420,14 @@ class Setting:
         if t == "bool":
             if type(value) is not bool:
                 raise ValueError("Must be true or false.")
+            return value
+        if self.key == "display.main_port":
+            if value == "auto":
+                return value
+            if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9-]{1,31}", value):
+                raise ValueError("Choose a display connector.")
+            if ctx and ctx.check_capabilities and value not in ctx.display_ports:
+                raise ValueError("Connect that display first.")
             return value
         if t == "enum":
             if self.key in ("machine.osx_ram_mb", "machine.winpc_ram_mb") and value != "auto" and type(value) is not int:
@@ -487,7 +511,7 @@ class Setting:
                 return value
             if not isinstance(value, str) or not HOST_MODE_RE.fullmatch(value):
                 raise ValueError("Use auto or a mode such as 1920x1080@60.")
-            if ctx is not None and ctx.host_modes is not None and value not in ctx.host_modes:
+            if self.offered_modes(ctx) is not None and value not in self.offered_modes(ctx):
                 raise ValueError("This display does not offer that mode.")
             return value
         if t == "audio_output":
@@ -998,7 +1022,28 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="display.primary", type="enum", default="internal", choices=("internal", "external"),
        choice_labels={"internal": "Built-in display", "external": "External display when connected"},
        apply=LIVE, capability="internal_display", group="display", label="Main display",
-       help="Mac OS takes its screen size from this display; any other display shows the same picture."),
+       help="Use this display for the main screen when no specific connector is selected."),
+    _s(key="display.main_port", type="enum", default="auto", choices=("auto",),
+       choice_labels={"auto": "Automatic"}, apply=LIVE, confirm=15, group="display", label="Main connector",
+       help="Choose a connected display by name. Automatic follows the main display preference."),
+    _s(key="display.second_mode", type="host_mode", default="auto", apply=LIVE, confirm=15,
+       capability="second_display", group="display", label="Second display resolution",
+       help="Set the second display’s output mode. Keep it within 15 seconds or the previous mode returns."),
+    _s(key="display.desktop", type="enum", default="mirror", choices=("mirror", "extend"),
+       choice_labels={"mirror": "Mirror", "extend": "Extend"}, families=QUADRA_ONLY,
+       apply=GUEST_RESTART, group="display", label="Two displays",
+       help="Extend on a Quadra with System 7.5.5 or Mac OS 8.1. Connect both displays before starting the Mac."),
+    _s(key="display.second_size", type="enum", default="800x600", choices=GUEST_SIZES[1:],
+       apply=GUEST_RESTART, group="display", families=QUADRA_ONLY, label="Second Mac screen size",
+       help="Startup resolution of the second video card when extending the desktop."),
+    _s(key="display.second_scaling", type="enum", default="integer", choices=("integer", "fit"),
+       choice_labels={"integer": "Sharp (whole pixels)", "fit": "Fill the screen (smooth)"},
+       apply=LIVE, group="display", families=QUADRA_ONLY, label="Second screen scaling",
+       help="How the extended Mac screen fits its display."),
+    _s(key="display.arrangement", type="enum", default="left", choices=("left", "right", "above", "below"),
+       choice_labels={"left": "Left", "right": "Right", "above": "Above", "below": "Below"},
+       apply=LIVE, group="display", families=QUADRA_ONLY, label="Second screen position",
+       help="Match the layout in the Mac’s Monitors control panel for Remote Screen and single-display recovery."),
     # Rotation (ARCHITECTURE 4.5; retroboot/orientation.py for "auto").
     _s(key="display.rotation", type="enum", default="auto", choices=ROTATIONS, choice_labels=ROTATION_LABELS,
        apply=LIVE, group="display", label="Rotation",
@@ -1251,6 +1296,10 @@ def validate_changes(current: dict, changes: Any, ctx: ValidationContext | None)
         if ctx is not None and ctx.check_capabilities and setting.capability \
                 and not ctx.capabilities.get(setting.capability):
             errors[key] = "Not available on this computer."
+            continue
+        if (key == "display.desktop" and value == "extend" and ctx and ctx.check_capabilities
+                and ctx.extend_machines is not None and ctx.values.get("machine.active") not in ctx.extend_machines):
+            errors[key] = "Choose a Quadra 800 with System 7.5.5 or Mac OS 8.1."
             continue
         if key == "display.graphics" and value == "ati-radeon" and current.get(key) != "ati-radeon" \
                 and ctx is not None and ctx.check_capabilities and ctx.graphics is not None:
