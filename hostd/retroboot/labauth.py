@@ -101,8 +101,11 @@ def headers_for(auth: LabAuth | None, url: str) -> dict:
 
 
 def catalog_url(base_url: str) -> str:
-    """The lab catalog ("RetroBoot downloads") under a base URL."""
-    return base_url.rstrip("/") + "/catalog.json"
+    """Keep the original Windows 3.11 disks available to older display drivers."""
+    base = base_url.rstrip("/")
+    if base in ("https://mcchord.net/retroboot-downloads", "https://mcchord.net/retroboot-lab"):
+        return base + "/catalog-7.3.json"
+    return base + "/catalog.json"
 
 
 def feed_url(base_url: str) -> str:

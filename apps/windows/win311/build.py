@@ -10,7 +10,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
+# The inputs predate native display support. The live catalog contains the outputs.
+ORIGINAL_ARCHIVES = {
+    "win-311-base-v1": "e0c799d37607415bf68adc7cfd209f565a89834b974fb6cb612f8e1364aff6b1",
+    "win-311-deluxe-v2": "84f49fabb8904fe5e61cf66f84d85573eec2c6f4b47aba3d759bea9b89b6606b",
+}
 PACKS = (
     "CRUEL GOLF WINMINE PEGGED TP TETRIS TIC IDLEWILD",
     "FREECELL JIGSAWED PIPE RATTLER RODENT STONES TUTSTOMB",
@@ -21,10 +25,9 @@ WEP = b"C:\\GAMES\\WEP\\"
 
 
 def unpack(source, edition, dest):
-    catalog = json.loads((ROOT / "hostd/tests/data/retroboot-public.json").read_text())
-    entry = next(m for m in catalog["machines"] if m["id"] == edition)
+    expected = ORIGINAL_ARCHIVES[edition]
     with source.open("rb") as f:
-        if hashlib.file_digest(f, "sha256").hexdigest() != entry["sha256"]:
+        if hashlib.file_digest(f, "sha256").hexdigest() != expected:
             raise ValueError(f"Expected the original {edition} thin archive")
         f.seek(0)
         subprocess.run(

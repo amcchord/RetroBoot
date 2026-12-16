@@ -23,7 +23,7 @@ The script extracts a fresh source tree, installs the mode hook and builds both 
 
 ## Build and verify the machines
 
-Supply Base v1 or Deluxe v2 from the catalog matching this checkout. The builder checks the archive SHA-256 before extraction, reads the FAT partition offset from the MBR and checks each write. Output directories must be new. Leave room for the original archives, a 1 GiB disk per edition and a temporary verification copy.
+Supply the original Base v1 or Deluxe v2 archive. The builder pins the original hashes independently of the current catalog. The builder checks the archive SHA-256 before extraction, reads the FAT partition offset from the MBR and checks each write. Output directories must be new. Leave room for the original archives, a 1 GiB disk per edition and a temporary verification copy.
 
 ```sh
 python3 "$tools/build.py" base-v1.tgz driver base

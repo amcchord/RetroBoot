@@ -24,6 +24,17 @@ from test_units import lab_ca_and_server_cert
 USER, PASSWORD = "device-user", "Device-Pw-55-not-real"
 
 
+class CatalogVersionTest(unittest.TestCase):
+    def test_only_official_servers_select_the_win311_driver_catalog(self):
+        self.assertEqual(catalogs.RETROBOOT_CATALOG,
+                         "https://mcchord.net/retroboot-downloads/catalog-7.3.json")
+        for suffix in ("", "/"):
+            base = "https://mcchord.net/retroboot-lab"
+            self.assertEqual(labauth.catalog_url(base + suffix), base + "/catalog-7.3.json")
+        for base in ("https://files.example/retroboot-downloads", "https://mcchord.net/custom"):
+            self.assertEqual(labauth.catalog_url(base), base + "/catalog.json")
+
+
 class SystemLabelTest(unittest.TestCase):
     def test_period_osx_and_classic_names(self):
         for version in ("10.2", "10.2.8", "10.3.9", "10.4.11"):

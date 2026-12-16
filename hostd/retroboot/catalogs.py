@@ -1,6 +1,6 @@
 """The machine catalogs this device offers, and how every window lists them.
 
-* **RetroBoot downloads** (``lab``): ``catalog.json`` under the base URL of the stored
+* **RetroBoot downloads** (``lab``): the catalog under the base URL of the stored
   sign-in (hostd.json / hostd.local.json ``lab_http_auth_file``, :mod:`labauth`).  Offered
   only when there is a sign-in; the installer keeps the sign-in of its installation medium
   (or one typed with "Remember on this computer") on the installed system, so another Mac
@@ -35,7 +35,7 @@ log = logging.getLogger("retroboot.catalogs")
 LAB, INTERNET = "lab", "internet"
 LABELS = {LAB: "RetroBoot downloads", INTERNET: "Internet"}
 CLASSICMAC_CATALOG = "https://mcchord.net/classicmac/catalog.json"
-RETROBOOT_CATALOG = "https://mcchord.net/retroboot-downloads/catalog.json"
+RETROBOOT_CATALOG = labauth.catalog_url("https://mcchord.net/retroboot-downloads/")
 FAMILY_RE = re.compile(r"^(?P<family>[a-z0-9._-]+?)-v(?P<version>\d{1,4})$")
 RETRY_S = 30.0
 CUSTOM_PREFIX = "custom-"
