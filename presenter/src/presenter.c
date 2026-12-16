@@ -199,6 +199,7 @@ struct presenter {
     int resize_attempts;
     uint64_t damage_seq;        /* DAMAGE messages this connection */
     uint64_t last_damage_mono;
+    uint64_t motion_until_ms;   /* expire fast sampling even if damage stops */
     struct rb_timer *nudge_timer;
     int nudge_x, nudge_y;
     int nudge_rel; /* relative nudge: the move back (pixels on x), 0 for an absolute nudge */
@@ -847,11 +848,24 @@ static enum view compute_view(struct presenter *p)
     return VIEW_CHECKER;
 }
 
+/* Only pace the local Mac OS X desktop. Keep startup, wake, remote-only,
+ * mirrored and software scanout paths on their established schedule. */
+static bool pace_desktop(const struct presenter *p)
+{
+    const struct rb_output *o = &p->out;
+    return p->osx_desktop && !p->osx_fading && p->scene == RB_SCENE_GUEST &&
+           p->view == VIEW_GUEST && !p->switch_hold && p->have_out && !p->nheads &&
+           rb_output_can_pace(o) && p->motion_until_ms > rb_mono_ms();
+}
+
 static void send_refresh_rate(struct presenter *p)
 {
     if (!rb_guest_connected(&p->guest))
         return;
     uint32_t want = (p->scene == RB_SCENE_GUEST || p->scene == RB_SCENE_SPLASH) ? 16 : 100;
+    /* Sample twice per 60 Hz frame while moving. QEMU keeps its idle timer. */
+    if (pace_desktop(p))
+        want = 8;
     if (want != p->sent_refresh) {
         rb_guest_send_refresh(&p->guest, want);
         p->sent_refresh = want;
@@ -1581,6 +1595,14 @@ static void present(struct presenter *p)
     if (!rb_output_needs_flush(&p->out) || p->out.pending >= 0)
         return;
     uint64_t now = rb_mono_us();
+    if (p->damage_pending_us && pace_desktop(p)) {
+        unsigned delay = rb_output_flip_delay_ms(&p->out, now);
+        if (delay) {
+            if (!rb_timer_armed(p->present_timer))
+                rb_timer_arm(p->present_timer, delay);
+            return;
+        }
+    }
     uint64_t min_us = p->out.refresh > 0 ? 500000u / (uint64_t)p->out.refresh : 8000u;
     if (p->out.on_screen && now - p->last_flush_us < min_us) {
         if (!rb_timer_armed(p->present_timer))
@@ -1754,6 +1776,10 @@ static void idle(void *data)
 {
     struct presenter *p = data;
     send_pointer(p);
+    if (p->motion_until_ms && p->motion_until_ms <= rb_mono_ms())
+        p->motion_until_ms = 0;
+    if (p->motion_until_ms || p->sent_refresh == 8)
+        send_refresh_rate(p);
     badge_update(p);
     compose(p);
     present(p);
@@ -3136,6 +3162,7 @@ static void guest_connected(void *data)
     p->resize_attempts = 0;
     p->damage_seq = 0;
     p->last_damage_mono = 0;
+    p->motion_until_ms = 0;
     p->ptr.pointer_sent = false;
     p->ptr.pointer_dirty = false;
     p->ptr.relative_pointer = false;
@@ -3245,6 +3272,7 @@ static void guest_surface(void *data)
     p->damage_seq++;
     p->badge_scan = true;
     p->last_damage_mono = rb_mono_ms();
+    p->motion_until_ms = 0;
     guest_log_frame(p, NULL, 0, true);
     bool switching = (p->layout_deferred || p->rot_deferred) && p->view == VIEW_GUEST && p->content.detected;
     /* Mac OS switched by itself while it is shown: the new surface holds
@@ -3336,7 +3364,10 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
     if (getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW"))
         fprintf(stderr, "RBPRESENT {\"stage\":\"damage\",\"us\":%llu,\"guest_pid\":%u,\"seq\":%u,\"rects\":%d}\n",
                 (unsigned long long)rb_mono_us(), p->guest.pid, p->guest.last_seq, n);
-    p->last_damage_mono = rb_mono_ms();
+    uint64_t now = rb_mono_ms();
+    if (n && p->osx_desktop && p->last_damage_mono && now - p->last_damage_mono < 40)
+        p->motion_until_ms = now + 100;
+    p->last_damage_mono = now;
     guest_log_frame(p, rects, n, false);
     rb_remote_damage(&p->remote, RB_REMOTE_GUEST, rects, n);
     if (p->badge_on && !rb_timer_armed(p->badge_timer))
@@ -6178,8 +6209,16 @@ int rb_presenter_main(const struct rb_opts *opts)
     sd_notify_ready();
     tl_add(p, "ready", "presenter running (display %s)", p->have_out ? p->out.devnode : "none");
 
-    while (rb_loop_running(p->loop))
-        rb_loop_dispatch(p->loop, -1);
+    while (rb_loop_running(p->loop)) {
+        /* No event is guaranteed after the last flip. Wake idle() once to
+         * restore the normal scan interval without polling a still desktop. */
+        int timeout = -1;
+        if (p->motion_until_ms) {
+            uint64_t now = rb_mono_ms();
+            timeout = p->motion_until_ms > now ? (int)(p->motion_until_ms - now) : 0;
+        }
+        rb_loop_dispatch(p->loop, timeout);
+    }
 
     /* Debug exit path; production never gets here except on SIGTERM. */
     release_guest_input(p, "exit");

@@ -60,6 +60,7 @@ struct rb_output {
     bool off;                  /* DPMS off: nothing is presented */
     uint32_t dpms_prop;
     uint64_t presents;
+    uint64_t last_flip_us; /* recent kernel vblank on the monotonic clock, or zero */
     uint64_t first_present_mono_ms;
     /* Opt-in observation identity, assigned immediately before a primary
      * submission. With one pending flip these remain its owner until callback.
@@ -177,6 +178,9 @@ void rb_output_damage_all(struct rb_output *o);
  * presented, 0 if nothing to do or a flip is pending, -errno on failure. */
 int rb_output_flush(struct rb_output *o, const uint32_t *shadow, int stride_px);
 bool rb_output_needs_flush(const struct rb_output *o);
+bool rb_output_can_pace(const struct rb_output *o);
+/* Milliseconds until the latest safe start of a desktop copy, zero to submit now. */
+unsigned rb_output_flip_delay_ms(const struct rb_output *o, uint64_t now_us);
 /* A page flip pending for longer than limit_ms (the driver did not complete
  * it: amdgpu's "flip_done timed out" on a panel stuck in self refresh) is
  * counted once in flip_stalls. Returns true when a new stall was counted. */
