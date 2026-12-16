@@ -2831,7 +2831,13 @@ class DisplaySound(Screen):
         from .. import winpc
         windows = family == "winpc"
         current = getattr(app.supervisor, "machine", None) if app.supervisor.active else None
-        native_size = winpc.resize_note(current or app.supervisor.active_machine()) if windows else None
+        pc = (current or app.supervisor.active_machine()) if windows else None
+        native_size = winpc.resize_note(pc)
+        desktop = None
+        if winpc.native_311(pc):
+            key = "display.win311_size"
+            desktop = ui.lst(key, [ui.row(k, label) for k, label in schema.BY_KEY[key].choice_labels.items()],
+                             v.get(key, "auto"), rows=6, scrollbar=True)
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
         # screen it gives on this display; sizes the display can't use are dimmed, and the
         # note under them says why).
@@ -2877,7 +2883,7 @@ class DisplaySound(Screen):
             if main_display is not None and main_display.get("disabled") else None,
             ui.popup("display.host_mode", "Display:", mode_opts, v["display.host_mode"],
                      disabled=not caps.get("display_modes")),
-            ui.text(native_size, "small") if native_size else
+            desktop if desktop else ui.text(native_size, "small") if native_size else
             ui.lst("display.guest_size", screens, v["display.guest_size"], rows=len(screens), scrollbar=False)])
         # 3D acceleration (ARCHITECTURE 4.9): offered only when this computer, the emulator and
         # this Mac's disk can use it; otherwise disabled with the reason.  A 68k startup Mac
@@ -2946,7 +2952,9 @@ class DisplaySound(Screen):
                 ui.text(gfx_note, "small") if gfx_note else None,
                 ui.buttons(ui.btn("g5-download-rom", "Radeon 9800 ROM…", align="left"))
                 if osx_g5_ready else None)
-        if windows and not native_size:
+        if desktop:
+            graphics = ui.text(native_size, "small")
+        elif windows and not native_size:
             graphics = ui.text("Live resizing needs RBDISP9X in Windows. Games can use their own resolution.", "small")
         return [ui.columns(pixel, resolution), ui.columns(ui.stack(*rotation), graphics)]
 
@@ -3196,7 +3204,7 @@ class DisplaySound(Screen):
             return
         changed = self.values.get(id) != value
         self.values[id] = value
-        if changed and id in ("display.pixel_scale", "display.guest_size", "display.scaling", "display.rotation",
+        if changed and id in ("display.pixel_scale", "display.win311_size", "display.guest_size", "display.scaling", "display.rotation",
                               "display.graphics", "display.g5_graphics", "display.g5_gl_mode",
                               "audio.enabled", "audio.output", "input.legacy_mouse"):
             await self._refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note

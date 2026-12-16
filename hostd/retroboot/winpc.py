@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audio import qemu_audiodev
-from .display import guest_geometry
+from .display import guest_geometry, win311_geometry
 from .guestnet import slirp_hostfwd_suffix
 from .machines import WINPC, WIN_OS_CHOICES, WIN_PROFILES, MachineError, MachineUnavailable, disk_format, resolved_extra_disks, safe_path
 from .util import read_json
@@ -119,11 +119,27 @@ def _factory_template_id(machine: "Machine") -> str | None:
     return None
 
 
+def native_311(machine: "Machine | None") -> bool:
+    template = (getattr(machine, "meta", None) or {}).get("template")
+    return (isinstance(template, dict) and template.get("win311Display") == "rb-vbe-1"
+            and profile_of(machine) == "win311")
+
+
+def boot_311(machine: "Machine", display: dict | None, settings: dict) -> tuple[int, int]:
+    """Retry an unobserved desktop at VGA, without rewriting the user's choice."""
+    size = win311_geometry(display, settings.get("display.win311_size", "auto"))
+    if machine.state().get("win311_pending") == list(size):
+        return 640, 480
+    return size
+
+
 def resize_note(machine: "Machine | None") -> str | None:
     """Guidance for PCs without the desktop helper. Custom 9x disks may supply it."""
     if not getattr(machine, "winpc", False):
         return None
     if profile_of(machine) == "win311":
+        if native_311(machine):
+            return "Restart Windows to change the desktop size. Choose 640 × 480 for recovery."
         return "Choose the display driver and resolution in Windows Setup."
     if _factory_template_id(machine) in ("win-95-base-v1", "win-95-deluxe-v1", "win-98-base-v1",
                                           "win-98-deluxe-v1", "win-98-deluxe-v2"):
@@ -206,8 +222,8 @@ def resolve_3d(machine: "Machine | None", settings: dict | None = None, *,
             "enabled": False,
             "requested": mode,
             "gl": False,
-            "card": spec["vga"],
-            "renderer": "Cirrus GD5446",
+            "card": "std" if native_311(machine) else spec["vga"],
+            "renderer": "Standard VGA" if native_311(machine) else "Cirrus GD5446",
             "reason": "3dfx Voodoo2 requires Windows 95 or Windows 98.",
         }
     if mode == "off":
@@ -337,6 +353,7 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     profile = profile_of(machine)
     spec = PROFILES[profile]
     feats = package_features(root)
+    vga = "std" if native_311(machine) else spec["vga"]
     cpu, _ = resolve_cpu(machine)
     ram_mb = resolve_ram_mb(machine, settings, max_ram_mb=getattr(options, "winpc_ram_max_mb", 512))
     r3d = resolve_3d(
@@ -365,22 +382,21 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         "-m", str(ram_mb),
         "-L", str(share),
         "-bios", bios,
-        "-vga", spec["vga"],
+        "-vga", vga,
     ]
     if profile == "win98":
         # Windows 98 SE hangs in 720x400 text mode on S3 resume, including
         # after idle standby. Keep ACPI shutdown and battery reporting.
         args += ["-global", "PIIX4_PM.disable_s3=1"]
-    if spec["vga"] == "std":
+    if vga == "std":
         args += ["-global", "VGA.vgamem_mb=32"]
 
-    if profile in ("win95", "win98") and RB_DISPLAY_FEATURE in feats:
-        gw, gh = guest_geometry(
-            display,
-            settings.get("display.guest_size", "auto"),
-            settings.get("display.pixel_scale", "auto"),
-            WINPC,
-        )
+    if vga == "std" and RB_DISPLAY_FEATURE in feats:
+        if native_311(machine):
+            gw, gh = boot_311(machine, display, settings)
+        else:
+            gw, gh = guest_geometry(display, settings.get("display.guest_size", "auto"),
+                                    settings.get("display.pixel_scale", "auto"), WINPC)
         args += ["-device", f"rb-display,id=rbdisp,width={gw},height={gh}"]
 
     slots = spec["pci_slots"]

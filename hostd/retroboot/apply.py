@@ -17,7 +17,7 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING
 
-from . import display as dpolicy, schema
+from . import display as dpolicy, schema, winpc
 from .jobs import Job, JobFailed
 from .settings import StaleRevision
 from .util import wall
@@ -47,19 +47,21 @@ class ApplyEngine:
         self.pushed_display: dict | None = None     # the last display_config sent
 
     # -- pushes ------------------------------------------------------------------
-    def display_family(self) -> str | None:
-        """The family of the applied startup Mac (the running one, else the next): a 68k
-        Mac's screen can be 512 x 384 (display.py)."""
+    def _display_machine(self):
         sup = getattr(self.app, "supervisor", None)
         try:
-            m = sup.active_machine() if sup is not None else None
+            return sup.active_machine() if sup is not None else None
         except Exception:  # noqa: BLE001 - no machine registry yet
-            m = None
-        return getattr(m, "family", None)
+            return None
+
+    def display_family(self) -> str | None:
+        """Family of the applied startup machine."""
+        return getattr(self._display_machine(), "family", None)
 
     def display_config(self) -> dict:
         a = self.settings.applied
-        family = self.display_family()
+        machine = self._display_machine()
+        family = getattr(machine, "family", None)
         display = getattr(getattr(self.app, "presenter", None), "display", None)
         mode = (display or {}).get("mode")
         ps = a["display.pixel_scale"]
@@ -71,7 +73,13 @@ class ApplyEngine:
         # With the ATI Radeon Mac OS starts at ATI's own 640 x 480 (graphics.py): the
         # startup indicator and the checkerboard anchor follow that size.
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
-        return {"scaling": a["display.scaling"],
+        # The presenter normally sends a resize at connect. Win16 must keep
+        # the startup mailbox intact until its display driver reads it.
+        boot_only = winpc.native_311(machine)
+        if boot_only:
+            gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"))
+        return {**({"win311_boot": True} if boot_only else {}),
+                "scaling": a["display.scaling"],
                 "pixel_scale": "auto" if ps == "auto" else int(ps),
                 "guest_size": ati or (list(gs) if gs else None),
                 "host_mode": schema.parse_host_mode(a["display.host_mode"]),
@@ -257,6 +265,8 @@ class ApplyEngine:
             await self.push_set_config()
             await self.push_display()       # a 68k Mac's screen can be 512 x 384 (display.py)
             await self.update_boot_display(why="startup Mac")
+        elif "display.win311_size" in keys:
+            await self.push_display()
         if "system.timezone" in keys:
             await self.apply_timezone()
         if "display.graphics" in keys and getattr(self.app, "graphics", None) is not None \

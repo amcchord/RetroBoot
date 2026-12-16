@@ -44,8 +44,10 @@ class MockSettingsAreHostds(unittest.TestCase):
     def test_same_settings_defaults_choices_and_words(self):
         m = self.mock()
         mock = m.settings_json()["schema"]
-        # The Classic mock hides the independently stored OS X memory control.
-        real = [d for d in schema.describe(None) if d["key"] != "machine.osx_ram_mb"]
+        # The Classic mock hides the independent OS X and Win16 controls.
+        other_profiles = {"machine.osx_ram_mb", "display.win311_size"}
+        self.assertTrue(other_profiles.isdisjoint(d["key"] for d in mock))
+        real = [d for d in schema.describe(None) if d["key"] not in other_profiles]
         self.assertEqual([d["key"] for d in mock], [d["key"] for d in real])
         for r, d in zip(real, mock):
             noted = r["key"] in schema.DISPLAY_NOTES          # help and warnings for this display

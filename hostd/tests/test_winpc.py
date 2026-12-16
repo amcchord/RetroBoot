@@ -1221,6 +1221,76 @@ class WinpcBackendTests(unittest.TestCase):
         self.assertIn("Windows", display.unavailable_reason(3840, 2160, 1, WINPC))
         self.assertEqual(display.guest_geometry({"mode": [3840, 2160]}, "auto", "1"), (3840, 2160))
 
+    def test_win311_pending_restart_and_legacy_disk(self):
+        from retroboot.settings import SettingsService, SettingsStore
+        td, root = helpers.scratch()
+        key = "display.win311_size"
+        with td:
+            def reload_settings():
+                store = SettingsStore(root / "settings.json", root / "known-good.json")
+                store.load()
+                return SettingsService(store)
+
+            service = reload_settings()
+            legacy = schema.ValidationContext(display_family="winpc", check_capabilities=True)
+            self.assertNotIn(key, [d["key"] for d in schema.describe(legacy)])
+            with self.assertRaises(schema.ValidationError):
+                service.patch(service.revision, {key: "1920x1080"}, legacy)
+            ctx = schema.ValidationContext(display_family="winpc", win311_native=True)
+            service.patch(service.revision, {key: "1920x1080"}, ctx)
+            service = reload_settings()
+            self.assertEqual(service.applied[key], "auto")
+            self.assertEqual(service.pending_by_policy()[schema.GUEST_RESTART], [key])
+            service.mark_applied([key])
+            self.assertEqual(reload_settings().applied[key], "1920x1080")
+
+    def test_win311_boot_only_driver(self):
+        from retroboot import catalog, display
+        from retroboot.apply import ApplyEngine
+        td, root = helpers.scratch()
+        with td:
+            _make_x86_pkg(root, features=["rb-display-1"])
+            paths = Paths(root)
+            paths.ensure()
+            m = _make_win_machine(root, "vbe", "win311", size_mb=256)
+            config = dict(m.meta["template"], win311Display="rb-vbe-1")
+            for bad in (dict(config, guestOS="win95"), dict(config, win311Display=True)):
+                with self.assertRaises(catalog.ImportError_):
+                    catalog.sanitize_template_config(json.dumps(bad).encode())
+            self.assertFalse(winpc.native_311(m))
+            m.meta["template"] = catalog.sanitize_template_config(json.dumps(config).encode())
+            self.assertTrue(winpc.native_311(m))
+            self.assertEqual(winpc.resolve_3d(m)["card"], "std")
+            settings = schema.defaults()
+            mode = {"mode": [3840, 2160]}
+            app = SimpleNamespace(settings=SimpleNamespace(applied=settings),
+                                  supervisor=SimpleNamespace(active_machine=lambda: m),
+                                  presenter=SimpleNamespace(display=mode))
+            ctx = schema.ValidationContext(display_family="winpc", win311_native=True, values=settings)
+            defs = {d["key"]: d for d in schema.describe(ctx)}
+            key = "display.win311_size"
+            self.assertNotIn("display.guest_size", defs)
+            self.assertEqual(defs[key]["apply"], schema.GUEST_RESTART)
+            for choice in display.WIN311_SIZES:
+                settings.update(schema.validate_changes(settings, {key: choice}, ctx))
+                w, h = (3840, 2160) if choice == "auto" else schema.parse_size(choice)
+                argv = build_argv(m, settings, paths, mode, LaunchOptions())
+                self.assertIn("VGA.vgamem_mb=32", argv)
+                self.assertIn(f"rb-display,id=rbdisp,width={w},height={h}", argv)
+                cfg = ApplyEngine(app).display_config()
+                self.assertTrue(cfg["win311_boot"])
+                self.assertEqual(cfg["guest_size"], [w, h])
+            with self.assertRaises(schema.ValidationError):
+                schema.validate_changes(settings, {key: "1921x1080"}, ctx)
+            settings[key] = "auto"
+            m.set_state(win311_pending=[3840, 2160])
+            self.assertIn("rb-display,id=rbdisp,width=640,height=480",
+                          build_argv(m, settings, paths, mode, LaunchOptions()))
+            self.assertEqual(winpc.boot_311(m, {"mode": [1366, 768]}, settings), (1360, 768))
+            self.assertEqual(winpc.boot_311(m, {"mode": [1000, 731]}, settings), (1000, 731))
+            m.set_state(win311_pending=None)
+            self.assertEqual(winpc.boot_311(m, {"mode": [7680, 4320]}, settings), (3840, 2160))
+
     def test_winpc_vgamem_and_rb_display_device(self):
         td, root = helpers.scratch()
         with td:
