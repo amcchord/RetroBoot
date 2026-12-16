@@ -42,7 +42,7 @@ if [ ! -f "$PORT_BUILD/build.ninja" ]; then
     "$PORT_SOURCE/configure" "${PORT_CONFIGURE_ARCH[@]}" \
       --target-list=i386-softmmu \
       --enable-tcg \
-      --enable-slirp \
+      --enable-libusb --enable-slirp \
       --enable-vnc \
       --enable-virtfs \
       --disable-sdl \

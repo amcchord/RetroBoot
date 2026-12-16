@@ -1,0 +1,15 @@
+diff --git a/hw/usb/host-libusb.c b/hw/usb/host-libusb.c
+--- a/hw/usb/host-libusb.c
++++ b/hw/usb/host-libusb.c
+@@ -1126,3 +1126,3 @@
+     if (s->hostfd != -1) {
+-        close(s->hostfd);
++        qemu_close(s->hostfd);
+         s->hostfd = -1;
+@@ -1219,4 +1219,6 @@
+         rc = usb_host_open(s, NULL, fd);
+         if (rc < 0) {
++            qemu_close(fd);
++            s->hostfd = -1;
+             error_setg(errp, "failed to open host usb device %s", s->hostdevice);
+             return;

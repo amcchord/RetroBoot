@@ -105,6 +105,7 @@ libpng16-16t64
 libglib2.0-0t64
 libpixman-1-0
 libslirp0
+libusb-1.0-0
 libasound2t64
 zlib1g
 libfdt1

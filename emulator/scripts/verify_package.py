@@ -116,6 +116,7 @@ for prop, default in (('dma-lead-us', 5000), ('resync-ms', 200), ('host-lead-ms'
     assert re.search(prop + r'=<uint32>.*default: %d\)' % default, output('-device','screamer,help')), prop
 # the pre-roll that holds through DBDMA program gaps (retroboot-screamer-lead-strict.patch): off unless hostd asks
 assert re.search(r'host-lead-strict=<bool>.*default: off', output('-device','screamer,help'))
+assert 'hostdevice=' in output('-device', 'usb-host,help')
 # USB Overdrive wheel (apps/reports/mouse-2026-10-11.md): QEMU's default stays 127 notches per report.
 assert re.search(r'wheel-per-report=<uint32>.*default: 127\b', output('-device','usb-mouse,help'))
 # Boot-time fixes (reports/boottime-20261011.md): the ATAPI abort interrupt is on by

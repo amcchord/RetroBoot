@@ -47,7 +47,7 @@ if [ ! -f "$PORT_BUILD/build.ninja" ]; then
   (
     cd "$PORT_BUILD"
     "$PORT_SOURCE/configure" "${PORT_CONFIGURE_ARCH[@]}" --target-list=ppc-softmmu --enable-tcg \
-      --enable-slirp --enable-vnc --enable-virtfs --enable-sdl --disable-gtk \
+      --enable-libusb --enable-slirp --enable-vnc --enable-virtfs --enable-sdl --disable-gtk \
       --audio-drv-list=alsa --disable-docs --disable-guest-agent \
       --disable-cocoa --enable-werror \
       --extra-cflags="$PORT_OPT_CFLAGS" --extra-cxxflags="$PORT_OPT_CFLAGS"

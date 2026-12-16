@@ -9,7 +9,7 @@
 # Run as root on the x86_64 builder (mmdebstrap; arm64 maintainer scripts use binfmt).
 set -euo pipefail
 C=${1:?usage: mkchroot.sh CHROOT}
-DEPS=libglib2.0-dev:arm64,libpixman-1-dev:arm64,libslirp-dev:arm64,libsdl2-dev:arm64,libasound2-dev:arm64,libpng-dev:arm64,libfdt-dev:arm64,libudev-dev:arm64,libselinux1-dev:arm64,zlib1g-dev:arm64
+DEPS=libglib2.0-dev:arm64,libpixman-1-dev:arm64,libslirp-dev:arm64,libusb-1.0-0-dev:arm64,libsdl2-dev:arm64,libasound2-dev:arm64,libpng-dev:arm64,libfdt-dev:arm64,libudev-dev:arm64,libselinux1-dev:arm64,zlib1g-dev:arm64
 mmdebstrap --variant=apt --architectures=amd64,arm64 \
   --include=build-essential,crossbuild-essential-arm64,git,ca-certificates,python3,python3-venv,meson,ninja-build,pkgconf,bison,flex,file,binutils-multiarch,$DEPS \
   trixie "$C" \

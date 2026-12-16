@@ -317,6 +317,7 @@ def main() -> None:
     for drv in ('alsa', 'none', 'wav'):
         assert drv in aud, drv
 
+    assert 'hostdevice=' in output('-device', 'usb-host,help')
     for dev in ('voodoo2', 'rb-wifi-pci', 'rb-battery', 'vmmouse', 'usb-tablet',
                 'sb16', 'ES1370', 'pcnet'):
         output('-device', f'{dev},help')

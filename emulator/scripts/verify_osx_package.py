@@ -39,6 +39,7 @@ assert re.search(r'x-yuv-ram-byte-order=<bool>.*default: off', output('-device',
 assert re.search(r'x-depth-memory=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-selective-2d-sync=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-selective-2d-ram=<bool>.*default: off', output('-device', 'ati-vga,help'))
+assert 'hostdevice=' in output('-device', 'usb-host,help')
 assert re.search(r'macosx-compat=<bool>.*default: off', output('-device', 'usb-tablet,help'))
 assert re.search(r'osx-sleep=<bool>.*default: off', output('-device', 'via-pmu,help'))
 assert re.search(r'osx-codec=<bool>.*default: off', output('-device', 'screamer,help'))

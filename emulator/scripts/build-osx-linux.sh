@@ -9,7 +9,7 @@ python3 "$ROOT/emulator/scripts/prepare_osx_sources.py" --work-dir "$WORK" \
 mkdir -p "$WORK/build" "$WORK/logs" "$PACKAGE/bin" "$PACKAGE/share/qemu"
 if [ ! -f "$WORK/build/build.ninja" ]; then
   (cd "$WORK/build" && ../qemu/configure --target-list=ppc-softmmu --enable-tcg \
-    --enable-slirp --enable-vnc --enable-virtfs --enable-sdl --disable-gtk \
+    --enable-libusb --enable-slirp --enable-vnc --enable-virtfs --enable-sdl --disable-gtk \
     --audio-drv-list=alsa --disable-docs --disable-guest-agent --disable-cocoa \
     --disable-install-blobs --enable-werror --extra-cflags=-O2) \
     2>&1 | tee "$WORK/logs/configure.log"

@@ -21,7 +21,7 @@ if [ ! -f "$WORK/build/build.ninja" ]; then
     "$WORK/qemu/configure" \
       --target-list=ppc64-softmmu \
       --enable-tcg \
-      --enable-slirp \
+      --enable-libusb --enable-slirp \
       --enable-vnc \
       --enable-virtfs \
       --enable-fdt=internal \

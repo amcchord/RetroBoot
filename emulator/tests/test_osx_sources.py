@@ -96,10 +96,12 @@ class OSXSourceContract(unittest.TestCase):
     def test_layered_eviction_patch_and_qtest(self) -> None:
         patches = LOCK.get('patches', [])
         self.assertEqual([p['path'] for p in patches], [
+            'emulator/patches/usb-host-fdset.patch',
             'emulator/osx/classicmac-texture-eviction-qemu10.patch', PREPARE.MACIO_SRST_PATCH])
-        patch_path = ROOT / patches[0]['path']
-        self.assertTrue(patch_path.exists())
-        self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), patches[0]['sha256'])
+        for patch in patches:
+            patch_path = ROOT / patch['path']
+            self.assertTrue(patch_path.exists())
+            self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), patch['sha256'])
         self.assertEqual(hashlib.sha256((ROOT / 'emulator/osx/retroboot-qemu10.patch').read_bytes()).hexdigest(), LOCK['port']['sha256'])
         self.assertTrue((ROOT / 'emulator/tests/qtest_radeon_texture_eviction.py').exists())
         self.assertIn('qtest_radeon_texture_eviction.py', (ROOT / 'emulator/scripts/verify_osx_package.py').read_text())

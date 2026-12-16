@@ -55,6 +55,14 @@
   },
   "patches": [
     {
+      "path": "emulator/patches/usb-host-fdset.patch",
+      "sha256": "a4e53c11a3763207dc8a46a17b83f473b4ee6025a1524e4a94d80c877ba665c6",
+      "purpose": "Release usb-host descriptors and QMP fdset references on open failure and unplug",
+      "files": [
+        "hw/usb/host-libusb.c"
+      ]
+    },
+    {
       "path": "emulator/g5/classicmac-g5-vga-resize.patch",
       "sha256": "6788bb90377e57bc0aa5f60122c7e913d5f9711c6aa196a9e93b7a92cbbe8e5e",
       "purpose": "ClassicMac 5.2.5 QEXT host-resize support for VGA/virtio-vga on Power Mac G5",

@@ -33,6 +33,7 @@ def main() -> None:
     assert 'mac99' in output('-machine', 'help')
     assert 'retroboot' in output('-display', 'help')
 
+    assert 'hostdevice=' in output('-device', 'usb-host,help')
     for dev in ('ati-radeon9800', 'ati-vga', 'VGA', 'virtio-9p-pci', 'usb-tablet', 'sungem'):
         output('-device', f'{dev},help')
 

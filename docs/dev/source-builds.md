@@ -46,7 +46,7 @@ For a Classic PowerPC package, install the QEMU build prerequisites on the build
 
 ```sh
 sudo apt-get install git build-essential ninja-build pkg-config python3-venv \
-  libglib2.0-dev libpixman-1-dev libslirp-dev libsdl2-dev libasound2-dev libpng-dev
+  libglib2.0-dev libpixman-1-dev libslirp-dev libusb-1.0-0-dev libsdl2-dev libasound2-dev libpng-dev
 ```
 
 The source firmware route runs the pinned OpenBIOS toolchain in a chroot. Use a disposable Linux builder for the firmware and image steps that require root.

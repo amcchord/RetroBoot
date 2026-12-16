@@ -85,6 +85,14 @@
   },
   "patches": [
     {
+      "path": "emulator/patches/usb-host-fdset.patch",
+      "sha256": "a4e53c11a3763207dc8a46a17b83f473b4ee6025a1524e4a94d80c877ba665c6",
+      "purpose": "Release usb-host descriptors and QMP fdset references on open failure and unplug",
+      "files": [
+        "hw/usb/host-libusb.c"
+      ]
+    },
+    {
       "path": "emulator/osx/classicmac-texture-eviction-qemu10.patch",
       "sha256": "f5784047a7430a3fbe6e1604a5e50035dac8859abe6e71ef4c0f671cc41c3c12",
       "purpose": "ClassicMac 5.4.1 commit 280dc1e4: device-owned 1,024-slot LRU + chained hash table for ATI R100 GL texture cache",
