@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "ppc64-g5",
   "package": "linux-ppc64-g5",
-  "package_revision": "r5",
+  "package_revision": "r6",
   "target_list": "ppc64-softmmu",
   "binary": "qemu-system-ppc64",
   "note": "Power Mac G5 (PowerMac7,3 / PowerPC 970FX) runtime on cat7/qemu 11.1.50 and cat7/openbios with RetroBoot display socket and Linux EGL ATI R350 (Radeon 9800) + RV100 (Radeon 7000) backends.",
@@ -139,6 +139,33 @@
         "hw/display/ati_r350_gl.h"
       ],
       "purpose": "R350 Ptolemy fixes: gate RB3D_BLENDCNTL discard on blend enable, preserve DXT1 1-bit transparent texel alpha across SW and GL, and sample disabled texture units as (0,0,0,1)"
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-timebase.patch",
+      "sha256": "76581c32e7b804290edc14740100f6b44922bc4f39f7fbe9a0bf57a2a7b53708",
+      "files": [
+        "hw/ppc/mac_newworld.c",
+        "hw/ppc/ppc.c",
+        "include/hw/ppc/ppc.h"
+      ],
+      "purpose": "Keep the secondary 970 on the boot timebase across Tiger SMP startup"
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-r350-scanout.patch",
+      "sha256": "651283da839e5bfb7db598c4010c36eda1743ddd98925ff94ab1460314a4e45f",
+      "files": [
+        "hw/display/ati_r350.c",
+        "hw/display/ati_r350_int.h"
+      ],
+      "purpose": "Limit Radeon 9800 conversion and display damage to dirty rows on a stable surface"
+    },
+    {
+      "path": "emulator/g5/retroboot-g5-k2-playback.patch",
+      "sha256": "eccd3aa92d3e0fd36b4ae800835e2c944383f02bf8e27c43373972a0d0abca4c",
+      "files": [
+        "hw/misc/macio/k2_sound.c"
+      ],
+      "purpose": "Recover delayed K2 output descriptors within the existing playback buffer without recursive DMA completion"
     }
   ],
   "features": [

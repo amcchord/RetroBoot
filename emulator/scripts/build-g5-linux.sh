@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Power Mac G5 (linux-ppc64-g5-r5) emulator package for x86_64 Linux.
+# Build the Power Mac G5 (linux-ppc64-g5-r6) emulator package for x86_64 Linux.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${PORT_WORK:-$ROOT/build/linux-g5}"
-PACKAGE="${PORT_PACKAGE:-$ROOT/output/linux-ppc64-g5-r5}"
+PACKAGE="${PORT_PACKAGE:-$ROOT/output/linux-ppc64-g5-r6}"
 LOCK="$ROOT/emulator/manifests/g5.lock.json"
 OPT_CFLAGS="${PORT_OPT_CFLAGS:--O2}"
 

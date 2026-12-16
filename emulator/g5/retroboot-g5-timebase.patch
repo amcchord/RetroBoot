@@ -1,0 +1,58 @@
+diff --git a/hw/ppc/mac_newworld.c b/hw/ppc/mac_newworld.c
+index 3c58285..8904e6d 100644
+--- a/hw/ppc/mac_newworld.c
++++ b/hw/ppc/mac_newworld.c
+@@ -229,6 +229,17 @@ static void ppc_core99_init(MachineState *machine)
+         if (i > 0) {
+             cpus[i]->env.tb_env->tb_offset = cpus[0]->env.tb_env->tb_offset;
+             cpus[i]->env.tb_env->atb_offset = cpus[0]->env.tb_env->atb_offset;
++            /*
++             * U3 starts both 970s on the same clock. cpu_kick copies
++             * the boot CPU's offset at release. Tiger also copies a TB
++             * sample to the secondary using TBL/TBU/TBL. Without a
++             * physical clock freeze that stale sample would subtract
++             * host scheduling time from the secondary permanently.
++             * Keep the release offset and independent decrementers.
++             */
++            if (PPC_INPUT(&cpus[i]->env) == PPC_FLAGS_INPUT_970) {
++                cpus[i]->env.tb_env->flags |= PPC_TIMER_TB_FOLLOWER;
++            }
+             CPU(cpus[i])->halted = 1;
+         }
+     }
+diff --git a/hw/ppc/ppc.c b/hw/ppc/ppc.c
+index b905668..bb44021 100644
+--- a/hw/ppc/ppc.c
++++ b/hw/ppc/ppc.c
+@@ -571,6 +571,9 @@ void cpu_ppc_store_tbl (CPUPPCState *env, uint32_t value)
+     int64_t clock = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     uint64_t tb;
+
++    if (tb_env->flags & PPC_TIMER_TB_FOLLOWER) {
++        return;
++    }
+     tb = cpu_ppc_get_tb(tb_env, clock, tb_env->tb_offset);
+     tb &= 0xFFFFFFFF00000000ULL;
+     cpu_ppc_store_tb(tb_env, clock, &tb_env->tb_offset, tb | (uint64_t)value);
+@@ -582,6 +585,9 @@ static inline void _cpu_ppc_store_tbu(CPUPPCState *env, uint32_t value)
+     int64_t clock = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     uint64_t tb;
+
++    if (tb_env->flags & PPC_TIMER_TB_FOLLOWER) {
++        return;
++    }
+     tb = cpu_ppc_get_tb(tb_env, clock, tb_env->tb_offset);
+     tb &= 0x00000000FFFFFFFFULL;
+     cpu_ppc_store_tb(tb_env, clock, &tb_env->tb_offset,
+diff --git a/include/hw/ppc/ppc.h b/include/hw/ppc/ppc.h
+index 56e1db8..2735c04 100644
+--- a/include/hw/ppc/ppc.h
++++ b/include/hw/ppc/ppc.h
+@@ -54,6 +54,7 @@ struct ppc_tb_t {
+                                                * the most significant bit is 1.
+                                                */
+ #define PPC_TIMER_PPE                (1 << 5) /* Enable PPE support */
++#define PPC_TIMER_TB_FOLLOWER        (1 << 6) /* Inherit TB at CPU release */
+
+ uint64_t cpu_ppc_get_tb(ppc_tb_t *tb_env, uint64_t vmclk, int64_t tb_offset);
+ void cpu_ppc_tb_init(CPUPPCState *env, uint32_t freq);
