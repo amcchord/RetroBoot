@@ -451,7 +451,7 @@ class Profiles(unittest.TestCase):
                     args = build_argv(m, settings, self.paths, None)
                     self.assertEqual("x-yuv16-aperture-view=on" in " ".join(args), expected)
 
-    def test_depth_memory_requires_exact_tiger_and_coherent_runtime(self):
+    def test_depth_memory_requires_exact_panther_or_tiger_and_coherent_runtime(self):
         from retroboot import osx_graphics
         m = self.mac()
         manifest_path = self.pkg / "manifest.json"
@@ -467,7 +467,10 @@ class Profiles(unittest.TestCase):
                     ("macosx-10.4", "8S165", False, True, False),
                     ("macosx-10.4", "8S165", True, False, False),
                     ("macosx-10.4", "8S164", True, True, False),
-                    ("macosx-10.3", "7W98", True, True, False),
+                    ("macosx-10.3", "7W98", True, True, True),
+                    ("macosx-10.3", "7W98", True, False, False),
+                    ("macosx-10.3", "7W98", False, True, False),
+                    ("macosx-10.3", "7W97", True, True, False),
                     ("macosx-10.2", "6R73", True, True, False)):
                 with self.subTest(profile=profile, build=build, capability=capability,
                                   coherent=coherent):

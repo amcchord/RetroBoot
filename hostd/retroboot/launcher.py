@@ -96,12 +96,14 @@ def valid_osx_egl_selection(spec: dict) -> bool:
                         ("x-coherent-vram", "on"), ("x-i8-byte-order", "on")):
         if [x for x in options if x.startswith(name + "=")] != [name + "=" + value]:
             return False
+    depth = [x for x in options if x.startswith("x-depth-memory=")]
+    if depth and (depth != ["x-depth-memory=on"] or osx_graphics.DEPTH_MEMORY_FEATURE not in features):
+        return False
     selective = [x for x in options if x.startswith("x-selective-2d-sync=")]
     if selective:
         if selective != ["x-selective-2d-sync=on"] or \
                 (spec.get("guest_os"), spec.get("os_build")) != ("macosx-10.4", "8S165") or \
-                not {osx_graphics.SELECTIVE_2D_FEATURE, osx_graphics.DEPTH_MEMORY_FEATURE}.issubset(features) or \
-                [x for x in options if x.startswith("x-depth-memory=")] != ["x-depth-memory=on"]:
+                osx_graphics.SELECTIVE_2D_FEATURE not in features or not depth:
             return False
     ram_source = [x for x in options if x.startswith("x-selective-2d-ram=")]
     if ram_source:

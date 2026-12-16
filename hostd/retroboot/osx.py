@@ -299,10 +299,10 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
             # This separate capability qualifies packed-YUV sources in ordinary
             # RAM. Its explicit endian handling is independent of selective 2D.
             device += ",x-yuv-ram-byte-order=on"
-        if machine.guest_os == "macosx-10.4" and tested_build and \
+        if machine.guest_os in ("macosx-10.3", "macosx-10.4") and tested_build and \
                 DEPTH_MEMORY_FEATURE in features and COHERENT_FEATURE in features:
-            # Shared physical depth memory requires the qualified guest,
-            # coherent apertures and the separately verified renderer API.
+            # Panther Chess needs shared depth across render targets.
+            # Keep the selective 2D synchronization policy Tiger-only.
             device += ",x-depth-memory=on"
         if machine.guest_os == "macosx-10.4" and tested_build and \
                 {SELECTIVE_2D_FEATURE, COHERENT_FEATURE, DEPTH_MEMORY_FEATURE}.issubset(features):
