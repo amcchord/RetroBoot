@@ -185,7 +185,9 @@ class RadeonCard:
             "-qtest", f"tcp:127.0.0.1:{port}", "-qtest-log", os.devnull,
         ], env)
         self.sock, _ = self.listener.accept()
-        self.sock.settimeout(30)
+        # The 3,000-draw eviction batch can take over 30 seconds under
+        # ARM user-mode emulation. The outer verifier still bounds the test.
+        self.sock.settimeout(120)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.stream = self.sock.makefile("rwb", buffering=0)
 
