@@ -1,0 +1,194 @@
+Export a named second NuBus console. Dual Quadras route signed desktop
+coordinates through ADB because the tablet follows only the main device.
+
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -22,6 +22,7 @@
+ #include <sys/un.h>
+
+ #include "qapi/error.h"
++#include "exec/cpu-common.h"
+ #include "qemu/cutils.h"
+ #include "qemu/error-report.h"
+ #include "qemu/main-loop.h"
+@@ -147,6 +148,15 @@
+     char *socket_path;
+     int fd;
+     QEMUTimer *connect_timer;
++    /* Two-card Quadra only. Preserve press/move/release ordering while
++     * converting absolute input to a sequence of ADB reports. */
++    QEMUTimer *adb_timer;
++    struct {
++        RBDPair pair;
++        bool button;
++    } adb_queue[16];
++    unsigned adb_count;
++    unsigned adb_steps;
+     bool waiting_logged;
+     uint32_t interval_ms;
+     int64_t start_ms;
+@@ -823,6 +833,10 @@
+     QemuConsole *con = rbd->dcl.con;
+     unsigned i;
+
++    if (rbd->adb_timer) {
++        timer_del(rbd->adb_timer);
++        rbd->adb_count = rbd->adb_steps = 0;
++    }
+     qkbd_state_lift_all_keys(rbd->kbd);
+     if (rbd->buttons_down) {
+         for (i = 0; i < ARRAY_SIZE(rbd_buttons); i++) {
+@@ -899,6 +913,70 @@
+     qemu_input_event_sync();
+ }
+
++/* The NuBus tablet maps only the main device. Read the classic Mac Mouse
++ * Point (two signed big-endian global coordinates) to account for guest
++ * acceleration, edge clipping and local mouse input. Never write guest RAM.
++ * Give up on a stalled guest or unreachable location after a bounded wait. */
++static int rbd_adb_step(int distance)
++{
++    return distance ? CLAMP((distance + (distance > 0 ? 1 : -1)) / 2,
++                            -52, 52) : 0;
++}
++
++static void rbd_adb_tick(void *opaque)
++{
++    RetroBootDisplay *rbd = opaque;
++    int64_t now = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
++
++    if (!rbd->adb_count) {
++        return;
++    }
++    RBDPair pair = rbd->adb_queue[0].pair;
++    if (rbd->adb_queue[0].button) {
++        rbd_button(rbd, pair.a, pair.b != 0);
++    } else {
++        uint16_t point[2];
++        int dx, dy;
++
++        cpu_physical_memory_read(0x830, point, sizeof(point));
++        dx = (int16_t)pair.a - (int16_t)be16_to_cpu(point[1]);
++        dy = (int16_t)pair.b - (int16_t)be16_to_cpu(point[0]);
++        if ((dx || dy) && ++rbd->adb_steps <= 96) {
++            rbd_pointer_rel(rbd, rbd_adb_step(dx), rbd_adb_step(dy));
++            timer_mod(rbd->adb_timer, now + 22);
++            return;
++        }
++    }
++    rbd->adb_steps = 0;
++    rbd->adb_count--;
++    memmove(rbd->adb_queue, rbd->adb_queue + 1,
++            rbd->adb_count * sizeof(rbd->adb_queue[0]));
++    timer_mod(rbd->adb_timer, now + 22);
++}
++
++static void rbd_adb_enqueue(RetroBootDisplay *rbd, RBDPair pair, bool button)
++{
++    unsigned i = rbd->adb_count;
++
++    if (!button && i && !rbd->adb_queue[i - 1].button) {
++        rbd->adb_queue[i - 1].pair = pair;
++        if (i == 1) {
++            rbd->adb_steps = 0;
++        }
++        return;
++    }
++    if (i == ARRAY_SIZE(rbd->adb_queue)) {
++        rbd_release_all(rbd);
++        return;
++    }
++    rbd->adb_queue[i].pair = pair;
++    rbd->adb_queue[i].button = button;
++    rbd->adb_count++;
++    if (!timer_pending(rbd->adb_timer)) {
++        rbd_adb_tick(rbd);
++    }
++}
++
+ static void rbd_key(RetroBootDisplay *rbd, uint32_t qcode, bool down)
+ {
+     if (qcode == Q_KEY_CODE_UNMAPPED || qcode >= Q_KEY_CODE__MAX) {
+@@ -997,6 +1075,16 @@
+         }
+         memcpy(&pair, payload, sizeof(pair));
+         rbd_active(rbd);
++        if (rbd->adb_count) {
++            /* Local mouse takes over. Finish any pending button changes. */
++            for (unsigned i = 0; i < rbd->adb_count; i++) {
++                if (rbd->adb_queue[i].button) {
++                    RBDPair b = rbd->adb_queue[i].pair;
++                    rbd_button(rbd, b.a, b.b != 0);
++                }
++            }
++            rbd->adb_count = rbd->adb_steps = 0;
++        }
+         rbd_pointer_rel(rbd, (int32_t)pair.a, (int32_t)pair.b);
+         return;
+     }
+@@ -1027,6 +1115,11 @@
+     if (hdr.type != RBD_MSG_REFRESH_RATE) {
+         rbd_active(rbd);
+     }
++    if (rbd->adb_timer && (hdr.type == RBD_MSG_POINTER_ABS ||
++                           hdr.type == RBD_MSG_BUTTON)) {
++        rbd_adb_enqueue(rbd, pair, hdr.type == RBD_MSG_BUTTON);
++        return;
++    }
+     switch (hdr.type) {
+     case RBD_MSG_KEY:
+         rbd_key(rbd, pair.a, pair.b != 0);
+@@ -1284,11 +1377,10 @@
+     .dpy_cursor_define    = rbd_cursor_define,
+ };
+
+-static void rbd_display_init(DisplayState *ds, DisplayOptions *opts)
++static void rbd_attach(DisplayOptions *opts, QemuConsole *con,
++                       const char *path, bool dual)
+ {
+     RetroBootDisplay *rbd;
+-    const char *path = opts->u.retroboot.socket;
+-    QemuConsole *con;
+
+     if (!path || !*path) {
+         error_report("-display retroboot requires socket=PATH");
+@@ -1298,7 +1390,6 @@
+         error_report("retroboot: socket path is too long: %s", path);
+         exit(1);
+     }
+-    con = qemu_console_lookup_default();
+     if (!con || !qemu_console_is_graphic(con)) {
+         error_report("retroboot: no graphical console to present");
+         exit(1);
+@@ -1318,6 +1409,9 @@
+ #ifdef CONFIG_TCG
+     rbd->icount_at_start = icount_enabled();
+ #endif
++    if (dual) {
++        rbd->adb_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, rbd_adb_tick, rbd);
++    }
+     rbd->kbd = qkbd_state_init(con);
+     rbd->dcl.ops = &rbd_dcl_ops;
+     rbd->dcl.con = con;
+@@ -1331,6 +1425,20 @@
+     rbd_try_connect(rbd);
+ }
+
++static void rbd_display_init(DisplayState *ds, DisplayOptions *opts)
++{
++    QemuConsole *primary = qemu_console_lookup_default();
++    QemuConsole *second;
++
++    second = qemu_console_lookup_by_device_name("rb-second", 0, NULL);
++    rbd_attach(opts, primary, opts->u.retroboot.socket,
++               second && second != primary);
++    if (second && second != primary) {
++        g_autofree char *path = g_strconcat(opts->u.retroboot.socket, ".2", NULL);
++        rbd_attach(opts, second, path, false);
++    }
++}
++
+ static QemuDisplay qemu_display_retroboot = {
+     .type = DISPLAY_TYPE_RETROBOOT,
+     .init = rbd_display_init,

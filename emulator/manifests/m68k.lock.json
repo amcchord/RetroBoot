@@ -362,6 +362,15 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-second-console.patch",
+      "sha256": "4f7c0f5fc345f7718eacf43093e1143f7d3478c768c15ded256c0721ccb8f2be",
+      "shared_with_ppc": false,
+      "purpose": "Export a second NuBus display over a separate presenter connection",
+      "files": [
+        "ui/retroboot.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-q800-adb-idle.patch",
       "sha256": "1cc2f8c3bc4c351b47fa2b2b22d2a325597961bc029919a1a6d7782f0bfda285",
       "shared_with_ppc": false,
@@ -500,6 +509,7 @@
   },
   "excluded_ppc_patches": {},
   "feature_patches": {
+    "display-second-console": "retroboot-second-console.patch",
     "q800-restart-reset": "retroboot-q800-restart-reset.patch",
     "tcg-notdirty-fast": "retroboot-tcg-notdirty-fast.patch",
     "nubus-qfb-vbl-sync": "retroboot-qfb-vbl-sync.patch",
