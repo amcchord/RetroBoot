@@ -1,4 +1,8 @@
-# Windows 95 and 98 Deluxe builders
+# Windows image tools
+
+For Windows 3.11, 95 and 98 SE, see [wheel helper builds and image staging](wheel/README.md). Run that step on each completed Base and Deluxe image before packaging it.
+
+## Windows 95 and 98 Deluxe builders
 
 These tools stage software on an existing RetroBoot Windows base image, automate installers and audit launches. They also create the Quake II Test shortcuts with the 3dfx OpenGL driver and volume set to 0.5. Each builder runs as a separate script with its own QEMU helper.
 
