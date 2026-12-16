@@ -1,10 +1,8 @@
 # Installing RetroBoot
 
-Turn a spare x86-64 PC, Intel Mac, or Raspberry Pi into a classic Macintosh, Apple Pippin, or Windows PC appliance in three simple steps: download, flash to USB or microSD, and choose **Kids & Family Mega Deluxe v7**, **Clean Mac OS 9.2.2**, or **Windows 3.11 / 95 / 98**.
+You can finish setup on the computer itself. Connect to the Internet for downloads, plug in a USB disk with a RetroBoot archive, or install RetroBoot and add a system later. A dedicated Raspberry Pi image starts directly from its card.
 
-All **29 ready-to-run Macs** plus **Windows 3.11 / 95 / 98** editions are built into RetroBoot's catalog—no extra setup is required.
-
-> **Hardware notes.** Verified in Proxmox VMs (UEFI and legacy BIOS) and tested on physical mini PCs, laptops, and Raspberry Pi 4/5/Zero 2 W boards.
+This guide shows the setup screens in this source tree. The 7.2.3 installer shows Display and Network as separate steps.
 
 ## Quick 3-step overview
 
@@ -16,7 +14,7 @@ All **29 ready-to-run Macs** plus **Windows 3.11 / 95 / 98** editions are built 
    - **Windows Rufus tip:** When Rufus prompts for image mode, always select **Write in DD Image mode** (ISO mode breaks dual UEFI/BIOS boot and the `RBINSTEFI` setup folder).
    - **macOS popup warning:** Right after flashing finishes, macOS may say *"The disk you inserted was not readable by this computer."* Always click **Ignore** (or **Eject**) — **never click Initialize**, or it will erase the card/USB stick.
    - **Raspberry Pi Imager OS Customisation:** Our `rpi-imager.json` feed disables Imager's OS customisation prompts automatically (`"init_format": ""`). If flashing a custom `.img.xz` manually, decline OS customisation so `cmdline.txt` isn't modified.
-3. **Boot & pick your Mac:** Start the computer from your flashed USB stick/SD card (F12/F11/F8/Esc on PCs; Option/Alt on Intel Macs; insert SD and power on for Raspberry Pi).
+3. **Boot & choose a system:** Start the computer from your flashed USB stick/SD card (F12/F11/F8/Esc on PCs; Option/Alt on Intel Macs; insert SD and power on for Raspberry Pi).
 
 > **Important for Windows PCs (BitLocker Recovery Key):** Before turning off **Secure Boot** in your PC's BIOS/UEFI setup or wiping an internal drive, sign in at `https://aka.ms/myrecoverykey` on your phone or another device and save your **BitLocker Recovery Key**. Disabling Secure Boot triggers BitLocker recovery if you ever switch back to Windows. RetroBoot also flags encrypted drives as **`Windows (encrypted)`** before erasing.
 
@@ -38,7 +36,7 @@ Nothing is erased until you explicitly confirm. **Shut Down** turns the computer
 
 ### 2. Hardware check & Wi-Fi
 
-RetroBoot checks the display, keyboard, disks, and network, naming your Wi-Fi adapter if present. While offline, click the **Wi-Fi…** button right in the installer to join your wireless network (any network joined during install carries over automatically to the installed system).
+RetroBoot checks the display, keyboard, disks, and network, naming your Wi-Fi adapter if present. Use **Wi-Fi…** if available. A network you join carries over after installation. If no writable disk appears, connect one with at least 8 GiB and choose **Check Again**.
 
 <img src="../images/manual/installer-hardware.png" width="548" alt="Hardware Check: This computer is ready. Back / Check Again / Continue">
 
@@ -50,52 +48,29 @@ Choose your destination drive. The installer's own USB stick, read-only media, a
 
 If the chosen disk already holds RetroBoot, the installer offers **Update** instead, preserving your Macs, documents, checkpoints, and settings ([Software Update](software-update.md#updating-with-the-installer-usb-disk)).
 
-On erase confirmation, **Cancel** is always the default safe button:
+Check the model, capacity, contents and serial number ending when shown. If two disks look alike, disconnect the one you want to keep and rescan. **Cancel** is the default. **Erase and Continue** takes you to system selection. The installer waits for a second confirmation before writing.
 
-<img src="../images/manual/installer-erase.png" width="428" alt="Erase disk confirmation alert with Cancel as the default button">
+<img src="../images/manual/installer-erase.png" width="428" alt="Erase confirmation with the disk model, capacity and serial number ending">
 
 ### 4. Choose the systems to install
 
-**Choose Systems to Install** lists compatible Macs and Windows PCs by operating system from the built-in RetroBoot catalog (plus any **Image Servers…** or **USB disk** archives you add). Right near the top you can choose between **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (126 unique titles across 8 tabs in a 4-row Launcher with focused productivity/audio apps, Color Oregon Trail, Kid Pix Studio Deluxe, Zoombinis, clean ACTION Menus™, GoMac Battery Monitor & 2-second bar delay, and on-demand Virtual CDs with 0 mounted at boot) or **Clean Mac OS 9.2.2**, or check multiple Macs and set **Starts first**.
+- **Mac OS 9.2.2 (Clean)** has a smaller download and a basic desktop. **Mega Deluxe** includes apps and games. Check the download size and space needed before continuing.
+- **Browse all** opens the full list. Choose a different system to replace the initial suggestion. Check more than one to install several and choose which **Starts first**. Review the selected systems before continuing. For Windows, read the license notice.
+- **Install RetroBoot Only…** lets you choose after restart. Use this for Pippin or when no download or USB archive is available.
 
-For Encarta 97 or 98, choose Windows 95 Deluxe or Windows 98 SE Deluxe respectively. Both editions include the encyclopedia on disk. To play LEGO Island, select **Windows 98 SE Deluxe** from the Internet catalog. The v5 download includes the sound fix. After Windows starts, open **Games → 3dfx 3D Games → LEGO Island**.
+<img src="../images/manual/installer-macs.png" width="586" alt="Mac editions with download sizes and the option to install RetroBoot alone">
 
-| Source | Where the system comes from |
-| --- | --- |
-| On this disc | Pre-bundled Macs in private custom installer images |
-| Internet | The built-in RetroBoot 29-Mac library (free, public HTTPS, SHA-256 verified) |
-| Image Servers… | Additional custom HTTPS catalogs (such as ClassicMac) |
-| USB disk | `.tar.gz` machine archives on an attached USB stick |
+### 5. Check the clock and review the disk
 
-<img src="../images/manual/installer-macs.png" width="586" alt="Choose Systems to Install lists available Macs, Image Servers and Install RetroBoot Only">
+Check the local time. Search for a city or select a region. Use **Display…** to preview another resolution or **Network…** to change connections. These are optional. Choose **Continue**, read the disk details again, then choose **Erase and Install** only if everything on that disk can be lost. **Back** is the default.
 
-If you want to set up the computer first and choose between **Classic Mac & Mac OS X**, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98** on first boot, choose **Install RetroBoot Only…**. Selecting **Mac OS X 10.4 Tiger** in the installer recommends **Power Mac G5 (`PowerMac7,3`) + ATI Radeon 9800** with a guided Copyright & ROM download walkthrough (**10.3.9 Panther** runs on Power Mac G4).
+<img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone with city search, Display and Network">
 
-### 5. Display & Time Zone
+### 6. Finish installation
 
-RetroBoot picks the largest integer pixel scale (`1×`–`4×`) that keeps the Mac screen at least 720 × 540. You can test another resolution with **Try Resolution** (auto-reverts in 14 seconds if not kept), then confirm your auto-detected city or pick another region in **Time Zone** (with a **Detect** button and live local time preview).
+Leave the computer on while RetroBoot copies files. **Stop Download** interrupts only the current transfer. The disk has already been erased. Reconnect and choose **Try Again** or **Skip** to finish without the failed system. Follow the instruction to remove or keep the installer media, then [start your system](first-start.md).
 
-<img src="../images/manual/installer-display.png" width="528" alt="Display check showing current resolution and pixel scale">
-
-<img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone selector with region filter and city search">
-
-### 6. Network & Web Access (optional)
-
-When connected, the installer's **Network** screen (matching **Network & Web Access** shown below) displays a local HTTPS URL, a 6-digit pairing code, a **QR code**, and the certificate SHA-256 fingerprint so you can monitor progress from a phone camera.
-
-<img src="../images/manual/panel-network-web-access.png" width="588" alt="Network and web access window showing local HTTPS URL, example pairing code, QR code, and certificate SHA-256 fingerprint">
-
-### 7. Install & Restart
-
-RetroBoot formats five partitions (`RBEFI` 256 MiB, `BIOSBOOT` 1 MiB, `RBROOT_A` 3 GiB, `RBROOT_B` 3 GiB for seamless OTA updates, and `RBDATA` XFS reflink for Macs, checkpoints, and `RetroBoot Share`) and shows live transfer speed and remaining time while copying and unpacking Macs. Every imported Mac automatically gets a golden **Fresh Install** checkpoint.
-
-<img src="../images/manual/installer-progress.png" width="520" alt="RetroBoot Installer progress showing partition setup, download speed, and remaining time">
-
-When installation completes, pull the USB stick out and click **Restart** to boot directly into your Mac Finder!
-
-<img src="../images/manual/installer-done.png" width="428" alt="RetroBoot is installed: remove installation media and restart">
-
-<img src="../images/manual/finder-mega-deluxe-v7.png" width="640" alt="Mac OS 9.2.2 Mega Deluxe v7 Finder with focused 4-row 8-tab Launcher and clean ACTION Menus">
+<img src="../images/manual/installer-done.png" width="428" alt="Restart instructions and the system that will start">
 
 ### Running in VirtualBox
 

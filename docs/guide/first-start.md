@@ -1,29 +1,22 @@
 # First start and setup
 
-On most installs, power-on plays your startup chime (when staged) and boots straight through the checkerboard to the Mac Finder using the Mac, display scale, and time zone you chose in the installer. This page covers setting up a fresh install with no Mac yet, how RetroBoot prepares disks, and changing controls later.
+If you chose a system in the installer, let it start. At a Mac desktop, open **File** and press **Escape**. On Windows 95 or 98, open **Start**. On Pippin, move the selection in the game list.
 
-## Unified OOBE: Choosing Mac, Apple Pippin, or Windows PC
+## First start without a system
 
-If you chose **Install RetroBoot Only…** or booted a fresh Raspberry Pi 4/5 card, first start opens RetroBoot Setup (`OobeWelcome` → `TimeZone` → `Set Up Mac, Pippin, or Windows`):
+After **Install RetroBoot Only…**, choose a system. The current installer saves your time zone, including UTC. With an older installer or a fresh Raspberry Pi card, you may see **Welcome to RetroBoot** first.
 
-<img src="../images/manual/oobe-choose-system.png" width="540" alt="RetroBoot Set Up Mac, Pippin, or Windows screen">
+1. If Welcome appears, join Wi-Fi or use Ethernet for downloads. With a USB archive or a preloaded system, choose **Continue Offline**. You can change the Command key and pair Bluetooth devices later.
+2. Check the clock if prompted. Select your city or search for a nearby city in the same time zone. On a Zero 2 W with preloaded Macs, select a disk and choose **Start Mac OS**.
+3. Select a system. Use **Tab** to move between controls, arrow keys to change the selection and **Space** to press the focused button. **Back** lets you change your mind.
 
-1. Configure **Wi-Fi / Network…**, **Bluetooth…** (including wireless game controllers), and your **Command key**, then confirm your auto-detected **Time Zone**.
-2. On the system chooser, select **Classic Mac & Mac OS X**, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98**:
-   - **Apple / Bandai Pippin:** Launches the 6-step Pippin wizard (Kinka 1.3 ROM, controllers, Archive.org Redump/non-Redump games). See [Chapter 13](../manual/13-apple-bandai-pippin.md).
-   - **Windows 3.11 / 95 / 98:** Confirms the copyright notice, installs your chosen Windows Base or Deluxe edition, and automatically switches the local panel and Web UI into the Windows 98 theme. See [Chapter 14](../manual/14-windows-311-95-98.md).
-   - **Classic Mac & Mac OS X:** Choose **The Internet** (built-in **29-Mac library**—free, HTTPS SHA-256 verified) or **A USB disk** (to import `.tar.gz` archives).
-3. In **Download a System**, pick right from the featured choices at the top:
-   - **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** (*Kid Pix Studio Deluxe*, *Zoombinis*, Color *The Oregon Trail* v1.2, and 126 curated titles).
-   - **Clean Mac OS 9.2.2** (fast, clean Mac OS 9.2.2 ready for your own software).
-   - Or browse all **29 Mac editions** (68k System 7.5.5 / 8.1 including **8.1 Mega Deluxe**, Deluxe, SuperDeluxe, and Mac OS X Jaguar/Panther on Power Mac G4 plus **10.4 Tiger** on PCs—recommending **Power Mac G5 `PowerMac7,3` + ATI Radeon 9800** with a guided Copyright & ROM walkthrough for Tiger).
-4. RetroBoot downloads, verifies SHA-256, prepares the disk, creates an automatic **"Fresh Install"** checkpoint, and offers **Start Mac OS**.
+<img src="../images/manual/oobe-choose-system.png" width="540" alt="Set Up Mac, PC or Pippin with local network and USB options">
 
-<img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac G5 and ATI Radeon 9800 recommendation for Mac OS X 10.4 Tiger">
+- **Classic Mac & Mac OS X** opens the download list. Pick a smaller clean edition or a Deluxe edition with apps. For a local archive, choose **USB Disk…** with Mac highlighted. If you see a source screen on an older release, choose **The Internet** or **A USB disk**.
+- [Classic Windows PC](../manual/14-windows-311-95-98.md) offers Base and Deluxe editions after the software notice. Use a blank disk only if you have your own installation media.
+- [Apple / Bandai Pippin](../manual/13-apple-bandai-pippin.md) guides you through the startup ROM, controls and games.
 
-<img src="../images/manual/installer-timezone.png" width="548" alt="Time Zone selector with region popup and city search">
-
-<img src="../images/manual/installer-done.png" width="428" alt="Setup complete dialog offering Start Mac OS">
+If the catalog fails, use **Network…** and **Try Again**. After **Stop Download**, select the same edition and choose **Resume** when available. Wait for verification and disk preparation to finish before starting the system.
 
 ## What RetroBoot does to a new Mac disk
 

@@ -56,7 +56,7 @@ Versions before 0.3.0 can't install updates by themselves. If you go back to one
 Computers that still run RetroBoot 0.2, or whose RetroBoot can't update itself, are updated with the installer:
 
 1. Start the computer from the RetroBoot installer USB disk.
-2. Choose the computer's disk. Because it already has RetroBoot, the installer offers **Update** (keeps Mac OS, documents and settings) next to **Erase and Install…**.
+2. Check the model, capacity and serial number ending when shown. Choose the computer's disk. Because it already has RetroBoot, the installer offers **Update** (keeps Mac OS, documents and settings) next to **Erase and Install…**.
 3. Choose **Update**, wait for “RetroBoot is updated.”, remove the USB disk and click **Restart**.
 
 The installer only updates a disk it recognizes as RetroBoot. Anything else is left alone and the installer says so.
