@@ -67,6 +67,7 @@ for name, script, extra in [
     ('native_flash', root/'emulator/tests/qtest_macosx_flash.py', ['--firmware',str(p/'share/qemu'),'--seed-file',str(p/'share/qemu/macosx-flash-seed.img')]),
     ('agp_dma',root/'research/gfx/tests/qtest_agp.py',['--support',str(p/'share/qemu')]),
     ('aic_pci_dma',root/'research/gfx/tests/qtest_aic.py',['--support',str(p/'share/qemu')]),
+    ('r100_copy',root/'research/gfx/tests/qtest_r100_copy.py',['--support',str(p/'share/qemu')]),
     ('mc_2d_upload',root/'research/gfx/tests/qtest_mc2d.py',['--support',str(p/'share/qemu')]),
     ('coherent_vram',root/'research/gfx/tests/qtest_coherent_vram.py',['--support',str(p/'share/qemu'),'--coherent']),
     ('clipping_default',root/'research/gfx/tests/qtest_coherent_vram.py',['--support',str(p/'share/qemu')]),

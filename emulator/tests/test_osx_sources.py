@@ -85,7 +85,7 @@ class OSXSourceContract(unittest.TestCase):
         self.assertEqual(qemu['debian_patch_sha256'], qemu['archives'][2]['sha256'])
         self.assertEqual(qemu['debian_dsc_sha256'], qemu['archives'][0]['sha256'])
         self.assertTrue(all(x['bytes'] > 0 and x['url'].startswith('https://deb.debian.org/debian/pool/main/q/qemu/') for x in qemu['archives']))
-        self.assertEqual(LOCK.get('package_revision'), 'c19')
+        self.assertEqual(LOCK.get('package_revision'), 'c20')
         self.assertIn('macosx-macio-ide-srst-complete-1', LOCK['features'])
         self.assertTrue({'macosx-runtime-1', 'macosx-qemu-10.0-1', 'macosx-nvram-flash-1', 'macosx-ati-texture-eviction-1'} <= set(LOCK['features']))
         classic = (ROOT / 'emulator/scripts/package_manifest.py').read_text()
@@ -96,7 +96,12 @@ class OSXSourceContract(unittest.TestCase):
     def test_layered_eviction_patch_and_qtest(self) -> None:
         patches = LOCK.get('patches', [])
         self.assertEqual([p['path'] for p in patches], [
-            'emulator/osx/classicmac-texture-eviction-qemu10.patch', PREPARE.MACIO_SRST_PATCH])
+            'emulator/osx/classicmac-texture-eviction-qemu10.patch',
+            'emulator/osx/r100-copy.patch', PREPARE.MACIO_SRST_PATCH])
+        copy = patches[1]
+        self.assertEqual(copy['files'], ['hw/display/ati_2d.c'])
+        self.assertEqual(hashlib.sha256((ROOT / copy['path']).read_bytes()).hexdigest(), copy['sha256'])
+        self.assertIn('qtest_r100_copy.py', (ROOT / 'emulator/scripts/verify_osx_package.py').read_text())
         patch_path = ROOT / patches[0]['path']
         self.assertTrue(patch_path.exists())
         self.assertEqual(hashlib.sha256(patch_path.read_bytes()).hexdigest(), patches[0]['sha256'])

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "flavor": "macosx-qemu10",
-  "package_revision": "c19",
+  "package_revision": "c20",
   "qemu": {
     "version": "10.0.13",
     "tag": "v10.0.13",
@@ -94,6 +94,14 @@
         "hw/display/ati_3d.h",
         "hw/display/ati_glr.c",
         "hw/display/ati_int.h"
+      ]
+    },
+    {
+      "path": "emulator/osx/r100-copy.patch",
+      "sha256": "590862543c132d8d1961696c368e15c318dbdb3fb6390aec77201414788e762d",
+      "purpose": "Preserve aliased R100 blits and copy unmasked staged color rows directly",
+      "files": [
+        "hw/display/ati_2d.c"
       ]
     },
     {
