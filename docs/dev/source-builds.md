@@ -63,6 +63,28 @@ The two diskless tests check delayed keyboard reads and startup timing across re
 
 The Mac OS X package verifier also uses NumPy and Mesa EGL, GLES and DRI. On Debian install `python3-numpy libegl1 libgles2 libgl1-mesa-dri`. Run the verifier from a disposable directory with absolute paths to the script and package. It writes device test logs to the current directory. Use a short temporary directory such as `/tmp` for the emulator sockets.
 
+### Check Mac OS X graphics
+
+Use the [7.2.3 guest matrix](7.2.3-testing.md#mac-os-x) as the starting point. The G4 package verifier includes the R100 copy regression test. Run it separately on a built package with the following commands.
+
+```sh
+pkg="$PWD/output/canonical-c20"
+python3 research/gfx/tests/qtest_r100_copy.py \
+  --qemu "$pkg/bin/qemu-system-ppc" --support "$pkg/share/qemu"
+python3 research/gfx/tests/qtest_r100_copy.py --benchmark \
+  --qemu "$pkg/bin/qemu-system-ppc" --support "$pkg/share/qemu"
+```
+
+The first command checks clipped HOST_DATA uploads across 32 rows, aliased offsets, different row pitches and unchanged padding. The second times 64 staged 1024 × 768 uploads after four warmups. It includes the qtest register round trip. Alternate runs with the 7.2.3 G4 package on the same builder. This measures one 2D operation. Measure guest frame rate separately.
+
+For each guest, start with a disposable disk and fresh copy of its startup memory. Record the emulator revision, card, driver build, CPU count, active mode, host renderer and concurrent load.
+
+1. Wait for Finder. Open a window with Command-N, check its contents, close with Command-W and repeat. Measure from sending N to the first changed window pixels. Exclude automatic startup windows. Record timeouts.
+2. On Panther and both Tiger editions, check the guest renderer, accelerated pixel format and Quartz Extreme independently. Confirm host hardware rendering and increasing draw counters. Compare Tiger on Standard VGA. Check texture, blend and depth pixels, then open Chess and check the board, all pieces and a move.
+3. Use Displays to change resolution and return. Check the active framebuffer dimensions, redraw and pointer alignment after each switch. Exercise both 800 × 600 and 1024 × 768 where available.
+4. In QuickTime Player, inspect a paused frame before playing a known 30 fps clip with numbered frames, reference colors and stereo audio. Report the number of distinct frames observed, invalid samples, frame intervals, emulator CPU seconds per elapsed second and audio gaps. Count display event sequence gaps separately. Sampling can miss frames and a guest gamma table can change output colors.
+5. Shut down from the guest. Require a guest-requested shutdown event and emulator exit. A dialog alone does not establish a clean shutdown.
+
 ## Test Windows 98 game audio
 
 Run the simulated WinMM driver with a native C compiler. The test plays a known ramp through the production mixer and checks stereo samples and cursor positions across 180 single and double AudioPCI buffer completions.
