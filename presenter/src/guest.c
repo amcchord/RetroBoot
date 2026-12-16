@@ -443,8 +443,11 @@ static void accept_ready(void *data, int fd, uint32_t events)
         rb_guest_disconnect(g, "replaced by new connection");
     struct ucred cred;
     socklen_t cl = sizeof cred;
-    if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &cl) == 0)
+    g->peer_pid = 0;
+    if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &cl) == 0) {
+        g->peer_pid = cred.pid;
         rb_log("guest: connection from pid %d uid %d", cred.pid, cred.uid);
+    }
     g->fd = c;
     g->watch = rb_loop_watch(g->loop, c, EPOLLIN, guest_ready, g);
     if (!g->watch) {

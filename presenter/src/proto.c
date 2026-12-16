@@ -257,6 +257,46 @@ int rb_parse_display_config(const cJSON *req, struct rb_display_req *out, char *
             out->host_refresh = v[2];
         }
     }
+    const cJSON *port = cJSON_GetObjectItemCaseSensitive(req, "main_port");
+    if (port) {
+        if (!cJSON_IsString(port) || !port->valuestring[0] || strlen(port->valuestring) >= sizeof out->main_port) {
+            snprintf(err, errlen, "invalid main connector");
+            return -1;
+        }
+        strcpy(out->main_port, port->valuestring);
+    }
+    const cJSON *sm = cJSON_GetObjectItemCaseSensitive(req, "second_mode");
+    if (sm) {
+        out->has_second_mode = true;
+        if (!cJSON_IsNull(sm) && (int_pair(sm, 3, out->second_mode) < 0 || out->second_mode[0] < 320 ||
+                                   out->second_mode[1] < 200 || out->second_mode[2] < 1)) {
+            snprintf(err, errlen, "invalid second display mode");
+            return -1;
+        }
+    }
+    const cJSON *ss = cJSON_GetObjectItemCaseSensitive(req, "second_scaling");
+    if (ss) {
+        if (!cJSON_IsString(ss) || (strcmp(ss->valuestring, "fit") && strcmp(ss->valuestring, "integer"))) {
+            snprintf(err, errlen, "invalid second screen scaling");
+            return -1;
+        }
+        out->has_second_scaling = true;
+        out->second_scaling = !strcmp(ss->valuestring, "fit") ? RB_SCALING_FIT : RB_SCALING_INTEGER;
+    }
+    const cJSON *arr = cJSON_GetObjectItemCaseSensitive(req, "arrangement");
+    if (arr) {
+        static const char *const positions[] = {"left", "right", "above", "below"};
+        for (int i = RB_LEFT; cJSON_IsString(arr) && i <= RB_BELOW; i++) {
+            if (!strcmp(arr->valuestring, positions[i])) {
+                out->arrangement = i;
+                out->has_arrangement = true;
+            }
+        }
+        if (!out->has_arrangement) {
+            snprintf(err, errlen, "invalid second screen position");
+            return -1;
+        }
+    }
     const cJSON *pr = cJSON_GetObjectItemCaseSensitive(req, "primary");
     if (pr) {
         if (!cJSON_IsString(pr) || (strcmp(pr->valuestring, "internal") && strcmp(pr->valuestring, "external"))) {
