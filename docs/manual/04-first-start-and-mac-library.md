@@ -116,7 +116,7 @@ When RetroBoot detects a battery, the installer, local panel and web catalog sta
 
 ## Complete 29-Mac Disk Library Reference
 
-All **29 ready-to-run Macs** in RetroBoot's built-in public catalog (`lab/catalogs/retroboot-public.json`) are free to download straight from First-Time Setup, **Download a System**, or Web **`#/storage` → Import from Catalog**—no account, password, or manual server configuration required. Every interface organizes the library by operating system group (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus `Apple / Bandai Pippin`) using plain-English hardware labels (`Compact Mac`, `Color 68k`, `Power Mac`, `Power Mac G5`).
+All **29 ready-to-run Macs** in RetroBoot’s [built-in catalog](https://mcchord.net/retroboot-downloads/catalog-7.3.json) are free to download straight from First-Time Setup, **Download a System**, or Web **`#/storage` → Import from Catalog**—no account, password, or manual server configuration required. Every interface organizes the library by operating system group (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, plus `Apple / Bandai Pippin`) using plain-English hardware labels (`Compact Mac`, `Color 68k`, `Power Mac`, `Power Mac G5`).
 
 - **Compact Mac (`compact68k` — `mac128k`, `mac512k`, `macplus`, `macse`, `macclassic`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, and **Gemini PDA**.
 - **Color 68k (`quadra800`):** Runs on **x86-64 PCs**, **Raspberry Pi 4/5**, **Raspberry Pi Zero 2 W**, and **Gemini PDA**.

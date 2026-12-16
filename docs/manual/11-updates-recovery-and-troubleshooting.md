@@ -2,11 +2,13 @@
 
 # Chapter 11 — Updates, Recovery, and Troubleshooting
 
-### Windows 95 and Windows 98 disks
+### Windows disks
 
-The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v2** or **Deluxe v2** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
+Update RetroBoot before importing new Windows disks. The six 7.3.0 downloads include the mouse wheel helper. For an existing Windows 3.11, 95 or 98 SE disk, [install the helper inside Windows](14-windows-311-95-98.md#existing-windows-installations). To use the new Windows 3.11 desktop sizes, install Base v2 or Deluxe v3 as a separate PC. Earlier disks keep their existing display driver.
 
-Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v5 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v5 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v3 for Encarta 97 or Windows 98 SE Deluxe v5 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
+The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
+
+Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v6 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v6 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v4 for Encarta 97 or Windows 98 SE Deluxe v6 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
 
 RetroBoot is built so that neither an update nor a frozen Mac OS can strand your computer or expose a Linux terminal. System updates write into a separate inactive system slot while Mac OS keeps running, disk repairs snapshot your disk first, and every failure produces a classic Platinum alert with a redacted evidence ID.
 
