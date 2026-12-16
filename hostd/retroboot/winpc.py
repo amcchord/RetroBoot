@@ -445,6 +445,11 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         # also need an OPL synthesizer, including when host playback is muted.
         args += ["-device", "adlib,audiodev=snd0"]
 
+    # Older packages still use only their native virtual mouse. With a
+    # receiver, the guest must explicitly poll before it owns the wheel.
+    if "rb-wheel-1" in feats:
+        args += ["-device", "rb-wheel"]
+
     # Pointer / USB (-M pc auto-attaches vmmouse when vmport=on; explicit -device vmmouse fails)
     if spec["supports_usb"]:
         args += ["-usb", "-device", "usb-tablet"]

@@ -4197,6 +4197,9 @@ static void on_scroll(void *data, double v120)
         p->wheel_acc = 0;
         return;
     }
+    /* A partial movement must not swallow the first reverse detent. */
+    if (p->guest_family == RB_FAMILY_WINPC && p->wheel_acc * v120 < 0)
+        p->wheel_acc = 0;
     p->wheel_acc += v120;
     send_pointer(p);
     while (p->wheel_acc >= 120.0 || p->wheel_acc <= -120.0) {
@@ -4215,7 +4218,10 @@ static void on_scroll_h(void *data, double h120)
         return;
     }
     touch_input(p);
-    if (p->diag.visible || p->scene == RB_SCENE_PANEL || !guest_routing(p) || !p->guest.px || !p->scroll_supported) {
+    /* Shift + wheel is a Mac convention. A sideways trackpad gesture
+     * must not press a modifier or scroll vertically on a PC. */
+    if (p->guest_family == RB_FAMILY_WINPC || p->diag.visible || p->scene == RB_SCENE_PANEL ||
+        !guest_routing(p) || !p->guest.px || !p->scroll_supported) {
         p->wheel_h_acc = 0;
         return;
     }

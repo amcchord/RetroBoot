@@ -112,7 +112,7 @@ def scene_input_flags(machine, *, usb_mouse: bool | None = None) -> dict[str, bo
     - ``absolute_pointer``: False allows relative movement when QEMU reports
       a relative mouse (OS X 10.2, Old World PPC, Compact 68k, Pippin, and
       Windows 3.11/95 before VMMouse is active).
-    - ``scroll_supported``: True for OS X and for New World PowerMac with USB
+    - ``scroll_supported``: True for Windows, OS X and for New World PowerMac with USB
       Overdrive (``usb_mouse`` not False); False on System 1-8.1 / 68k / Old World
       / Pippin so trackpad scroll never injects phantom Shift keypresses.
     - ``ctrl_right_click``: True on ADB-only Mac OS 8.0-8.6/9.x (Old World /
@@ -133,7 +133,7 @@ def scene_input_flags(machine, *, usb_mouse: bool | None = None) -> dict[str, bo
             # converts to deltas while QEMU reports a relative pointer.
             # Win98's separate USB tablet must keep absolute positioning.
             "absolute_pointer": prof == "win98",
-            "scroll_supported": prof in ("win95", "win98"),
+            "scroll_supported": True,
             "ctrl_right_click": False,
         }
     is_osx = bool(getattr(machine, "osx", False))

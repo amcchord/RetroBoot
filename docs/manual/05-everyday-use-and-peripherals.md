@@ -107,6 +107,8 @@ Classic Mac OS (System 7, Mac OS 8, and Mac OS 9) was designed around a low-DPI 
 
 ### USB Overdrive 1.4, Right-Click & Natural Scrolling
 
+For Windows 3.11, 95 and 98 SE, use the [Windows wheel helper](14-windows-311-95-98.md#mouse-wheel). Point at a document in the active window and turn the wheel or slide two fingers vertically. Sideways gestures do not send Shift to Windows.
+
 - **Right-click, middle-click & scroll wheel (`pointer.py`, `usboverdrive.py`):** Prepared Mac OS 8.5–9.2.2 disks on Power Mac G4 include registered **USB Overdrive 1.4**, and RetroBoot attaches a virtual `usb-mouse` (with `wheel-per-report=1`) alongside the virtio tablet:
   - **Right mouse button:** Sends **Control-click** to open Mac OS contextual menus.
   - **Scroll wheel:** Scrolls **3 lines per notch** (avoiding USB Overdrive's runaway acceleration mode).
@@ -304,7 +306,7 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
 | **Touch and hold** | Right-click (Control-click contextual menu; slide to choose an item). On the boot **checkerboard**, opens **Startup Details** (same as **Escape**) |
 | **Tap with two fingers** | Right-click (Control-click contextual menu) |
 | **Tap with three fingers** | Opens the **RetroBoot** Control Panel (ideal on keyboardless x86 tablets; on the preboot view, opens startup details) |
-| **Drag two fingers** | Scrolls the window under the pointer (requires USB Overdrive; also scrolls lists in the RetroBoot panel) |
+| **Drag two fingers** | Scrolls lists in the RetroBoot panel, supported Macs and Windows with the wheel helper |
 
 Unchecking **Touch gestures** turns touch into a plain single-button mouse (press, drag, release). Use **Touchscreen orientation** (`input.touch_transform`, applies live in **Keyboard & Mouse** and Web **Display & Input**) if touches land rotated or flipped relative to the display (`Standard`, `Swap X and Y`, `Flip horizontally`, `Flip vertically`, `Flip X and Y (180°)`, and rotated variants).
 
