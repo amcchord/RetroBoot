@@ -28,7 +28,7 @@ RetroBoot prepares the audio output stage (`ucm_prepare`, `hda_output_stage`, `v
 
 While Linux, audio, and the emulator initialize silently underneath the checkerboard, classic Mac OS guests show a **Happy Mac** sitting in the exact coordinates where Mac OS will draw its own startup icon (`presenter/src/startup.c`). Its screen displays a progress bar learned from your machine's recent startup timings (`LAUNCH_MS` / `startup.py`), advancing smoothly until Mac OS draws its first frame—then fading into the smiling Happy Mac in roughly a quarter of a second.
 
-- When starting a **Windows 3.11 / 95 / 98** PC (`winpc`), `rb-presenter` instead displays the **RetroBoot Modular BIOS v7.00PG** POST progress screen (`bios-post-60pct.png` / `bios-post-100pct.png` in [Chapter 14](14-windows-311-95-98.md)) while quiet SeaBIOS boots into Windows.
+- When starting a **Windows 3.11 / 95 / 98** PC (`winpc`), `rb-presenter` instead displays the **RetroBoot Modular BIOS v7.00PG** POST progress screen (`bios-post-60pct.png` / `bios-post-100pct.png` in [Chapter 14](14-windows-311-95-98.md)) while quiet SeaBIOS boots into Windows. For Windows 3.11 with the RetroBoot driver, open **Display & Sound → Monitor**, choose a desktop size and restart Windows. See [Windows desktop size](14-windows-311-95-98.md#windows-311-desktop-size).
 - To show a plain checkerboard without the progress bar on Classic Mac OS, uncheck **Show progress while Mac OS starts** in **Ctrl+Alt+Delete → Startup Disk** (`startup.progress_indicator`).
 - Mac OS X guests display Apple's own startup gray screen and spinner instead.
 

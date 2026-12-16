@@ -40,7 +40,7 @@ Use **Sharp** for pixel art. RetroBoot repeats whole pixels and reuses rows when
 
 On Windows 95 and 98, RetroBoot limits desktop requests to **2560 × 1600** in landscape and **1600 × 2560** in portrait. A stored **1×** setting on a 3840 × 2160 monitor uses **2×** for a 1920 × 1080 desktop. **Automatic** uses **4×** for a 960 × 540 desktop. These limits prevent crashes when Windows changes resolution. They leave the monitor resolution unchanged.
 
-For Windows 3.11 use Windows Setup to select a display driver. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
+On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. Scaling and monitor adjustments can be made while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
 
 Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input** in the Web UI) to configure how Mac pixels map onto your physical display (`hostd/retroboot/display.py`, `presenter/src/scale.c`):
 
@@ -157,7 +157,7 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
   - *Missing ATI software on older disks:* Clean `os922-full-v5` and later curated editions already include ATI's software. On older OS 9 disks (such as 9.2.1), add your Mac OS 9.2.1 CD image in **Storage & Media** and click **Install ATI Software…** on Web **Display & Input**.
 - **Mac OS X Panther & Tiger (`Quartz Extreme` & `OpenGL`):** On qualified x86-64 builds (`hostd/retroboot/osx_graphics.py`), **Mac OS X 10.3.9 Panther (`7W98`)** and **10.4.11 Tiger (`8S165`)** support hardware-accelerated **Quartz Extreme** and **OpenGL** through the emulated ATI Radeon. Desktop resolution is managed inside Mac OS X **System Preferences → Displays** (when `Best for this display` is selected, `osx_ati_screen` avoids sub-`1024×600` modes like `960×540` and defaults to `1024×768` or `800×600`). **Tiger Deluxe** enables ATI Radeon automatically on capable PCs.
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
-- **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses Cirrus VGA (`-vga cirrus`) in 2D. See [Chapter 14](14-windows-311-95-98.md).
+- **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses 2D graphics with Cirrus or standard VGA, depending on the installed driver. See [Chapter 14](14-windows-311-95-98.md).
 
 ### Host GPU Requirement (`EGL` / `GLES 3`), VirtualBox `VMSVGA` / `SVGA3D` & Diagnostics
 

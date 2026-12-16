@@ -1,6 +1,6 @@
 # Web management
 
-For a Windows startup disk, use **Start** to open a settings window. Use the arrow keys and Enter to select a command, or Esc to dismiss the menu. See [Windows controls](../manual/14-windows-311-95-98.md) for display and sound settings.
+For a Windows startup disk, use **Start** to open a settings window. Use the arrow keys and Enter to select a command, or Esc to dismiss the menu. On compatible Windows 3.11 disks, choose **Display & Input → Windows 3.11 desktop** and restart Windows. See [Windows controls](../manual/14-windows-311-95-98.md) for display and sound settings.
 
 When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).
 

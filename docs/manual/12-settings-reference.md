@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 76 Keys)
+## Settings Schema Reference (All 77 Keys)
 
-Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 76 settings keys (`72` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 77 settings keys (`73` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -38,7 +38,8 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
 | `display.pixel_scale` | Pixel size | `"auto"` | `"auto"`, `"1"`, `"2"`, `"3"`, `"4"` | Live | Integer pixel doubling (`1×`–`4×`). Scales whose resulting Mac screen falls below `640 × 480` (`512 × 384` for a 68k startup Mac) are disabled. Windows desktop requests are at least 640 pixels wide and limited to `2560 × 1600` in landscape or `1600 × 2560` in portrait. A stored scale the display can't use falls back to the nearest one it can. |
-| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size. The display helper handles desktop changes in all current Windows 95 and 98 catalog editions. Windows 3.11 and older disks without the helper use their own display controls. |
+| `display.guest_size` | Mac screen size | `"auto"` | `"auto"`, `"512x384"`, `"640x480"`, `"800x600"`, `"1024x768"`, `"1152x870"`, `"1280x1024"` | Live | `512x384` (Macintosh 12" RGB) is accepted only for a 68k startup Mac; another Mac with it stored uses `640 × 480`. On Mac OS X, sets the early startup screen size. The display helper handles desktop changes in all current Windows 95 and 98 catalog editions. Older disks without a compatible driver use their own display controls. |
+| `display.win311_size` | Windows 3.11 desktop | `"auto"` | `auto` (Match display), `640x480`, `800x600`, `1024x768`, `1152x870`, `1280x720`, `1280x800`, `1280x1024`, `1360x768`, `1440x900`, `1600x900`, `1600x1200`, `1680x1050`, `1920x1080`, `1920x1200`, `2560x1440`, `2560x1600`, `3200x1800`, `3440x1440`, `3840x2160`, `768x1024`, `1080x1920`, `2160x3840` | Windows restart | Requires the RetroBoot Win16 driver. Fixed sizes keep their orientation. [Automatic sizing and recovery](14-windows-311-95-98.md#windows-311-desktop-size). |
 | `display.scaling` | Scaling | `"integer"` | `"integer"` (Sharp, whole pixels), `"fit"` (Fill the screen, smooth) | Live | Scales the image on all families. Games may change guest resolution independently. |
 | `display.primary` | Main display | `"internal"` | `"internal"` (Built-in display), `"external"` (External display when connected) | Live | Requires `internal_display` capability (laptops/portable panels). |
 | `display.rotation` | Rotation | `"auto"` | `"auto"`, `"0"`, `"90"`, `"180"`, `"270"` | Live | Rotates the primary display (`90`/`270` give Mac OS a portrait screen). |

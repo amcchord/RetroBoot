@@ -15,7 +15,7 @@ Sources:
     presenter/ui/build-make/rbui-render (Apple Platinum + Iconfactory Copland via
     RBUI_ASSETS when --platinum-bundle is present, 960x540, checkerboard,
     --no-cursor) cropped to window bounds + 32 px checkerboard padding.
-  - Groups E and F (7 images each): local Windows panels/feedback and browser
+  - Groups E and F: local Windows panels/feedback and browser
     captures with synthetic guest data and the private Windows 98 icon bundle.
     Build the renderer with make -C presenter/ui before capturing group E.
 
@@ -1633,6 +1633,16 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
             doc = screens[name].doc()
             doc["theme"] = panel._doc_theme(screens[name])
             (doc_dir / f"{name}.json").write_text(json.dumps(doc), encoding="utf-8")
+        machine.guest_os = "win311"
+        machine.meta.pop("source", None)
+        machine.meta["template"] = {"guestOS": "win311", "win311Display": "rb-vbe-1"}
+        machine.name = "Windows 3.11 Deluxe"
+        app.settings.set_desired_and_applied({"display.win311_size": "800x600"})
+        screen = DisplaySound(panel)
+        screen.values["display.win311_size"] = "3840x2160"
+        doc = screen.doc()
+        doc["theme"] = panel._doc_theme(screen)
+        (doc_dir / "win311.json").write_text(json.dumps(doc), encoding="utf-8")
 
 
 def build_group_e(platinum_bundle: Path | None, win98_bundle: Path) -> None:
@@ -1645,8 +1655,8 @@ def build_group_e(platinum_bundle: Path | None, win98_bundle: Path) -> None:
     with tempfile.TemporaryDirectory(prefix="rb-manual-win98-") as td:
         doc_dir = Path(td)
         asyncio.run(generate_group_e_docs(doc_dir))
-        for name in GROUP_E_PANELS:
-            dst = OUT_DIR / f"win98-panel-{name}.png"
+        for name in (*GROUP_E_PANELS, "win311"):
+            dst = OUT_DIR / ("win311-panel-display.png" if name == "win311" else f"win98-panel-{name}.png")
             desc = json.loads(subprocess.check_output([
                 str(RBUI_RENDER), str(doc_dir / f"{name}.json"), str(dst),
                 "--size", "640x480", "--no-cursor", "--describe",
@@ -1682,9 +1692,10 @@ def verify_all(include_windows: bool = True) -> None:
         ]
     )
     if include_windows:
+        expected.append("win311-panel-display.png")
         expected += [f"win98-panel-{name}.png" for name in GROUP_E_PANELS]
         expected += ["win98-feedback-osd.png"] + [name for name, *_ in GROUP_F_SHOTS]
-    count = 64 if include_windows else 47
+    count = 65 if include_windows else 47
     assert len(expected) == count, f"Expected {count} outputs, got {len(expected)}"
     for name in expected:
         p = OUT_DIR / name

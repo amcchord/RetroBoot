@@ -35,6 +35,10 @@ Save any open documents and dismiss application alerts. If the Mac has just star
 
 Open **Screen** in a browser that was paired before startup. Choose **Recovery…** to check the guest state. If the browser needs a pairing code, reconnect a display and open **Network & Web Access** on the computer.
 
+### Windows 3.11 starts at the wrong size
+
+On a disk with the RetroBoot display driver, press **Ctrl+Alt+Delete** and open **Display & Sound → Monitor**. Choose **640 × 480** and restart Windows. You can also use **Display & Input** in a paired browser. If a previous startup never reached its requested size, RetroBoot tries VGA on the next start. A temporary VGA start leaves the saved size unchanged. For an older disk without the desktop list, use Windows Setup.
+
 ### Windows 98 shows a blinking cursor after sitting idle
 
 On older versions, Windows 98 SE can enter standby and fail to wake. If you can still use Windows, save your work and install RetroBoot 7.1.3 or later from **Software Update**. On a frozen desktop, press **Ctrl+Alt+Delete** to open RetroBoot. Try a normal restart first. Force Restart can lose unsaved changes.
