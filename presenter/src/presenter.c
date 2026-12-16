@@ -1595,7 +1595,9 @@ static void present(struct presenter *p)
     if (!rb_output_needs_flush(&p->out) || p->out.pending >= 0)
         return;
     uint64_t now = rb_mono_us();
-    if (p->damage_pending_us && pace_desktop(p)) {
+    /* A pointer-only commit also occupies the only flip slot. During
+     * motion, let the corresponding window update join that commit. */
+    if (pace_desktop(p)) {
         unsigned delay = rb_output_flip_delay_ms(&p->out, now);
         if (delay) {
             if (!rb_timer_armed(p->present_timer))
