@@ -1,4 +1,8 @@
-# Windows 95 and 98 Deluxe builders
+# Windows builders
+
+See [Windows 3.11](win311/README.md) for the display driver, Base and Deluxe image builder, and Entertainment Packs.
+
+## Windows 95 and 98 Deluxe builders
 
 These tools stage software on an existing RetroBoot Windows base image, automate installers and audit launches. They also create the Quake II Test shortcuts with the 3dfx OpenGL driver and volume set to 0.5. Each builder runs as a separate script with its own QEMU helper.
 
