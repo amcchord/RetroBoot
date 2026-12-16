@@ -103,6 +103,7 @@ foreach t : ['test_scale', 'test_content', 'test_keymap', 'test_proto', 'test_bo
 endforeach
 test('test_bootdiag', executable('test_bootdiag', 'tests/test_bootdiag.c', dependencies : app_dep,
      include_directories : src_inc, link_with : bootdiag_lib), suite : 'presenter')
+test('test_finder_drag', find_program('python3'), args : ['-B', files('tests/test_finder_drag.py')], suite : 'presenter')
 test('test_headless', find_program('python3'),
      args : ['-B', files('tests/test_headless.py'), presenter], suite : 'presenter')
 

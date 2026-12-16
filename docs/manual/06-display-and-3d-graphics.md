@@ -163,7 +163,7 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
 
 Check the active resolution in **System Preferences → Displays**. In Tiger, open **System Profiler → Graphics/Displays** to check the graphics card and **Quartz Extreme** status. A Mac can start at a different resolution from the one you requested.
 
-When you drag a window on a single, unrotated 50–75 Hz display with page flipping, RetroBoot can sample the Mac desktop more often and use newer pixels for the next refresh. This happens automatically with Standard and ATI graphics. To check local response, drag the same Finder window on the connected display with **Remote Screen** closed. A browser adds its own capture, network and display delays.
+Once the Mac OS X menu bar appears, RetroBoot can sample the desktop more often during a window drag and use newer pixels for the next refresh. This happens automatically with Standard and ATI graphics on a single, unrotated 50–75 Hz display with page flipping. To check local response, drag the same Finder window on the connected display with **Remote Screen** closed. A browser adds its own capture, network and display delays.
 
 ### Host GPU Requirement (`EGL` / `GLES 3`), VirtualBox `VMSVGA` / `SVGA3D` & Diagnostics
 
