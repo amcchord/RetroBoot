@@ -301,6 +301,8 @@ You can distribute any packaged `.tar.gz` (or `.tgz`) without a web server:
 
 A custom image server hosts a JSON catalog at an HTTPS URL such as `https://macs.example.org/catalog.json`.
 
+The official RetroBoot 7.3 catalog uses `catalog-7.3.json`. The older official `catalog.json` stays available for appliances that require the Cirrus driver for Windows 3.11. Custom servers continue to use `catalog.json`.
+
 Give each replacement disk a new ID and URL. Keep the previous archive available for older clients. For example, `win-98-deluxe-v5` includes Encarta 98 and the LEGO Island sound fix. It and `win-95-deluxe-v3` use `"machineFamily": "windowsPC"` and `"minimumAppVersion": "7.1.1"`. Update the size and SHA-256 in both the catalog entry and its `thinArchive` record. Importing a new edition leaves the existing disk in place.
 
 ### Exact Validation Rules (`validate_catalog`)

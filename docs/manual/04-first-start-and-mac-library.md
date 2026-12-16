@@ -6,8 +6,6 @@ A system selected during installation starts after restart. To check that the de
 
 ## First start on the device
 
-These examples show the current source tree. The 7.2.3 download can ask for the time zone again and has a separate Mac source screen.
-
 1. **Welcome to RetroBoot** appears on a fresh card. Use Ethernet or **Wi-Fi…** for downloads. Choose **Continue Offline** for preloaded disks or a USB archive. **Bluetooth…** appears when an adapter is available. The Windows key acts as Command by default. To use Alt instead, choose **PC-style**.
 2. **Time Zone** suggests a city when possible. Check the clock preview, search by city or choose a region. If the installer already saved this choice, setup skips to the system list. You can go **Back** to change it. Completing this step saves your choice even if you restart before choosing a system.
 3. **Set Up Mac, PC or Pippin** lists the choices for your computer. On a Zero 2 W card with preloaded Macs you can start System 7.5.5 or Mac OS 8.1 directly. Choose **Set Up a System…** for other supported choices.

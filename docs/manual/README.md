@@ -1,4 +1,4 @@
-# RetroBoot 7.2.3 User Manual
+# RetroBoot 7.3.0 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,13 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.3.0
+
+- [Installation](03-installation.md) lets you review the target disk, retry a download or install RetroBoot alone and choose a machine later.
+- [Direct USB](08-files-usb-and-printing.md#direct-usb) connects a supported peripheral to one guest. Check the guest driver requirements before connecting it.
+- [Displays](06-display-and-3d-graphics.md) covers mirroring, an extended desktop on compatible Quadra disks and Mac OS X graphics settings.
+- [Windows](14-windows-311-95-98.md) covers wheel scrolling, desktop sizes on Windows 3.11 and installing the wheel helper on an existing disk.
 
 ## Changes in RetroBoot 7.2.3
 

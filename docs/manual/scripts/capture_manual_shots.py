@@ -460,13 +460,13 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
         args.theme, args.win98 = "win98", str(win98_bundle)
         m = ManualPC(args)
-        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v5")
+        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v6")
         m.desired["display.guest_size"] = m.applied["display.guest_size"] = "1024x768"
         m.catalog = [e for e in m.catalog if e.get("machine_family") == "winpc"]
         for entry in m.catalog:
             entry["name"] = entry["name"].removesuffix(" (mock)")
             if entry.get("machine") == "win98se":
-                entry["id"] = "win-98-deluxe-v5"
+                entry["id"] = "win-98-deluxe-v6"
 
         class ManualPCHandler(mock_server.Handler):
             mock = m
@@ -1680,7 +1680,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
     machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
-    machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v5"}
+    machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v6"}
     app = _FakeApp(doc_dir / "hostd", machines=[machine])
     app.active_ui_theme = lambda: "win98"
     app.platform.model = "RetroBoot PC"
