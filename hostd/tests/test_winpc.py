@@ -316,6 +316,7 @@ class WinpcBackendTests(unittest.TestCase):
                 ({"type": "catalog", "catalog": "internet", "template_id": "win-95-base-v1"}, True),
                 ({"type": "catalog", "catalog": "lab", "template_id": "win-95-deluxe-v1"}, True),
                 ({"type": "catalog", "template_id": "win-95-base-v2"}, True),
+                ({"type": "catalog", "template_id": "win-95-base-v3"}, True),
                 ({"type": "catalog", "template_id": "win-95-deluxe-v2"}, True),
                 ({"type": "catalog", "catalog": "custom", "template_id": "win-95-base-v1"}, False),
                 ({"type": "blank"}, False),
