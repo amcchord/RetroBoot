@@ -180,6 +180,8 @@ Manage Mac OS sound, output devices, startup chimes, and volume in **Ctrl+Alt+De
   </tr>
 </table>
 
+**If QuickTime skips on a Power Mac G5**, play the same file from the startup disk and close other busy applications. The G5 sound device can catch up on delayed transfers within its 60 ms playback buffer. It cannot recover samples that the guest never supplied. **Test Sound** checks the selected output independently of the movie.
+
 ### Output Selection & Automatic Priority
 
 - **Automatic (`auto`):** At every guest launch, RetroBoot inspects `/proc/asound` and DRM/EDID audio status to pick a real playback PCM:

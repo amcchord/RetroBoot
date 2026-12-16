@@ -125,6 +125,8 @@ Power Mac G5 emulation in RetroBoot builds on **Howard Spoelstra (`@cat7` / `Cat
 | **`ATI Radeon 7000`** (`ati-radeon7000`) | Emulated Radeon 7000 (`ati-vga,model=rv100,agp=on`) with verified 128 KB Mac FCode ROM (`ati-radeon-7000.rom`) | Uses **Linux EGL/GLES 3.0** (`gl=on` when `display.g5_gl_mode` is `on`/`fast` and supported by the G5 emulator package, otherwise `gl=off`) with EDID 1.3 `1280×800` mode support and the >1,024 texture eviction fix. |
 | **`Standard VGA`** (`standard`) | Built-in QEMU Standard VGA (`-vga std`, `VGA.host-resize=on`, `VGA.vgamem_mb=64`) | Requires no external ROM; supports **live host-resize** (`VGA.host-resize=on`) and is used automatically for CD boot (`boot_cd`) or if a Radeon ROM is not yet installed. |
 
+The Radeon 9800 in `linux-ppc64-g5-r6` skips unchanged rows above and below the updated area. A display mode, surface or color table change still refreshes the entire picture. Hardware acceleration handles supported drawing commands. Movie decoding and some drawing operations still use the CPU.
+
 ### Guided Radeon ROM Download & USB Import Workflow (`roms.py`)
 
 Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/ATI firmware, RetroBoot never bundles them inside the OS image. Whenever you pick `ati-radeon9800` or `ati-radeon7000` in **RetroBoot Setup**, **Startup Disk → Options…**, **Display & Sound**, or Web **`#/machine` / `#/display` / `#/storage`**:
@@ -157,6 +159,7 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
   - *Missing ATI software on older disks:* Clean `os922-full-v5` and later curated editions already include ATI's software. On older OS 9 disks (such as 9.2.1), add your Mac OS 9.2.1 CD image in **Storage & Media** and click **Install ATI Software…** on Web **Display & Input**.
 - **G4 with Jaguar 10.2.8** uses **Standard VGA**. Jaguar has no qualified ATI profile.
 - **G4 with Panther 10.3.9 (`7W98`) or Tiger 10.4.11 (`8S165`)** can use **ATI Radeon** for Quartz Extreme and OpenGL on a compatible x86-64 PC. Select ATI Radeon for a Period disk. Tiger Deluxe selects it automatically when available. On these builds, the Radeon can share depth data between drawing surfaces. This lets Panther draw the pieces as well as the board in Chess. The Radeon also handles Panther’s video byte order so a paused QuickTime frame keeps its colors.
+  - To check Panther Chess, choose **Game → Game Log** and start a regular game as White against the computer. Drag the top of the pawn in front of the king forward two squares. Check for **e2–e4** and the computer’s reply in the log. If the piece stays in place, start the drag higher on the pawn.
   - Check the active desktop size in **System Preferences → Displays** inside Mac OS X. A saved size can differ from the startup screen. With **Best for this display**, RetroBoot avoids small nonstandard timings such as 960 × 540.
   - Choose **Standard VGA** to compare a drawing problem with software rendering. OpenGL applications may still draw correctly with Quartz Extreme off. The G5 has [separate graphics options](#power-mac-g5-graphics-ati-radeon-9800-radeon-7000--standard-vga-live-resize-400--510).
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
