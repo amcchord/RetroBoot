@@ -424,7 +424,7 @@ class Profiles(unittest.TestCase):
                 self.assertEqual(keyboards, ["usb-kbd,bus=osx-usb.0" +
                                             (",x-keep-keys-on-reset=on" if expected else "")])
 
-    def test_yuv_cpu_view_requires_exact_tiger_and_runtime_capability(self):
+    def test_standalone_yuv_cpu_view_requires_exact_tiger_and_runtime_capability(self):
         from retroboot import osx_graphics
         m = self.mac()
         manifest_path = self.pkg / "manifest.json"
@@ -451,7 +451,7 @@ class Profiles(unittest.TestCase):
                     args = build_argv(m, settings, self.paths, None)
                     self.assertEqual("x-yuv16-aperture-view=on" in " ".join(args), expected)
 
-    def test_depth_memory_requires_exact_tiger_and_coherent_runtime(self):
+    def test_depth_memory_requires_exact_panther_or_tiger_and_coherent_runtime(self):
         from retroboot import osx_graphics
         m = self.mac()
         manifest_path = self.pkg / "manifest.json"
@@ -467,7 +467,10 @@ class Profiles(unittest.TestCase):
                     ("macosx-10.4", "8S165", False, True, False),
                     ("macosx-10.4", "8S165", True, False, False),
                     ("macosx-10.4", "8S164", True, True, False),
-                    ("macosx-10.3", "7W98", True, True, False),
+                    ("macosx-10.3", "7W98", True, True, True),
+                    ("macosx-10.3", "7W98", True, False, False),
+                    ("macosx-10.3", "7W98", False, True, False),
+                    ("macosx-10.3", "7W97", True, True, False),
                     ("macosx-10.2", "6R73", True, True, False)):
                 with self.subTest(profile=profile, build=build, capability=capability,
                                   coherent=coherent):
@@ -547,7 +550,7 @@ class Profiles(unittest.TestCase):
                     args = build_argv(m, settings, self.paths, None)
                     self.assertEqual("x-selective-2d-ram=on" in " ".join(args), expected)
 
-    def test_yuv_ram_order_requires_exact_tiger_and_its_independent_chain(self):
+    def test_yuv_ram_order_requires_exact_panther_or_tiger_and_its_independent_chain(self):
         from retroboot import osx_graphics
         m = self.mac()
         path = self.pkg / "manifest.json"
@@ -562,9 +565,11 @@ class Profiles(unittest.TestCase):
         cases = [("macosx-10.4", "8S165", None, True),
                  ("macosx-10.4", "8S164", None, False),
                  ("macosx-10.4", "7W98", None, False),
-                 ("macosx-10.3", "7W98", None, False),
+                 ("macosx-10.3", "7W98", None, True),
+                 ("macosx-10.3", "7W97", None, False),
                  ("macosx-10.2", "6R73", None, False)]
         cases += [("macosx-10.4", "8S165", feature, False) for feature in required]
+        cases += [("macosx-10.3", "7W98", feature, False) for feature in required]
         with mock.patch.object(osx_graphics, "_host_gl", hardware):
             for profile, build, missing, expected in cases:
                 with self.subTest(profile=profile, build=build, missing=missing):
@@ -573,6 +578,8 @@ class Profiles(unittest.TestCase):
                     path.write_text(json.dumps({**base, "features": sorted(features)}))
                     argv = build_argv(m, settings, self.paths, None)
                     self.assertEqual("x-yuv-ram-byte-order=on" in " ".join(argv), expected)
+                    if profile == "macosx-10.3":
+                        self.assertEqual("x-yuv16-aperture-view=on" in " ".join(argv), expected)
                     # The new contract does not require selective2D/depth capabilities.
                     self.assertNotIn("x-selective-2d-ram=on", " ".join(argv))
         m.meta.update(guest_os="macosx-10.4", os_build="8S165")

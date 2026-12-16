@@ -16,7 +16,7 @@ manifest = {"schema_version": 1, "host": {"system": platform.system(), "machine"
             "sources": lock, "prepared": json.loads((work / "prepared.json").read_text()),
             "compiler": subprocess.check_output(["cc", "--version"], text=True).splitlines()[0],
             "build": {"extra_cflags": "-O2", "display_backend": "retroboot", "openbios": "source",
-                      "profile": "macosx-qemu10", "package_revision": lock.get("package_revision", "c19"),
+                      "profile": "macosx-qemu10", "package_revision": lock["package_revision"],
                       "classic_cpu_optimizations": False},
             "features": lock["features"],
             "files": {name: {"sha256": hashlib.sha256((package / name).read_bytes()).hexdigest(),

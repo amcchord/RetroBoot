@@ -96,12 +96,14 @@ def valid_osx_egl_selection(spec: dict) -> bool:
                         ("x-coherent-vram", "on"), ("x-i8-byte-order", "on")):
         if [x for x in options if x.startswith(name + "=")] != [name + "=" + value]:
             return False
+    depth = [x for x in options if x.startswith("x-depth-memory=")]
+    if depth and (depth != ["x-depth-memory=on"] or osx_graphics.DEPTH_MEMORY_FEATURE not in features):
+        return False
     selective = [x for x in options if x.startswith("x-selective-2d-sync=")]
     if selective:
         if selective != ["x-selective-2d-sync=on"] or \
                 (spec.get("guest_os"), spec.get("os_build")) != ("macosx-10.4", "8S165") or \
-                not {osx_graphics.SELECTIVE_2D_FEATURE, osx_graphics.DEPTH_MEMORY_FEATURE}.issubset(features) or \
-                [x for x in options if x.startswith("x-depth-memory=")] != ["x-depth-memory=on"]:
+                osx_graphics.SELECTIVE_2D_FEATURE not in features or not depth:
             return False
     ram_source = [x for x in options if x.startswith("x-selective-2d-ram=")]
     if ram_source:
@@ -110,14 +112,16 @@ def valid_osx_egl_selection(spec: dict) -> bool:
                 not {osx_graphics.RAM_SOURCE_FEATURE,
                      osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features):
             return False
+    yuv_view = [x for x in options if x.startswith("x-yuv16-aperture-view=")]
     yuv_ram = [x for x in options if x.startswith("x-yuv-ram-byte-order=")]
+    if yuv_view:
+        if yuv_view != ["x-yuv16-aperture-view=on"] or osx_graphics.YUV_VIEW_FEATURE not in features:
+            return False
+        if spec["guest_os"] == "macosx-10.3" and not yuv_ram:
+            return False
     if yuv_ram:
-        if yuv_ram != ["x-yuv-ram-byte-order=on"] or \
-                (spec.get("guest_os"), spec.get("os_build")) != ("macosx-10.4", "8S165") or \
-                not {osx_graphics.YUV_RAM_FEATURE, osx_graphics.YUV_VIEW_FEATURE,
-                     osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features) or \
-                [x for x in options if x.startswith("x-yuv16-aperture-view=")] != \
-                ["x-yuv16-aperture-view=on"]:
+        if yuv_ram != ["x-yuv-ram-byte-order=on"] or not yuv_view or \
+                not {osx_graphics.YUV_RAM_FEATURE, osx_graphics.TEXTURE_PAGE_FEATURE}.issubset(features):
             return False
     if "x-texture-sampling=on" in options:
         return False

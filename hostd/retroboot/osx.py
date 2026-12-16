@@ -289,20 +289,20 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
             device += ",x-coherent-vram=on"
         if I8_FEATURE in features:
             device += ",x-i8-byte-order=on"
-        if machine.guest_os == "macosx-10.4" and tested_build and YUV_VIEW_FEATURE in features:
-            # Qualified Tiger packed-YUV uploads use the legacy 16-bit CPU
-            # component-pair view. Other guest builds retain their own path.
+        r100_build = machine.guest_os in ("macosx-10.3", "macosx-10.4") and tested_build
+        yuv_ram = r100_build and {
+            YUV_RAM_FEATURE, YUV_VIEW_FEATURE, COHERENT_FEATURE, TEXTURE_PAGE_FEATURE,
+        }.issubset(features)
+        # Panther QuickTime can draw the paused frame from ordinary RAM.
+        # Enable both byte-order paths together there. Tiger also supports
+        # older runtimes with just the 16-bit CPU aperture view.
+        if yuv_ram or (machine.guest_os == "macosx-10.4" and tested_build and YUV_VIEW_FEATURE in features):
             device += ",x-yuv16-aperture-view=on"
-        if (machine.guest_os, machine.meta.get("os_build")) == ("macosx-10.4", "8S165") and \
-                {YUV_RAM_FEATURE, YUV_VIEW_FEATURE, COHERENT_FEATURE,
-                 TEXTURE_PAGE_FEATURE}.issubset(features):
-            # This separate capability qualifies packed-YUV sources in ordinary
-            # RAM. Its explicit endian handling is independent of selective 2D.
+        if yuv_ram:
             device += ",x-yuv-ram-byte-order=on"
-        if machine.guest_os == "macosx-10.4" and tested_build and \
-                DEPTH_MEMORY_FEATURE in features and COHERENT_FEATURE in features:
-            # Shared physical depth memory requires the qualified guest,
-            # coherent apertures and the separately verified renderer API.
+        if r100_build and DEPTH_MEMORY_FEATURE in features and COHERENT_FEATURE in features:
+            # Panther Chess needs shared depth across render targets.
+            # Keep the selective 2D synchronization policy Tiger-only.
             device += ",x-depth-memory=on"
         if machine.guest_os == "macosx-10.4" and tested_build and \
                 {SELECTIVE_2D_FEATURE, COHERENT_FEATURE, DEPTH_MEMORY_FEATURE}.issubset(features):

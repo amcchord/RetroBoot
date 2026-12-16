@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${PORT_WORK:-$ROOT/build/linux-osx}"
-PACKAGE="${PORT_PACKAGE:-$ROOT/output/canonical-c19}"
+PACKAGE="${PORT_PACKAGE:-$ROOT/output/canonical-c20}"
 python3 "$ROOT/emulator/scripts/prepare_osx_sources.py" --work-dir "$WORK" \
   --cache-dir "${PORT_OSX_SOURCE_CACHE:-$ROOT/build/osx-source-cache}"
 mkdir -p "$WORK/build" "$WORK/logs" "$PACKAGE/bin" "$PACKAGE/share/qemu"

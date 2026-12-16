@@ -149,12 +149,18 @@ class OSXLauncherBoundary(IsolatedAsyncioTestCase):
         features = self.features | required
         self.write_manifest({**self.manifest, 'features': sorted(features)})
         await self.boundary(spec, True)
+        panther = {**spec, 'guest_os': 'macosx-10.3', 'os_build': '7W98'}
+        await self.boundary(panther, True)
+        view_only = [a.replace(',x-yuv-ram-byte-order=on', '') for a in spec['argv']]
+        await self.boundary({**panther, 'argv': view_only}, False)
+        await self.boundary({**spec, 'argv': view_only}, True)
         for feature in features:
             with self.subTest(missing=feature):
                 self.write_manifest({**self.manifest, 'features': sorted(features-{feature})})
                 await self.boundary(spec, False)
+                await self.boundary(panther, False)
         self.write_manifest({**self.manifest, 'features': sorted(features)})
-        for profile, build in [('macosx-10.3', '7W98'), ('macosx-10.4', '8S164'),
+        for profile, build in [('macosx-10.3', '7W97'), ('macosx-10.4', '8S164'),
                                ('macosx-10.4', '7W98'), ('macosx-10.2', '6R73')]:
             await self.boundary({**spec, 'guest_os': profile, 'os_build': build}, False)
         for old, new in [('x-yuv-ram-byte-order=on', 'x-yuv-ram-byte-order=off'),
@@ -167,6 +173,20 @@ class OSXLauncherBoundary(IsolatedAsyncioTestCase):
             with self.subTest(replacement=new):
                 changed = {**spec, 'argv': [a.replace(old, new) for a in spec['argv']]}
                 await self.boundary(changed, False)
+
+    async def test_panther_depth_is_requalified_without_selective_sync(self):
+        def with_depth(value):
+            return {**self.spec, 'argv': [a + ',x-depth-memory=' + value
+                                          if a.startswith('ati-vga,') else a for a in self.spec['argv']]}
+
+        spec = with_depth('on')
+        await self.boundary(spec, False)
+        features = self.features | {osx_graphics.DEPTH_MEMORY_FEATURE}
+        self.write_manifest({**self.manifest, 'features': sorted(features)})
+        await self.boundary(spec, True)
+        await self.boundary({**spec, 'os_build': '7W97'}, False)
+        await self.boundary(with_depth('off'), False)
+        await self.boundary(with_depth('on,x-depth-memory=on'), False)
 
     async def test_selective_sync_is_requalified_at_actual_process_boundary(self):
         spec = copy.deepcopy(self.spec)
