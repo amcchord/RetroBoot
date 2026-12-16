@@ -53,7 +53,13 @@ static HWND target(POINT *point)
 #ifdef _WIN32
 #define deliver PostMessage
 #else
-#define deliver SendMessage
+static void deliver(HWND window, UINT message, WPARAM direction, LPARAM bar)
+{
+    /* At high resolutions a synchronous redraw can outlast the lease
+     * for an entire batch. Renew before each scroll line. */
+    claim();
+    SendMessage(window, message, direction, bar);
+}
 #endif
 
 static void scroll(HWND window, POINT point, int step)
