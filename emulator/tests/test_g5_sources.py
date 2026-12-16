@@ -164,9 +164,9 @@ class G5Sources(unittest.TestCase):
             'display-cursor-1',
         ):
             self.assertIn(feat, LOCK['features'])
-        self.assertEqual(LOCK.get('package_revision'), 'r4')
+        self.assertEqual(LOCK.get('package_revision'), 'r5')
         build_sh = (ROOT / 'emulator/scripts/build-g5-linux.sh').read_text()
-        self.assertIn('linux-ppc64-g5-r4', build_sh)
+        self.assertIn('linux-ppc64-g5-r5', build_sh)
 
 
 if __name__ == '__main__':
