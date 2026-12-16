@@ -83,6 +83,27 @@ static void scroll(HWND window, POINT point, int step)
      * wheel message. Never follow a wheel message with a scroll fallback. */
     PostMessage(window, WM_MOUSEWHEEL, MAKEWPARAM(0, -step * WHEEL_DELTA),
                 MAKELPARAM(point.x, point.y));
+#else
+    /* Write puts two separate ScrollBar controls beside its document.
+     * Win16 passes the control handle in the high word of lParam. */
+    {
+        char name[32];
+        HWND bar, frame;
+        if (!GetClassName(window, name, sizeof(name)) || lstrcmpi(name, "MSWRITE_DOC"))
+            return;
+        frame = GetParent(window);
+        if (!frame || frame != GetActiveWindow())
+            return;
+        for (bar = GetWindow(frame, GW_CHILD); bar; bar = GetWindow(bar, GW_HWNDNEXT)) {
+            if ((GetWindowLong(bar, GWL_STYLE) & SBS_VERT) &&
+                GetClassName(bar, name, sizeof(name)) && !lstrcmpi(name, "ScrollBar") &&
+                IsWindowVisible(bar) && IsWindowEnabled(bar)) {
+                for (i = 0; i < LINES; i++)
+                    deliver(frame, WM_VSCROLL, step > 0 ? SB_LINEDOWN : SB_LINEUP, MAKELONG(0, bar));
+                return;
+            }
+        }
+    }
 #endif
 }
 
