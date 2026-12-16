@@ -67,6 +67,8 @@ int rb_content_sample(const uint32_t *px, int w, int h, int stride_px, uint32_t 
 /* True once an OS X guest frame has left the uniform #bfbfbf/#c0c0c0 BootX stage
  * and rendered the LoginWindow/Finder desktop (menu bar or non-boot-gray body). */
 bool rb_content_is_osx_desktop(const uint32_t *px, int w, int h, int stride_px);
+/* A bright Aqua bar with dark text or icons, for post-startup pacing. */
+bool rb_content_has_osx_menu(const uint32_t *px, int w, int h, int stride_px);
 /* Windows PC reveal rule: cuts from the BIOS POST splash once a genuine
  * Windows boot logo or desktop (>= 25% nonblack, <= 10% changing) settles for
  * >= 80 ms, while keeping black SeaBIOS frames and sparse DOS boot text hidden. */

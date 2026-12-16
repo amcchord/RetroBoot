@@ -162,6 +162,12 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
 - **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses Cirrus VGA (`-vga cirrus`) in 2D. See [Chapter 14](14-windows-311-95-98.md).
 
+### Checking Mac OS X desktop response
+
+Check the active resolution in **System Preferences → Displays**. In Tiger, open **System Profiler → Graphics/Displays** to check the graphics card and **Quartz Extreme** status. A Mac can start at a different resolution from the one you requested.
+
+Once the Mac OS X menu bar appears, RetroBoot can sample the desktop more often during a window drag and use newer pixels for the next refresh. This happens automatically with Standard and ATI graphics on a single, unrotated 50–75 Hz display with page flipping. To check local response, drag the same Finder window on the connected display with **Remote Screen** closed. A browser adds its own capture, network and display delays.
+
 ### Host GPU Requirement (`EGL` / `GLES 3`), VirtualBox `VMSVGA` / `SVGA3D` & Diagnostics
 
 At startup, `hostd` probes the host GPU as the unprivileged `rbguest` user (`graphics.probe_host_gl()`, `g5_graphics.probe_host_gl()`, `osx_graphics.probe_host_gl()`), and `gpuinfo.collect_host_graphics()` enumerates every DRM graphics card (`pci.ids` + sysfs VRAM/BARs) for **Diagnostics** and **Display & Sound**:

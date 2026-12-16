@@ -221,13 +221,20 @@ int main(void)
     solid(0x00bfbfbfu);
     rect(296, 210, 48, 60, 0x00666666u);
     CHECK(!rb_content_is_osx_desktop(frame, W, H, W));
+    CHECK(!rb_content_has_osx_menu(frame, W, H, W));
     /* Aqua blue desktop: detected at once. */
     solid(0x00336699u);
     CHECK(rb_content_is_osx_desktop(frame, W, H, W));
+    CHECK(!rb_content_has_osx_menu(frame, W, H, W));
     /* Gray wallpaper + white 22-px Aqua menu bar: detected via menu bar contrast. */
     solid(0x00c0c0c0u);
     rect(0, 0, W, 22, 0x00f4f4f4u);
     CHECK(rb_content_is_osx_desktop(frame, W, H, W));
+
+    CHECK(!rb_content_has_osx_menu(frame, W, H, W));
+    rect(20, 4, 28, 12, 0x00111111u);
+    CHECK(rb_content_has_osx_menu(frame, W, H, W));
+    CHECK(!rb_content_has_osx_menu(NULL, W, H, W));
 
     /* Windows PC boot splash with animated bottom progress ribbon (~6% changing) */
     rb_content_reset(&c);

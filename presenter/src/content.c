@@ -145,6 +145,37 @@ int rb_content_inspect(rb_content *c, const uint32_t *px, int w, int h, int stri
     return RB_CONTENT_NONE;
 }
 
+static bool osx_menu_bar(const uint32_t *px, int w, int h, int stride_px, bool require_text)
+{
+    if (!px || w <= 0 || h <= 0 || stride_px < w)
+        return false;
+    int menubar_rows = h < 20 ? h : 20, step = w > 160 ? w / 80 : 1;
+    int bar_total = 0, bar_bright = 0, bar_boot_gray = 0, dark = 0;
+    for (int y = 4; y < menubar_rows; y += 4)
+        for (int x = 0; x < w; x += step) {
+            uint32_t p = px[(size_t)y * stride_px + x] & 0x00ffffffu;
+            int r = (p >> 16) & 0xff, g = (p >> 8) & 0xff, b = p & 0xff;
+            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            bar_total++;
+            if (mx < 136)
+                dark++;
+            if (mn >= 216)
+                bar_bright++;
+            if (mn >= 172 && mx <= 212 && mx - mn <= 16)
+                bar_boot_gray++;
+        }
+    return bar_total > 0 && bar_bright * 100 >= bar_total * 40 && bar_boot_gray * 100 < bar_total * 60 &&
+           (!require_text || dark * 100 >= bar_total);
+}
+
+bool rb_content_has_osx_menu(const uint32_t *px, int w, int h, int stride_px)
+{
+    /* The startup backdrop can be a solid light surface. For motion
+     * sampling, also require dark text or icons on the menu strip. */
+    return osx_menu_bar(px, w, h, stride_px, true);
+}
+
 bool rb_content_is_osx_desktop(const uint32_t *px, int w, int h, int stride_px)
 {
     if (!px || w <= 0 || h <= 0)
@@ -173,21 +204,7 @@ bool rb_content_is_osx_desktop(const uint32_t *px, int w, int h, int stride_px)
         return true;
     /* Even with a neutral gray wallpaper, OS X Finder/LoginWindow draws the bright
      * 22-pixel Aqua menu bar at the top instead of BootX's uniform #bfbfbf top rows. */
-    int menubar_rows = h < 20 ? h : 20, step = w > 160 ? w / 80 : 1;
-    int bar_total = 0, bar_bright = 0, bar_boot_gray = 0;
-    for (int y = 4; y < menubar_rows; y += 4)
-        for (int x = 0; x < w; x += step) {
-            uint32_t p = px[(size_t)y * stride_px + x] & 0x00ffffffu;
-            int r = (p >> 16) & 0xff, g = (p >> 8) & 0xff, b = p & 0xff;
-            int mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
-            int mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
-            bar_total++;
-            if (mn >= 216)
-                bar_bright++;
-            if (mn >= 172 && mx <= 212 && mx - mn <= 16)
-                bar_boot_gray++;
-        }
-    return bar_total > 0 && bar_bright * 100 >= bar_total * 40 && bar_boot_gray * 100 < bar_total * 60;
+    return osx_menu_bar(px, w, h, stride_px, false);
 }
 
 int rb_content_winpc_inspect(rb_content *c, const uint32_t *px, int w, int h, int stride_px, uint64_t now_ms)

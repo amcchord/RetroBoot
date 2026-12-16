@@ -1273,6 +1273,7 @@ int rb_output_set_power(struct rb_output *o, bool on)
     if (rc < 0)
         return -errno;
     o->off = !on;
+    o->last_flip_us = 0;
     if (on) {
         /* Redraw everything on the next present (content changed while off). */
         o->pending = -1;
@@ -1317,6 +1318,7 @@ int rb_output_set_mode(struct rb_output *o, const drmModeModeInfo *mode)
     memset(o->fb, 0, sizeof o->fb);
     drmModeModeInfo saved = o->mode;
     int sw = o->w, sh = o->h, sr = o->refresh;
+    o->last_flip_us = 0;
     o->mode = *mode;
     o->w = mode->hdisplay;
     o->h = mode->vdisplay;
@@ -1475,13 +1477,34 @@ static int atomic_flip(struct rb_output *o, int idx)
     return rc;
 }
 
+bool rb_output_can_pace(const struct rb_output *o)
+{
+    return !o->virt && !o->off && o->on_screen && !o->need_modeset && o->flip_ok &&
+           o->xf.identity && o->refresh >= 50 && o->refresh <= 75;
+}
+
+/* With one outstanding page flip we cannot replace an early submission.
+ * Let the shadow receive newer damage until shortly before the next refresh.
+ * Reserve 3 ms for timer jitter, the back-buffer copy and the DRM commit.
+ * Never extrapolate past one refresh or wait for the first frame. */
+unsigned rb_output_flip_delay_ms(const struct rb_output *o, uint64_t now_us)
+{
+    if (!rb_output_can_pace(o) || !o->last_flip_us || o->pending >= 0 || o->last_flip_us > now_us + 1000)
+        return 0;
+    uint64_t deadline = o->last_flip_us + 1000000u / o->refresh - 3000;
+    return now_us < deadline ? (unsigned)((deadline - now_us) / 1000) : 0;
+}
+
 static void page_flip_done(int fd, unsigned int seq, unsigned int sec, unsigned int usec, void *data)
 {
     (void)fd;
     (void)seq;
-    (void)sec;
-    (void)usec;
     struct rb_output *o = data;
+    uint64_t stamp = (uint64_t)sec * 1000000 + usec;
+    uint64_t now = rb_mono_us();
+    /* A late callback or a driver using wall time cannot predict the next
+     * refresh. Some KMS timestamps lead callback entry by a fraction of a ms. */
+    o->last_flip_us = stamp <= now + 1000 && now <= stamp + 2000 ? stamp : 0;
     if (getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW"))
         fprintf(stderr, "RBPRESENT {\"stage\":\"flip\",\"us\":%llu,\"presenter_epoch_ms\":%llu,\"output_epoch_ms\":%llu,\"present\":%llu,\"crtc\":%u,\"guest_pid\":%u,\"kernel_seq\":%u,\"kernel_sec\":%u,\"kernel_usec\":%u}\n",
                 (unsigned long long)rb_mono_us(), (unsigned long long)o->trace_presenter_epoch_ms,
