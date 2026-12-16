@@ -247,7 +247,7 @@ struct presenter {
     uint32_t pippin_kbd_mask, pippin_pad_mask, pippin_sent_mask;
     struct rb_timer *stick_timer;
     bool crt_bezel;
-    bool osx_desktop, osx_fading;
+    bool osx_desktop, osx_fading, osx_menu_seen;
     uint64_t osx_fade_start;
     struct rb_timer *osx_fade_timer;
     /* touchscreens and pens (touch.h, 4.8): one recognizer for every
@@ -853,7 +853,7 @@ static enum view compute_view(struct presenter *p)
 static bool pace_desktop(const struct presenter *p)
 {
     const struct rb_output *o = &p->out;
-    return p->osx_desktop && !p->osx_fading && p->scene == RB_SCENE_GUEST &&
+    return p->osx_desktop && p->osx_menu_seen && !p->osx_fading && p->scene == RB_SCENE_GUEST &&
            p->view == VIEW_GUEST && !p->switch_hold && p->have_out && !p->nheads &&
            rb_output_can_pace(o) && p->motion_until_ms > rb_mono_ms();
 }
@@ -3275,6 +3275,7 @@ static void guest_surface(void *data)
     p->badge_scan = true;
     p->last_damage_mono = rb_mono_ms();
     p->motion_until_ms = 0;
+    p->osx_menu_seen = false;
     guest_log_frame(p, NULL, 0, true);
     bool switching = (p->layout_deferred || p->rot_deferred) && p->view == VIEW_GUEST && p->content.detected;
     /* Mac OS switched by itself while it is shown: the new surface holds
@@ -3367,8 +3368,18 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
         fprintf(stderr, "RBPRESENT {\"stage\":\"damage\",\"us\":%llu,\"guest_pid\":%u,\"seq\":%u,\"rects\":%d}\n",
                 (unsigned long long)rb_mono_us(), p->guest.pid, p->guest.last_seq, n);
     uint64_t now = rb_mono_ms();
-    if (n && p->osx_desktop && p->last_damage_mono && now - p->last_damage_mono < 40)
-        p->motion_until_ms = now + 100;
+    if (n && p->osx_desktop && !p->osx_fading && p->view == VIEW_GUEST && !p->switch_hold &&
+        p->last_damage_mono && now - p->last_damage_mono < 40) {
+        /* The backdrop can change before BootX has finished drawing.
+         * Wait for the menu bar once per surface, including after resize. */
+        if (!p->osx_menu_seen && rb_content_has_osx_menu(p->guest.px, p->guest.width, p->guest.height,
+                                                        p->guest.stride_px)) {
+            p->osx_menu_seen = true;
+            tl_add(p, "osx_menu", "Aqua menu bar detected");
+        }
+        if (p->osx_menu_seen)
+            p->motion_until_ms = now + 100;
+    }
     p->last_damage_mono = now;
     guest_log_frame(p, rects, n, false);
     rb_remote_damage(&p->remote, RB_REMOTE_GUEST, rects, n);
