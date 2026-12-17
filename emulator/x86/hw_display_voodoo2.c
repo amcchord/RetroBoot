@@ -1562,6 +1562,26 @@ static void v2_fifo_mode(Voodoo2State *s, uint32_t init)
     unsigned bytes;
 
     /*
+     * Glide's direct LFB lock toggles only bit 9 while leaving the FIFO
+     * running. Keep its place across a matching unlock at an idle boundary.
+     * Suspend the mapping so any command access during the lock reaches
+     * v2_cmd_read/write and cancels the pending resume.
+     */
+    if (s->fifo_limit && (init ^ s->fbi_init7) == 0x200u &&
+        (init & 0x500u) == 0x100u && !s->fifo_draining &&
+        s->fifo_cursor < s->fifo_limit &&
+        s->cmdfifo_rdptr == s->cmdfifo_start + 4u * s->fifo_cursor &&
+        !s->cmdfifo_depth && !s->cmdfifo_holes && !s->cmdfifo_wpos &&
+        !s->cmdfifo_pkt5_rem &&
+        qatomic_read(&s->fifo_words[s->fifo_cursor]) == V2_FIFO_EMPTY) {
+        memory_region_set_enabled(&s->fifo_window, !!(init & 0x200u));
+        return;
+    }
+    if (s->fifo_limit && !(s->fbi_init7 & 0x200u)) {
+        v2_fifo_disable(s);
+        return;
+    }
+    /*
      * Only enter on an off-to-on transition with a fresh offscreen FIFO.
      * Bumped depth and nonstandard initial pointers retain MMIO.
      */

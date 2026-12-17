@@ -47,6 +47,39 @@ ORDERED = r"""
     movl $0,12(%edi)
     cmpl $0x1010,0x1e8(%ebx)
     jne fail
+    /* Glide temporarily clears the offscreen bit for direct LFB access.
+       Repeat at a nonzero read pointer. The gap before the second NOP
+       distinguishes ordered RAM from a return to ordinary MMIO. */
+    movl $0x100,0x24c(%ebx)
+    movl (%ebx),%eax
+    movl 0x400000(%ebx),%eax
+    movl $0x300,0x24c(%ebx)
+    movl $0,20(%edi)
+    cmpl $0x1010,0x1e8(%ebx)
+    jne fail
+    movl $0,16(%edi)
+    cmpl $0x1018,0x1e8(%ebx)
+    jne fail
+    movl $0x100,0x24c(%ebx)
+    movl (%ebx),%eax
+    movl $0x300,0x24c(%ebx)
+    movl $0,28(%edi)
+    cmpl $0x1018,0x1e8(%ebx)
+    jne fail
+    movl $0,24(%edi)
+    cmpl $0x1020,0x1e8(%ebx)
+    jne fail
+    /* An unexpected command during direct mode disarms the RAM window.
+       It must be processed as MMIO even at the next expected address. */
+    movl $0x100,0x24c(%ebx)
+    movl $0,32(%edi)
+    movl $0x300,0x24c(%ebx)
+    movl $0,44(%edi)
+    cmpl $0x1030,0x1e8(%ebx)
+    jne fail
+    movl $0,0x24c(%ebx)
+    movl $0x1000,0x1e8(%ebx)
+    movl $0x300,0x24c(%ebx)
     /* A direct write outside the configured 4 KiB RAM window returns
        the entire aperture to MMIO before subsequent accesses. */
     movl $0,4096(%edi)
@@ -163,8 +196,8 @@ def main():
             enabled = "ordered FIFO enabled" in run.stderr
             if run.returncode != (0x73 << 1 | 1) or enabled != active:
                 raise SystemExit(f"FIFO failure {opts} exit={run.returncode}\n{run.stderr}")
-            if active and run.stderr.count("ordered FIFO enabled") != 4:
-                raise SystemExit(f"Expected four complete FIFO initializations\n{run.stderr}")
+            if active and run.stderr.count("ordered FIFO enabled") != 5:
+                raise SystemExit(f"Expected five complete FIFO initializations\n{run.stderr}")
             print(f"Passed {accel} vCPUs={cpus} requested={option} enabled={active}")
 
 

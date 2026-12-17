@@ -178,7 +178,7 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-voodoo2.patch",
-      "sha256": "f17da9302d9fa65b081f2d6806b356e467def8f84a270edc54f1ecfd12f124e9",
+      "sha256": "56ea2d3f9ac6de129ccb4b2d910b9f07a986a8cb6da3ae4c997e62c23d41e45d",
       "shared_with_ppc": false,
       "purpose": "3dfx Voodoo 2 (SST-2) PCI device (voodoo2, 121a:0002, gl=on|off, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux)",
       "files": [
