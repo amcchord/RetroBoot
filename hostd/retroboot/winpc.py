@@ -553,6 +553,7 @@ def launch_spec(machine: "Machine", argv: list[str], paths: "Paths", session: st
         "family": WINPC,
         "guest_os": profile_of(machine),
         "winpc_template": _factory_template_id(machine),
+        "winpc_accel": machine.settings().get("winpc_accel", "auto"),
         "created": wall(),
         "argv": argv,
         "package": {"root": str(pkg_root), "verify": verify_list},

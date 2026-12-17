@@ -19,7 +19,7 @@ class WindowsAcceleration(unittest.TestCase):
         paths = Paths(root)
         paths.ensure()
         machine = _make_win_machine(root)
-        machine.meta["source"]["template_id"] = "win-98-deluxe-v6"
+        machine.meta["source"]["template_id"] = "win-98-base-v4"
         argv = machines.build_argv(machine, {}, paths, None, machines.LaunchOptions())
         self.spec = machines.launch_spec(machine, argv, paths, "test", {}, "rbguest", "retroboot")
         self.argv = argv
@@ -44,6 +44,8 @@ class WindowsAcceleration(unittest.TestCase):
     def test_other_guests_and_nonstandard_modes_keep_original_argv(self, probe):
         for override in (
             dict(guest_os="win95"), dict(guest_os="win311"), dict(family="powermac"),
+            dict(winpc_accel="tcg"), dict(winpc_accel="bad"),
+            dict(winpc_template="win-98-deluxe-v6"), dict(winpc_template="win-98-mega-deluxe-v2"),
             dict(winpc_template=None), dict(winpc_template="win-98-base-v1"),
             dict(run_as=None), dict(run_as="other"),
             dict(package=dict(self.spec["package"], verify=[])),
@@ -51,6 +53,8 @@ class WindowsAcceleration(unittest.TestCase):
             dict(argv=self.argv + ["-smp", "2"]), dict(argv=self.argv + ["-vnc", "none"]),
             dict(argv=[x.replace("order=cd", "once=d,order=dc") for x in self.argv]),
             dict(argv=[x.replace("pentium2", "486") for x in self.argv]),
+            dict(argv=[x.replace("voodoo2,gl=on", "voodoo2,gl=off") for x in self.argv]),
+            dict(argv=[x.replace("voodoo2,gl=on,addr=0x3", "voodoo2,gl=on,addr=0x4") for x in self.argv]),
         ):
             spec = dict(self.spec, **override)
             self.assertEqual(accel.select(spec), (spec["argv"], None))
@@ -59,6 +63,30 @@ class WindowsAcceleration(unittest.TestCase):
         with patch.dict(os.environ, {"RETROBOOT_WINPC_ACCEL": "tcg"}):
             self.assertEqual(accel.select(self.spec), (self.argv, None))
         probe.assert_not_called()
+
+    @patch.object(accel, "kvm_group", return_value=992)
+    def test_vga_only(self, probe):
+        argv = self.argv.copy()
+        i = argv.index("voodoo2,gl=on,addr=0x3")
+        del argv[i-1:i+1]
+        chosen, group = accel.select(dict(self.spec, argv=argv))
+        self.assertEqual(group, 992)
+        self.assertIn("kvm", chosen)
+        self.assertFalse(any("voodoo2" in arg for arg in chosen))
+
+    @patch.object(accel, "kvm_group", return_value=992)
+    def test_prefer_hardware_still_requires_a_supported_pc(self, probe):
+        for key in ("win-98-base-v4", "win-98-deluxe-v9", "win-98-mega-deluxe-v5"):
+            spec = dict(self.spec, winpc_template=key, winpc_accel="auto")
+            self.assertEqual(accel.select(spec)[1], 992)
+            self.assertEqual(accel.select(dict(spec, winpc_accel="tcg")), (self.argv, None))
+        for key in accel.WIN98_IMAGES:
+            spec = dict(self.spec, winpc_template=key, winpc_accel="kvm")
+            self.assertEqual(accel.select(spec)[1], 992)
+            self.assertIsNone(accel.select(dict(spec, guest_os="win95"))[1])
+            self.assertIsNone(accel.select(dict(spec, winpc_template=None))[1])
+        probe.return_value = None
+        self.assertEqual(accel.select(spec), (self.argv, None))
 
     def test_device_and_architecture(self):
         for flags in ("vmx", "svm"):

@@ -12,13 +12,16 @@ from .machines import WINPC
 
 # These images have the tested Intel IDE and Voodoo drivers. Do not infer
 # compatibility from a Windows label on a custom disk or a future image.
-WIN98_IMAGES = (
+# Pre-DMA disks can spend nearly a second in port I/O during a save on
+# KVM. Keep their existing default even if the owner later enables DMA.
+AUTOMATIC = ("win-98-base-v4", "win-98-deluxe-v9", "win-98-mega-deluxe-v5")
+WIN98_IMAGES = AUTOMATIC + (
     "win-98-base-v3", "win-98-deluxe-v6", "win-98-mega-deluxe-v2",
     "win-98-deluxe-v7", "win-98-mega-deluxe-v3",
     "win-98-deluxe-v8", "win-98-mega-deluxe-v4",
-    "win-98-base-v4", "win-98-deluxe-v9", "win-98-mega-deluxe-v5",
 )
 FEATURE = "x86-kvm-ordered-fifo-1"
+VOODOO_GL = "voodoo2,gl=on,addr=0x3"
 
 
 def physical_x86(cpuinfo: str) -> bool:
@@ -49,14 +52,25 @@ def select(spec: dict) -> tuple[list[str], int | None]:
     argv = spec["argv"]
     package = spec["package"]
     root = Path(package["root"]).resolve()
+    mode = spec.get("winpc_accel", "auto")
+    template = spec.get("winpc_template")
+    if mode == "auto":
+        if template not in AUTOMATIC:
+            return argv, None
+    elif mode != "kvm" or template not in WIN98_IMAGES:
+        return argv, None
     if (spec.get("family") != WINPC or spec.get("guest_os") != "win98" or
-            spec.get("winpc_template") not in WIN98_IMAGES or spec.get("run_as") != "rbguest" or
+            spec.get("run_as") != "rbguest" or
             os.environ.get("RETROBOOT_WINPC_ACCEL") == "tcg" or
             len(argv) < 7 or winpc.PACKAGE_BIN not in package["verify"] or argv[0] != str(root / winpc.PACKAGE_BIN) or
             argv[1:2] != ["-accel"] or not argv[2].startswith("tcg,") or
             argv.count("-accel") != 1 or "-smp" in argv or "-vnc" in argv or
             "order=cd" not in argv or "-cpu" not in argv or
             FEATURE not in winpc.package_features(root)):
+        return argv, None
+    # KVM with the ordinary Voodoo MMIO path can stall games during
+    # loading. A PC with no 3D card can still accelerate its desktop.
+    if any(arg.startswith("voodoo2,") and arg != VOODOO_GL for arg in argv):
         return argv, None
     index = argv.index("-cpu") + 1
     if index >= len(argv) or argv[index] not in ("pentium2", "pentium2,x-rb-irq-poll=on"):
@@ -68,8 +82,8 @@ def select(spec: dict) -> tuple[list[str], int | None]:
     # KVM otherwise substitutes the AMD host vendor, which can make old
     # dispatch code select 3DNow! instructions this CPU model does not expose.
     result[index] += ",vendor=GenuineIntel"
-    if "voodoo2,gl=on,addr=0x3" in result:
-        result[result.index("voodoo2,gl=on,addr=0x3")] += ",x-ordered-fifo=on"
+    if VOODOO_GL in result:
+        result[result.index(VOODOO_GL)] += ",x-ordered-fifo=on"
     # QEMU tries these in order. The FIFO property is inert under TCG.
     result[1:1] = ["-accel", "kvm"]
     return result, gid

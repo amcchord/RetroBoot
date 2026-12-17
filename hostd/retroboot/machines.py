@@ -700,6 +700,7 @@ _COMPACT_MODELS = ("mac128k", "mac512k", "macplus", "macse", "macclassic")
 _WINPC_RAM_CHOICES = ("auto", 16, 32, 64, 128, 256, 512)
 _WINPC_CPUS = ("486", "pentium", "pentium2")
 _WINPC_3D_MODES = ("auto", "on", "off")
+_WIN98_ACCEL_MODES = ("auto", "tcg", "kvm")
 _VALID_GRAPHICS = ("vga", "ati-radeon")
 _VALID_G5_GRAPHICS = ("ati-radeon9800", "ati-radeon7000", "standard")
 _VALID_G5_GL_MODES = ("fast", "on", "off")
@@ -738,6 +739,8 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
             out["winpc_ram_mb"] = _snap_ram(req_ram, valid_ints)
         else:
             out["winpc_ram_mb"] = "auto"
+        if machine.guest_os == "win98":
+            out["winpc_accel"] = "auto"
         mode_3d = rs.get("winpc_3d") or tpl.get("winpc3D") or "auto"
         out["winpc_3d"] = mode_3d if mode_3d in _WINPC_3D_MODES else "auto"
         if machine.guest_os == "win311" and out["winpc_3d"] == "on":
@@ -851,6 +854,8 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
     cur = machine.settings()
     if machine.winpc:
         allowed = {"winpc_ram_mb", "winpc_3d", "ram_mb", "guest_adapter", "cpu"}
+        if machine.guest_os == "win98":
+            allowed.add("winpc_accel")
     elif machine.pippin:
         allowed = {"ram_mb", "video_out", "boot_mode", "active_disc"}
     elif machine.compact68k:
@@ -888,6 +893,10 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
             if v == "on" and machine.guest_os == "win311":
                 raise ValueError("3dfx Voodoo2 requires Windows 95 or Windows 98.")
             merged["winpc_3d"] = v
+        elif machine.winpc and k == "winpc_accel":
+            if v not in _WIN98_ACCEL_MODES:
+                raise ValueError("Choose a Windows 98 SE processor mode.")
+            merged[k] = v
         elif machine.winpc and k == "cpu":
             if v not in _WINPC_CPUS:
                 raise ValueError(f"Windows PC processor must be one of {_WINPC_CPUS}.")

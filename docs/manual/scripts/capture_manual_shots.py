@@ -315,6 +315,7 @@ GROUP_F_SHOTS = [
     (f"web-win98-{page}.png", f"/#/{page}", (1280, 820), 2, True)
     for page in ("overview", "machine", "network", "storage", "display", "sound")
 ] + [
+    ("web-win98-options.png", "/win98-options.html#/storage", (1280, 820), 2, True),
     ("web-win98-mobile.png", "/#/overview", (390, 844), 2, True),
     ("web-win98-pairing.png", "/#/overview", (1280, 820), 2, False),
 ]
@@ -470,6 +471,24 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
         class ManualPCHandler(mock_server.Handler):
             mock = m
+
+            def _static(self, path):
+                # Show the real Options dialog without a production deep link.
+                if path == "/win98-options.html":
+                    html = (mock_server.WEB_ROOT / "index.html").read_bytes()
+                    script = b'<script src="win98-options.js"></script>'
+                    return self._send(200, html.replace(b"</body>", script + b"</body>"), "text/html")
+                if path == "/win98-options.js":
+                    return self._send(200, b"""
+                        const watch = new MutationObserver(() => {
+                          const button = document.querySelector('[data-focus-key="options-win98se"]');
+                          if (!button) return;
+                          watch.disconnect();
+                          button.click();
+                        });
+                        watch.observe(document.body, { childList: true, subtree: true });
+                    """, "text/javascript")
+                return super()._static(path)
 
         return mock_server, m, ManualPCHandler
 
@@ -1676,7 +1695,7 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
+GROUP_E_PANELS = ("dialog", "options", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
 
 
 async def generate_group_e_docs(doc_dir: Path) -> None:
@@ -1686,7 +1705,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     sys.path[:0] = [str(WORKTREE / "hostd"), str(WORKTREE / "hostd" / "tests")]
     from test_310_panel import _FakeApp, _FakeMachine
-    from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
+    from retroboot.panel.controller import DisplaySound, MacOptions, Panel, Printers, RetroBootWindow, StartupDisk
     import helpers
     from test_310_panel import PUBLIC_CATALOG, _FakeCatalogs
     from retroboot.catalog import validate_catalog
@@ -1695,6 +1714,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     machine = _FakeMachine("win98", "Windows 98 SE Deluxe", os_version="98", guest_os="win98")
     machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
+    machine.meta["settings"] = {"winpc_ram_mb": 128, "winpc_3d": "auto", "winpc_accel": "auto"}
     machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v6"}
     app = _FakeApp(doc_dir / "hostd", machines=[machine])
     app.updates.restart_id = lambda: "manual-restart"
@@ -1723,6 +1743,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     screens = {
         "editions": editions,
         "dialog": home,
+        "options": MacOptions(panel, machine.id, StartupDisk(panel, back=panel.show_recovery)),
         "display": DisplaySound(panel),
         "sound": DisplaySound(panel, page="sound"),
         "keyboard": DisplaySound(panel, page="keyboard"),
