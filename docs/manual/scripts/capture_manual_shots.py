@@ -1697,6 +1697,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     machine.winpc, machine.family, machine.guest_os = True, "winpc", "win98"
     machine.meta["source"] = {"type": "catalog", "template_id": "win-98-deluxe-v6"}
     app = _FakeApp(doc_dir / "hostd", machines=[machine])
+    app.updates.restart_id = lambda: "manual-restart"
     app.active_ui_theme = lambda: "win98"
     app.platform.model = "RetroBoot PC"
     app.bluetooth.capable = lambda: True
