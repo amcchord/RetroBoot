@@ -20,6 +20,7 @@
 #include "migration/vmstate.h"
 #include "qemu/error-report.h"
 #include "qemu/module.h"
+#include "qemu/main-loop.h"
 #include "qemu/timer.h"
 #include "ui/console.h"
 #include <math.h>
@@ -1060,7 +1061,9 @@ static void v2_submit_tri(Voodoo2State *s, const Voodoo2Vertex v[3])
     }
     if (gl_active && !is_init_probe) {
         if (voodoo2_gl_draw_tri(s->v2gl, &st, v, s->tmu)) {
-            s->scanout_dirty = true;
+            /* Back-buffer drawing cannot affect the displayed image
+             * until swap. Avoid draining the GL queue on every refresh. */
+            s->scanout_dirty |= target == 0;
             return;
         }
     }
@@ -1213,7 +1216,8 @@ static void v2_fastfill(Voodoo2State *s)
 
     if (voodoo2_gl_active(s->v2gl)) {
         voodoo2_gl_fastfill(s->v2gl, &st);
-        s->scanout_dirty = true;
+        s->scanout_dirty |= ((st.fbz_mode >> 14) & 3) == 0 &&
+                            (st.fbz_mode & (1u << 9));
         return;
     }
     if (!st.width || !st.height) {
@@ -1253,8 +1257,52 @@ static void v2_fastfill(Voodoo2State *s)
     s->scanout_dirty = true;
 }
 
+/* Only the GL thread writes the staging buffer. The main loop publishes
+ * it under the BQL. Never hold a DisplaySurface across the transfer. */
+static void v2_present(Voodoo2State *s, DisplaySurface *surface)
+{
+    uint32_t *dst = (uint32_t *)surface_data(surface);
+    uint32_t stride = surface_stride(surface) / 4;
+
+    for (uint16_t y = 0; y < s->height; y++) {
+        memcpy(dst + (size_t)y * stride,
+               s->gl_scanout_buf + (size_t)y * s->width,
+               (size_t)s->width * 4);
+    }
+    dpy_gfx_update(s->con, 0, 0, s->width, s->height);
+}
+
+static bool v2_surface_matches(Voodoo2State *s, DisplaySurface *surface)
+{
+    return surface && surface_width(surface) == s->width &&
+           surface_height(surface) == s->height &&
+           surface_bits_per_pixel(surface) == 32;
+}
+
+/* At most one swap in flight. The worker schedules the callback before
+ * signalling completion so a synchronous drain can safely cancel it. */
+static void v2_finish_frame(void *opaque)
+{
+    Voodoo2State *s = opaque;
+    DisplaySurface *surface;
+
+    if (!s->frame_pending) {
+        return;
+    }
+    qemu_event_wait(&s->frame_done);
+    qemu_bh_cancel(s->frame_bh);
+    s->frame_pending = false;
+    surface = qemu_console_surface(s->con);
+    if (v2_surface_matches(s, surface)) {
+        v2_present(s, surface);
+    } else {
+        s->scanout_dirty = true;
+    }
+}
+
 static void v2_swapbuffer(Voodoo2State *s)
 {
+    v2_finish_frame(s);
     v2_flush_lfb_gl(s, s->back_buf);
     uint32_t tmp = s->front_buf;
     s->front_buf = s->back_buf;
@@ -1269,6 +1317,17 @@ static void v2_swapbuffer(Voodoo2State *s)
     }
     s->scanout_dirty = true;
     if (s->passthrough_active && s->con) {
+        if (s->frame_bh && (size_t)s->width * s->height <= s->gl_scanout_cap &&
+            v2_surface_matches(s, qemu_console_surface(s->con))) {
+            qemu_event_reset(&s->frame_done);
+            s->frame_pending = voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf,
+                                                     s->width, s->height,
+                                                     s->frame_bh, &s->frame_done);
+            if (s->frame_pending) {
+                s->scanout_dirty = false;
+                return;
+            }
+        }
         graphic_hw_update(s->con);
     }
 }
@@ -1293,9 +1352,8 @@ static void v2_gfx_update(void *opaque)
     }
 
     surface = qemu_console_surface(con);
-    if (!surface || surface_width(surface) != w ||
-        surface_height(surface) != h ||
-        surface_bits_per_pixel(surface) != 32) {
+    if (!v2_surface_matches(s, surface)) {
+        v2_finish_frame(s);
         surface = qemu_create_displaysurface(w, h);
         dpy_gfx_replace_surface(con, surface);
         s->scanout_dirty = true;
@@ -1303,6 +1361,7 @@ static void v2_gfx_update(void *opaque)
     if (!s->scanout_dirty) {
         return;
     }
+    v2_finish_frame(s);
     s->scanout_dirty = false;
     v2_flush_lfb_gl(s, s->front_buf);
 
@@ -1315,12 +1374,9 @@ static void v2_gfx_update(void *opaque)
 
     dst = (uint32_t *)surface_data(surface);
     if (voodoo2_gl_active(s->v2gl) &&
-        voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf, w, h)) {
-        uint32_t stride_px = surface_stride(surface) / 4;
-        for (uint16_t y = 0; y < h; y++) {
-            memcpy(dst + (size_t)y * stride_px,
-                   s->gl_scanout_buf + (size_t)y * w, (size_t)w * 4);
-        }
+        voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf, w, h, NULL, NULL)) {
+        v2_present(s, surface);
+        return;
     } else {
         uint32_t f_off = s->buf_offsets[s->front_buf];
         uint16_t *src = (uint16_t *)(s->fbi_ram + f_off);
@@ -1370,6 +1426,7 @@ static void v2_update_passthrough(Voodoo2State *s)
             s->con = s->own_con;
         }
     }
+    v2_finish_frame(s);
     s->passthrough_active = active;
     if (s->con != s->own_con) {
         qemu_console_set_passthrough(s->con, active ? &voodoo2_hw_ops : NULL,
@@ -1397,6 +1454,7 @@ static void v2_update_dimensions(Voodoo2State *s)
     }
 
     if (w >= 64 && w <= 1600 && h >= 64 && h <= 1200) {
+        v2_finish_frame(s);
         s->width = w;
         s->height = h;
         s->row_stride = (uint32_t)w * 2;
@@ -1449,8 +1507,10 @@ static void v2_blt_cmd(Voodoo2State *s, uint32_t val)
                 st.fbz_mode = (1u << 9) | (target_fbm << 14);
             }
             voodoo2_gl_fastfill(s->v2gl, &st);
+            s->scanout_dirty |= !target_fbm && (st.fbz_mode & (1u << 9));
+        } else {
+            s->scanout_dirty = true;
         }
-        s->scanout_dirty = true;
     } else if (s->width && s->height) {
         uint32_t dx0 = dst_xy & 0xfffu;
         uint32_t dy0 = (dst_xy >> 16) & 0xfffu;
@@ -2171,7 +2231,7 @@ static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         s->fbi_ram[off + i] = (val >> (i * 8)) & 0xff;
     }
     s->lfb_dirty[buf_idx] = true;
-    s->scanout_dirty = true;
+    s->scanout_dirty |= !voodoo2_gl_active(s->v2gl) || buf_idx == s->front_buf;
 }
 
 static const MemoryRegionOps v2_lfb_ops = {
@@ -2319,6 +2379,7 @@ static void v2_reset(DeviceState *dev)
 {
     Voodoo2State *s = VOODOO2(dev);
 
+    v2_finish_frame(s);
     memset(s->regs, 0, sizeof(s->regs));
     s->fbi_init0 = 0x00000000; /* VGA passthrough enabled at boot (bit 0 = 0) */
     s->fbi_init1 = 0x00201002;
@@ -2408,6 +2469,10 @@ static void v2_realize(PCIDevice *dev, Error **errp)
     s->trace_regs = getenv("VOODOO2_TRACE_REGS") != NULL;
     s->trace_regs_budget = s->trace_regs ? 160u : 0u;
     s->v2gl = voodoo2_gl_create(s);
+    if (voodoo2_gl_active(s->v2gl)) {
+        qemu_event_init(&s->frame_done, false);
+        s->frame_bh = qemu_bh_new(v2_finish_frame, s);
+    }
 }
 
 static void v2_exit(PCIDevice *dev)
@@ -2423,6 +2488,10 @@ static void v2_exit(PCIDevice *dev)
         s->own_con = NULL;
     }
     voodoo2_gl_destroy(s->v2gl);
+    if (s->frame_bh) {
+        qemu_bh_delete(s->frame_bh);
+        qemu_event_destroy(&s->frame_done);
+    }
     s->v2gl = NULL;
     g_free(s->gl_scanout_buf);
     s->gl_scanout_buf = NULL;

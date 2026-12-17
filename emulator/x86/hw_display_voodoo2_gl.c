@@ -12,6 +12,7 @@
 
 #include "qemu/osdep.h"
 #include "qemu/thread.h"
+#include "qemu/main-loop.h"
 #include "qemu/atomic.h"
 #include "qemu/error-report.h"
 #include "hw/display/voodoo2.h"
@@ -87,6 +88,7 @@ typedef unsigned int GLbitfield;
 #define GL_TEXTURE_2D                   0x0DE1
 #define GL_UNSIGNED_BYTE                0x1401
 #define GL_FLOAT                        0x1406
+#define GL_BGRA                         0x80E1
 #define GL_RGBA                         0x1908
 #define GL_VENDOR                       0x1F00
 #define GL_RENDERER                     0x1F01
@@ -146,7 +148,6 @@ typedef unsigned int GLbitfield;
     X(void, DrawArrays, (GLenum, GLint, GLsizei)) \
     X(void, Enable, (GLenum)) \
     X(void, EnableVertexAttribArray, (GLuint)) \
-    X(void, Finish, (void)) \
     X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
     X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
     X(void, GenBuffers, (GLsizei, GLuint *)) \
@@ -208,17 +209,21 @@ enum {
     V2CMD_QUIT,
 };
 
+#define V2_BATCH_TRIS 64
+
 typedef struct V2Cmd {
     int kind;
     struct V2Cmd *next;
     uint16_t w, h;
     Voodoo2DrawState st;
-    Voodoo2Vertex v[3];
+    unsigned nverts;
+    uint32_t generation[2];
     int tmu_idx;
     uint32_t buf_idx;
     uint32_t *pixels;
     bool *ok_out;
     QemuEvent *done;
+    QEMUBH *notify;
     struct {
         bool valid;
         bool reused;
@@ -230,6 +235,7 @@ typedef struct V2Cmd {
         float s_max, t_max;
         uint32_t *rgba;
     } tex_up[2];
+    Voodoo2Vertex v[];
 } V2Cmd;
 
 #define V2_MAX_TEX_CACHE 256
@@ -252,6 +258,7 @@ struct Voodoo2GL {
     QemuCond cond;
     QemuEvent ready;
     V2Cmd *head, *tail;
+    V2Cmd *batch; /* Producer only, never touched once queued. */
     bool ok;
     bool is_gles;
     char info[256];
@@ -278,10 +285,8 @@ struct Voodoo2GL {
     V2CpuTexSlot cpu_texs[V2_MAX_TEX_CACHE];
     uint64_t cpu_tick;
     uint64_t tick;
-    uint32_t *tmp_rgba;
-    size_t tmp_rgba_cap;
 
-    uint64_t draws;
+    uint64_t draws, batches;
     uint64_t swaps;
     uint64_t fastfills;
     uint64_t tex_uploads;
@@ -985,7 +990,7 @@ static GLuint v2_bind_tex(Voodoo2GL *v, int tmu_idx, uint32_t base,
     v->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
     v->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
                      GL_UNSIGNED_BYTE, rgba);
-    v->tex_uploads++;
+    qatomic_inc(&v->tex_uploads);
     return slot->tex;
 }
 
@@ -1006,7 +1011,7 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     const Voodoo2DrawState *st = &cmd->st;
     uint32_t target = (st->fbz_mode >> 14) & 3;
     int fbo_idx = (target == 0) ? v->front_idx : v->back_idx;
-    float vbuf[3 * 16];
+    float vbuf[V2_BATCH_TRIS * 3 * 16];
     float c0[4], c1[4], fc[4], ck[4], fogt[64], fogd[64];
     int tex_en = 0;
 
@@ -1088,11 +1093,13 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     if (st->fbz_color_path & (1u << 27)) {
         for (int t = 0; t < 2; t++) {
             if (cmd->tex_up[t].valid && (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
+                /* Cache misses upload on the active unit. A second texture
+                 * must not replace the first one for the whole batch. */
+                v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
                 GLuint tx = v2_bind_tex(v, t, cmd->tex_up[t].base,
                                         cmd->tex_up[t].fmt, cmd->tex_up[t].tlod,
                                         cmd->tex_up[t].gen, cmd->tex_up[t].w,
                                         cmd->tex_up[t].h, cmd->tex_up[t].rgba);
-                v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
                 v->gl.BindTexture(GL_TEXTURE_2D, tx);
                 v->gl.Uniform1i(t == 0 ? v->u_tex0 : v->u_tex1, t);
                 tex_en |= (1 << t);
@@ -1105,7 +1112,7 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     v->gl.Uniform2f(v->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
     v->gl.Uniform2f(v->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
 
-    for (int i = 0; i < 3; i++) {
+    for (unsigned i = 0; i < cmd->nverts; i++) {
         float *o = vbuf + i * 16;
         const Voodoo2Vertex *vi = &cmd->v[i];
         o[0] = vi->x;
@@ -1128,9 +1135,11 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
 
     v->gl.BindVertexArray(v->vao);
     v->gl.BindBuffer(GL_ARRAY_BUFFER, v->vbo);
-    v->gl.BufferData(GL_ARRAY_BUFFER, sizeof(vbuf), vbuf, GL_DYNAMIC_DRAW);
-    v->gl.DrawArrays(GL_TRIANGLES, 0, 3);
-    v->draws++;
+    v->gl.BufferData(GL_ARRAY_BUFFER, cmd->nverts * 16 * sizeof(float),
+                     vbuf, GL_DYNAMIC_DRAW);
+    v->gl.DrawArrays(GL_TRIANGLES, 0, cmd->nverts);
+    qatomic_add(&v->draws, cmd->nverts / 3);
+    qatomic_inc(&v->batches);
 }
 
 static void v2_exec_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
@@ -1177,7 +1186,7 @@ static void v2_exec_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
     if (mask) {
         v->gl.Clear(mask);
     }
-    v->fastfills++;
+    qatomic_inc(&v->fastfills);
 }
 
 static void v2_exec_read_front(Voodoo2GL *v, V2Cmd *cmd)
@@ -1185,24 +1194,24 @@ static void v2_exec_read_front(Voodoo2GL *v, V2Cmd *cmd)
     size_t npix = (size_t)cmd->w * cmd->h;
 
     v2_ensure_fb(v, cmd->w, cmd->h);
-    if (npix > v->tmp_rgba_cap) {
-        g_free(v->tmp_rgba);
-        v->tmp_rgba = g_new(uint32_t, npix);
-        v->tmp_rgba_cap = npix;
-    }
     v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[v->front_idx]);
-    v->gl.Finish();
+    /* Client-memory ReadPixels completes before returning. Desktop GL
+     * supports BGRA. Keep the portable RGBA path for OpenGL ES. */
     v->gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
-    v->gl.ReadPixels(0, 0, cmd->w, cmd->h, GL_RGBA, GL_UNSIGNED_BYTE,
-                     v->tmp_rgba);
-    for (size_t i = 0; i < npix; i++) {
-        uint32_t rgba = v->tmp_rgba[i];
-        uint32_t r = rgba & 0xff;
-        uint32_t g = (rgba >> 8) & 0xff;
-        uint32_t b = (rgba >> 16) & 0xff;
-        cmd->pixels[i] = 0xff000000u | (r << 16) | (g << 8) | b;
+    v->gl.ReadPixels(0, 0, cmd->w, cmd->h, v->is_gles ? GL_RGBA : GL_BGRA,
+                     GL_UNSIGNED_BYTE, cmd->pixels);
+    if (v->is_gles) {
+        for (size_t i = 0; i < npix; i++) {
+            uint32_t rgba = cmd->pixels[i];
+            cmd->pixels[i] = 0xff000000u | ((rgba & 255) << 16) |
+                             (rgba & 0xff00) | ((rgba >> 16) & 255);
+        }
+    } else {
+        for (size_t i = 0; i < npix; i++) {
+            cmd->pixels[i] |= 0xff000000u;
+        }
     }
-    v->readbacks++;
+    qatomic_inc(&v->readbacks);
     if (cmd->ok_out) {
         *cmd->ok_out = true;
     }
@@ -1268,6 +1277,9 @@ static void *v2_gl_thread(void *opaque)
         }
         case V2CMD_READ_FRONT:
             v2_exec_read_front(v, cmd);
+            if (cmd->notify) {
+                qemu_bh_schedule(cmd->notify);
+            }
             break;
         case V2CMD_INVALIDATE_TEX:
             for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
@@ -1303,7 +1315,6 @@ static void *v2_gl_thread(void *opaque)
             v->gl.DeleteBuffers(1, &v->vbo);
             v->gl.DeleteVertexArrays(1, &v->vao);
             v->gl.DeleteProgram(v->prog);
-            g_free(v->tmp_rgba);
             v2_egl_close(v);
             if (cmd->done) {
                 qemu_event_set(cmd->done);
@@ -1319,7 +1330,7 @@ static void *v2_gl_thread(void *opaque)
     }
 }
 
-static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
+static void v2_push(Voodoo2GL *v, V2Cmd *cmd, bool sync)
 {
     QemuEvent done;
 
@@ -1341,6 +1352,22 @@ static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
         qemu_event_wait(&done);
         qemu_event_destroy(&done);
     }
+}
+
+/* All non-draw operations are ordering barriers, including a front-buffer
+ * read or an upload to the linear framebuffer. */
+static void v2_flush_batch(Voodoo2GL *v)
+{
+    if (v->batch) {
+        v2_push(v, v->batch, false);
+        v->batch = NULL;
+    }
+}
+
+static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
+{
+    v2_flush_batch(v);
+    v2_push(v, cmd, sync);
 }
 
 Voodoo2GL *voodoo2_gl_create(Voodoo2State *s)
@@ -1463,10 +1490,30 @@ bool voodoo2_gl_draw_tri(Voodoo2GL *v, const Voodoo2DrawState *st,
     if (!v || !v->ok) {
         return false;
     }
-    cmd = g_new0(V2Cmd, 1);
+    /* Keep primitives in guest order. Any texture write since the previous
+     * triangle changes the generation, even when the registers match. */
+    cmd = v->batch;
+    if (cmd && cmd->nverts < V2_BATCH_TRIS * 3 &&
+        cmd->generation[0] == tmu[0].tex_gen &&
+        cmd->generation[1] == tmu[1].tex_gen &&
+        !memcmp(&cmd->st, st, sizeof(*st))) {
+        if (cmd->nverts == 12) {
+            cmd = g_realloc(cmd, sizeof(*cmd) +
+                            V2_BATCH_TRIS * 3 * sizeof(*verts));
+            v->batch = cmd;
+        }
+        memcpy(cmd->v + cmd->nverts, verts, 3 * sizeof(*verts));
+        cmd->nverts += 3;
+        return true;
+    }
+    v2_flush_batch(v);
+    cmd = g_malloc0(sizeof(*cmd) + 12 * sizeof(*verts));
     cmd->kind = V2CMD_DRAW;
     cmd->st = *st;
-    memcpy(cmd->v, verts, sizeof(cmd->v));
+    cmd->generation[0] = tmu[0].tex_gen;
+    cmd->generation[1] = tmu[1].tex_gen;
+    cmd->nverts = 3;
+    memcpy(cmd->v, verts, 3 * sizeof(*verts));
     if (st->fbz_color_path & (1u << 27)) {
         bool need_tmu1 = ((st->tex_mode[0] & (1u << 12)) == 0) ||
                          ((st->tex_mode[0] & (1u << 21)) == 0) ||
@@ -1515,7 +1562,7 @@ bool voodoo2_gl_draw_tri(Voodoo2GL *v, const Voodoo2DrawState *st,
             }
         }
     }
-    v2_enqueue(v, cmd, false);
+    v->batch = cmd;
     return true;
 }
 
@@ -1562,7 +1609,8 @@ void voodoo2_gl_lfb_upload(Voodoo2GL *v, const Voodoo2DrawState *st,
 }
 
 bool voodoo2_gl_read_front(Voodoo2GL *v, uint32_t *dst_xrgb,
-                           uint16_t w, uint16_t h)
+                           uint16_t w, uint16_t h, QEMUBH *notify,
+                           QemuEvent *done)
 {
     V2Cmd *cmd;
     bool ok = false;
@@ -1575,6 +1623,12 @@ bool voodoo2_gl_read_front(Voodoo2GL *v, uint32_t *dst_xrgb,
     cmd->w = w;
     cmd->h = h;
     cmd->pixels = dst_xrgb;
+    if (notify) {
+        cmd->notify = notify;
+        cmd->done = done;
+        v2_enqueue(v, cmd, false);
+        return true;
+    }
     cmd->ok_out = &ok;
     v2_enqueue(v, cmd, true);
     return ok;
@@ -1593,19 +1647,19 @@ void voodoo2_gl_invalidate_tex(Voodoo2GL *v, int tmu_idx)
 char *voodoo2_gl_format_stats(Voodoo2State *s)
 {
     Voodoo2GL *v = s->v2gl;
-    uint64_t gl_draws = v ? v->draws : 0;
+    uint64_t gl_draws = v ? qatomic_read(&v->draws) : 0;
     uint64_t total = gl_draws + s->sw_draws;
     double pct = total ? (100.0 * (double)gl_draws / (double)total) : 0.0;
 
     return g_strdup_printf(
         "gl=%s (%s) drawn=%" PRIu64 " fallback=%" PRIu64
         " (%.2f%% offloaded) swaps=%" PRIu64 " fastfills=%" PRIu64
-        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64,
+        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64 " batches=%" PRIu64,
         (v && v->ok) ? "on" : "off",
         (v && v->info[0]) ? v->info : "none",
         gl_draws, s->sw_draws, pct, s->swaps,
-        v ? v->fastfills : 0, v ? v->tex_uploads : 0,
-        v ? v->readbacks : 0, s->triangles_out);
+        v ? qatomic_read(&v->fastfills) : 0, v ? qatomic_read(&v->tex_uploads) : 0,
+        v ? qatomic_read(&v->readbacks) : 0, s->triangles_out, v ? qatomic_read(&v->batches) : 0);
 }
 
 #else /* !__linux__ */
@@ -1630,7 +1684,8 @@ void voodoo2_gl_lfb_upload(Voodoo2GL *gl, const Voodoo2DrawState *st,
                            uint32_t buf_idx, const uint32_t *rgba_fb,
                            uint16_t w, uint16_t h) {}
 bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
-                           uint16_t w, uint16_t h) { return false; }
+                           uint16_t w, uint16_t h, QEMUBH *notify,
+                           QemuEvent *done) { return false; }
 void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx) {}
 
 char *voodoo2_gl_format_stats(Voodoo2State *s)

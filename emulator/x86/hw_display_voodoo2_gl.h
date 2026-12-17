@@ -23,7 +23,8 @@ void voodoo2_gl_lfb_upload(Voodoo2GL *gl, const Voodoo2DrawState *st,
                            uint32_t buf_idx, const uint32_t *rgba_fb,
                            uint16_t w, uint16_t h);
 bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
-                           uint16_t w, uint16_t h);
+                           uint16_t w, uint16_t h, QEMUBH *notify,
+                           QemuEvent *done);
 void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx);
 char *voodoo2_gl_format_stats(Voodoo2State *s);
 

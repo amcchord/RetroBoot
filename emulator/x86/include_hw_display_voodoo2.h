@@ -10,6 +10,7 @@
 #include "hw/pci/pci_device.h"
 #include "qapi/qapi-types-common.h"
 #include "ui/console.h"
+#include "qemu/thread.h"
 #include "qom/object.h"
 
 #define TYPE_VOODOO2 "voodoo2"
@@ -124,6 +125,9 @@ typedef struct Voodoo2State {
     uint32_t buf_offsets[3];
     bool passthrough_active; /* true = Voodoo2 3D active, false = VGA */
     bool scanout_dirty;
+    bool frame_pending;
+    QEMUBH *frame_bh;
+    QemuEvent frame_done;
     QemuConsole *con;
     QemuConsole *own_con;
     int64_t start_ns;
