@@ -43,6 +43,25 @@ class GameSession:
                 return
         raise TimeoutError(f"{name} did not reach {size}")
 
+    def wait_desktop(self, name, size):
+        # The CRTC can report the requested size before Windows repaints
+        # the screen. Keep the first matching image for transition review.
+        first = True
+        visible = False
+        for _ in range(45):
+            time.sleep(1)
+            image = self.shot(name)
+            if first and image.size == size:
+                image.save(self.out / f"{name}-first.png")
+                first = False
+            if image.size != size or image.getcolors(2) is not None:
+                visible = False
+                continue
+            if visible:
+                return image
+            visible = True
+        raise TimeoutError(f"{name} did not show two consecutive desktop images at {size}")
+
     def run(self, command):
         self.key("ctrl", "esc")
         self.key("r")

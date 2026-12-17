@@ -17,18 +17,11 @@ from capture_graphics import arguments
 from game_session import GameSession
 
 
-def check_desktop(image, size):
-    if image.size != size or not image.getbbox():
-        raise ValueError(f"Empty desktop or unexpected mode, wanted {size}")
-
-
 def resize(session, size):
     mode = f"{size[0]}x{size[1]}"
     session.q.qmp("qom-set", {"path": "/machine/peripheral/rbdisp",
                                "property": "host-resize-request", "value": mode})
-    session.wait_mode(mode, size)
-    time.sleep(2)
-    check_desktop(session.shot("stable-" + mode), size)
+    session.wait_desktop(mode, size)
 
 
 def capture(args):
@@ -62,10 +55,7 @@ def capture(args):
         if session.shot("exit").size == (640, 400):
             session.key("grave_accent")
             q.send_text("quit\n", 0.15)
-        session.wait_mode("return", (1024, 768))
-        time.sleep(2)
-        desktop = session.shot("restored")
-        check_desktop(desktop, (1024, 768))
+        desktop = session.wait_desktop("restored", (1024, 768))
         session.key("ctrl", "esc")
         menu = session.shot("menu")
         if menu.size != desktop.size or not ImageChops.difference(

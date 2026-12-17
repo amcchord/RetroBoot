@@ -82,17 +82,34 @@ class LibraryTests(unittest.TestCase):
             q.wait_exit.assert_not_called()
 
 
-class DosTests(unittest.TestCase):
-    @patch("capture_dos.time.sleep")
-    def test_late_black_or_reverted_desktop_fails(self, sleep):
-        session = Mock()
-        for size, color in [((800, 600), "black"), ((1024, 768), "white")]:
-            session.shot.return_value = Image.new("RGB", size, color)
-            with self.assertRaises(ValueError):
-                capture_dos.resize(session, (800, 600))
-        session.shot.return_value = Image.new("RGB", (800, 600), "gray")
-        capture_dos.resize(session, (800, 600))
-        session.wait_mode.assert_called_with("800x600", (800, 600))
+class DesktopTests(unittest.TestCase):
+    @patch("game_session.time.sleep")
+    def test_resize_waits_past_black_and_reverted_frames(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.q = Mock()
+            session.out = Path(tmp)
+            size = (800, 600)
+            black = Image.new("RGB", size)
+            desktop = Image.new("RGB", size, "teal")
+            desktop.paste("gray", (0, 570, 800, 600))
+            desktop.paste("white", (0, 570, 60, 595))
+            other = desktop.resize((1024, 768))
+            session.shot = Mock(side_effect=[black, desktop, other, desktop, black,
+                                             desktop, desktop])
+            capture_dos.resize(session, size)
+            self.assertEqual(session.shot.call_count, 7)
+            with Image.open(session.out / "800x600-first.png") as image:
+                self.assertIsNone(image.getbbox())
+
+    @patch("game_session.time.sleep")
+    def test_permanent_black_desktop_times_out(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.out = Path(tmp)
+            session.shot = Mock(return_value=Image.new("RGB", (32, 24)))
+            with self.assertRaises(TimeoutError):
+                session.wait_desktop("back", (32, 24))
 
 
 if __name__ == "__main__":

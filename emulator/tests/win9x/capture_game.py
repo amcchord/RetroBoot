@@ -70,9 +70,9 @@ def capture(args):
             session.key("esc")
         session.key("grave_accent")
         q.send_text("quit\n", 0.13)
-        session.wait_mode("return", (800, 600))
+        session.wait_desktop("return", (800, 600))
         request("1024x768")
-        session.wait_mode("back", (1024, 768))
+        session.wait_desktop("back", (1024, 768))
         time.sleep(3)
     if len(set(frames)) < 8 or after[device] <= before[device]:
         raise ValueError("Insufficient distinct frames or device activity")
