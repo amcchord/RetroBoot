@@ -56,7 +56,7 @@ live speaker output or fallback after a failed KVM launch.
 
 ## Quake results
 
-With all the 2D fixes applied, the Windows 98 SE two-game sequence
+With the rectangle and clipping fixes applied, the Windows 98 SE two-game sequence
 produced these 45-second measurements with the installed Quake III
 cap of 85. A client
 can round its millisecond frame budget, so the measured submission rate
@@ -64,18 +64,33 @@ can exceed the requested setting.
 
 | PC | Game | Radeon readbacks/s | Changed images/s | Longest gap |
 | --- | --- | ---: | ---: | ---: |
-| X1 | Quake II | 234.40 | 59.84 | 66.6 ms |
-| X1 | Quake III | 90.89 | 60.04 | 16.7 ms |
-| SER9 | Quake II | 715.74 | 59.89 | 83.3 ms |
-| SER9 | Quake III | 90.93 | 60.00 | 16.7 ms |
+| X1 | Quake II | 235.07 | 59.84 | 66.6 ms |
+| X1 | Quake III | 90.87 | 60.04 | 16.7 ms |
+| SER9 | Quake II | 709.56 | 59.84 | 83.3 ms |
+| SER9 | Quake III | 90.91 | 60.02 | 16.7 ms |
 
 The 95th percentile gap was 16.7 ms in all four windows. In Quake II
-the grid changed on 2,693 of 2,702 X1 flips and 2,695 of 2,700 SER9
-flips. All repeats occurred between 26.17 and 26.38 seconds. In Quake III
-the grid changed on every flip on both PCs. The earlier build before
-the disabled-menu and sloped-line fixes delivered 59.98 and 59.91
+the grid changed on 2,693 of 2,702 X1 flips and 2,693 of 2,700 SER9
+flips. All repeats occurred between 26.12 and 26.35 seconds. Across the
+two quarter-second samples covering that interval, the X1 recorded
+116 scanout readbacks and the SER9 recorded 289. In Quake III the grid
+changed on all 2,702 X1 and 2,701 SER9 flips. Both Windows guests shut
+down and both original guests resumed.
+
+We checked Quake II again in a separate 29-second run. From seconds
+25.4 to 27.2 we copied the full 640 × 480 presenter remote image on
+each update. All consecutive images differed across 113 captures on
+the X1 and 112 on the SER9. Sampling the same 64-pixel grid on those
+images missed changes in five X1 and seven SER9 pairs. In each pair,
+2,028–2,582 RGB pixels changed around a small particle effect.
+This demonstrates that a grid repeat can miss visible movement. The
+remote image updates and kernel flips have separate timing, so the
+45-second measurements above retain all grid repeats.
+
+Before the scaling fixes, the same test measured 59.84 and 59.89
+changed images/s in Quake II and 60.04 and 60.00 in Quake III.
+Before the disabled-menu and sloped-line fixes we measured 59.98 and 59.91
 changed images/s in Quake II and 60.04 and 60.02 in Quake III.
-Both original guests resumed after testing.
 
 In the earlier shader cache comparison, the X1's Quake III
 test after Quake II improved from 53.60 to 60.02 changed images/s when
@@ -170,12 +185,11 @@ desktop size and wait for two consecutive samples with more than
 two colors. This rejects a blank frame and simple two-color transitions. Check the content of the saved
 images and the shutdown result as well.
 
-The repeated TCG checks of Quake II and III on Radeon and Quake II on
-3dfx each had 16 distinct gameplay captures. All three showed a black
-first frame at 800 × 600 followed by a visible desktop at 800 × 600,
-then a visible 1024 × 768 desktop and a clean shutdown. The Radeon
-runs recorded 495,155 and 458,306 draws respectively with zero Voodoo2
-swaps. The 3dfx control recorded 77 swaps and zero Radeon draws. The
+The repeated Windows 98 SE TCG checks of Quake II and III on both Radeon and 3dfx
+each had 16 distinct gameplay captures, a visible 800 × 600 desktop,
+a visible 1024 × 768 desktop and a clean shutdown. The Radeon runs
+recorded 526,140 and 478,751 draws with zero Voodoo2 swaps.
+The 3dfx runs recorded 82 and 120 swaps with zero Radeon draws. The
 counts include startup and depend on the sampling window.
 
 All four nested KVM trials with both devices and the 64 MiB 9165 guest
@@ -210,7 +224,8 @@ an opt-in test. It does not resolve the fullscreen return failure.
 
 On both PCs two earlier builds passed the Windows 98 SE KVM
 stress suite, with 2,316,800 exact pixels in 21 frames per PC per run.
-The expanded 23-frame suite ran under TCG on both guest releases.
+The expanded 24-frame suite, including clipped bitmap scaling, ran
+under TCG on both guest releases.
 There was no matching physical Windows 95 pixel run.
 
 ## Deluxe library checks
@@ -235,13 +250,59 @@ pixel tests and the Hover! reference for repeatable exact comparisons.
 | Tomb Raider | The installed launcher could not assign D: while the CD device occupied it. With the installed data mounted on a read-only virtual CD, the opening movie and the first level rendered. One 640 × 400 gameplay pair matched VGA across all 256,000 pixels. In a second pair the differences were confined to the character. Both cards then showed a DOS exception during the input sequence in both trials. |
 | Scorched Earth and Age of Empires | Scorched Earth requested a restart into DOS and reached a two-player match in a separate 95 DOS boot. A shot changed the terrain. Age of Empires rendered its menu and requested the game CD for both single-player and Scenario Builder. |
 | StarCraft Demo | The Windows 98 SE Boot Camp briefing, map, units, interface and scrolling rendered. All eight samples after scrolling were distinct. Neither 3D counter advanced. |
-| Civilization, SimCity Classic, SimCity 2000, SimFarm, SimTower, LEGO Island | Menu, map, skyline or introduction checks. SimCity 2000 has more than one shortcut. |
-| The Oregon Trail, Amazon Trail, Yukon Trail, Odell Down Under, Storybook Weaver and the Munchers titles | Title, introduction or initial workspace checks. |
-| Space Cadet, SkiFree, Chip's Challenge, Castle of the Winds, WinTrek, Indiana Jones, Yoda Stories, Lose Your Marbles and the Windows puzzle, board and card collections | Launch and initial board, dialog or scene checks. SkiFree also paused and resumed. |
+| LEGO Island | Registered a player locally, selected a character, reached the gas station and garage, then walked and turned on the street. Six consecutive movement captures differed. The installed shortcut used 2D transfers with zero Radeon 3D draws and zero Voodoo2 swaps. |
+| SimCity 2000, SimFarm and SimTower | On 98 SE the Maxis SimCity shortcut opened the city charter, terrain and map. SimFarm showed the selected region, farm and overview. A drag in SimTower built a lobby as the sky changed color. |
+| Windows editions of the Trail games | In Oregon we bought supplies and started travel. In Amazon we chose a guide and reached the river and jungle. In Yukon we visited the Seattle wharf and outfitter. Amazon and Yukon displayed 256-color warnings on the true-color desktop. |
+| Munchers and Odell Down Under | Word and Math each scored five on a move. Knowledge displayed the Animals board and moved the character. Odell showed the reef and a changing score after selecting a fish. |
+| Castle of the Winds and WinTrek | Castle reached the village after character and spell selection. WinTrek showed the short-range scan and switched between navigation and shields. |
+| Indiana Jones and Yoda Stories | Both outdoor scenes scrolled in response to arrow keys. In Yoda Stories, click the arrow on the dialogue box first. |
+| Space Cadet, Lose Your Marbles and Spider Solitaire | Launched the ball and reached 12,500 points on 95. On 98 SE the marbles moved on both boards. A drag between Spider stacks moved a card and exposed a new one. |
+| Windows 95 Entertainment Pack | Dr. Black Jack dealt and resolved a hand. Fuji Golf reached the first tee. Klotski displayed the Daisy puzzle. TriPeaks dealt cards. JigSawed loaded a fish picture as scattered puzzle pieces. |
+| Civilization, SimCity Classic, SkiFree, Chip's Challenge and the other Windows puzzle, board and card collections | Coverage ranges from the initial dialog to a board or map. SkiFree also paused and resumed. |
 
 The firmware and driver preparation steps, desktop resize checks and
 reproducible probes are in the [Radeon developer guide](windows-radeon.md).
 Retain the standard VGA path for existing disks and the current ARM builds.
+
+### Storybook Weaver Deluxe
+
+On Windows 98 SE the border picker originally drew partial triangles
+in place of the previews. A white triangle remained on the desktop
+after the picker closed. The trace showed eight 3D draws while opening
+the picker, selecting and applying a border. The driver used textured
+rectangles to scale the bitmaps. Correcting the fourth corner and
+texture coordinates restored the previews. A separate partial redraw
+test exposed a missing clip. The [device changes](windows-radeon.md#pc-device-changes)
+also cover that case.
+
+Use the [library runner](#repeat-the-library-checks) on both displays.
+Start at 1024 × 768. Enter dismisses the startup warning when present.
+Wait for the room, click the open book, choose New, enter a title and
+select a border. Check the named captures before comparing results.
+Different startup times can put the clicks on the wrong screen.
+
+```sh
+python3 "$t/capture_library.py" --windows 98 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" \
+  --match 'Storybook Weaver Deluxe' --output "$PRIVATE/book" --delay 6 \
+  --keys ret wait=20 click=483,502 wait=1 click=421,438 wait=2 \
+  click=493,420 t e s t click=210,307 wait=1 click=694,477 \
+  click=489,564 click=573,571 move=1000,735
+```
+
+On the matched VGA run omit `--rom` and change the disk and output.
+Compare the same numbered directories. The preview strip in `key11.png`
+still differed at 7,158 pixels within the rectangle from (241,441)
+through (804,512). In a separate 146 × 146 coordinate test, reducing to
+72 × 72 selected different source pixels on the two drivers. Radeon
+sampled at pixel centers. Both displays agreed when enlarging to
+200 × 171. Clipping a 72 × 72 destination to 36 × 46 now changed only
+1,656 pixels, down from 5,184.
+
+The finished page previously had 1,653 incorrect pixels outside the
+window. On the new build the only 106 differences in `key15.png`
+were at the pointer. After parking it, `check_boards.py` matched all
+719,200 pixels in `key16.png`.
 
 ### GTA2 on Direct3D and Glide
 
@@ -365,6 +426,14 @@ standard VGA disk without `--rom` for the control. Omit both `--match`
 and `--keys` to capture every launch without further input. A complete
 pass boots once per shortcut. A selected run can use `--cd` with a
 read-only test ISO. The key sequence and CD options require a single match.
+
+On Windows 98 SE the USB tablet accepts `click=x,y` and `move=x,y`
+in the current display's pixel coordinates, starting at the top left.
+The runner saves a frame before each pointer action to check the mode
+and rejects coordinates outside it. The Windows 95 probe uses a relative
+mouse and accepts keyboard input and waits only. For Word Munchers
+Deluxe, use `--delay 14 --keys spc wait=1 click=349,576 ret right spc up left up move=1000,735`
+and check the category screen, character position and score.
 
 Review the inventory and plan, then the launch, key and final eight frames
 in each numbered directory. Compare the before and after device counters.
