@@ -106,6 +106,15 @@ def references_2d(text_control):
             edges.putpixel((px, py), (0, 0, 211))
     yield "gdi-edges", edges
 
+    stretch = Image.new("RGB", (WIDTH, HEIGHT), "white")
+    for left, top, w, h in [(81, 13, 8, 10), (73, 65, 24, 30)]:
+        for y in range(4):
+            for x in range(8):
+                px, py = left + x * w, top + y * h
+                stretch.paste((30 * x, 62 * y, 7 * (8 * y + x)), (px, py, px + w, py + h))
+    stretch.paste(stretch.crop((87, 19, 135, 50)), (159, 19))
+    yield "gdi-stretch", stretch
+
     r = Random(2)
     a = Image.new("RGB", (WIDTH, HEIGHT))
     b = Image.new("RGB", a.size, rgb(0x123456))

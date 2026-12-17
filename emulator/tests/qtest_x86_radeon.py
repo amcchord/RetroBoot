@@ -145,6 +145,44 @@ def check_blending(card):
     card.set_tex_argb(0, 0xff22cc55)
 
 
+def check_rectangles(card):
+    # The Win9x driver emits three consecutive corners. Exercise both
+    # pixel-space and normalized texture coordinates, including the inferred
+    # corner and the untouched pixels around each rectangle.
+    addr = card.tex_mc(16)
+    colors = (0xff221144, 0xff993311, 0xffaa6633, 0xff115588, 0xffbb4466, 0xff0088ff)
+    card.write(card.BAR0 + addr, struct.pack("<3I20x3I20x", *colors))
+    screen = card.BAR0 + card.FB_MC
+    guard = 0xffaabbcc
+    card.write(screen, struct.pack("<I", guard) * (64 * 64))
+    card.reg(0x1c5c, addr)
+    card.reg(0x1d04, (1 << 16) | 2)  # 3x2, 32-byte pitch
+    card.reg(0x1d08, 0)
+    expected = [guard] * (64 * 64)
+    card.reg(0x26f0, 1 << 28)  # auxiliary scissor 0
+    card.reg(0x1cd8, (16 << 16) | 23)
+    card.reg(0x1cdc, (26 << 16) | 36)
+    for left, width, fmt, s, t, clip in [(20, 3, 0x86, 3, 2, True),
+                                         (43, 2, 0x1106, 1, 1, False)]:
+        card.reg(0x1c38, 0x1012 if clip else 0x1010)
+        card.reg(0x1c58, fmt)
+        corners = [(left + 6 * width, 13, s, 0), (left, 13, 0, 0), (left, 29, 0, t)]
+        commands = card.pkt3_draw_immd(1 << 7, 8, corners)
+        commands[0] = (commands[0] & ~0xff00) | 0x2500
+        card.exec_ib(commands)
+        for y in range(16):
+            for x in range(6 * width):
+                if clip and not (23 <= left + x <= 36 and 16 <= 13 + y <= 26):
+                    continue
+                expected[(13 + y) * 64 + left + x] = colors[y // 8 * 3 + x // 6]
+    card.sync_and_sample()
+    actual = struct.unpack("<4096I", card.read(screen, 4096 * 4))
+    for i, (a, b) in enumerate(zip(actual, expected)):
+        assert a == b, ("RECT_LIST", i % 64, i // 64, hex(a), hex(b))
+    card.reg(0x26f0, 0)
+    card.set_single_tex_mode()
+
+
 def check_draw_batches(card):
     # Alternate textures across many small draws, crossing the batch and
     # shader specialization thresholds. Order must survive the transitions.
@@ -518,6 +556,7 @@ def exercise(qemu, support, model):
             assert card.sync_and_sample() == 0xffcc4422
             check_draw_batches(card)
             check_blending(card)
+            check_rectangles(card)
             if model == 'rv100':
                 check_raw_tiles(card)
                 check_vesa_banks(card)

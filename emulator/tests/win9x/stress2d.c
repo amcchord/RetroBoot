@@ -45,6 +45,36 @@ static void patterns(HDC dc)
     DeleteObject(pen);
 }
 
+static void stretch(HDC dc)
+{
+    /* A compatible bitmap lets the Win9x driver use textured rectangles.
+     * Keep the tile boundaries integral at both scales. */
+    HDC src = CreateCompatibleDC(dc);
+    HBITMAP image = CreateCompatibleBitmap(dc, 128, 80);
+    EXPECT(src && image);
+    HGDIOBJ old = SelectObject(src, image);
+    EXPECT(old);
+    for (int y = 0; y < 4; y++) {
+        for (int x = 0; x < 8; x++) {
+            RECT tile = {16 * x, 20 * y, 16 * (x + 1), 20 * (y + 1)};
+            HBRUSH brush = CreateSolidBrush(RGB(30 * x, 62 * y, 7 * (8 * y + x)));
+            EXPECT(brush && FillRect(src, &tile, brush));
+            DeleteObject(brush);
+        }
+    }
+    EXPECT(PatBlt(dc, 0, 0, WIDTH, HEIGHT, WHITENESS));
+    EXPECT(SetStretchBltMode(dc, COLORONCOLOR));
+    EXPECT(StretchBlt(dc, 81, 13, 64, 40, src, 0, 0, 128, 80, SRCCOPY));
+    EXPECT(StretchBlt(dc, 73, 65, 192, 120, src, 0, 0, 128, 80, SRCCOPY));
+    EXPECT(IntersectClipRect(dc, 159, 19, 207, 50) != ERROR);
+    EXPECT(StretchBlt(dc, 153, 13, 64, 40, src, 0, 0, 128, 80, SRCCOPY));
+    SelectClipRgn(dc, NULL);
+    ready("gdi-stretch");
+    SelectObject(src, old);
+    DeleteObject(image);
+    DeleteDC(src);
+}
+
 static void gdi(void)
 {
     HDC dc = GetDC(window);
@@ -109,6 +139,7 @@ static void gdi(void)
                              (BITMAPINFO *)&dib, DIB_RGB_COLORS) == HEIGHT);
     ready("gdi-indexed");
     patterns(dc);
+    stretch(dc);
     ReleaseDC(window, dc);
 }
 

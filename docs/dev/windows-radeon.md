@@ -118,6 +118,18 @@ commands from the guest. Tests no longer seed registers through qtest.
   a 256-color palette in table 2 of `LOAD_PALETTE` (`0x2c`) followed
   by indexed host data (`0x94`). Expanding those indices fixed scrambled
   graphics in Hover! and is covered by an independent GDI test.
+* GDI `StretchBlt` can use the 3D engine. The captured `0x25` packets
+  use primitive 8 with consecutive top-right, top-left and bottom-left
+  vertices. The fourth position and texture coordinates are the sum of
+  the first and third minus the second. For these rectangles convert
+  `NON_POWER2` texel coordinates to GLES coordinates using image width
+  and height, independent of the pitch. Preserve normalized coordinates
+  on ordinary power-of-two textures.
+* With bit 1 of `PP_CNTL` set and auxiliary scissor control
+  `0x26f0 = 0x10000000`, intersect the render bounds with the inclusive
+  corners in `0x1cd8` and `0x1cdc`. Keep the original rectangle for texture
+  interpolation. Multiple or exclusive auxiliary regions remain untested
+  and unsupported.
 * FreeCell sends 71 × 96 monochrome cards through `0x94` using source
   selector 4. Nine bytes per row account for all 216 data words. Keep
   the byte padding in both the transfer length and the cursor when
@@ -198,17 +210,25 @@ reports a 32-bit FNV-1a checksum in RGB order from the top row down.
 
 | Workload | Frames | Pixels compared | Mismatches |
 | --- | ---: | ---: | ---: |
-| GDI fills, overlapping scrolls, clipped inversions, text, indexed DIB, brush patterns and edges | 7 | 448,000 | 0 |
+| GDI fills, overlapping scrolls, clipped inversions, text, indexed DIB, brush patterns, edges and scaled copies | 8 | 512,000 | 0 |
 | DirectDraw fills, copies, zero and nonzero source keys | 4 | 256,000 | 0 |
 | OpenGL quads, depth ordering, two clear values, texture, update, DXT1 and mipmaps | 8 | 512,000 | 0 |
 | Direct3D 7 primary HAL, two flips, textured tiles and blending | 4 | 1,228,800 | 0 |
 
-Each stress run compares 2,444,800 displayed pixels across 23 frames.
+Each stress run compares 2,508,800 displayed pixels across 24 frames.
 The separate smoke probe compares two more full-screen Direct3D triangles
 (614,400 pixels including edges) using pixel centers on Radeon. Only the
 legacy Voodoo2 smoke check retains an edge tolerance. The combined
-Radeon tests compared 6,118,400 displayed pixels across both releases
+Radeon tests compared 6,246,400 displayed pixels across both releases
 with zero mismatches. All 16 OpenGL back-buffer checksums matched.
+
+The scaled copy test draws 32 colored tiles into a 128 × 80 compatible
+bitmap. It shrinks the image to 64 × 40, enlarges it to 192 × 120 and
+repeats the shrink with a 48 × 31 clip. The reference reconstructs
+the tiles and untouched background. Before the rectangle fix the
+first two operations alone produced 33,975 wrong pixels on each OS.
+The device tests also cover a padded 3 × 2 texture, a normalized
+2 × 2 texture and a disabled clip on both RV100 and R100.
 
 Both stress programs check a visible 800 × 600 resize and return to 1024 × 768.
 The comparisons cover those scenes only. In particular the 2D and GL

@@ -703,7 +703,7 @@ index ab6a9e8..a4c5a42 100644
          qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
                        "implemented\n", op, n);
 diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
-index 8858bd9..be5acfe 100644
+index 8858bd9..1e0f452 100644
 --- a/hw/display/ati_3d.c
 +++ b/hw/display/ati_3d.c
 @@ -23,6 +23,8 @@
@@ -725,7 +725,17 @@ index 8858bd9..be5acfe 100644
  #define RB3D_ROPCNTL            0x1d80
  #define RB3D_PLANEMASK          0x1d84
  #define SE_VPORT_XSCALE         0x1d98
-@@ -105,6 +108,7 @@ enum {
+@@ -75,6 +78,9 @@
+ #define SE_CNTL_STATUS          0x2140
+ #define RE_TOP_LEFT             0x26c0
+ #define RE_MISC                 0x26c4
++#define RE_AUX_SCISSOR_CNTL     0x26f0
++#define RE_SCISSOR_TL_0         0x1cd8
++#define RE_SCISSOR_BR_0         0x1cdc
+ #define SURFACE_CNTL            0x0b00
+
+ /* SE_VTX_FMT */
+@@ -105,6 +111,7 @@ enum {
  typedef struct ATITrack {
      ATIImage img;
      bool gl_owned;
@@ -733,7 +743,7 @@ index 8858bd9..be5acfe 100644
      uint32_t depth_mc;
      /* after a readback GL still holds the same pixels; the next draw takes
       * them back without an upload if VRAM still hashes the same */
-@@ -152,6 +156,7 @@ struct ATI3DState {
+@@ -152,6 +159,7 @@ struct ATI3DState {
      ATIRenderer *r;
      bool failed;
      ATITrack track[MAX_TRACK];
@@ -741,7 +751,7 @@ index 8858bd9..be5acfe 100644
      ATITexSlot tex_slots[ATI_TEX_SLOTS];
      int16_t tex_buckets[TEX_HASH_N];
      int16_t tex_lru_head;
-@@ -171,6 +176,7 @@ struct ATI3DState {
+@@ -171,6 +179,7 @@ struct ATI3DState {
      uint64_t tex_evictions;
      /* Global so retiring and recreating a track cannot reuse an old snapshot. */
      uint64_t render_seq, tex_copies, tex_fallbacks;
@@ -749,7 +759,7 @@ index 8858bd9..be5acfe 100644
      uint64_t zclears, upload_skips, flips, vblank_waits, readbacks_joined;
      uint64_t retired;           /* RetroBoot: tracks overlapped by a new one */
      uint64_t gl_presents, present_waits, cpu_merges;
-@@ -182,6 +188,8 @@ struct ATI3DState {
+@@ -182,6 +191,8 @@ struct ATI3DState {
      struct ATITrap {
          ATIVGAState *s;
          bool on;
@@ -758,7 +768,7 @@ index 8858bd9..be5acfe 100644
          uint64_t start, end;            /* VRAM offsets, page-rounded */
      } trap[MAX_TRACK];
      uint64_t trap_arms, trap_hits, trap_reads;
-@@ -403,6 +411,46 @@ static void track_readback(ATIVGAState *s, ATITrack *k)
+@@ -403,6 +414,46 @@ static void track_readback(ATIVGAState *s, ATITrack *k)
   * access hits them; one that no longer matches its target is moved at the
   * next status read.  Targets outside VRAM (AGP) are read back as before.
   */
@@ -805,7 +815,7 @@ index 8858bd9..be5acfe 100644
  static void ati_trap_hit(ATIVGAState *s, uint64_t off, unsigned size)
  {
      ATI3DState *t = s->r3d;
-@@ -411,16 +459,29 @@ static void ati_trap_hit(ATIVGAState *s, uint64_t off, unsigned size)
+@@ -411,16 +462,29 @@ static void ati_trap_hit(ATIVGAState *s, uint64_t off, unsigned size)
      for (int i = 0; i < MAX_TRACK; i++) {
          struct ATITrap *p = &t->trap[i];
          if (p->on && off < p->end && off + size > p->start) {
@@ -840,7 +850,7 @@ index 8858bd9..be5acfe 100644
          return;
      }
      t->trap_hits++;
-@@ -442,6 +503,14 @@ static uint64_t ati_trap_read(void *opaque, hwaddr addr, unsigned size)
+@@ -442,6 +506,14 @@ static uint64_t ati_trap_read(void *opaque, hwaddr addr, unsigned size)
      uint64_t off = p->start + addr;
 
      ati_trap_hit(s, off, size);
@@ -855,7 +865,7 @@ index 8858bd9..be5acfe 100644
      return ldn_be_p(s->vga.vram_ptr + off, size);
  }
 
-@@ -453,6 +522,15 @@ static void ati_trap_write(void *opaque, hwaddr addr, uint64_t val,
+@@ -453,6 +525,15 @@ static void ati_trap_write(void *opaque, hwaddr addr, uint64_t val,
      uint64_t off = p->start + addr;
 
      ati_trap_hit(s, off, size);
@@ -871,7 +881,7 @@ index 8858bd9..be5acfe 100644
      stn_be_p(s->vga.vram_ptr + off, size, val);
      memory_region_set_dirty(&s->vga.vram, off, size);
  }
-@@ -490,6 +568,7 @@ static bool track_trap_arm(ATIVGAState *s, int i)
+@@ -490,6 +571,7 @@ static bool track_trap_arm(ATIVGAState *s, int i)
      memory_region_set_address(&t->trap_mr[i], start);
      memory_region_set_enabled(&t->trap_mr[i], true);
      p->on = true;
@@ -879,7 +889,7 @@ index 8858bd9..be5acfe 100644
      p->start = start;
      p->end = end;
      t->trap_arms++;
-@@ -648,13 +727,36 @@ static void scanout_read_async(ATIVGAState *s, uint64_t mc, uint64_t len)
+@@ -648,13 +730,36 @@ static void scanout_read_async(ATIVGAState *s, uint64_t mc, uint64_t len)
   * when a readback for that range is in flight (the display should keep the
   * old buffer until it has landed).
   */
@@ -917,7 +927,7 @@ index 8858bd9..be5acfe 100644
      /* at most one frame in flight: the previous flip's readback finishes
       * first, so the guest cannot run ahead of the host renderer */
      for (int i = 0; i < MAX_TRACK; i++) {
-@@ -1106,16 +1208,28 @@ static const uint16_t gl_cmp[8] = {
+@@ -1106,16 +1211,28 @@ static const uint16_t gl_cmp[8] = {
  static uint16_t blend_factor(unsigned f)
  {
      switch (f) {
@@ -946,7 +956,7 @@ index 8858bd9..be5acfe 100644
      case 42: return 0x0308;         /* SRC_ALPHA_SATURATE */
      default: return 1;
      }
-@@ -1367,16 +1481,53 @@ static int tex_vram_dirty(ATIVGAState *s, uint64_t mc, uint32_t len,
+@@ -1367,16 +1484,53 @@ static int tex_vram_dirty(ATIVGAState *s, uint64_t mc, uint32_t len,
      *vram_off = off;
      so = s->regs.crtc_offset & 0x07ffffff;
      sl = (uint64_t)s->vga.vbe_line_offset * s->vga.vbe_regs[VBE_DISPI_INDEX_YRES];
@@ -1004,7 +1014,7 @@ index 8858bd9..be5acfe 100644
  }
 
  /*
-@@ -1434,6 +1585,7 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+@@ -1434,6 +1588,7 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
      uint32_t fmt = R(s, PP_TXFORMAT_0 + u * PP_TEX_STRIDE);
      uint32_t offs = R(s, PP_TXOFFSET_0 + u * PP_TEX_STRIDE);
      unsigned f = tex_fmt(fmt), bpp = ati_fmt_bpp(f);
@@ -1012,7 +1022,7 @@ index 8858bd9..be5acfe 100644
      unsigned w, h, maxl, levels;
      uint32_t pos;
      uint8_t swp;
-@@ -1450,8 +1602,9 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+@@ -1450,8 +1605,9 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
          h = 1u << ((fmt >> 12) & 15);
          maxl = (filt >> 16) & 15;
      }
@@ -1024,7 +1034,7 @@ index 8858bd9..be5acfe 100644
          static bool warned;
          if (!warned) {
              warned = true;
-@@ -1475,17 +1628,31 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+@@ -1475,17 +1631,31 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
      levels = 0;
      for (unsigned l = 0; l <= maxl && l < 12; l++) {
          unsigned lw = MAX(w >> l, 1), lh = MAX(h >> l, 1);
@@ -1058,7 +1068,56 @@ index 8858bd9..be5acfe 100644
          pos = ROUND_UP(pos, 32);
          levels++;
          if (lw == 1 && lh == 1) {
-@@ -1967,6 +2134,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1661,6 +1831,19 @@ static bool decode_state(ATIVGAState *s, ATIDrawState *st)
+     st->sc_x1 = (wh & 0x7ff);
+     st->sc_y1 = (wh >> 16) & 0x7ff;
+
++    /* One inclusive auxiliary scissor, used for clipped Win9x stretches.
++     * Keep the original target size and interpolation across both edges.
++     * Multiple and exclusive regions need more than one GL scissor. */
++    if ((pp & (1u << 1)) && R(s, RE_AUX_SCISSOR_CNTL) == (1u << 28)) {
++        uint32_t start = R(s, RE_SCISSOR_TL_0);
++        uint32_t end = R(s, RE_SCISSOR_BR_0);
++
++        st->sc_x0 = MAX(st->sc_x0, (int)extract32(start, 0, 11));
++        st->sc_y0 = MAX(st->sc_y0, (int)extract32(start, 16, 11));
++        st->sc_x1 = MIN(st->sc_x1, (int)extract32(end, 0, 11));
++        st->sc_y1 = MIN(st->sc_y1, (int)extract32(end, 16, 11));
++    }
++
+     if (rb3d & (1 << 8)) {          /* Z_ENABLE */
+         st->depth_mc = R(s, RB3D_DEPTHOFFSET) & ~15u;
+         st->depth_pitch = R(s, RB3D_DEPTHPITCH) & 0x1ff8;
+@@ -1928,20 +2111,20 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+     case 6: *glprim = 0x0005; *out = (ATIVertex *)in; return n;  /* strip */
+     case 12: *glprim = 0x0002; *out = (ATIVertex *)in; return n; /* loop */
+     case 15: *glprim = 0x0006; *out = (ATIVertex *)in; return n; /* polygon */
+-    case 8:     /* rect list: v0 v1 v2 give three corners, v3 = v1+v2-v0 */
++    case 8:     /* RECT_LIST: consecutive corners, v0 and v2 are opposite */
+         o = g_new(ATIVertex, n / 3 * 6);
+         for (unsigned i = 0; i + 2 < n; i += 3) {
+             ATIVertex v3 = in[i + 2];
+-            v3.x = in[i + 1].x + in[i + 2].x - in[i].x;
+-            v3.y = in[i + 1].y + in[i + 2].y - in[i].y;
++            v3.x = in[i].x + in[i + 2].x - in[i + 1].x;
++            v3.y = in[i].y + in[i + 2].y - in[i + 1].y;
+             for (int c = 0; c < 3; c++) {
+-                v3.tc[c][0] = in[i + 1].tc[c][0] + in[i + 2].tc[c][0] -
+-                              in[i].tc[c][0];
+-                v3.tc[c][1] = in[i + 1].tc[c][1] + in[i + 2].tc[c][1] -
+-                              in[i].tc[c][1];
++                for (int j = 0; j < 3; j++) {
++                    v3.tc[c][j] = in[i].tc[c][j] + in[i + 2].tc[c][j] -
++                                  in[i + 1].tc[c][j];
++                }
+             }
+             o[k++] = in[i]; o[k++] = in[i + 1]; o[k++] = in[i + 2];
+-            o[k++] = in[i + 1]; o[k++] = v3; o[k++] = in[i + 2];
++            o[k++] = v3; o[k++] = in[i]; o[k++] = in[i + 2];
+         }
+         *glprim = 0x0004;
+         *out = o;
+@@ -1967,6 +2150,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      }
  }
 
@@ -1067,17 +1126,33 @@ index 8858bd9..be5acfe 100644
  static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                   ATIVertex *v, unsigned n)
  {
-@@ -1991,6 +2160,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1991,6 +2176,25 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      if (!decode_state(s, &st)) {
          return;
      }
 +    if (st.z_test && t->pending_zmask[1] && st.depth_mc == t->pending_depth) {
 +        flush_zmask(s);
 +    }
++    /* Win9x StretchBlt supplies texel coordinates for NON_POWER2 rectangle
++     * textures. GLES samples normalized coordinates. Use the logical image
++     * dimensions, independent of any padding in the VRAM pitch. */
++    if ((vfcntl & 15) == 8) {
++        for (unsigned u = 0; u < ARRAY_SIZE(st.tex); u++) {
++            const ATIImage *img = &st.tex[u].img;
++
++            if (st.tex[u].enabled && img->w && img->h &&
++                (R(s, PP_TXFORMAT_0 + u * PP_TEX_STRIDE) & (1u << 7))) {
++                for (unsigned i = 0; i < n; i++) {
++                    v[i].tc[u][0] /= img->w;
++                    v[i].tc[u][1] /= img->h;
++                }
++            }
++        }
++    }
      en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
      trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
                        st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
-@@ -2008,6 +2180,8 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -2008,6 +2212,8 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      }
      if (en) {
          ATITrack *target = track_acquire(s, &st.color);
@@ -1086,7 +1161,7 @@ index 8858bd9..be5acfe 100644
          target->gen = ++t->render_seq;
          ati_glr_draw(t->r, &st, glprim, ev, en);
          t->draws++;
-@@ -2152,42 +2326,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+@@ -2152,42 +2358,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
 
  /*
   * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
@@ -1160,7 +1235,7 @@ index 8858bd9..be5acfe 100644
  void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
  {
      ATI3DState *t = s->r3d;
-@@ -2259,7 +2448,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -2259,7 +2480,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
          break;
      case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
@@ -1177,7 +1252,7 @@ index 8858bd9..be5acfe 100644
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
-@@ -2308,6 +2505,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
+@@ -2308,6 +2537,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
      if (!t) {
          return;
      }
