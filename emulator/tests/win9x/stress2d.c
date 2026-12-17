@@ -1,6 +1,50 @@
 /* Win9x GDI and DirectDraw stress, verified from the outer display. */
 #include "stress.h"
 
+static void patterns(HDC dc)
+{
+    /* Asymmetric rows distinguish a reflected brush from a shifted origin. */
+    static const WORD rows[] = {0x81, 0x40, 0x12, 0x3f, 0x55, 0x28, 0xf1, 0x80};
+    HBITMAP image = CreateBitmap(8, 8, 1, 1, rows);
+    EXPECT(image);
+    HBRUSH brush = CreatePatternBrush(image);
+    EXPECT(brush);
+    SetBkMode(dc, OPAQUE);
+    SetTextColor(dc, RGB(18, 52, 86));
+    SetBkColor(dc, RGB(179, 45, 107));
+    HGDIOBJ old = SelectObject(dc, brush);
+    EXPECT(old);
+    EXPECT(PatBlt(dc, 0, 0, WIDTH, HEIGHT, PATCOPY));
+    EXPECT(PatBlt(dc, 7, 8, 157, 125, PATINVERT));
+    ready("gdi-pattern");
+    SelectObject(dc, old);
+    DeleteObject(brush);
+    DeleteObject(image);
+
+    EXPECT(PatBlt(dc, 0, 0, WIDTH, HEIGHT, WHITENESS));
+    RECT focus = {9, 27, 196, 166};
+    EXPECT(DrawFocusRect(dc, &focus));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(0, 0, 211));
+    EXPECT(pen);
+    old = SelectObject(dc, pen);
+    EXPECT(old);
+    POINT path[] = {{3, 4}, {211, 4}, {211, 190}, {8, 190}, {8, 177}};
+    EXPECT(Polyline(dc, path, 5));
+    EXPECT(MoveToEx(dc, 208, 169, NULL));
+    EXPECT(LineTo(dc, 11, 169));
+    /* All octants, including exactly half a pixel on the minor axis. */
+    for (int i = 0; i < 64; i++) {
+        int x = 224 + 12 * (i % 8), y = 15 + 24 * (i / 8);
+        int dx = (1 + i % 4) * (i & 16 ? -1 : 1);
+        int dy = (1 + i / 4 % 4) * (i & 32 ? -1 : 1);
+        EXPECT(MoveToEx(dc, x, y, NULL));
+        EXPECT(LineTo(dc, x + dx, y + dy));
+    }
+    ready("gdi-edges");
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
 static void gdi(void)
 {
     HDC dc = GetDC(window);
@@ -64,6 +108,7 @@ static void gdi(void)
     EXPECT(SetDIBitsToDevice(dc, 0, 0, WIDTH, HEIGHT, 0, 0, 0, HEIGHT, indices,
                              (BITMAPINFO *)&dib, DIB_RGB_COLORS) == HEIGHT);
     ready("gdi-indexed");
+    patterns(dc);
     ReleaseDC(window, dc);
 }
 

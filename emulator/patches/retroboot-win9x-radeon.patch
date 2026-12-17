@@ -235,10 +235,38 @@ index ec2beda..55be3f7 100644
 
      /* reset vga */
 diff --git a/hw/display/ati_2d.c b/hw/display/ati_2d.c
-index ab6a9e8..5cf9372 100644
+index ab6a9e8..a4c5a42 100644
 --- a/hw/display/ati_2d.c
 +++ b/hw/display/ati_2d.c
-@@ -525,6 +525,57 @@ static bool ati_2d_fast(ATI2DCtx *c, const QemuRect *vis, int sx, int sy,
+@@ -55,6 +55,7 @@ typedef struct ATI2DCtx {
+     const uint8_t *src_buf;     /* host data block (row-major) */
+     bool lsb_first;
+     uint32_t sfg, sbg;
++    unsigned host_row_bits;    /* latched source pitch, including padding */
+     bool src_la;                /* mono: leave background alone */
+
+     /* brush */
+@@ -155,7 +156,7 @@ static inline uint32_t rop3(uint8_t rop, uint32_t p, uint32_t s, uint32_t d)
+     case 0x11: return ~(s | d);
+     case 0xa0: return p & d;
+     case 0xfa: return p | d;
+-    case 0xb8: return (p & s) | (~s & d);   /* PSDPxax */
++    case 0xb8: return (p & ~s) | (s & d);   /* PSDPxax */
+     case 0xe2: return (d & ~s) | (p & s);
+     default:
+         break;
+@@ -302,7 +303,9 @@ static inline uint32_t brush_px(const ATI2DCtx *c, int x, int y, bool *la)
+     case 1:     /* 8x8 mono, fg/leave alone */
+     {
+         uint8_t row = c->bmono[y & 7];
+-        bool on = c->lsb_first ? (row >> (x & 7)) & 1 : (row >> (7 - (x & 7))) & 1;
++        /* Bit zero is the leftmost brush pixel. BYTE_PIX_ORDER controls
++         * monochrome sources, not the 8x8 pattern in BRUSH_DATA. */
++        bool on = row & BIT(x & 7);
+         if (!on && c->brush == 1) {
+             *la = true;
+         }
+@@ -525,6 +528,57 @@ static bool ati_2d_fast(ATI2DCtx *c, const QemuRect *vis, int sx, int sy,
      return false;
  }
 
@@ -296,7 +324,7 @@ index ab6a9e8..5cf9372 100644
  /* clip, bounds-check and run one operation; returns false if nothing done */
  static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
                         int buf_stride)
-@@ -544,6 +595,21 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+@@ -544,6 +598,21 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
      if (!qemu_rect_intersect(&c->dst, &c->scissor, &vis)) {
          return false;
      }
@@ -318,7 +346,7 @@ index ab6a9e8..5cf9372 100644
      dst_end = (uint64_t)c->dst_offset + (uint64_t)(vis.y + vis.height) *
                c->dst_stride;
      if (vis.x + vis.width > c->dst_stride / c->bypp + 1 ||
-@@ -551,8 +617,6 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+@@ -551,8 +620,6 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
          qemu_log_mask(LOG_UNIMP, "ati: 2D blit outside VRAM\n");
          return false;
      }
@@ -327,7 +355,7 @@ index ab6a9e8..5cf9372 100644
      trace_ati_2d_op(c->bpp, c->rop3 >> 16, c->src_kind, vis.x, vis.y,
                      vis.width, vis.height, c->dst_offset, c->dst_stride);
      if (c->src_kind == SRC_MEM_COLOR || c->src_kind == SRC_MEM_MONO) {
-@@ -566,6 +630,7 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+@@ -566,6 +633,7 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
      if (!ati_2d_fast(c, &vis, sx, sy, s->use_pixman)) {
          ati_2d_generic(c, &vis, sx, sy, buf, buf_stride);
      }
@@ -335,7 +363,7 @@ index ab6a9e8..5cf9372 100644
      ati_set_dirty(&s->vga, c, &vis);
      if (ati_is_radeon(s)) {
          /* GL's copy of a 3D target here is stale now */
-@@ -574,6 +639,7 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+@@ -574,13 +642,12 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
                              (uint64_t)(vis.height - 1) * c->dst_stride +
                              vis.width * c->bypp);
      }
@@ -343,7 +371,145 @@ index ab6a9e8..5cf9372 100644
      s->accel.ops2d++;
      s->accel.pixels2d += (uint64_t)vis.width * vis.height;
      return true;
-@@ -980,9 +1046,16 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+ }
+
+-static unsigned host_row_bytes(ATIVGAState *s, const ATI2DCtx *c, bool mono);
+-
+ /*
+  * RetroBoot: a solid fill of an off-screen 3D render target is done by the
+  * renderer as a GL clear (ati_3d_fill): Mac OS's ATI OpenGL clears the next
+@@ -745,12 +812,18 @@ void ati_2d_blt(ATIVGAState *s)
+         setup_2d_blt_ctx(s, &ctx);
+         ctx.src_kind = src_dt == 3 ? SRC_BUF_COLOR : SRC_BUF_MONO;
+         ctx.src_la = src_dt == 1;
++        /* DP_SRC_HOST packs rows together. DP_SRC_HOST_BYTEALIGN starts
++         * each monochrome scanline on the next byte. Count that padding
++         * in both the completion threshold and the band cursor. */
++        ctx.host_row_bits = ctx.dst.width * (src_dt != 3 ? 1 : ctx.bpp);
++        if (src_source == DP_SRC_HOST_BYTEALIGN) {
++            ctx.host_row_bits = ROUND_UP(ctx.host_row_bits, 8);
++        }
+         /* the engine latches the blit parameters when it starts */
+         QEMU_BUILD_BUG_ON(sizeof(ATI2DCtx) > sizeof(s->host_data.ctx));
+         memcpy(s->host_data.ctx, &ctx, sizeof(ctx));
+-        rowb = host_row_bytes(s, &ctx, src_dt != 3);
+-        s->host_data.total_bits = (uint64_t)ctx.dst.width * ctx.dst.height *
+-                                  (src_dt != 3 ? 1 : ctx.bpp);
++        rowb = DIV_ROUND_UP(ctx.host_row_bits, 8);
++        s->host_data.total_bits = (uint64_t)ctx.host_row_bits * ctx.dst.height;
+         s->host_data.recv_bits = 0;
+         s->host_data.active = true;
+         if ((s->debug & 2) && src_dt == 3) {
+@@ -784,20 +857,9 @@ void ati_2d_blt(ATIVGAState *s)
+
+ /*
+  * HOST_DATA: the guest streams the source through HOST_DATA0..7 and
+- * HOST_DATA_LAST (or a CNTL_HOSTDATA_BLT packet).  The stream is packed:
+- * pixel i of the w x h rectangle starts at bit i * bits-per-pixel (1 for
+- * monochrome sources), rows are not padded (Mac OS's ATI accelerator sends
+- * exactly ceil(w * h * bpp / 32) dwords).  Bytes come in the order the
+- * guest stored them; monochrome bits are MSB first unless BYTE_PIX_ORDER.
+- * Whole rows are drawn as soon as they are complete.
++ * HOST_DATA_LAST (or a CNTL_HOSTDATA_BLT packet). The source pitch is
++ * latched at setup. Whole rows are drawn as soon as they are complete.
+  */
+-static unsigned host_row_bytes(ATIVGAState *s, const ATI2DCtx *c, bool mono)
+-{
+-    unsigned bits = c->dst.width * (mono ? 1 : c->bpp);
+-
+-    return DIV_ROUND_UP(bits, 8);
+-}
+-
+ bool ati_host_data_flush(ATIVGAState *s)
+ {
+     ATI2DCtx ctx;
+@@ -816,8 +878,8 @@ bool ati_host_data_flush(ATIVGAState *s)
+         s->host_data.active = false;
+         return false;
+     }
+-    row_bits = (uint64_t)ctx.dst.width * (mono ? 1 : ctx.bpp);
+-    rowb = host_row_bytes(s, &ctx, mono);
++    row_bits = ctx.host_row_bits;
++    rowb = DIV_ROUND_UP(row_bits, 8);
+     avail_bits = (uint64_t)s->host_data.nbytes * 8 - s->host_data.bit0;
+     rows = MIN(avail_bits / row_bits, ctx.dst.height - s->host_data.row);
+     if (rows) {
+@@ -826,7 +888,7 @@ bool ati_host_data_flush(ATIVGAState *s)
+         uint64_t used_bits = rows * row_bits;
+         QemuRect vis;
+
+-        if (mono || s->host_data.bit0) {
++        if ((row_bits & 7) || s->host_data.bit0) {
+             /* repack into byte-aligned rows */
+             band = g_malloc0((size_t)rows * rowb);
+             for (unsigned r = 0; r < rows; r++) {
+@@ -955,6 +1017,65 @@ static unsigned ati_2d_packet_header(ATIVGAState *s, const uint32_t *d,
+     return i;
+ }
+
++/* GDI includes the starting pixel and excludes the endpoint. Reversed
++ * lines therefore start one pixel past the lower end. Clip signed coordinates
++ * before converting to register values, keeping the original slope.
++ * The blitter applies the destination scissor to the resulting pixels. */
++static void ati_2d_solid_line(ATIVGAState *s, uint32_t start, uint32_t end,
++                              int *diagonal_budget)
++{
++    int x = (int16_t)start, y = (int16_t)(start >> 16);
++    int end_x = (int16_t)end, end_y = (int16_t)(end >> 16);
++    int width, height;
++
++    if (x == end_x && y != end_y) {
++        width = 1;
++        height = abs(end_y - y);
++        y = end_y < y ? end_y + 1 : y;
++    } else if (y == end_y && x != end_x) {
++        width = abs(end_x - x);
++        height = 1;
++        x = end_x < x ? end_x + 1 : x;
++    } else {
++        int dx = abs(end_x - x), dy = abs(end_y - y);
++        int step_x = end_x > x ? 1 : -1, step_y = end_y > y ? 1 : -1;
++        int length = MAX(dx, dy);
++        /* In both octants of a descending GDI line, an exact half step
++         * stays on the previous minor coordinate. Ascending lines round
++         * forward. Walk from the original vertex even across clip edges. */
++        int error = (length - (step_y > 0)) / 2;
++
++        /* Bound the total cost of one-pixel blits for a whole packet. */
++        if (length > *diagonal_budget) {
++            return;
++        }
++        *diagonal_budget -= length;
++        for (int i = 0; i < length; i++) {
++            if (x >= 0 && y >= 0 && x < 0x4000 && y < 0x4000) {
++                ati_reg_write(s, DST_Y_X, (y << 16) | x);
++                ati_reg_write(s, DST_HEIGHT_WIDTH, 0x10001);
++            }
++            error += MIN(dx, dy);
++            if (dx >= dy || error >= length) {
++                x += step_x;
++            }
++            if (dy > dx || error >= length) {
++                y += step_y;
++            }
++            if (error >= length) {
++                error -= length;
++            }
++        }
++        return;
++    }
++    width = MIN(x + width, 0x4000) - MAX(x, 0);
++    height = MIN(y + height, 0x4000) - MAX(y, 0);
++    if (width > 0 && height > 0 && width < 0x4000 && height < 0x4000) {
++        ati_reg_write(s, DST_Y_X, (MAX(y, 0) << 16) | MAX(x, 0));
++        ati_reg_write(s, DST_HEIGHT_WIDTH, (height << 16) | width);
++    }
++}
++
+ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+ {
+     unsigned i;
+@@ -980,9 +1101,16 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
      }
      switch (op) {
@@ -361,7 +527,7 @@ index ab6a9e8..5cf9372 100644
          for (; i + 1 < n; i += 2) {
              uint32_t y1 = d[i] >> 16, x1 = d[i] & 0xffff;
              uint32_t y2 = d[i + 1] >> 16, x2 = d[i + 1] & 0xffff;
-@@ -1000,14 +1073,18 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -1000,14 +1128,18 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
              ati_reg_write(s, DST_WIDTH_HEIGHT, d[i + 1]);
          }
          break;
@@ -383,7 +549,7 @@ index ab6a9e8..5cf9372 100644
          }
          for (; i + 2 < n; i += 3) {
              ati_reg_write(s, SRC_X_Y, d[i]);
-@@ -1015,6 +1092,72 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -1015,6 +1147,72 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
              ati_reg_write(s, DST_WIDTH_HEIGHT, d[i + 2]);
          }
          break;
@@ -456,7 +622,7 @@ index ab6a9e8..5cf9372 100644
      case 0x94:
          /*
           * CNTL_HOSTDATA_BLT: header, source fg and bg colours (always),
-@@ -1027,8 +1170,34 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -1027,8 +1225,34 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
              ati_reg_write(s, DP_SRC_FRGD_CLR, d[i++]);
              ati_reg_write(s, DP_SRC_BKGD_CLR, d[i++]);
              ati_reg_write(s, DST_Y_X, d[i]);
@@ -492,10 +658,20 @@ index ab6a9e8..5cf9372 100644
              i += 3;
              for (uint32_t k = 0; k < ndw; k++) {
                  ati_reg_write(s, k + 1 < ndw ? HOST_DATA0 : HOST_DATA_LAST,
-@@ -1036,6 +1205,33 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -1036,6 +1260,43 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
              }
          }
          break;
++    case 0x95:  /* solid polyline, packed Y_X points */
++        i = ati_2d_packet_header(s, d, n);
++        if (extract32(d[0], 4, 4) == 13 && !rop_uses_src(d[0] >> 16)) {
++            int diagonal_budget = UINT16_MAX;
++
++            for (; i + 1 < n; i++) {
++                ati_2d_solid_line(s, d[i], d[i + 1], &diagonal_budget);
++            }
++        }
++        break;
 +    case 0x98:  /* solid spans: band count, runs, height/y, right/left */
 +    {
 +        unsigned bands;

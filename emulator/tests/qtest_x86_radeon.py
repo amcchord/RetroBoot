@@ -326,6 +326,118 @@ def check_raw_tiles(card):
     assert card.rword(addr + 2048) == 0xff22cc55
 
 
+def check_rop3(card):
+    # Each bit position encodes one combination of pattern, source and
+    # destination. Evaluating the raster op should reproduce its own byte.
+    start = 0x80000
+    addr = card.BAR0 + start
+    card.write(addr, b"\xaa" * (64 * 16))
+    for rop in range(256):
+        packet(card, 0x94, [0x740006da | (rop << 16), (1 << 22) | (start >> 10),
+                            0, 0x100010, 0xf0f0f0f0, 0xcccccccc, 0,
+                            ((rop >> 4) << 16) | (rop & 15), 0x10001, 1, 0x80])
+    actual = card.read(addr, 64 * 16)
+    for rop in range(256):
+        assert actual[4 * rop:4 * rop + 4] == bytes([rop]) * 4, hex(rop)
+
+
+def check_mono_brush(card):
+    start = 0x7c000
+    addr = card.BAR0 + start
+    rows = bytes([1, 0x42, 0x14, 8, 0xfe, 0x71, 0xba, 0x30])
+    fg, bg = 0xff235599, 0xff913517
+    expected = bytearray([0x35]) * (64 * 16)
+    card.write(addr, expected)
+    packet(card, 0x9a, [0x72f0360a, (1 << 22) | (start >> 10), 0, 0x100010,
+                        bg, fg, *struct.unpack("<II", rows), 0x30002, 0xb000d])
+    for y in range(2, 15):
+        for x in range(3, 14):
+            pixel = fg if rows[y % 8] & (1 << (x % 8)) else bg
+            struct.pack_into("<I", expected, 64 * y + x * 4, pixel)
+    assert card.read(addr, len(expected)) == expected
+
+
+def check_solid_lines(card):
+    start = 0x78000
+    addr = card.BAR0 + start
+    expected = bytearray([0x39]) * (64 * 16)
+    card.write(addr, expected)
+    params = [0x72f036da, (1 << 22) | (start >> 10), 0x20001, 0xc000d]
+    # Test each endpoint before a subsequent edge can cover it. The last
+    # two segments cross a clip edge and start outside the surface.
+    lines = [(3, 4, 9, 4), (9, 4, 9, 10), (9, 10, 3, 10), (3, 10, 3, 4),
+             (-4, 5, 20, 5), (7, 16, 7, -1)]
+    for i, (x, y, end_x, end_y) in enumerate(lines):
+        color = 0xff556600 + i
+        packet(card, 0x95, [*params, color, (y << 16) | (x & 0xffff),
+                            ((end_y & 0xffff) << 16) | (end_x & 0xffff)])
+        while (x, y) != (end_x, end_y):
+            if 1 <= x < 13 and 2 <= y < 12:
+                struct.pack_into("<I", expected, 64 * y + x * 4, color)
+            x += (x < end_x) - (x > end_x)
+            y += (y < end_y) - (y > end_y)
+        assert card.read(addr, len(expected)) == expected, i
+    # Each segment shares a vertex with the next one.
+    color = 0xffab3210
+    packet(card, 0x95, [*params, color, 0x60002, 0x60005, 0x80005, 0x80002])
+    for x, y in [(2, 6), (3, 6), (4, 6), (5, 6), (5, 7), (5, 8), (4, 8), (3, 8)]:
+        struct.pack_into("<I", expected, 64 * y + x * 4, color)
+    assert card.read(addr, len(expected)) == expected
+    # A white border uses ROP 0xff regardless of the brush color. Four
+    # clipped diagonals share vertices and end in a horizontal segment.
+    packet(card, 0x95, [0x72ff36da, *params[1:], 0, 0x50000, 0x10004,
+                        0x60009, 0xb0004, 0x70000, 0x70004])
+    for x, y in [(1, 4), (2, 3), (3, 2), (5, 2), (6, 3), (7, 4), (8, 5),
+                 (9, 6), (8, 7), (7, 8), (6, 9), (5, 10), (4, 11), (3, 10),
+                 (2, 9), (1, 8), (1, 7), (2, 7), (3, 7)]:
+        struct.pack_into("<I", expected, 64 * y + x * 4, 0xffffffff)
+    assert card.read(addr, len(expected)) == expected
+    # GDI tie breaking for steep and shallow lines in both directions.
+    for points, pixels in [
+        ([0x30002, 0x70004], [(2, 3), (2, 4), (3, 5), (3, 6)]),
+        ([0x70007, 0x30009], [(7, 7), (8, 6), (8, 5), (9, 4)]),
+        ([0x3000a, 0x50006], [(10, 3), (9, 3), (8, 4), (7, 4)]),
+        ([0x90009, 0x70005], [(9, 9), (8, 8), (7, 8), (6, 7)]),
+    ]:
+        packet(card, 0x95, [*params, 0xffcc5500, *points])
+        for x, y in pixels:
+            struct.pack_into("<I", expected, 64 * y + x * 4, 0xffcc5500)
+        assert card.read(addr, len(expected)) == expected
+    for points in ([0x30002], [0x30002, 0x30002]):
+        packet(card, 0x95, [*params, 0xff001122, *points])
+        assert card.read(addr, len(expected)) == expected
+    # Source-dependent operations need separate line semantics.
+    packet(card, 0x95, [0x72cc36da, *params[1:], 0xff001122, 0x30002, 0x30009])
+    assert card.read(addr, len(expected)) == expected
+
+
+def check_mono_rows(card):
+    # The same clipped bitmap in packed and byte-aligned HOST_DATA. Each
+    # row spans two bytes and the last band starts after the first flush.
+    start = 0x74000
+    addr = card.BAR0 + start
+    fg, bg = 0xff65a923, 0xff022347
+    for source in (3, 4):
+        expected = bytearray([0x71]) * (64 * 42)
+        card.write(addr, expected)
+        bits = ""
+        for y in range(39):
+            for x in range(13):
+                on = (x + 3 * y) % 7 < 3
+                bits += "1" if on else "0"
+                if 2 <= y < 38 and 1 <= x < 12:
+                    struct.pack_into("<I", expected, y * 64 + x * 4, fg if on else bg)
+            if source == 4:
+                bits += "101"  # padding must never become visible pixels
+        bits += "0" * (-len(bits) % 32)
+        data = int(bits, 2).to_bytes(len(bits) // 8, "big")
+        count = len(data) // 4
+        packet(card, 0x94, [0x70cc06fa | (source << 24), (1 << 22) | (start >> 10),
+                            0x20001, 0x26000c, fg, bg, 0, 0x27000d, count,
+                            *struct.unpack(f"<{count}I", data)])
+        assert card.read(addr, len(expected)) == expected, source
+
+
 def check_host_rows(card):
     # The driver sets up the target once, then sends scanlines including
     # padding in the final word for an odd count of RGB565 pixels.
@@ -392,6 +504,10 @@ def exercise(qemu, support, model):
             check_compressed(card)
             check_glyphs_and_spans(card)
             check_gart(card)
+            check_mono_rows(card)
+            check_solid_lines(card)
+            check_mono_brush(card)
+            check_rop3(card)
             check_host_rows(card)
             check_indexed(card)
             # The ICD uses 0x25 for immediate draws. Verify that a preceding

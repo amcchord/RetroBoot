@@ -76,6 +76,36 @@ def references_2d(text_control):
             indexed.putpixel((x, y), (i, i ^ 0xaa, 255 - i))
     yield "gdi-indexed", indexed
 
+    pattern = Image.new("RGB", (WIDTH, HEIGHT))
+    rows = (0x81, 0x40, 0x12, 0x3f, 0x55, 0x28, 0xf1, 0x80)
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            color = (179, 45, 107) if rows[y % 8] & (128 >> (x % 8)) else (18, 52, 86)
+            pattern.putpixel((x, y), color)
+    pattern.paste((0, 0, 0), (7, 8, 164, 133))  # XOR the same pattern
+    yield "gdi-pattern", pattern
+
+    edges = Image.new("RGB", (WIDTH, HEIGHT), "white")
+    for y in range(27, 166):
+        for x in range(9, 196):
+            if x in (9, 195) or y in (27, 165):
+                edges.putpixel((x, y), (76, 210, 148) if (x + y) % 2 else (237, 203, 169))
+    for box in [(3, 4, 211, 5), (211, 4, 212, 190), (9, 190, 212, 191),
+                (8, 178, 9, 191), (12, 169, 209, 170)]:
+        edges.paste((0, 0, 211), box)
+    # Sample the ideal line at integer steps. Halfway cases round up
+    # on screen (toward smaller Y), and left for positive slopes.
+    for i in range(64):
+        x, y = 224 + 12 * (i % 8), 15 + 24 * (i // 8)
+        dx = (1 + i % 4) * (-1 if i & 16 else 1)
+        dy = (1 + i // 4 % 4) * (-1 if i & 32 else 1)
+        n = max(abs(dx), abs(dy))
+        for k in range(n):
+            px = x + (2 * k * dx + n - (dx * dy > 0)) // (2 * n)
+            py = y + (2 * k * dy + n - 1) // (2 * n)
+            edges.putpixel((px, py), (0, 0, 211))
+    yield "gdi-edges", edges
+
     r = Random(2)
     a = Image.new("RGB", (WIDTH, HEIGHT))
     b = Image.new("RGB", a.size, rgb(0x123456))
