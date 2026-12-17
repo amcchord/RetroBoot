@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .config import Config
 from .lifecycle import LifecycleLog
-from .machines import WINPC, MachineError, sha256_file, verify_package
+from .machines import MachineError, sha256_file, verify_package
 from .qmp import QMPClient, QMPError
 from .util import atomic_write_json, mono, read_json
 
@@ -333,7 +333,7 @@ class Launcher:
                                          reason=data.get("reason"), guest=data.get("guest"))
 
             q.event_handlers.append(on_event)
-            if self.spec.get("family") == WINPC:
+            if self.spec.get("family") == "winpc":
                 try:
                     kvm = await q.execute("query-kvm", timeout=1.0)
                     self.accelerator = "kvm" if kvm["enabled"] else "tcg"
@@ -419,7 +419,7 @@ class Launcher:
             log.info("developer extra QEMU args: %s", extra_args)
             self.lifecycle.event("developer_qemu_args", session=self.session, args=extra_args)
         kvm_gid = None
-        if self.verify and user and not extra_args and self.spec.get("family") == WINPC:
+        if self.verify and user and not extra_args and self.spec.get("family") == "winpc":
             from .winpc_accel import select
             argv, kvm_gid = select(self.spec)
         if "-vnc" not in argv:
