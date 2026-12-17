@@ -38,6 +38,56 @@
       ]
     }
   ],
+  "x86_64_display_patches": [
+    {
+      "path": "emulator/patches/retroboot-ati-r100.patch",
+      "sha256": "6276b79e4d9e4ec771c1767b53272096272abc782a94a7abaf94cf8b39b3e393"
+    },
+    {
+      "path": "emulator/patches/retroboot-macosx-agp.patch",
+      "sha256": "6ef9a0179067ee597270ada3fabb2d96e179b3511bdbe238e8e02dd2141790db"
+    },
+    {
+      "path": "emulator/patches/classicmac-texture-swap.patch",
+      "sha256": "e93f00cc1fcc720e1cd54fba2ceb3b8182ae51b73d811871408e6d045feb2b11"
+    },
+    {
+      "path": "emulator/patches/classicmac-texture-eviction.patch",
+      "sha256": "ca7a160eec7d11c3e6f4a9e60bad21ed01bc5e4adc3dd23ded054037aa3205d9"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-tex-alpha.patch",
+      "sha256": "659bd3e068e0e590672e083553a2836323e96b59ca36a623f59f92bf7b289ced"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-wait-until-idle.patch",
+      "sha256": "d8862e500e513ad7aa68410271737356e7f19a3a8e5f579129f6382a7d80c292"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-2d-sync-range.patch",
+      "sha256": "c2302559828f7d5b7f0620fc819e0c93eccc82642a703827c090284565a7314e"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-track-retire.patch",
+      "sha256": "5c973af2f1cfa2bc0867c6e926477b1035f9e5ab57a1d546b32ecdbdf8df0390"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-gl-present.patch",
+      "sha256": "92263aa33f125af1977e507c6098c57841785481d89b8e2707f2a8da7db20a4b"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-lazy-readback.patch",
+      "sha256": "1edd3c911df05d4f4c78f73b15616aa26e9ac1e35cbea443e83ec9f220bea285"
+    },
+    {
+      "path": "emulator/patches/retroboot-ati-render-texture.patch",
+      "sha256": "497e0d73cb7cb951153e934431465b840f7922cc11e9a8e23fc0658796ea61ff"
+    },
+    {
+      "path": "emulator/patches/retroboot-win9x-radeon.patch",
+      "sha256": "af6878522d9cda0a48415e2251946e4e4575fc50ebbd3b093f02eb29bd366e86"
+    }
+  ],
   "retroboot_patches": [
     {
       "path": "emulator/patches/usb-host-fdset.patch",

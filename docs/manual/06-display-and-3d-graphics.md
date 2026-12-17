@@ -164,7 +164,7 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## Windows Radeon 7000 PC video BIOS
 
-Standard Windows installations use VGA and can run Glide games on the **3dfx Voodoo2**. Leave these settings in place for existing disks. Experimental Windows 95 and 98 SE disks with the ATI driver can use the **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Voodoo2 remains available for games with a 3dfx renderer.
+Standard Windows installations use VGA and can run Glide games on the **3dfx Voodoo2**. Leave these settings in place for existing disks. On x86-64 PCs running RetroBoot 7.5.0 or later, experimental Windows 95 and 98 SE disks prepared with the ATI driver can use the **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Voodoo2 remains available for games with a 3dfx renderer.
 
 If your test image calls for the PC BIOS, use these steps in Web Management.
 

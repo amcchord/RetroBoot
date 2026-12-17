@@ -48,6 +48,17 @@ class X86Sources(unittest.TestCase):
         for e in PPC['retroboot_patches']:
             self.assertEqual(sha(ROOT / e['path']), e['sha256'], e['path'])
 
+    def test_native_radeon_series(self):
+        patches = X86['x86_64_display_patches']
+        shared = [{'path': e['path'], 'sha256': e['sha256']} for e in PPC['retroboot_patches']
+                  if any(f.startswith('hw/display/ati') for f in e['files'])]
+        self.assertEqual(patches[:-1], shared)
+        self.assertEqual(patches[-1]['path'], 'emulator/patches/retroboot-win9x-radeon.patch')
+        for entry in patches:
+            self.assertEqual(sha(ROOT / entry['path']), entry['sha256'])
+            self.assertTrue(any(f.startswith('hw/display/') for f in touched(entry['path'])))
+        self.assertNotIn('win9x-radeon-1', X86['features'])
+
     def test_x86_patches_carry_canonical_sources(self):
         wheel = (ROOT / 'emulator/patches/retroboot-x86-wheel.patch').read_text()
         for path in ('hw/misc/rb_wheel.c', 'include/hw/misc/rb_wheel.h'):

@@ -394,6 +394,13 @@ def main() -> None:
     man = json.loads((pkg / 'manifest.json').read_text())
     for feat in LOCK['features']:
         assert feat in man.get('features', []), feat
+    radeon = man.get('arch') != 'aarch64'
+    assert ('win9x-radeon-1' in man['features']) == radeon
+    if radeon:
+        subprocess.run([sys.executable, ROOT / 'emulator/tests/qtest_x86_radeon.py',
+                        '--qemu', q, '--support', share], check=True, timeout=90,
+                       stdout=subprocess.DEVNULL)
+        checks['win9x_radeon'] = 'pass'
     checks['manifest'] = man['features']
 
     # TCG hot-data-writes check

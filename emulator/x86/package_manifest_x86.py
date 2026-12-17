@@ -28,7 +28,11 @@ def sha(path: Path) -> str:
 
 def main() -> None:
     pkg, work = Path(sys.argv[1]), Path(sys.argv[2])
-    arm64 = os.environ.get('PORT_ARCH', 'x86_64') == 'arm64'
+    arch = os.environ.get('PORT_ARCH', 'x86_64')
+    prepared = json.loads((work / 'prepared.json').read_text())
+    if prepared['arch'] != arch:
+        raise SystemExit('Prepared sources do not match the package architecture')
+    arm64 = arch == 'arm64'
     cross = 'aarch64-linux-gnu-' if arm64 else ''
     lock = json.loads(LOCK_PATH.read_text())
 
@@ -52,7 +56,7 @@ def main() -> None:
             'platform': platform.platform(),
         },
         'sources': lock,
-        'prepared': json.loads((work / 'prepared.json').read_text()),
+        'prepared': prepared,
         'files': {
             f: {'sha256': sha(pkg / f), 'bytes': (pkg / f).stat().st_size}
             for f in FILES
@@ -89,6 +93,10 @@ def main() -> None:
         manifest['arch'] = 'aarch64'
         manifest['build']['cross_prefix'] = cross
         manifest['build']['fp_contract'] = 'off'
+    else:
+        for entry in lock['x86_64_display_patches']:
+            manifest['port_source_files'][entry['path']] = sha(ROOT / entry['path'])
+        manifest['features'].append('win9x-radeon-1')
     if fw_from:
         manifest['build']['firmware_from'] = {
             'package': fw_from,

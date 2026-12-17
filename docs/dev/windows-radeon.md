@@ -2,9 +2,10 @@
 
 The experimental Radeon 7000 PCI primary passes the Windows 95 and 98 SE
 pixel workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
-the standard VGA configuration for existing guests. This is an opt-in
-developer build against the public 7.4.0 tree (`db49318`). Production PC,
-PowerPC and ARM packages, launcher defaults and templates are unchanged.
+the standard VGA configuration for existing guests. These probes used an experimental build based
+on 7.4.0 (`db49318`). The x86-64 PC package includes the opt-in device
+starting with `linux-x86-r6` in 7.5.0. PowerPC, ARM and the default Windows
+graphics settings are unchanged.
 The tests below separate software GL in a Linux VM from KVM and host GPU
 results on two PCs. No ARM hardware was tested.
 
@@ -42,9 +43,9 @@ for the physical input tests and the Windows 98 SE widescreen fallbacks.
 ## Transfer from the Mac
 
 The PC and classic PowerPC manifests pin QEMU 11.0.2 at the same revision.
-[The staging script](../../emulator/tests/win9x/prepare_radeon.py) verifies
-the patch digests and applies the display hunks of 11 patches in manifest
-order. It leaves UniNorth out of the PC build. This reuses the R100-family
+[The PC build](../../emulator/x86/prepare_x86_sources.py) verifies
+the patch digests and applies the display hunks of 11 shared patches
+in manifest order followed by the Windows Radeon patch. It leaves UniNorth out of the PC build. This reuses the R100-family
 2D engine, PCI address translation, command processor, texture cache, GL
 renderer and readback logic. The separate G5 Radeon 9800 implementation
 was outside this test.
@@ -66,7 +67,7 @@ Only a prepared Windows 95 or 98 SE machine with
 checks for both `win9x-radeon-1` and `rb-display-1`, validates the ROM and
 stages it in the machine directory. An unavailable package or missing BIOS
 stops that launch with a diagnostic. The 3dfx setting remains independent.
-No released emulator advertises the experimental feature in this tree.
+The ARM64 PC package omits the experimental device patches and feature.
 
 The PC build ordinarily packages standard and Cirrus VGA firmware.
 For the initial stock QEMU check we supplied its separate `vgabios-ati.bin`.

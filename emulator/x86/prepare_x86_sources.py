@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -47,8 +48,12 @@ def main() -> None:
     c = work / 'classicmac'
     stamp = work / 'prepared.json'
 
-    rb_patches = [(ROOT / e['path'], e['sha256']) for e in lock['retroboot_patches']]
-    identity = ':'.join([sha(LOCK)] + [sha(p) for p, _ in rb_patches])
+    arch = os.environ.get('PORT_ARCH', 'x86_64')
+    patches = [(e, ()) for e in lock['retroboot_patches']]
+    if arch == 'x86_64':
+        # The shared AGP patch also touches UniNorth. Only apply its display hunks.
+        patches.extend((e, ('--include=hw/display/*',)) for e in lock['x86_64_display_patches'])
+    identity = ':'.join([sha(LOCK), arch] + [sha(ROOT / e['path']) for e, _ in patches])
     if stamp.exists():
         state = json.loads(stamp.read_text())
         if state['identity'] != identity or any(
@@ -69,10 +74,11 @@ def main() -> None:
             raise SystemExit(f'ClassicMac patch hash mismatch: {patch}')
         run('git', '-C', str(q), 'apply', str(patch))
 
-    for path, digest in rb_patches:
-        if sha(path) != digest:
+    for entry, options in patches:
+        path = ROOT / entry['path']
+        if sha(path) != entry['sha256']:
             raise SystemExit(f'RetroBoot x86 patch hash mismatch: {path}')
-        run('git', '-C', str(q), 'apply', str(path))
+        run('git', '-C', str(q), 'apply', *options, str(path))
 
     changed = subprocess.check_output(['git', '-C', str(q), 'diff', '--name-only'], text=True).splitlines()
     changed += subprocess.check_output(
@@ -80,6 +86,7 @@ def main() -> None:
     ).splitlines()
     state = {
         'identity': identity,
+        'arch': arch,
         'flavor': lock['flavor'],
         'lock': str(LOCK.relative_to(ROOT)),
         'classicmac_commit': lock['classicmac']['commit'],
