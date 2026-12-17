@@ -313,7 +313,7 @@ GROUP_C_SHOTS = [
 
 GROUP_F_SHOTS = [
     (f"web-win98-{page}.png", f"/#/{page}", (1280, 820), 2, True)
-    for page in ("overview", "machine", "network", "storage", "display", "sound")
+    for page in ("overview", "machine", "network", "storage", "display", "sound", "diagnostics")
 ] + [
     ("web-win98-mobile.png", "/#/overview", (390, 844), 2, True),
     ("web-win98-pairing.png", "/#/overview", (1280, 820), 2, False),

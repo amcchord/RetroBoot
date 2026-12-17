@@ -2,7 +2,7 @@
 
 # Chapter 9: Web Management and Remote Screen (KVM)
 
-Every RetroBoot runs a built-in HTTPS management server (`hostd`) outside the emulator. Because it does not depend on Mac OS, you can pair a phone, tablet, or second computer on the same local network to configure settings, transfer files, print, monitor startup timelines, update RetroBoot, or recover a frozen Mac OS session at any time.
+RetroBoot runs its HTTPS management server outside the emulator. A paired phone, tablet or computer on the same local network can manage settings, transfer files, monitor startup and recover a frozen session even when the guest stops responding.
 
 ---
 
@@ -35,7 +35,19 @@ The Web UI automatically switches between **Apple Platinum** (`html.pt`, using t
 
 ### Primary Workspace
 
-1. **Overview (`#/overview`)** — Live guest status (**Mac OS**), quick lifecycle actions (**Start Mac OS**, **Restart Mac OS**, **Shut Down Mac OS…**, **Turn Off RetroBoot…**, **Collect Evidence**), live screen preview with drag-and-drop into **RetroBoot Share**, proportional **Startup Timeline**, and **This RetroBoot** host summary (URLs, IPs, version, uptime, display mode, battery). When Mac OS stops responding, **Overview** shows a **Needs attention** notice with **Collect Evidence** and a link to **Recovery**.
+1. **Overview (`#/overview`)** shows the current guest, its screen, startup timings and the RetroBoot computer’s addresses and version. Use **Restart** or **Shut Down** for the running guest. If **Needs attention** appears, use **Collect Evidence** before trying a forced restart in **Recovery**.
+
+**Startup Timeline** on Overview and Diagnostics follows one session. Selecting another disk changes the next start. The current guest keeps its name and timings until the next launch. After a stop you can still read the last timeline. **Start** names the selected system. If you reconnect, check the guest name and **Machine & Startup** before sending keys. The name after **Signed in as**, such as **Mac (Safari)**, identifies the paired browser.
+
+| Timeline entry | What RetroBoot observed |
+| --- | --- |
+| Emulator launched or running | The emulator started. The guest may still be booting. |
+| First video detected | A picture arrived. It may be firmware or a startup screen. |
+| Shown on the display | RetroBoot switched the display to the guest picture. |
+| Idle detected | The guest used little CPU, or the picture stayed still when CPU activity was unavailable. A dialog can also be idle. |
+| Finder detected or visible | The Mac screen matched a Finder detection rule. Only Mac sessions use this check. |
+
+To verify that the desktop responds, open **Screen**, select **View and control** and open a menu in the guest.
 
 <img src="../images/manual/web-overview.png" width="760" alt="Web Overview page showing Mac OS running status, live Screen thumbnail, Startup Timeline, and This RetroBoot host details">
 
@@ -65,9 +77,9 @@ When Windows 98 is active, **Sound** also offers **Copy Sound Update to Z:**. Fo
 
 <img src="../images/manual/web-sound.png" width="760" alt="Web Sound page showing Volume, Startup chime selector, Sound output, and Test Sound button">
 
-7. **Printers (`#/printers`)** — **Enable printing** toggle (`printer.enabled`, **on by default**), **Mac / Windows Printer Output** destination (`Save as PDF` vs any configured CUPS printer, **Also save a PDF copy**, Mac OS 9 **Auto-configure Mac OS 9 Desktop Printer**, and Windows 98 SE pre-configured **`RetroBoot Print to PDF`** `10.0.2.2:9100` / `RBTCP:` guidance with Mac-only Desktop Printer setup hidden in `win98`), **Configured Linux Printers**, **Add a Printer** (**Find Nearby & USB Printers** / **Add Printer by Address…**), and **Recent Print Jobs** with **Open PDF** and **Cancel** (detailed in [Chapter 8](08-files-usb-and-printing.md#85-printing-in-retroboot-print-to-pdf--physicalnetworkusb-cups)).
+7. **Printers (`#/printers`)** — **Enable printing** toggle (`printer.enabled`, **on by default**), **Mac / Windows Printer Output** destination (`Save as PDF` vs any configured CUPS printer, **Also save a PDF copy**, Mac OS 9 **Auto-configure Mac OS 9 Desktop Printer**, and Windows 98 SE pre-configured **`RetroBoot Print to PDF`** `10.0.2.2:9100` / `RBTCP:` guidance with Desktop Printer setup hidden when Windows is running), **Configured Printers**, **Add a Printer** (**Find Nearby & USB Printers** / **Add Printer by Address…**), and **Recent Print Jobs** with **Open PDF** and **Cancel** (detailed in [Chapter 8](08-files-usb-and-printing.md#85-printing-in-retroboot-print-to-pdf--physicalnetworkusb-cups)).
 
-<img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Linux Printers, Add a Printer, and Recent Print Jobs">
+<img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Printers, Add a Printer, and Recent Print Jobs">
 
 8. **Storage & Media (`#/storage`)** — Installed **Machines** (select startup Mac/Pippin/Windows, **Extra Drives** shortcut, **Remove…**, **New Blank Disk…** including Compact 68k `mac128k`–`macclassic`, Old World Power Mac 7500, Power Mac G5, and **Windows PC Disk**, **Start Up from CD…**), **Checkpoints** (automatic **Fresh Install** plus manual snapshots), **Additional Hard Drives** (attach up to 4 extra `.img`/`.dsk`/`.raw`/`.qcow2` drives per machine on Power Mac G4/OS X, Quadra 800, Power Mac G5, and Windows PC), **Import from Catalog** (with **Era** filter pills—*All*, *System 1–6*, *System 7–8.1*, *Mac OS 8.6–9.2.2*, *Mac OS X*, plus collapsible **Windows 98**, **Windows 95**, and **Windows 3.11** groups gated by mandatory copyright confirmation—ROM badges with guided copyright modal auto-prompt when needed, **Apple / Bandai Pippin** setup/startup switching alongside ready-made Macs, **Show older versions**, and the Power Mac G5 / Radeon prompt for **10.4 Tiger**), **Import from a File** (`.tar.gz`), **Apple Pippin Console & Games** (Kinka 1.3 ROM download/upload, **Create Pippin Console**, `.iso`/`.bin`/`.cue`/`.zip` upload, **Installed Games** Play/Remove, and searchable region-filtered **Archive.org Pippin Game Library**), **Mac & Hardware ROMs** grouped by hardware family (**Compact 68k**, **Quadra 68k**, **Old World PowerPC**, **Power Mac G5**, and **Apple / Bandai Pippin**, with copyright-confirmed HTTPS download or `.rom` file upload), live **CD-ROM Drive** (`Swap Disc…`, `Eject`, and inline `409 tray-locked` `Force Eject` / `Force Replace` for ISOs and physical optical drives), **Shared Volume** (`RetroBoot Share` / Windows `Z:` SMB1 share), and **USB flash drives in Share**.
 
@@ -79,11 +91,11 @@ When Windows 98 is active, **Sound** also offers **Copy Sound Update to Z:**. Fo
 
 ### Maintenance
 
-10. **Diagnostics (`#/diagnostics`)** — One-click **Collect Evidence** bundle builder (logs, settings, status, and both outer and guest screenshots—with secrets redacted), **Graphics Hardware** summary (enumerating single or multiple host graphics cards via `pci.ids`, graphics RAM / VRAM per card, and hardware 3D acceleration status for OpenGL 3.3 Core and OpenGL ES 3.0 with plain-language VirtualBox/GPU guidance), live outer and Mac OS screen captures, **Versions** (including **Copy Version Info**), **Startup Timeline**, and filterable **Log Viewer** (`hostd`, `lifecycle`, `guest`, `launcher`, `presenter`, `kernel`).
+10. **Diagnostics (`#/diagnostics`)** — One-click **Collect Evidence** bundle builder (logs, settings, status, and both outer and guest screenshots—with secrets redacted), **Graphics Hardware** summary (enumerating single or multiple host graphics cards via `pci.ids`, graphics RAM / VRAM per card, and hardware 3D acceleration status for OpenGL 3.3 Core and OpenGL ES 3.0 with plain-language VirtualBox/GPU guidance), captures of the computer display and the guest screen, **Versions** (including **Copy Version Info**), **Startup Timeline**, and filterable **Log Viewer** (`hostd`, `lifecycle`, `guest`, `launcher`, `presenter`, `kernel`).
 
 <img src="../images/manual/web-diagnostics.png" width="760" alt="Web Diagnostics page showing Evidence Bundle, Graphics Hardware, Screenshots, Versions, Startup Timeline, and Log Viewer">
 
-11. **Recovery (`#/recovery`)** — Clean **Start Mac OS**, **Restart Mac OS**, and **Shut Down Mac OS…**, **Turn Off or Restart RetroBoot**, **Force Restart…** / **Force Shut Down…** (saves evidence first and warns before discarding unsaved work), **Restore Known Working Settings**, **Fresh Install** checkpoint restore, and a reminder of the physical recovery key chord.
+11. **Recovery (`#/recovery`)** — **Start**, **Restart** and **Shut Down** for the indicated system, **Turn Off or Restart RetroBoot**, **Force Restart…** / **Force Shut Down…** (saves evidence first and warns before discarding unsaved work), **Restore Known Working Settings**, **Fresh Install** checkpoint restore, and a reminder of the physical recovery key chord.
     - **Hidden Developer Tools (`#/developer`):** Tap the subtle version/build badge at the top of **Recovery** **5 times** (and confirm the warning prompt) to unlock **Developer Tools** (`developer.enabled`), revealing **Key-only SSH access** (`retroboot-dev-ssh.service` with validated OpenSSH public keys, `PasswordAuthentication no`), **Custom QEMU arguments** (`developer.qemu_extra_args` with live token preview), and a one-click **Turn Off Developer Access & Clear Keys** reset. Until unlocked, `#/developer` stays completely hidden from sidebar, Go, and mobile navigation.
 
 <img src="../images/manual/web-recovery.png" width="760" alt="Web Recovery page showing clean and force power actions, Known Working Settings, and Recovery on the Computer">
@@ -124,7 +136,7 @@ Every setting in the Web UI follows a transactional draft-and-apply model shared
 
 ## 9.4 Remote Screen (KVM)
 
-Open **Screen** from the navigation sidebar, the **Go** menu, or **Use Mac OS from This Browser** on **Overview**. Remote Screen requires an `https://` connection (`wss://.../api/v1/screen/stream`).
+Open **Screen** from the sidebar or the **Go** menu. On **Overview**, use **Use Windows from This Browser** or **Use Mac OS from This Browser**. Remote Screen requires an `https://` connection (`wss://.../api/v1/screen/stream`).
 
 ### Two Mac screens
 
@@ -154,12 +166,14 @@ Muting, hiding the tab or opening the local pairing screen discards queued sound
 
 ### Keyboard, Mouse, Touch & Access Control
 
+**Send Ctrl+Alt+Delete to Windows** sends the keys to the PC. **Recovery…** opens RetroBoot’s own controls. Use the key bar for shortcuts your browser would otherwise intercept. The available shortcuts follow the running system even if you change the next startup disk.
+
 For Windows, select **View and control**, click inside the guest picture, then scroll over the active document. Click outside the picture or select **View only** to scroll the browser page again. Small wheel or trackpad movements add up to a notch. For older disks, see [Windows mouse wheel setup](14-windows-311-95-98.md#mouse-wheel).
 
 On Tiger G5, click inside **Screen** and check that the Finder menu bar is active. Use **Command-N** to open a window. The local and browser keyboards both send input to the same USB keyboard in the Mac.
 
-- **Desktop mouse & keyboard:** Click the canvas to focus. Right-click sends contextual clicks, scroll wheel scrolls, and keys map by physical keyboard position (`Windows` / `Command` acts as `⌘`, `Alt` as `Option`, with an **Alt is Command** checkbox on non-Apple platforms).
-- **Key Bar & Game Keys:** Sends browser-reserved shortcuts directly: `⌘Q`, `⌘W`, `⌘Tab`, `⌘.`, `Esc`, **Force Quit…** (`⌘⌥Esc`), **Shut Down…** (Mac Power key), **Recovery…** (`Ctrl+Alt+Delete` panel), plus sticky modifier latches (**Shift**, **Control**, **Option**, **⌘**) and an expandable **Game Keys** D-pad (`▲ ◀ ▼ ▶`, `Space`, `Return`, `Esc`).
+- **Mac desktop mouse & keyboard:** Click the canvas to focus. Right-click sends contextual clicks, scroll wheel scrolls, and keys map by physical keyboard position (`Windows` / `Command` acts as `⌘`, `Alt` as `Option`, with an **Alt is Command** checkbox on non-Apple platforms).
+- **Mac Key Bar & Game Keys:** Sends browser-reserved shortcuts directly: `⌘Q`, `⌘W`, `⌘Tab`, `⌘.`, `Esc`, **Force Quit…** (`⌘⌥Esc`), **Shut Down…** (Mac Power key), **Recovery…** (`Ctrl+Alt+Delete` panel), plus sticky modifier latches (**Shift**, **Control**, **Option**, **⌘**) and an expandable **Game Keys** D-pad (`▲ ◀ ▼ ▶`, `Space`, `Return`, `Esc`).
 - **Touch & Trackpad mode:** On phones and tablets, tap to click, drag to move, touch-and-hold for right-click, two-finger drag to scroll, and pinch to zoom. Toggle **Trackpad** for relative laptop-style pointer movement (two-finger tap = right-click), and tap **Keyboard** to bring up the mobile on-screen keyboard.
 - **Access modes & indicator:** Under **Network ▸ Remote Screen** (`remote.screen`), choose **View and control** (default), **View only** (hides input controls), or **Off** (refuses WebSocket streams). Whenever at least one browser is watching (up to `6` concurrent viewers), a small **remote-screen icon** appears in the Mac OS menu bar on the physical computer, and the **Screen** status bar lists any other connected browsers (**Also here: …**).
 

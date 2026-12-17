@@ -190,6 +190,8 @@ RetroBoot protects your Mac OS disks with zero-copy XFS reflinks and automatic p
 
 ## Recovery & Diagnostics
 
+If Windows appears stuck, check **Screen** for a save prompt or a startup error. **Idle detected** alone cannot tell you whether Windows accepts input. Try opening **File** in Program Manager on Windows 3.11 or **Start** on Windows 95 or 98 SE. The local **Diagnostics** panel reports first video and any idle time. See the [timeline entries](09-web-management-and-remote-screen.md#92-complete-13-page-tour) before collecting evidence.
+
 <table>
 <tr>
 <td><img src="../images/manual/panel-force-reboot.png" width="410" alt="Force reboot or restart confirmation alert in the RetroBoot local panel"></td>
@@ -203,7 +205,7 @@ RetroBoot protects your Mac OS disks with zero-copy XFS reflinks and automatic p
 
 ### Recovery Key Chord (`Ctrl+Alt+Delete`)
 
-Pressing **Ctrl+Alt+Delete** (configurable in **Display & Sound → Keyboard → Recovery keys** to **Ctrl+Alt+Backspace**, **Ctrl+Alt+Escape**, **Ctrl+Shift+Delete**, or a single **F12**, **F13**/Print Screen, or **Pause/Break** key; on the Planet Gemini PDA, **Ctrl+Alt+Backspace** is always accepted) opens the **RetroBoot** window over the dimmed Mac OS screen. Mac OS never receives the recovery keys and continues running normally underneath until you choose **Return to Mac OS**. With a single-key choice, Mac OS never receives that key at all.
+Pressing **Ctrl+Alt+Delete** (configurable in **Display & Sound → Keyboard → Recovery keys** to **Ctrl+Alt+Backspace**, **Ctrl+Alt+Escape**, **Ctrl+Shift+Delete**, or a single **F12**, **F13**/Print Screen, or **Pause/Break** key; on the Planet Gemini PDA, **Ctrl+Alt+Backspace** is always accepted) opens the **RetroBoot** window over the dimmed guest screen. The guest keeps running. RetroBoot reserves the selected keys, including a single key if chosen. Use **Send Ctrl+Alt+Delete to Windows** in the browser to send that combination directly to Windows.
 
 Other ways in, whatever the keys: **Home** or **Select+Start** on a game controller, and the **Recovery…** button on the web **Screen** page (it presses the chosen keys for you). If you go back to an older RetroBoot that lacks the key you chose, it uses its default (**Ctrl+Alt+Delete**) instead; the rest of your settings are kept.
 

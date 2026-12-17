@@ -36,8 +36,8 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 
 ## Clean Shut Down, Restart, Power Button & Screensaver Wake
 
-- **Shut Down:** Choose **Special ▸ Shut Down** (Classic Mac OS), **Apple ▸ Shut Down…** (Mac OS X), or **Start ▸ Shut Down…** / Windows `0x530E` APM / ACPI shutdown (Windows 3.11 / 95 / 98). Once the guest finishes closing its volumes cleanly, RetroBoot powers off the computer automatically without flashing Linux text.
-- **Restart:** Choose **Special ▸ Restart** (or Windows **Restart**) to reboot the guest cleanly back through startup.
+- **Shut Down** — Save your work. In classic Mac OS choose **Special → Shut Down**. In Mac OS X choose **Apple → Shut Down**. In Windows 3.11 use **File → Exit Windows** in Program Manager. In Windows 95 and 98 SE use **Start → Shut Down**.
+- **Restart** — Check **Machine & Startup → Next startup** if you changed disks. In the paired browser, **Restart Windows** asks Windows to shut down before starting the selected disk. Answer any save prompts in Windows. To restart within classic Mac OS, choose **Special → Restart**.
   - **Windows PC (`win311` / `win95` / `win98`):** RetroBoot captures `Ctrl+Alt+Delete` locally to open the **RetroBoot** window, and provides **Send Ctrl+Alt+Delete to Windows** (`POST /api/v1/guest/send-cad`) in the Web UI (`#/screen`, `#/machine`, `#/recovery`, Start Menu) whenever you want to send `Ctrl+Alt+Delete` directly into Windows.
   - **System 1.1** has no Shut Down command. Save your changes and return to Finder. When you request **Restart** or **Shut Down**, RetroBoot closes Finder folders if necessary, selects the disks and chooses **File ▸ Eject**. Wait for all disk icons to dim. This lets Finder finish writing the disks before RetroBoot stops the Mac. A request during startup may take about a minute.
   - **Later compact Macs** use Finder’s **Special** menu. RetroBoot waits for the reset on System 3.2 or the safe-to-switch-off message on System 5.0 through 7.1.

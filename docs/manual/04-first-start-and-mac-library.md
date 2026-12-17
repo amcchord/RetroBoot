@@ -58,8 +58,8 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 | **Bluetooth** | When BT adapter exists | Features RetroBoot's new royal-blue Apple Platinum **Bluetooth** icon (`rbplatinum 9`). Turn the Bluetooth radio on/off (**Use Bluetooth**), scan and pair keyboards, mice, trackpads, and game controllers, view battery levels, **Forget…** pairings, and toggle **Offer to pair a keyboard when none is connected**. |
 | **Download a System** or **Install Windows** | Always | Browse and download from the **OS-grouped Mac & Windows library** (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, `Windows 98`, `Windows 95`, `Windows 3.11`, plus **Apple / Bandai Pippin**), manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
 | **Software Update** | Always | Check for signed over-the-air `.rbu` updates from RetroBoot's public feed or a custom server (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W), install `.rbu` bundles from USB, run **Clean Update** (resetting disks/settings while keeping saved Wi-Fi networks), or roll back on A/B systems. |
-| **Date & Time** | Always | Set the Mac OS time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
-| **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, Mac OS state & startup timeline, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
+| **Date & Time** | Always | Set the guest time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
+| **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, guest state, first video and startup timings, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
 | **Start Installer** | Pi cards with installer | Restarts once (`0 tryboot`) into the RetroBoot installer kept on the SD card without overwriting your system. |
 
 ### System Facts, Live CPU Meters & Action Buttons

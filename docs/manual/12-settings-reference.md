@@ -18,7 +18,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
-| `machine.active` | Startup machine | `null` | Installed machine ID (`^[a-z0-9][a-z0-9-]{0,47}$`) or `null` | Mac OS Restart | Scales the image on all families. Games may change guest resolution independently. |
+| `machine.active` | Startup machine | `null` | Installed machine ID (`^[a-z0-9][a-z0-9-]{0,47}$`) or `null` | Guest Restart | Selects the next startup disk. **In Use Now** identifies the current machine until the next launch. |
 | `machine.ram_mb` | Memory | `512` | `256`, `384`, `512`, `768`, `896` MB | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; capped at `768` MB when `machine.cpu` is `g3`. |
 | `machine.osx_ram_mb` | Memory | `"auto"` | `"auto"`, `128`, `256`, `384`, `512`, `768`, `896`, `1024`, `1536`, `2048` MB | Mac OS Restart | PowerPC Mac OS X (`powermac`, `macosx-*`) only; `128` MB is disallowed on Tiger (`macosx-10.4`, min `256` MB). |
 | `machine.quadra_ram_mb` | Memory | `128` | `64`, `128`, `256` MB | Mac OS Restart | 68k Quadra 800 (`quadra800`) only; capped at `128` MB on Raspberry Pi Zero 2 W, and defaults to `64` MB on Zero 2 W and hosts/VMs with `<= 1 GB` RAM. |
@@ -31,7 +31,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | `system.timezone` | Time zone | `"UTC"` | Valid IANA tzdb zone name (e.g., `America/New_York`, `Europe/Berlin`, `UTC`) | Mac OS Restart | Sets Classic/68k Mac OS RTC zone; on Mac OS X, change guest time zone in System Preferences. |
 | `system.battery_passthrough` | Show the battery in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `battery` capability; PowerPC Classic (`powermac`, `classic`) only (runs Mac OS 9 as a PowerBook). |
 | `startup.autostart` | Start Mac OS automatically | `true` | `true`, `false` | Live | When `false`, opens Startup Options instead of auto-starting Mac OS at boot. |
-| `startup.progress_indicator` | Show startup progress | `true` | `true`, `false` | Live | Shows the Happy Mac progress bar on the checkerboard; takes effect on the next startup. |
+| `startup.progress_indicator` | Show startup progress | `true` | `true`, `false` | Live | Shows the Happy Mac progress bar for classic Macs or the BIOS splash for Windows until the first guest video. Applies at the next startup. |
 
 **Per-machine USB controller.** Mac OS 8.6 on a Power Mac 7500 and Windows 95 have a separate `usb_controller` setting. It defaults to `false`. Choose **Enable Controller** or **Disable Controller** under [Direct USB](08-files-usb-and-printing.md#direct-usb) and restart that guest. The setting saves only the controller choice. Attached devices are never saved.
 

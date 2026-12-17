@@ -52,6 +52,8 @@ Wi-Fi passwords stay strictly on the host computer:
 
 ## 7.2 Mac OS NAT Networking & Firewall Isolation
 
+**Network** shows the network adapter for the current guest. Windows PCs use AMD PCnet. A Wi-Fi connection on the RetroBoot computer can carry this traffic. Use the Windows network settings to check the PC connection. The AirPort instructions below apply to supported Macs.
+
 In **Network ▸ Mac OS Networking**, two settings govern how Mac OS connects (both require a **Mac OS restart** to take effect):
 
 | Setting | Choices | Default | Notes |

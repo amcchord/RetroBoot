@@ -40,13 +40,13 @@ The **Files** page in the paired Web UI mirrors RetroBoot Share as a Finder-styl
 
 <img src="../images/manual/web-files.png" width="760" alt="Web Files manager showing RetroBoot Share in a Finder-style list view with toolbar actions, folders, and Mac files">
 
-### Copying Files to Mac OS
+### Copying Files to Mac OS or Windows
 
-You can send files and entire folders into Mac OS in three ways:
+Open **Files** to copy files and folders into RetroBoot Share. On Windows, look for them on the shared drive, normally `Z:`. The option to convert text for classic Mac OS appears when copying to a Mac.
 
 1. **Drag and drop onto Files:** Drop files or folders anywhere on the **Files** page to copy them into the currently open folder.
-2. **Drag and drop onto the live screen:** Drop files or folders directly onto the live Mac OS picture on **Overview** or **Screen** to place them at the top level of RetroBoot Share.
-3. **Toolbar buttons:** Click **Copy to Mac…** or **Copy Folder…** to choose items using your browser's file picker.
+2. **Drag and drop onto the live screen:** Drop files or folders directly onto the live guest picture on **Overview** or **Screen** to place them at the top level of RetroBoot Share.
+3. **Toolbar buttons:** Click **Copy to Windows…**, **Copy to Mac…** or **Copy Folder…** to choose items using your browser's file picker.
 
 Transfers appear in a classic Finder-style copy progress window with per-file progress and a **Stop** button. When Mac OS already has a RetroBoot Share window open, new items appear within about five seconds (or when closing and reopening the folder).
 
@@ -152,6 +152,8 @@ Disc images uploaded via **Mount as CD** or the media API live in `/var/lib/retr
 
 ## 8.5 Printing in RetroBoot (Print-to-PDF & Physical/Network/USB CUPS)
 
+Check the printer list in Windows before printing. If **RetroBoot Print to PDF** is missing, open **Printers** in the paired browser. Use the listed address and port with a compatible PostScript driver and network print client. Windows 3.11 and 95 may need manual setup.
+
 RetroBoot includes an integrated PostScript/PDF print server in `hostd` paired with socket-isolated Linux **CUPS** so classic Mac OS and Windows guests can print straight to PDFs or real network and USB printers without enabling AppleTalk.
 
 Guest printing is **enabled by default** (`printer.enabled` = `true`). To turn it off or inspect queues, toggle **Enable printing** at the top of **Ctrl+Alt+Delete ▸ Printers…** or **Printers** in the Web UI.
@@ -190,7 +192,7 @@ RetroBoot ships `cups`, `cups-client`, `cups-filters`, `ipp-usb`, and `avahi-uti
 
 <img src="../images/manual/panel-printers-341.png" width="540" alt="Local panel Printers window showing Color LaserWriter 12/600 PS status, output list, Also save PDF copy, Enable printing, Find Printers, and Add by IP">
 
-<img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Linux Printers, Add a Printer discovery/manual tools, and Recent Print Jobs">
+<img src="../images/manual/web-printers.png" width="760" alt="Web Printers page showing Mac Printer Output, Configured Printers, Add a Printer discovery/manual tools, and Recent Print Jobs">
 
 - **Automatic discovery (`Find Printers…` / `Find Nearby & USB Printers`):** Runs `avahi-browse` (`_ipp._tcp`, `_ipps._tcp`, `_pdl-datastream._tcp`, `_printer._tcp`), `lpinfo -v` (direct USB and `ipp-usb`), and `driverless` in parallel (`8.0 s` panel scan timeout, preserving partial results on timeout). Duplicate network advertisements for the same physical printer are collapsed by transport priority: `ipp > ipps > socket > lpd > dnssd` (preferring IPv4 and concrete IPs over `.local`).
 - **Add by IP / Address (`Add by IP…` / `Add Printer by Address…`):** Supports `ipp://`, `ipps://`, `socket://`, and `lpd://` (or full custom URIs). RetroBoot blocks loopback addresses on its own virtual printer ports (`515`, `631`, `9100`) while allowing `ipp-usb` local bridges on ports `>= 60000`.

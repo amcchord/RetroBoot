@@ -16,7 +16,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <sub>Rendered from RetroBoot 7.4.0 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
-The page looks like Mac OS 9. It uses the Charcoal, Geneva and Monaco fonts, the icons and the desktop pattern of the Mac OS system on your RetroBoot, and its buttons, check boxes and windows match Mac OS 9.2.1 pixel for pixel. Until a Mac OS system is installed, the same layout appears with plain fonts and RetroBoot's own icons.
+The Platinum theme uses Mac-style controls. The Windows 98 theme has a **Start** button. Both show the system RetroBoot is running. **Signed in as Mac (Safari)** identifies the browser you paired.
 
 ## Pairing a browser
 
@@ -52,13 +52,13 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 
 | Page | What it's for |
 | --- | --- |
-| **Overview** | Whether Mac OS is running, its startup timeline, a live picture, the address and version |
+| **Overview** | Which guest is running, its startup timeline, a live picture, the address and version |
 | **[Screen](../manual/09-web-management-and-remote-screen.md)** | View or control the active guest. Click **Sound: Off** to listen, or **Sound: Retry** if the connection failed. |
 | **[Files](../manual/08-files-usb-and-printing.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
 | **Machine & Startup** | Default Mac, Pippin, or Windows PC, per-machine memory & G4/G5 switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit**, **Send Ctrl+Alt+Delete to Windows**, time zone, battery display, automatic start and startup indicator |
 | **Display & Input** | Display scaling, pixel size, graphics card (G4/G5 3D acceleration or **3dfx Voodoo2 3D** for Win95/98), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
-| **Printers** | Configure physical/network/USB **CUPS** printers, switch Mac output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
+| **Printers** | Configure physical/network/USB **CUPS** printers, switch print output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
 | **Storage & Media** | Your Macs & Windows PCs, automatic **Fresh Install** & manual checkpoints, 29-Mac catalog + **Windows 98 / 95 / 3.11** groups, **Apple Pippin Console & Archive.org Game Library**, **New Blank Windows PC Disk**, USB drive sharing, and CD-ROM disc |
 | **Network** | Quick-jump sections, **Modern Web Helper** with **Sites not to help (whitelist)** passthrough, Wi-Fi, Mac OS AirPort networking, and the remote screen |
 | **Diagnostics** | Versions, host graphics card(s) / VRAM / 3D acceleration status, screenshots, the startup timeline, logs and evidence bundles |
@@ -66,7 +66,7 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **[Software Update](software-update.md)** | Installing a newer RetroBoot, or going back |
 | **Paired Devices** | [Attach and release a USB device](../manual/08-files-usb-and-printing.md#direct-usb) for the running guest. Connected USB & Bluetooth game controllers (`AppleJack` link) and the browsers paired to manage this RetroBoot |
 
-The menu bar works like Mac OS's. The **Mac OS** menu has Start, Restart, Shut Down and the force actions. The RetroBoot menu (the little Mac at the left) has **About RetroBoot**, **Software Update…**, **Restart RetroBoot…** and **Turn Off RetroBoot…**. **View ▸ Browser Pixel Size** chooses how many screen pixels each Mac pixel gets in this browser. Automatic matches your screen, and only sizes your screen can draw exactly are offered.
+Use the guest menu in Platinum or **Start** in the Windows theme for restart, shutdown and force actions. **Restart RetroBoot…** and **Turn Off RetroBoot…** affect the whole computer. **View → Browser Pixel Size** sets the size of guest pixels in this browser.
 
 On a phone, the pages stack into one column, and the list of pages moves into the **Go** menu:
 
@@ -74,9 +74,11 @@ On a phone, the pages stack into one column, and the list of pages moves into th
 
 ## Overview and Needs attention
 
-*Overview* shows whether Mac OS is running and its startup timeline: when Mac OS was launched, when its startup screen appeared, when it was shown, and when the Finder was ready. It also shows the addresses, the version and a live picture of the Mac's screen. Drop files on that picture to copy them to the Mac.
+**Overview** and **Diagnostics** show the [startup timeline](../manual/09-web-management-and-remote-screen.md#92-complete-13-page-tour). Emulator launch, first video and idle time are separate events. To check that Windows responds, open **Screen** and try **File** in Program Manager on Windows 3.11 or **Start** in Windows 95 or 98 SE. Mac sessions can also report Finder detection.
 
-When RetroBoot decides Mac OS is frozen, the page says **Needs attention** and suggests collecting evidence before you try a clean **Restart** or a **Force Restart** on the **Recovery** page.
+Changing the startup disk affects the next launch. The last session keeps its timeline after shutdown. Drop files on the live picture to copy them to RetroBoot Share.
+
+If the guest stops responding, the page says **Needs attention** and suggests collecting evidence before you try a clean **Restart** or a **Force Restart** on the **Recovery** page.
 
 ## Storage & Media
 
@@ -94,11 +96,11 @@ Each setting says when it takes effect:
 | Mac OS / Guest restart | Startup machine, memory, processor, time zone, the battery in Mac OS, Mac OS keys, the graphics card, sound on or off, Mac OS networking and adapter, **port forwarding (`network.port_forwards`)**, the shared folder | At the next start |
 | Timed | Display resolution | At once, and goes back after 15 s unless you keep it |
 
-Edits stay a local draft (marked *Edited*) until you click **Apply**. A saved change that needs a restart is marked *Pending*, with *In use now: …* beside it. **Apply and Restart Mac OS** asks Mac OS to restart cleanly through its own Restart. If you'd rather wait, **Apply Without Restarting** saves the change for the next start.
+Edits stay a local draft (marked *Edited*) until you click **Apply**. A saved change that needs a restart is marked *Pending*, with *In use now: …* beside it. **Apply and Restart** requests a clean restart with the saved settings. If you'd rather wait, **Apply Without Restarting** saves the change for the next start.
 
 A display resolution change shows a 15-second countdown at the top of the page. If the computer's screen goes blank or looks wrong, do nothing, and RetroBoot puts the previous mode back automatically.
 
-Settings are checked as a whole before they're saved. If someone changed the same settings elsewhere (on the computer or in another browser), the page tells you what changed and lets you keep or drop your edits. RetroBoot also remembers the last settings that started Mac OS successfully. **Restore Known Working Settings** goes back to them, and a damaged settings file is recovered automatically.
+Settings are checked as a whole before they're saved. If someone changed the same settings elsewhere (on the computer or in another browser), the page tells you what changed and lets you keep or drop your edits. RetroBoot also remembers the last settings that started the guest successfully. **Restore Known Working Settings** goes back to them, and a damaged settings file is recovered automatically.
 
 <img src="../images/manual/web-display.png" width="760" alt="Display & Input: Pixel size, Mac screen size, Scaling, Main display, Rotation, Graphics card, Display resolution, and Keyboard & Pointer controls">
 
@@ -106,12 +108,12 @@ Settings are checked as a whole before they're saved. If someone changed the sam
 
 | Action | What happens |
 | --- | --- |
-| Start Mac OS | Starts at once |
-| Restart Mac OS / Shut Down Mac OS… | Asks Mac OS to do it through its own power-key dialog. While Mac OS is still starting, RetroBoot waits for the Finder and then for the dialog, so a request right after startup works too. Shut Down leaves RetroBoot on unless you tick *Also turn off RetroBoot* |
-| Restart RetroBoot / Turn Off RetroBoot | Shuts Mac OS down cleanly first (waking it if it's asleep), then restarts or turns off the whole computer |
+| Start | Starts the selected disk |
+| Restart / Shut Down | Requests a clean shutdown or restart. Answer any save prompts inside the guest. Shut Down leaves RetroBoot on unless you select **Also turn off RetroBoot**. |
+| Restart RetroBoot / Turn Off RetroBoot | Shuts the guest down cleanly first (waking it if it's asleep), then restarts or turns off the whole computer |
 | Force Restart / Force Shut Down | Only after you confirm that unsaved work will be lost. Evidence is saved first |
 
-If Mac OS doesn't respond to a clean request, the page says so and offers the matching force action. It never forces anything by itself.
+If the guest doesn't respond to a clean request, the page says so and offers the matching force action. It never forces anything by itself.
 
 <img src="../images/manual/web-recovery.png" width="760" alt="Recovery page: Restart or Shut Down, Turn Off or Restart RetroBoot, Force Mac OS to Stop, Known Working Settings, Recovery on the Computer, Before You Force">
 
@@ -125,7 +127,7 @@ If Mac OS doesn't respond to a clean request, the page says so and offers the ma
 
 ## Diagnostics
 
-*Diagnostics* shows versions, a **Graphics Hardware** section listing every detected host graphics card, its Graphics RAM (VRAM), and hardware 3D acceleration status (with plain-language VirtualBox/GPU guidance when unavailable), the startup timeline, two screenshots (what the computer's screen shows, and Mac OS's own screen), and the logs. **Collect Evidence** builds a bundle you can download. It contains logs, settings, status (including `host_graphics`) and both screenshots. Wi-Fi passwords, session tokens and pairing codes are removed from logs, pages and bundles.
+*Diagnostics* shows versions, a **Graphics Hardware** section listing every detected host graphics card, its Graphics RAM (VRAM), and hardware 3D acceleration status (with plain-language VirtualBox/GPU guidance when unavailable), the startup timeline, two screenshots (what the computer's screen shows, and the guest screen), and the logs. **Collect Evidence** builds a bundle you can download. It contains logs, settings, status (including `host_graphics`) and both screenshots. Wi-Fi passwords, session tokens and pairing codes are removed from logs, pages and bundles.
 
 <img src="../images/manual/web-diagnostics.png" width="760" alt="Diagnostics: Evidence Bundle with Collect Evidence, Graphics Hardware, Screenshots of the outer screen and of Mac OS, Versions, Startup Timeline">
 
