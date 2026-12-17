@@ -202,9 +202,9 @@ class JaguarAlert(unittest.TestCase):
         # Cancel is static; the default Shut Down button pulses, so only its label's near-black core.
         self.assertEqual([kind for _, kind, _ in buttons], ["dark", "black"])
         self.assertTrue(power_osx.power_key("macosx-10.2", "10.2.8", "6R73"))
-        for key in (("macosx-10.2", "10.2.8", "6R65"), ("macosx-10.3", "10.3.9", "7W98"),
-                    ("macosx-10.4", "10.4.11", "8S165")):
-            self.assertFalse(power_osx.power_key(*key))
+        self.assertFalse(power_osx.power_key("macosx-10.2", "10.2.8", "6R65"))
+        self.assertTrue(power_osx.power_key("macosx-10.3", "10.3.9", "7W98"))
+        self.assertTrue(power_osx.power_key("macosx-10.4", "10.4.11", "8S165"))
         self.assertEqual(power_osx.reference("macosx-10.2", "10.2.8", "6R73"), "jaguar-6R73-en")
 
     def test_alert_is_found_at_any_height_and_only_for_jaguar_6r73(self):
@@ -323,18 +323,22 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
 
     async def test_panther_uses_its_own_measured_reference(self):
         self.sup.machine.guest_os = "macosx-10.3"
+        self.sup._osx_wait_power_state.side_effect = ["shutdown-confirmation"]
         self.sup.machine.meta.update(os_version="10.3.9", os_build="7W98")
         self.assertTrue(await self.run_ui())
         self.assertEqual(self.sup.log.event.call_args.kwargs["reference"], "panther-7W98-en")
         self.assertIsNone(power_osx.reference("macosx-10.3", "10.3.8"))
 
     async def test_final_tiger_update_has_its_own_measured_reference(self):
+        self.sup._osx_wait_power_state.side_effect = ["shutdown-confirmation"]
         self.sup.machine.meta.update(os_version="10.4.11", os_build="8S165")
         self.assertTrue(await self.run_ui())
         self.assertEqual(self.sup.log.event.call_args.kwargs["reference"], "tiger-8S165-en")
 
     async def test_adopted_content_does_not_wait_for_a_past_content_event(self):
         self.sup.machine.osx = True
+        self.sup.cfg = SimpleNamespace(finder_wait_timeout=2)
+        self.sup.osx_finder_visible = True
         self.sup.content_seen = True
         self.sup.content_event = asyncio.Event()
         self.sup.paused = False
@@ -371,7 +375,7 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(calls[0].args, ("input-send-event", {"events": [
             {"type": "rel", "data": {"axis": "x", "value": -2000}}]}))
         self.assertEqual(self.sup._osx_wait_power_state.await_args.args[1], {"shutdown-confirmation"})
-        self.assertEqual(self.sup._osx_wait_power_state.await_args.kwargs, {"timeout": 12.0})
+        self.assertEqual(self.sup._osx_wait_power_state.await_args.kwargs, {"timeout": 30.0})
         self.assertEqual(self.sup.restart_by_shutdown["session"], "native-test")
         self.assertIsNone(self.sup.power_failure)
         self.assertEqual(self.sup.log.event.call_args.kwargs["reference"], "jaguar-6R73-en")
@@ -412,56 +416,19 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         # One clock reading sets the 12 s deadline; each poll then advances it by one second.
         self.assertEqual(self.sup._osx_power_state.await_count, 11)
 
-    async def test_unmeasured_jaguar_and_graphite_keyboard_fallback_verifies_menu_and_modal(self):
-        # Baseline 640x480 desktop, menu opened box, menu selection moved, and centered modal box.
-        w, h = 640, 480
-        base = bytearray([210] * (w * h * 3))
-
-        def paint(buf, x0, y0, x1, y1, r, g, b):
-            out = bytearray(buf)
-            for y in range(y0, y1):
-                for x in range(x0, x1):
-                    off = (y * w + x) * 3
-                    out[off:off + 3] = bytes((r, g, b))
-            return bytes(out)
-
-        menu_open = paint(base, 12, 22, 160, 290, 245, 245, 245)
-        menu_sel = paint(menu_open, 14, 244, 156, 266, 130, 140, 150)  # Graphite highlight
-        modal = paint(base, 150, 150, 490, 290, 240, 240, 240)
-        self.assertTrue(power_osx.detect_menu_opened(w, h, bytes(base), menu_open))
-        self.assertTrue(power_osx.detect_menu_selection_moved(w, h, menu_open, menu_sel))
-        self.assertTrue(power_osx.detect_confirmation_dialog(w, h, bytes(base), modal))
-        # Finder windows, an Apple menu and small alerts also cover the center.
-        for box in [(30, 50, 610, 410), (10, 45, 390, 200), (210, 200, 360, 230)]:
-            changed = paint(base, *box, 240, 240, 240)
-            self.assertFalse(power_osx.detect_confirmation_dialog(w, h, bytes(base), changed))
-        self.assertFalse(power_osx.detect_confirmation_dialog(w, h, bytes(base), menu_open))
-        self.assertFalse(power_osx.detect_menu_opened(w, h, bytes(base), bytes(base)))
-
-        # An unmeasured Jaguar build (usb-mouse -> absolute=False) may use the verified visual diff
-        # fallback (#45) when Full Keyboard Access is on; measured 6R73 uses its power key instead.
+    async def test_unmeasured_build_never_confirms_a_generic_modal(self):
         self.sup.machine = SimpleNamespace(guest_os="macosx-10.2", meta={"os_version": "10.2.8", "os_build": "6R65"})
-        self.sup.qmp = SimpleNamespace(send_key=AsyncMock(), key_event=AsyncMock(),
-                                       execute=AsyncMock(return_value=[{"current": True, "absolute": False}]))
-        self.sup.dump_frame = AsyncMock(side_effect=[
-            (w, h, bytes(base)),
-            (w, h, menu_open),
-            (w, h, menu_sel),
-            (w, h, modal),
-            None,  # a missing frame breaks the pair
-            (w, h, modal),
-            (w, h, modal),
-        ])
-        self.assertTrue(await self.run_ui())
-        self.assertEqual(self.sup.dump_frame.await_count, 7)
-        self.assertEqual(self.keys(), [("down",), ("end",), ("up",), ("ret",), ("ret",)])
-        self.assertIsNone(self.sup.power_failure)
-
-        # Unchanged frames fail closed without pressing Return.
-        self.sup.dump_frame = AsyncMock(side_effect=[(w, h, bytes(base)), (w, h, bytes(base))])
-        self.sup.qmp.send_key.reset_mock()
         self.assertFalse(await self.run_ui())
-        self.assertNotIn(("ret",), self.keys())
+        self.assertEqual(self.keys(), [])
+
+    async def test_boot_logo_does_not_authorize_power(self):
+        self.sup.machine.osx = True
+        self.sup.paused = self.sup.osx_finder_visible = False
+        self.sup.cfg = SimpleNamespace(finder_wait_timeout=2)
+        self.sup.dump_frame = AsyncMock(return_value=(640, 480, bytes([190]) * (640*480*3)))
+        with patch("retroboot.supervisor.mono", side_effect=[0, 1, 3]):
+            self.assertFalse(await self.sup.wait_ready(None))
+        self.assertEqual(self.keys(), [])
 
     async def test_ui_wait_requires_consecutive_positive_frames(self):
         self.sup._osx_power_state.side_effect = ["shutdown-selected", None, "shutdown-selected", "shutdown-selected"]
@@ -470,7 +437,14 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, "shutdown-selected")
         self.assertEqual(self.sup._osx_power_state.await_count, 4)
 
-    async def test_tiger_8s165_tablet_fallback_when_ctrl_f2_fails(self):
+    async def test_g5_tiger_uses_one_power_key_without_menu_typeahead(self):
+        self.sup.machine.g5 = True
+        self.sup.machine.meta.update(os_version="10.4.11", os_build="8S165")
+        self.sup._osx_wait_power_state.side_effect = [None]
+        self.assertFalse(await self.run_ui())
+        self.assertEqual(self.keys(), [("power",)])
+        self.sup.qmp.key_event.assert_not_called()
+    async def test_tiger_8i128_tablet_fallback_when_ctrl_f2_fails(self):
         w, h = 800, 600
         base = bytearray([210] * (w * h * 3))
 
@@ -487,7 +461,7 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
         modal = paint(base, 200, 180, 600, 320, 240, 240, 240)
 
         self.sup.machine = SimpleNamespace(
-            guest_os="macosx-10.4", meta={"os_version": "10.4.11", "os_build": "8S165"}, g5=False
+            guest_os="macosx-10.4", meta={"os_version": "10.4.6", "os_build": "8I128"}, g5=False
         )
         self.sup.qmp = SimpleNamespace(
             send_key=AsyncMock(),
@@ -527,11 +501,11 @@ class Navigation(unittest.IsolatedAsyncioTestCase):
             {"type": "abs", "data": {"axis": "y", "value": 24575}},
         ]}))
 
-    async def test_tiger_8s165_tablet_fallback_fails_closed_when_click_fails(self):
+    async def test_tiger_8i128_tablet_fallback_fails_closed_when_click_fails(self):
         w, h = 800, 600
         base = bytes([210] * (w * h * 3))
         self.sup.machine = SimpleNamespace(
-            guest_os="macosx-10.4", meta={"os_version": "10.4.11", "os_build": "8S165"}, g5=False
+            guest_os="macosx-10.4", meta={"os_version": "10.4.6", "os_build": "8I128"}, g5=False
         )
         self.sup.qmp = SimpleNamespace(
             send_key=AsyncMock(),

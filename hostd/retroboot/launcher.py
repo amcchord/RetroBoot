@@ -41,6 +41,8 @@ HOST_REASONS = ("host-qmp-quit", "host-signal", "host-qmp-system-reset", "host-u
 
 def classify(shutdown_reason: str | None, returncode: int | None, host_requested: bool) -> str:
     """Map QMP SHUTDOWN reason + process result to the status.json reason."""
+    if shutdown_reason in ("guest-shutdown", "guest-reset") and returncode != 0:
+        return "host-signal" if host_requested else "crash"
     if shutdown_reason == "guest-shutdown":
         return "guest-shutdown"
     if shutdown_reason == "guest-reset":

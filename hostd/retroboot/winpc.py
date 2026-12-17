@@ -483,6 +483,11 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
             "-device", "rb-battery,chardev=power0",
         ]
 
+    elif not spec["supports_acpi"]:
+        # SeaBIOS routes APM power-off to rb-battery (including after WIN.COM
+        # returns to DOS). Keep that port even with no host battery or bridge.
+        args += ["-chardev", "null,id=apm0", "-device", "rb-battery,chardev=apm0"]
+
     # Network + SMB1 share forwarding
     per = machine.settings()
     adapter = per.get("guest_adapter") or settings.get("network.guest_adapter", "ethernet")

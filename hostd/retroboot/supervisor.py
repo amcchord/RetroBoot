@@ -125,21 +125,22 @@ def _near(a, b, tol: int = 12) -> bool:
     return a is not None and b is not None and all(abs(int(p) - int(q)) <= tol for p, q in zip(a, b))
 
 
-def kill_qemu(pid: int | None) -> bool:
-    """SIGKILL the emulator process of this session (verified by its command line)."""
-    if not pid:
-        return False
+def open_qemu_pidfd(pid: int | None) -> int | None:
+    """Pin the current emulator before requesting stop. Never signal a recycled PID."""
+    if not pid or not hasattr(signal, "pidfd_send_signal"):
+        return None
+    try:
+        fd = os.pidfd_open(int(pid))
+    except (AttributeError, OSError):
+        return None
     try:
         cmdline = Path(f"/proc/{int(pid)}/cmdline").read_bytes().split(b"\0")
+        if any(b"qemu-system" in part for part in cmdline[:2]):
+            return fd
     except OSError:
-        return False
-    if not any(b"qemu-system" in part for part in cmdline[:2]):
-        return False
-    try:
-        os.kill(int(pid), signal.SIGKILL)
-        return True
-    except OSError:
-        return False
+        pass
+    os.close(fd)
+    return None
 
 
 def changed_fraction(a: tuple, b: tuple, box: tuple[float, float, float, float] = (0.2, 0.2, 0.8, 0.8)) -> float:
@@ -1992,11 +1993,13 @@ class Supervisor:
             )
         )
         self.compact_clean_quit = None
-        clean = reason in ("guest-shutdown", "guest-reset") or pippin_clean or compact_clean
+        forced = bool(self.intent and self.intent.startswith("force"))
+        clean = not forced and (reason in ("guest-shutdown", "guest-reset") or pippin_clean or compact_clean)
         runtime = round(mono() - self.t_start, 3) if self.t_start else None
         now_wall = wall()
         self.last_exit = {"reason": reason, "code": code, "wall": now_wall, "at": now_wall, "session": session,
-                          "runtime_s": runtime, "forced": bool(self.intent and self.intent.startswith("force"))}
+                          "runtime_s": runtime, "forced": forced, "clean": clean,
+                          "qemu_returncode": exit_info.get("qemu_returncode")}
         if compact_clean:
             self.last_exit["compact_clean"] = True
         if self.machine:
@@ -2316,16 +2319,19 @@ class Supervisor:
                 await self.resume(reveal="now")
             return self.qmp is not None and self.active
         if self.machine is not None and self.machine.osx:
-            # This allows an attempt to open the native Apple menu. Positive UI
-            # recognition separately gates each Return; pixels never mean ready.
+            # First content may only be the boot logo. Wait for a populated
+            # menu bar. The native alert must still be verified separately.
             if self.paused:
                 await self.resume(reveal="now")
-            if not self.content_seen:
-                try:
-                    await asyncio.wait_for(self.content_event.wait(), self.cfg.finder_wait_timeout)
-                except asyncio.TimeoutError:
-                    return False
-            return self.qmp is not None and self.active
+            session = self.session
+            deadline = mono() + self.cfg.finder_wait_timeout
+            while self._session_alive(session) and mono() < deadline:
+                if self.osx_finder_visible or power_osx.menu_bar(await self.dump_frame()):
+                    return self._session_alive(session)
+                if job:
+                    job.update(0.05, "Waiting for Mac OS X to finish starting…")
+                await asyncio.sleep(1)
+            return False
         if self.mac_os_up:
             return True
         if self.paused:
@@ -2883,12 +2889,9 @@ class Supervisor:
 
     async def _osx_shutdown_ui(self, origin: str, job: Job | None = None, *, confirm: bool = True,
                                restart_by_shutdown: bool = False) -> bool:
-        """Use the native Apple menu; both Returns require verified UI (Aqua or keyboard-diff fallback).
-
-        A real guest SHUTDOWN/exit still decides success. Application save questions
-        remain for the user. Supports measured Aqua references plus non-Aqua themes
-        (e.g. Graphite) via verified menu/modal visual diffs (#45). Measured Jaguar
-        10.2.8 opens its Shut Down alert with the power key instead (_osx_power_key_alert).
+        """Use the native Power alert on measured builds and the Apple menu on
+        older Tiger. Only a recognized Shut Down alert authorizes confirmation.
+        Application prompts remain for the user. Exit still requires QMP and the launcher.
         """
         session = self.session
         self.power_failure = "osx-ui"
@@ -2897,16 +2900,16 @@ class Supervisor:
         profile = self.machine.guest_os
         version = self.machine.meta.get("os_version")
         build = self.machine.meta.get("os_build")
-        if power_osx.power_key(profile, version, build) and not getattr(self.machine, "g5", False):
+        if power_osx.power_key(profile, version, build):
             if not self._session_alive(session):
                 return False
             current = await self._osx_power_key_alert(session, confirm)
             return await self._osx_confirm_shutdown(session, current, origin, job, confirm=confirm,
                                                     restart_by_shutdown=restart_by_shutdown,
                                                     reference=power_osx.reference(profile, version, build))
-        aqua_known = power_osx.supported(profile, version, build)
         fallback_ok = power_osx.fallback_supported(profile, version, build)
-        if not aqua_known and not fallback_ok:
+        if not power_osx.supported(profile, version, build):
+            # A window or save sheet can satisfy a generic frame difference.
             return False
         reference = power_osx.reference(profile, version, build)
         g5_tablet = bool(getattr(self.machine, "g5", False))
@@ -2915,7 +2918,7 @@ class Supervisor:
         mice = await self.qmp.execute("query-mice")
         abs_mice = (sum(bool(m.get("current") and m.get("absolute")) for m in mice if isinstance(m, dict))
                     if isinstance(mice, list) else 0)
-        if aqua_known and abs_mice != 1:
+        if abs_mice != 1:
             return False
         if abs_mice == 1:
             await self.qmp.execute("input-send-event", {"events": [
@@ -2923,9 +2926,9 @@ class Supervisor:
                 {"type": "abs", "data": {"axis": "y", "value": 24575}}]})
             await asyncio.sleep(0.2)  # keep the software cursor out of the measured menu/alert
         self._last_osx_frame = None
-        current = await self._osx_power_state() if aqua_known else None
+        current = await self._osx_power_state()
         before_frame = self._last_osx_frame
-        if before_frame is None and (not aqua_known or g5_tablet):
+        if before_frame is None and g5_tablet:
             before_frame = await self.dump_frame()
         via_fallback = False
         menu_frame = None
@@ -2933,10 +2936,7 @@ class Supervisor:
         def menu_changed(previous, frame, *, highlighted=False):
             if previous is None or frame is None or previous[:2] != frame[:2]:
                 return False
-            if aqua_known:
-                return power_osx.menu_labels_match(profile, version, build, *frame, highlighted=highlighted)
-            detect = power_osx.detect_menu_selection_moved if highlighted else power_osx.detect_menu_opened
-            return detect(*previous, frame[2])
+            return power_osx.menu_labels_match(profile, version, build, *frame, highlighted=highlighted)
 
         if current in {"apple-menu", "shutdown-selected", "shutdown-confirmation"}:
             current = await self._osx_wait_power_state(session, {current})
@@ -2974,19 +2974,15 @@ class Supervisor:
             if not self._session_alive(session):
                 return False
             await self.qmp.send_key("down", hold_ms=100)
-            if aqua_known and not g5_tablet:
-                current = await self._osx_wait_power_state(session, {"apple-menu", "shutdown-selected",
-                                                                    "shutdown-confirmation"})
-                menu_frame = self._last_osx_frame
-            else:
-                await asyncio.sleep(0.25)
-                menu_frame = await self.dump_frame()
+            current = await self._osx_wait_power_state(session, {"apple-menu", "shutdown-selected",
+                                                                  "shutdown-confirmation"})
+            menu_frame = self._last_osx_frame
             if current is None and fallback_ok and before_frame is not None and menu_frame is not None:
                 if menu_changed(before_frame, menu_frame):
                     current = "apple-menu"
                     via_fallback = True
                 elif abs_mice == 1:
-                    # Fallback for 10.4/10.5 tablet guests: Esc then click the Apple menu icon.
+                    # Fallback for older Tiger tablet guests: Esc then click the Apple menu icon.
                     await self.qmp.send_key("esc", hold_ms=80)
                     await asyncio.sleep(0.1)
                     await self._osx_click_apple(*before_frame[:2])
@@ -2996,8 +2992,7 @@ class Supervisor:
                         menu_frame = await self.dump_frame()
                         if menu_frame is not None:
                             mw, mh, mrgb = menu_frame
-                            if (aqua_known
-                                    and power_osx.state(profile, version, mw, mh, mrgb, build=build) == "apple-menu"):
+                            if (power_osx.state(profile, version, mw, mh, mrgb, build=build) == "apple-menu"):
                                 current = "apple-menu"
                                 break
                             if menu_changed(before_frame, menu_frame):
@@ -3007,13 +3002,13 @@ class Supervisor:
                         if mono() >= click_deadline:
                             break
         if current == "apple-menu":
-            if (not aqua_known or g5_tablet) and abs_mice == 1:
+            if g5_tablet:
                 # Restart starts a new emulator after a clean Shut Down. Selecting
                 # Restart here would open a different, unverified question.
                 for key in power_osx.type_ahead_keys("shutdown"):
                     await self.qmp.send_key(key, hold_ms=60)
                     await asyncio.sleep(0.06)
-                sel_deadline = mono() + (1.5 if g5_tablet else 0.0)
+                sel_deadline = mono() + (1.5)
                 while self._session_alive(session):
                     await asyncio.sleep(0.25)
                     sel_frame = await self.dump_frame()
@@ -3029,7 +3024,7 @@ class Supervisor:
                 if not self._session_alive(session):
                     return False
                 await self.qmp.send_key("up", hold_ms=100)
-                if aqua_known and not via_fallback and not g5_tablet:
+                if not via_fallback and not g5_tablet:
                     current = await self._osx_wait_power_state(session, {"shutdown-selected"})
                     sel_frame = self._last_osx_frame
                 else:
@@ -3040,8 +3035,7 @@ class Supervisor:
                         sel_frame = await self.dump_frame()
                         if sel_frame is not None:
                             sw, sh, srgb = sel_frame
-                            if (aqua_known
-                                    and power_osx.state(profile, version, sw, sh, srgb, build=build)
+                            if (power_osx.state(profile, version, sw, sh, srgb, build=build)
                                     == "shutdown-selected"):
                                 current = "shutdown-selected"
                                 break
@@ -3055,38 +3049,14 @@ class Supervisor:
             if not self._session_alive(session):
                 return False
             await self.qmp.send_key("ret", hold_ms=100)
-            # A fallback menu path (including the G5 tablet) doesn't change
-            # which confirmation we need. A newly opened Finder window or a
-            # document save sheet can satisfy a simple centered frame diff.
-            if aqua_known:
-                # A busy Tiger took 7.5 s to draw two complete frames. Allow
-                # the same confirmation window as Jaguar's power-key alert.
-                current = await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=12.0)
-            else:
-                conf_deadline = mono() + 4.0
-                current = None
-                first_poll = True
-                previous_alert = False
-                while self._session_alive(session):
-                    await asyncio.sleep(0.35 if first_poll else 0.25)
-                    first_poll = False
-                    conf_frame = await self.dump_frame()
-                    alert = (before_frame is not None and conf_frame is not None
-                             and before_frame[:2] == conf_frame[:2]
-                             and power_osx.detect_confirmation_dialog(*before_frame, conf_frame[2]))
-                    if previous_alert and alert:
-                        current = "shutdown-confirmation"
-                        via_fallback = True
-                        break
-                    previous_alert = alert
-                    if mono() >= conf_deadline:
-                        break
+            # A generic change in the center of the screen could be a save sheet.
+            current = await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=12.0)
         return await self._osx_confirm_shutdown(
             session, current, origin, job, confirm=confirm, restart_by_shutdown=restart_by_shutdown,
-            reference=reference or (f"{profile}-keyboard-fallback" if via_fallback else None))
+            reference=reference)
 
     async def _osx_power_key_alert(self, session: str, confirm: bool) -> str | None:
-        """Jaguar (power_osx.POWER_KEY): the keyboard's power key opens Mac OS X's own
+        """The keyboard's power key opens Mac OS X's own
         Shut Down alert, as on a Mac; only the measured alert counts, on two frames.
 
         Jaguar's only pointer is a relative mouse, which hostd can't place.  Before
@@ -3094,8 +3064,11 @@ class Supervisor:
         height unchanged), out of the centered alert's measured text.
         The power button (``confirm`` False) leaves the pointer and the alert to the user."""
         if confirm:
-            await self.qmp.execute("input-send-event", {"events": [
-                {"type": "rel", "data": {"axis": "x", "value": -2000}}]})
+            if self.machine.guest_os == "macosx-10.2":
+                move = [{"type": "rel", "data": {"axis": "x", "value": -2000}}]
+            else:
+                move = [{"type": "abs", "data": {"axis": axis, "value": 24575}} for axis in ("x", "y")]
+            await self.qmp.execute("input-send-event", {"events": move})
             await asyncio.sleep(0.4)          # QEMU sends it as 127-count USB reports
             if not self._session_alive(session):
                 return None
@@ -3105,8 +3078,8 @@ class Supervisor:
         if not self._session_alive(session):
             return None
         await self.qmp.send_key("power", hold_ms=150)
-        # The alert came 0.3 s after the key at an idle Finder; a busy Mac OS takes longer.
-        return await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=12.0)
+        self.log.event("osx_power_key", session=session)
+        return await self._osx_wait_power_state(session, {"shutdown-confirmation"}, timeout=30.0)
 
     async def _osx_confirm_shutdown(self, session: str, current: str | None, origin: str,
                                     job: Job | None, *, confirm: bool, restart_by_shutdown: bool,
@@ -3165,6 +3138,11 @@ class Supervisor:
         elif what == "busy":
             msg, code = (f"{noun} stayed busy and didn't respond to the request to {ask}; an application may be "
                          f"working.{still} Try again in a moment. {hint}"), "guest_busy"
+        elif what == "windows-ui":
+            how = ("Choose Exit Windows from Program Manager’s File menu."
+                   if winpc.profile_of(self.machine) == "win311" else "Choose Shut Down from the Start menu.")
+            msg, code = (f"Windows did not show its shutdown confirmation.{still} Check for open dialogs. "
+                         f"{how} {hint}"), "guest_control_unavailable"
         elif what == "osx-ui":
             msg, code = (f"Mac OS X's Shut Down controls could not be verified.{still} "
                          "Choose Shut Down from the Apple menu in Mac OS X, and answer any save questions. "
@@ -3175,7 +3153,7 @@ class Supervisor:
 
     async def job_clean(self, job: Job, kind: str, poweroff: bool, purpose: str | None = None,
                         resume: Callable[[], object] | None = None) -> dict:
-        """``resume`` (a host restart: Restart RetroBoot, Restart to Update, Go Back) starts the
+        """``resume`` (a host restart: Restart RetroBoot or Go Back) starts the
         request again when Mac OS finishes a Shut Down after this job gave up waiting; it
         returns None when there is nothing left to do, and the computer restarts then."""
         purpose = purpose or kind
@@ -3198,7 +3176,10 @@ class Supervisor:
         if not self.qmp or self.qmp_ok is False:
             # The emulator does not answer QMP: Mac OS cannot be asked, so fail at once.
             raise self._clean_failure(purpose, "no-response")
+        session = self.session
         ready = await self.wait_ready(job)
+        if session != self.session:
+            raise JobFailed("The running machine changed. Try again.", code="session_changed")
         if not ready:
             raise self._clean_failure(purpose, "not-ready")
         # A host power action (web "Restart/Power off RetroBoot") goes black like a Mac OS
@@ -3209,6 +3190,8 @@ class Supervisor:
                                                       "shutdown-host" if host_action else "shutdown-hold")
         await self.app.panel.close(to_guest=True)
         await self.app.show_scene("guest", reveal="now")
+        if session != self.session or not self.active:
+            raise JobFailed("The running machine changed. Try again.", code="session_changed")
         osx = bool(self.machine and self.machine.osx)
         winpc_m = self.family == WINPC or bool(self.machine and getattr(self.machine, "winpc", False))
         pippin_m = self.family == PIPPIN or bool(self.machine and getattr(self.machine, "pippin", False))
@@ -3247,12 +3230,18 @@ class Supervisor:
                         if by_shutdown:
                             self.restart_by_shutdown = {"session": session, "mono": mono()}
                         try:
-                            await power_winpc.request_shutdown(self.qmp, winpc.profile_of(self.machine))
+                            dialog = await power_winpc.request_shutdown(
+                                self.qmp, winpc.profile_of(self.machine), capture=self.dump_frame,
+                                alive=lambda: self._session_alive(session),
+                                report=lambda ui: self.log.event("windows_power_ui", session=session, ui=ui),
+                                startup_timeout=min(90, getattr(self.cfg, "finder_wait_timeout", 30)))
+                            if not dialog:
+                                self.power_failure = "windows-ui"
+                                self.restart_by_shutdown = None
                         except BaseException:
                             if by_shutdown and session == self.session:
                                 self.restart_by_shutdown = None
                             raise
-                        dialog = True
                     elif self.family == COMPACT_68K:
                         dialog = await self._compact_shutdown_ui(kind, job, session)
                     elif osx:
@@ -3278,13 +3267,18 @@ class Supervisor:
                 except asyncio.TimeoutError:
                     pass
             if not dialog and not exit_event.is_set():
-                raise self._clean_failure(purpose, self.power_failure if self.power_failure in ("busy", "alert", "osx-ui")
+                raise self._clean_failure(purpose, self.power_failure if self.power_failure in ("busy", "alert", "osx-ui", "windows-ui")
                                           else "no-response")
             job.update(0.5, "Waiting for Pippin to finish…" if pippin_m
                        else "Waiting for Windows to finish…" if winpc_m
                        else "Waiting for Mac OS to finish…")
+            timeout = self.cfg.clean_stop_timeout
+            if purpose == "host-update" and not (winpc_m or pippin_m):
+                # A responsive Mac OS 9.2.2 took 93 seconds after Return. Wait
+                # longer without sending more input. The update has an overall deadline.
+                timeout *= 1.5
             try:
-                await asyncio.wait_for(exit_event.wait(), self.cfg.clean_stop_timeout)
+                await asyncio.wait_for(exit_event.wait(), timeout)
             except asyncio.TimeoutError:
                 if kind != "restart":
                     # Mac OS took the Shut Down and waits for an application: when it finishes,
@@ -3295,7 +3289,7 @@ class Supervisor:
                                       "resume": resume}
                     self.log.event("late_stop_armed", session=session, purpose=purpose, then=then)
                 raise self._clean_failure(purpose, "not-finished", poweroff)
-        except (JobFailed, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError):
             if self.state == STOPPING and session == self.session:
                 self.state = prev_state
                 self.intent = None
@@ -3340,28 +3334,42 @@ class Supervisor:
             if poweroff:
                 await self.poweroff("force-stop")
             return {"state": STOPPED}
+        session, handle, exit_event = self.session, self.handle, self.exit_event
         job.update(0.1, "Saving evidence…")
         # Bounded: a frozen emulator must not delay the explicit escape hatch.
         eid = await self.app.diagnostics.capture_evidence(f"force_{kind}", f"requested from {origin}",
                                                          {"session": self.session, "state": self.state},
                                                          budget_s=3.0)
+        if (not handle or handle is not self.handle or self.session != session
+                or self.exit_event is not exit_event or exit_event.is_set() or not self.active):
+            raise JobFailed("The running machine changed. Try again.", {"evidence": eid}, "session_changed")
         self.log.event("force_request", session=self.session, kind=kind, poweroff=poweroff, origin=origin,
                        evidence=eid, warning=f"unsaved changes in {noun} may be lost", job=job.id)
         self.intent = "force-restart" if kind == "restart" else ("force-stop-poweroff" if poweroff else "force-stop-hold")
-        exit_event = self.exit_event
+        self.restart_by_shutdown = self.late_stop = None
         job.update(0.3, "Stopping the emulator…")
-        pid = (self.handle.status() or {}).get("pid") if self.handle else None
-        await self.handle.stop()
+        pid = (handle.status() or {}).get("pid")
+        pidfd = open_qemu_pidfd(pid)
         try:
-            await asyncio.wait_for(exit_event.wait(), self.cfg.force_kill_after_s)
-        except asyncio.TimeoutError:
-            # SIGTERM is not enough for a frozen (or stopped) emulator: kill it.
-            killed = kill_qemu(pid)
-            self.log.event("force_kill", session=self.session, pid=pid, killed=killed)
+            await handle.stop()
             try:
-                await asyncio.wait_for(exit_event.wait(), 30)
+                await asyncio.wait_for(exit_event.wait(), self.cfg.force_kill_after_s)
             except asyncio.TimeoutError:
-                raise JobFailed("The emulator did not stop.", {"evidence": eid}, "stop_timeout")
+                killed = False
+                if pidfd is not None and handle is self.handle and session == self.session:
+                    try:
+                        signal.pidfd_send_signal(pidfd, signal.SIGKILL)
+                        killed = True
+                    except OSError:
+                        pass
+                self.log.event("force_kill", session=session, pid=pid, killed=killed)
+                try:
+                    await asyncio.wait_for(exit_event.wait(), 30)
+                except asyncio.TimeoutError:
+                    raise JobFailed("The emulator did not stop.", {"evidence": eid}, "stop_timeout")
+        finally:
+            if pidfd is not None:
+                os.close(pidfd)
         if kind == "restart":
             job.update(0.6, f"Starting {noun} again…")
             await asyncio.sleep(0.5)
@@ -3451,6 +3459,7 @@ class Supervisor:
                 "since": self.started_wall if self.active else (self.last_exit or {}).get("at"),
                 "evidence_id": (self.failure or {}).get("evidence"),
                 "session": self.session, "machine": self.machine.id if self.machine else None,
+                "guest_os": getattr(self.machine, "guest_os", None),
                 "pid": self.handle.pid if self.handle else None, "paused": self.paused,
                 "content": self.content_seen, "revealed": self.revealed, "finder": self.finder_seen,
                 "finder_visible": self.osx_finder_visible if self.machine and self.machine.osx else self.finder_seen,

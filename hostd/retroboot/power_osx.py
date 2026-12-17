@@ -93,7 +93,19 @@ REFERENCES[JAGUAR_6R73] = (
     "9edc1172d5f8307153e97c9aaec6de5a49314198658bc7d7a9e28316e23a4ca9",
 )
 # Builds whose Shut Down alert hostd opens with the power key instead of the Apple menu.
-POWER_KEY = {JAGUAR_6R73}
+POWER_KEY = {JAGUAR_6R73, ("macosx-10.3", "10.3.9", "7W98"), ("macosx-10.4", "10.4.11", "8S165")}
+
+
+def menu_bar(frame) -> bool:
+    """Startup gate only. A gray Apple, spinner or plain blue screen isn't ready."""
+    if not frame:
+        return False
+    w, h, rgb = frame
+    if w < 400 or h < 22 or len(rgb) != w * h * 3:
+        return False
+    strip = b"".join(rgb[(y*w+40)*3:(y*w+300)*3] for y in range(2, 20))
+    return (sum(max(p) < 85 for p in zip(strip[::3], strip[1::3], strip[2::3])) > 120
+            and sum(min(p) > 165 for p in zip(strip[::3], strip[1::3], strip[2::3])) > 1800)
 
 
 def supported(profile: str, version: str | None, build: str | None = None) -> bool:

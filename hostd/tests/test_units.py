@@ -269,6 +269,9 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(classify("host-signal", 0, True), "host-signal")
         self.assertEqual(classify(None, -9, True), "host-signal")
         self.assertEqual(classify(None, 3, False), "crash")
+        self.assertEqual(classify("guest-shutdown", 1, False), "crash")
+        self.assertEqual(classify("guest-reset", -9, False), "crash")
+        self.assertEqual(classify("guest-shutdown", -9, True), "host-signal")
 
 
 class FrameTests(unittest.TestCase):

@@ -256,6 +256,9 @@ class WinpcBackendTests(unittest.TestCase):
                     power_socket=paths.run / "power.sock",
                 )
                 settings = schema.defaults({"network.guest": "nat", "network.guest_adapter": "airport"})
+                offline = build_argv(m, settings, paths, None, LaunchOptions())
+                self.assertEqual("rb-battery,chardev=apm0" in offline, prof != "win98")
+                self.assertEqual("null,id=apm0" in offline, prof != "win98")
                 argv = build_argv(m, settings, paths, None, opts)
                 self.assertFalse(any("direct-usb" in a or "usb-host" in a for a in argv))
                 if prof == "win95":
@@ -479,29 +482,27 @@ class WinpcBackendTests(unittest.TestCase):
     def test_power_winpc_profiles_and_send_cad(self):
         async def run():
             qmp = FakeQmp()
-            r98 = await power_winpc.request_shutdown(qmp, "win98")
-            self.assertEqual(r98["method"], "acpi_powerdown")
-            self.assertIn(("execute", "system_powerdown", None), qmp.calls)
+            async def request(profile, states, alive=lambda: True):
+                qmp.calls.clear()
+                with mock.patch.object(power_winpc, "state", side_effect=states), \
+                     mock.patch.object(power_winpc.asyncio, "sleep", mock.AsyncMock()):
+                    return await power_winpc.request_shutdown(
+                        qmp, profile, capture=mock.AsyncMock(), alive=alive, report=lambda ui: None)
 
-            qmp.calls.clear()
-            with mock.patch("retroboot.power_winpc.asyncio.sleep",
-                            side_effect=lambda seconds: qmp.calls.append(("sleep", seconds))):
-                r95 = await power_winpc.request_shutdown(qmp, "win95")
-            self.assertEqual(r95["method"], "start_menu_apm")
-            self.assertEqual(qmp.calls, [
-                ("send_key", ("ctrl", "esc")), ("sleep", 1.2),
-                ("tap_key", "u"), ("sleep", 0.25), ("tap_key", "ret"),
-            ])
-
-            qmp.calls.clear()
-            with mock.patch("retroboot.power_winpc.asyncio.sleep",
-                            side_effect=lambda seconds: qmp.calls.append(("sleep", seconds))):
-                r311 = await power_winpc.request_shutdown(qmp, "win311")
-            self.assertEqual(r311["method"], "progman_alt_f4")
-            self.assertEqual(qmp.calls, [
-                ("send_key", ("alt", "f4")), ("sleep", 1.2), ("tap_key", "ret"),
-            ])
-
+            self.assertTrue(await request("win98", []))
+            self.assertEqual(qmp.calls, [("execute", "system_powerdown", None)])
+            self.assertTrue(await request("win95", ["desktop"]*2 + ["start-menu"]*2 + ["exit"]*2))
+            self.assertEqual(qmp.calls, [("send_key", ("ctrl", "esc")), ("tap_key", "u"), ("tap_key", "ret")])
+            self.assertTrue(await request("win311", ["tasks"]*2 + ["selected"]*2 + ["progman"]*2 + ["exit"]*2))
+            self.assertEqual(qmp.calls, [("tap_key", "p"), ("send_key", ("alt", "s")),
+                                         ("send_key", ("alt", "f4")), ("tap_key", "ret")])
+            self.assertTrue(await request("win311", ["exit"]*2))
+            self.assertEqual(qmp.calls, [("tap_key", "ret")])
+            live = mock.Mock(side_effect=[True]*6 + [False]*5)
+            self.assertFalse(await request("win311", ["progman"]*2 + ["exit", None], live))
+            self.assertEqual(qmp.calls, [("send_key", ("alt", "f4"))])
+            for profile in ("win311", "win95"):
+                self.assertIsNone(power_winpc.state(profile, (640, 480, bytes(640*480*3))))
             qmp.calls.clear()
             cad = await power_winpc.send_ctrl_alt_del(qmp)
             self.assertTrue(cad["ok"])
