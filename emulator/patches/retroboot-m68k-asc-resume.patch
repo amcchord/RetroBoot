@@ -1,0 +1,15 @@
+diff --git a/hw/audio/asc.c b/hw/audio/asc.c
+--- a/hw/audio/asc.c
++++ b/hw/audio/asc.c
+@@ -595,6 +595,11 @@
+ static int asc_post_load(void *opaque, int version)
+ {
+     ASCState *s = ASC(opaque);
++    int vol = s->regs[ASC_VOLUME] & 0xe0;
++
++    /* The new output voice has its own gain. Apply the saved register
++     * just as asc_write does, before the first resumed sample. */
++    audio_be_set_volume_out_lr(s->audio_be, s->voice, 0, vol, vol);
+ 
+     if (s->regs[ASC_MODE] != 0) {
+         audio_be_set_active_out(s->audio_be, s->voice, 1);

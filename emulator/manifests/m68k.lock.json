@@ -282,6 +282,15 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-m68k-asc-resume.patch",
+      "sha256": "a4013e5a35d41d518d4e9e8bef618cd92d95af354a56a789642b1c5ba227feb6",
+      "shared_with_ppc": false,
+      "purpose": "Reapply the saved Apple Sound Chip volume before playback resumes.",
+      "files": [
+        "hw/audio/asc.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-m68k-q800-esp-io-fastpath.patch",
       "sha256": "d838645af98f5ab26c2b23c54d681340cc0821c5ccf2d83be9b973b80c6b2afc",
       "shared_with_ppc": false,
