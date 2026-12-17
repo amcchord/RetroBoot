@@ -72,7 +72,13 @@ python3 emulator/tests/qtest_cuda_adb.py --qemu "$PORT_PACKAGE/bin/qemu-system-p
 python3 emulator/tests/qtest_oldworld_via.py --qemu "$PORT_PACKAGE/bin/qemu-system-ppc" --support "$PORT_PACKAGE/share/qemu"
 ```
 
-The two diskless tests check delayed keyboard reads and startup timing across reset. Both run as part of verification on the new package. See the [7.2.3 test results](7.2.3-testing.md) for the corresponding guest checks.
+To test the optional [PenPartner bridge](drawing-tablet.md) on a package with `penpartner-1`, run the diskless USB test.
+
+```sh
+python3 emulator/tests/qtest_penpartner.py --qemu "$PORT_PACKAGE/bin/qemu-system-ppc" --support "$PORT_PACKAGE/share/qemu"
+```
+
+The two startup tests check delayed keyboard reads and startup timing across reset. Both run as part of verification on the new package. See the [7.2.3 test results](7.2.3-testing.md) for the corresponding guest checks.
 
 The Mac OS X package verifier also uses NumPy and Mesa EGL, GLES and DRI. On Debian install `python3-numpy libegl1 libgles2 libgl1-mesa-dri`. Run the verifier from a disposable directory with absolute paths to the script and package. It writes device test logs to the current directory. Use a short temporary directory such as `/tmp` for the emulator sockets.
 
