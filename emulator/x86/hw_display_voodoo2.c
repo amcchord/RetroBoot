@@ -13,6 +13,7 @@
 
 #include "qemu/osdep.h"
 #include "qapi/error.h"
+#include "hw/core/boards.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/display/voodoo2.h"
 #include "hw/display/voodoo2_gl.h"
@@ -22,6 +23,7 @@
 #include "qemu/module.h"
 #include "qemu/main-loop.h"
 #include "qemu/timer.h"
+#include "system/kvm.h"
 #include "ui/console.h"
 #include <math.h>
 
@@ -1533,6 +1535,60 @@ static void v2_blt_cmd(Voodoo2State *s, uint32_t val)
     }
 }
 
+/*
+ * Experimental transport for KVM. A single ordered producer stores dwords in
+ * a write-only BAR aperture, publishes complete packets before STATUS and
+ * uses the local JMP packet to wrap. Register and framebuffer accesses
+ * drain synchronously. This cannot emulate arbitrary out-of-order PCI
+ * writes, subword accesses or reads of the RAM aperture.
+ */
+#define V2_FIFO_BYTES 0x200000u
+#define V2_FIFO_EMPTY 0x7f91fdbfu  /* reserved header type 7 */
+
+static void v2_fifo_drain(Voodoo2State *s, bool publish);
+
+static void v2_fifo_disable(Voodoo2State *s)
+{
+    if (s->fifo_limit) {
+        s->fifo_limit = 0;
+        memory_region_set_enabled(&s->fifo_window, false);
+    }
+}
+
+static void v2_fifo_mode(Voodoo2State *s, uint32_t init)
+{
+    unsigned first = s->cmdfifo_base & 0x3ff;
+    unsigned last = (s->cmdfifo_base >> 16) & 0x3ff;
+    unsigned bytes;
+
+    /*
+     * Only enter on an off-to-on transition with a fresh offscreen FIFO.
+     * Bumped depth and nonstandard initial pointers retain MMIO.
+     */
+    if (!s->fifo_words || (init & 0x700u) != 0x300u) {
+        v2_fifo_disable(s);
+        return;
+    }
+    if ((s->fbi_init7 & 0x100u) || s->fifo_draining || last < first ||
+        !s->cmdfifo_base || s->cmdfifo_rdptr != s->cmdfifo_start ||
+        s->cmdfifo_start != first * 4096u || s->cmdfifo_depth ||
+        s->cmdfifo_holes || s->cmdfifo_wpos || s->cmdfifo_pkt5_rem) {
+        return;
+    }
+    bytes = (last - first + 1) * 4096u;
+    if (bytes > V2_FIFO_BYTES) {
+        return;
+    }
+    s->fifo_limit = bytes / 4;
+    s->fifo_cursor = 0;
+    for (unsigned i = 0; i < s->fifo_limit; i++) {
+        s->fifo_words[i] = V2_FIFO_EMPTY;
+    }
+    memory_region_set_size(&s->fifo_window, bytes);
+    memory_region_set_enabled(&s->fifo_window, true);
+    info_report("voodoo2: ordered FIFO enabled, %u bytes", bytes);
+}
+
 static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
                          uint32_t chipmask)
 {
@@ -1541,6 +1597,10 @@ static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
     bool to_tmu0 = (chipmask == 0) || (chipmask & 2);
     bool to_tmu1 = (chipmask == 0) || (chipmask & 4);
 
+    if (s->fifo_limit && reg >= R_CMDFIFO_BASE && reg <= R_CMDFIFO_HOLES) {
+        /* The driver is changing FIFO state. Keep MMIO until re-enabled. */
+        v2_fifo_disable(s);
+    }
     if (reg >= 0x300) {
         uint32_t tidx = (reg - 0x300) / 4;
         if (to_tmu0 && tidx < ARRAY_SIZE(s->tmu[0].regs)) {
@@ -1705,6 +1765,7 @@ static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
         s->fbi_init6 = val;
         break;
     case R_FBI_INIT7:
+        v2_fifo_mode(s, val);
         s->fbi_init7 = val;
         break;
     case R_CMDFIFO_BASE:
@@ -1897,6 +1958,8 @@ static uint32_t v2_reg_read(Voodoo2State *s, hwaddr addr)
 static uint64_t v2_mmio_reg_read(void *opaque, hwaddr addr, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    v2_fifo_drain(s, (addr & 0x3fc) == R_STATUS);
     return v2_reg_read(s, addr);
 }
 
@@ -1904,9 +1967,11 @@ static void v2_mmio_reg_write(void *opaque, hwaddr addr, uint64_t val,
                               unsigned size)
 {
     Voodoo2State *s = opaque;
+
     uint32_t reg = addr & 0x3fc;
     uint32_t chipmask = (addr >> 10) & 0xfu;
 
+    v2_fifo_drain(s, false);
     /* When CMDFIFO is enabled (fbiInit7 bit 8), direct BAR0 writes to the legacy
      * 3D/FIFO register window (< 0x1e0) are ignored; Glide2x writes 0x128 both
      * directly and via PKT1 in CMDFIFO, which otherwise double-swaps every frame. */
@@ -1932,6 +1997,12 @@ static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 static uint64_t v2_cmd_read(void *opaque, hwaddr addr, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    /* Only addresses outside the mapped ring reach these callbacks. */
+    if (s->fifo_limit) {
+        v2_fifo_drain(s, false);
+        v2_fifo_disable(s);
+    }
     return v2_reg_read(s, addr);
 }
 
@@ -2042,6 +2113,11 @@ static uint32_t v2_pkt3_words(uint32_t w0)
 static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    if (s->fifo_limit && !s->fifo_draining) {
+        v2_fifo_drain(s, false);
+        v2_fifo_disable(s);
+    }
 
     if (!(s->fbi_init7 & 0x100u)) {
         v2_reg_write(s, addr, (uint32_t)val, (addr >> 10) & 0xfu);
@@ -2195,6 +2271,83 @@ static bool v2_stages_le32(void *opaque, hwaddr addr, uint32_t value)
     return (header & 7u) == 3 && s->cmdfifo_wpos + 1 < v2_pkt3_words(header);
 }
 
+/*
+ * Check bounds and publication before handing a packet to the parser.
+ */
+static unsigned v2_fifo_words(Voodoo2State *s, uint32_t h)
+{
+    switch (h & 7u) {
+    case 0:
+        if (!h || ((h & 63u) == 24u && ((h >> 6) << 2) == s->cmdfifo_start)) {
+            return 1; /* NOP or JMP to base */
+        }
+        return 0;
+    case 1:
+        return (h >> 16) < ARRAY_SIZE(s->cmdfifo_buf) ? 1 + (h >> 16) : 0;
+    case 2:
+        return 1 + ctpop32(h >> 3);
+    case 3:
+        return v2_pkt3_words(h);
+    case 4:
+        return 1 + ctpop32((h >> 15) & 0x3fffu) + (h >> 29);
+    case 5:
+        return 2 + ((h >> 3) & 0x7ffffu);
+    default:
+        return 0;
+    }
+}
+
+static void v2_fifo_drain(Voodoo2State *s, bool publish)
+{
+    unsigned limit = s->fifo_limit;
+
+    if (!limit || s->fifo_draining) {
+        return;
+    }
+    s->fifo_draining = true;
+    /*
+     * The producer must not overwrite unread slots. Bound malformed
+     * streams even if another bus master writes concurrently.
+     */
+    for (unsigned budget = limit; budget && s->fifo_limit; ) {
+        unsigned i = s->fifo_cursor;
+        uint32_t h = qatomic_read(&s->fifo_words[i]);
+        unsigned n;
+        bool jump;
+
+        if (h == V2_FIFO_EMPTY) {
+            break;
+        }
+        n = v2_fifo_words(s, h);
+        jump = (h & 63u) == 24u;
+        if (!n || n > budget || n > limit - i || (!jump && n == limit - i)) {
+            warn_report("voodoo2: unsupported ordered FIFO packet at %#x, "
+                        "returning to MMIO", i * 4);
+            v2_fifo_disable(s);
+            break;
+        }
+        /*
+         * Only headers are reserved. Any payload can equal the marker.
+         * A later word or a STATUS publication resolves a matching tail.
+         * A read-pointer query alone must not commit a partial packet.
+         */
+        if (!publish && n > 1 &&
+            qatomic_read(&s->fifo_words[i + n - 1]) == V2_FIFO_EMPTY &&
+            qatomic_read(&s->fifo_words[i + n]) == V2_FIFO_EMPTY) {
+            break;
+        }
+        for (unsigned j = 0; j < n; j++) {
+            uint32_t w = j ? qatomic_read(&s->fifo_words[i + j]) : h;
+
+            qatomic_set(&s->fifo_words[i + j], V2_FIFO_EMPTY);
+            v2_cmd_write(s, (i + j) * 4, w, 4);
+        }
+        s->fifo_cursor = jump ? 0 : i + n;
+        budget -= n;
+    }
+    s->fifo_draining = false;
+}
+
 static const MemoryRegionOps v2_cmd_ops = {
     .stages_le32 = v2_stages_le32,
     .read = v2_cmd_read,
@@ -2230,6 +2383,8 @@ static inline uint32_t v2_lfb_phys_buf(const Voodoo2State *s, uint32_t lbuf)
 static uint64_t v2_lfb_read(void *opaque, hwaddr addr, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    v2_fifo_drain(s, false);
     uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
     uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 6) & 3u);
     uint32_t off = v2_lfb_offset(s, buf_idx, addr);
@@ -2244,6 +2399,8 @@ static uint64_t v2_lfb_read(void *opaque, hwaddr addr, unsigned size)
 static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    v2_fifo_drain(s, false);
     uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
     uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 4) & 3u);
     uint32_t off = v2_lfb_offset(s, buf_idx, addr);
@@ -2267,6 +2424,8 @@ static const MemoryRegionOps v2_lfb_ops = {
 static uint64_t v2_tex_read(void *opaque, hwaddr addr, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    v2_fifo_drain(s, false);
     uint32_t tmu_idx = (addr >> 21) & 3u;
     uint32_t off = (uint32_t)(addr & (VOODOO2_TMU_RAM_SIZE - 1));
     uint64_t val = 0;
@@ -2283,6 +2442,8 @@ static uint64_t v2_tex_read(void *opaque, hwaddr addr, unsigned size)
 static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
+
+    v2_fifo_drain(s, false);
     uint32_t tmu_idx = (addr >> 21) & 3u;
     uint32_t tlod, tex_mode, lod, t, s_byte, fmt, bpp, mip_off, row_bytes, off;
     uint16_t tw = 0, th = 0;
@@ -2409,6 +2570,7 @@ static void v2_reset(DeviceState *dev)
     s->fbi_init4 = 0x00000001;
     s->fbi_init5 = 0x00000000;
     s->fbi_init6 = 0x00000000;
+    v2_fifo_disable(s);
     s->fbi_init7 = 0x00000000;
     s->trex_init0 = 0x00000000;
     s->trex_init1 = 0x00020000;
@@ -2481,6 +2643,28 @@ static void v2_realize(PCIDevice *dev, Error **errp)
     memory_region_add_subregion(&s->bar0, 0x200000, &s->cmd_mr);
     memory_region_add_subregion(&s->bar0, 0x400000, &s->lfb_mr);
     memory_region_add_subregion(&s->bar0, 0x800000, &s->tex_mr);
+    if (s->ordered_fifo) {
+#if defined(__x86_64__)
+        if (kvm_enabled() && current_machine->smp.max_cpus == 1) {
+            if (!memory_region_init_ram_flags_nomigrate(
+                    &s->fifo_storage, OBJECT(s), "voodoo2-fifo-ram",
+                    V2_FIFO_BYTES, 0, errp)) {
+                return;
+            }
+            s->fifo_words = memory_region_get_ram_ptr(&s->fifo_storage);
+            memory_region_init_alias(&s->fifo_window, OBJECT(s),
+                                     "voodoo2-fifo-window", &s->fifo_storage,
+                                     0, V2_FIFO_BYTES);
+            memory_region_set_enabled(&s->fifo_window, false);
+            memory_region_add_subregion_overlap(&s->bar0, 0x200000,
+                                                &s->fifo_window, 1);
+        }
+#endif
+        if (!s->fifo_words) {
+            warn_report("voodoo2: ordered FIFO requires x86-64 KVM with "
+                        "one CPU, using MMIO");
+        }
+    }
     pci_register_bar(dev, 0,
                      PCI_BASE_ADDRESS_SPACE_MEMORY |
                      PCI_BASE_ADDRESS_MEM_PREFETCH,
@@ -2500,6 +2684,11 @@ static void v2_exit(PCIDevice *dev)
 {
     Voodoo2State *s = VOODOO2(dev);
 
+    if (s->fifo_words) {
+        v2_fifo_disable(s);
+        memory_region_del_subregion(&s->bar0, &s->fifo_window);
+        s->fifo_words = NULL;
+    }
     if (s->passthrough_active) {
         s->fbi_init0 &= ~1u;
         v2_update_passthrough(s);
@@ -2532,6 +2721,7 @@ static const VMStateDescription vmstate_voodoo2 = {
 static const Property voodoo2_properties[] = {
     DEFINE_PROP_ON_OFF_AUTO("gl", Voodoo2State, gl, ON_OFF_AUTO_OFF),
     DEFINE_PROP_BOOL("trace", Voodoo2State, trace, false),
+    DEFINE_PROP_BOOL("x-ordered-fifo", Voodoo2State, ordered_fifo, false),
     DEFINE_PROP_UINT32("vram-mb", Voodoo2State, vram_mb, 12),
 };
 

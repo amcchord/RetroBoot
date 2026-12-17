@@ -174,6 +174,15 @@ typedef struct Voodoo2State {
     uint32_t *gl_scanout_buf;
     size_t gl_scanout_cap;
     bool lfb_dirty[3];
+
+    /* Experimental single-CPU, ordered KVM command aperture. */
+    bool ordered_fifo;
+    bool fifo_draining;
+    MemoryRegion fifo_storage;
+    MemoryRegion fifo_window;
+    uint32_t *fifo_words;
+    uint32_t fifo_limit;
+    uint32_t fifo_cursor;
 } Voodoo2State;
 
 void voodoo2_tex_dims_for_lod(uint32_t tlod, uint32_t lod, uint16_t *w, uint16_t *h);
