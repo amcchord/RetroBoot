@@ -53,6 +53,17 @@ def check(root):
             else:
                 assert refresh(guest, .3) is None
 
+            # A wheel step must not start a faster sampling window.
+            tap._send(18, 4, 1)
+            tap._send(18, 4, 0)
+            assert refresh(guest, .3) is None
+            if platform.machine() == "x86_64":
+                tap._send(17, generation, 205, 305)
+                assert refresh(guest) == 4
+                tap._send(18, 3, 1)
+                tap._send(18, 3, 0)
+                assert refresh(guest) == 16
+
             assert ctl.request("guest_input", enabled=False)["ok"]
             tap._send(17, generation, 111, 222)
             assert refresh(guest, .3) is None
