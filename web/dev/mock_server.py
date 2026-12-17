@@ -2910,9 +2910,9 @@ STATIC_HEADERS = {
 }
 
 MOCK_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>RetroBoot mock controls</title><style>body{font:15px system-ui;margin:24px;max-width:720px;background:#eee}h1{font-size:20px}
-form{display:inline}button{font:inherit;margin:4px 4px 4px 0;padding:6px 10px}section{background:#fff;border:1px solid #999;padding:12px 16px;margin:12px 0}
-code{background:#f4f4f4;padding:1px 4px}</style></head><body><h1>RetroBoot mock controls</h1>
+<title>RetroBoot mock controls</title><style>body{{font:15px system-ui;margin:24px;max-width:720px;background:#eee}}h1{{font-size:20px}}
+form{{display:inline}}button{{font:inherit;margin:4px 4px 4px 0;padding:6px 10px}}section{{background:#fff;border:1px solid #999;padding:12px 16px;margin:12px 0}}
+code{{background:#f4f4f4;padding:1px 4px}}</style></head><body><h1>RetroBoot mock controls</h1>
 <p>Development only. These endpoints don't exist on a real RetroBoot. Open the client at <a href="/">/</a>.</p>
 <section><h2>Pairing</h2><p>Current code: <code>{code}</code> (expires in {expires}s)</p>
 {actions_pair}</section>

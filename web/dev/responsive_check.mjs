@@ -137,10 +137,23 @@ async function updatePrompts(cdp, check, os) {
   await cdp.eval(() => { location.hash = '#/update'; });
   await cdp.waitFor(() => !!document.querySelector('.page-window-update .page'));
   const results = await cdp.eval(async (os) => {
-    const { store, emit } = await import('/js/store.js');
+    const { store, emit, refreshStatus } = await import('/js/store.js');
+    await refreshStatus();
     const page = document.querySelector('.page-window-update');
     const original = store.status.update;
-    const staged = { version: '2.0', label: '2.0', status: 'ready', build_id: 'test' };
+    const staged = { version: '2.0', label: '2.0', status: 'ready', build_id: 'test', restart_id: 'normal' };
+    const realFetch = window.fetch;
+    let mode, saved;
+    // The mode is saved on the host, then read back with a new restart ID.
+    window.fetch = async (path, options) => {
+      if (path === '/api/v1/update/mode' && options.method === 'POST') {
+        mode = JSON.parse(options.body);
+        saved = { ...store.status.update, staged: { ...staged, clean: mode.clean, restart_id: 'clean' } };
+        return Response.json(saved);
+      }
+      if (path === '/api/v1/status') return Response.json({ ...store.status, update: saved || store.status.update });
+      return realFetch(path, options);
+    };
     const warns = (text) => /all machines/i.test(text) && /saved Wi-Fi networks/i.test(text);
     const prompt = (label) => {
       [...page.querySelectorAll('button')].find(b => b.innerText.trim() === label).click();
@@ -164,8 +177,12 @@ async function updatePrompts(cdp, check, os) {
       upload.querySelector('input').click();
       const stage = labels.find(l => l !== upload);
       stage.querySelector('input').click();
+      const ready = () => [...page.querySelectorAll('button')].some(b => b.innerText.trim() === 'Restart for Clean Update…' && !b.disabled);
+      for (let i = 0; !ready() && i < 50; i++) await new Promise(resolve => setTimeout(resolve, 20));
+      if (!ready()) throw new Error('Clean Update was not enabled after saving the mode.');
       const clean = prompt('Restart for Clean Update…');
       return {
+        mode: mode?.clean === true && mode.restart_id === 'normal',
         shutdown: [normal, rollback, clean.text].every(t => t.includes(os + ' shuts down first') && !t.includes('Shut Down from Shut Down')),
         kept: [normal, rollback].every(t => /all machines/i.test(t) && /kept/i.test(t)),
         scope: labels.length === 2 && labels.every(l => warns(l.textContent)) && !/\bMacs\b/.test(page.innerText),
@@ -173,6 +190,7 @@ async function updatePrompts(cdp, check, os) {
         sources: (page.innerText.match(/A Clean Update erases all machines/g) || []).length === 4,
       };
     } finally {
+      window.fetch = realFetch;
       store.status.update = original;
       emit('status', store.status);
     }
