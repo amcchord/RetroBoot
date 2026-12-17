@@ -315,15 +315,15 @@ function current() {
   const mode = d.mode ? `${d.mode[0]} × ${d.mode[1]}${d.mode[2] ? `, ${d.mode[2]} Hz` : ''}` : '—';
   return kv([
     [hw().Display, mode],
-    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : isWinTheme() && guestRunning() ? 'Waiting for video' : 'Not running'],
-    isWinTheme() && d.target_size && (!d.guest_size || d.target_size.some((n, i) => n !== d.guest_size[i]))
-      ? ['Requested size', d.target_size.join(' × ')] : null,
+    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : guestRunning() ? 'Waiting for video' : 'Not running'],
+    d.target_size && (!d.guest_size || d.target_size.some((n, i) => n !== d.guest_size[i]))
+      ? [isWinTheme() ? 'Requested size' : 'OS X startup request', d.target_size.join(' × ')] : null,
     d.combined ? ['Desktop', 'Both screens on one display'] : null,
     ...(d.outputs || []).filter((o) => o.role !== 'primary').map((o) => [
       o.connector, o.on === false ? 'Off' : [d.combined ? 'Combined' : o.role === 'extended' ? 'Extended' : 'Mirrored',
         o.mode?.slice(0, 2).join(' × '), o.guest_size && ('Guest ' + o.guest_size.join(' × '))].filter(Boolean).join(' · '),
     ]),
-    ['Pixel scale', d.scale ? `${d.scale}×` : null],
+    [!isWinTheme() && d.target_size ? 'RetroBoot scale' : 'Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,
     d.connector || d.driver ? ['Output', [d.connector, d.driver].filter(Boolean).join(' · ')] : null,

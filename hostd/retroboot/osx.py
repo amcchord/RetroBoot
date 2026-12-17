@@ -14,6 +14,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from .audio import qemu_audiodev
+from .display import osx_target
 from .guestnet import slirp_hostfwd_suffix
 from .machines import MachineError, MachineUnavailable, disk_format, guest_geometry, resolved_extra_disks, safe_path
 
@@ -213,9 +214,11 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     disk = safe_path(machine.disk, "disk")
     rtc = rtc_base(read_nvram(machine.nvram))
     nvram = safe_path(machine.nvram, "OS X startup memory")
-    w, h = guest_geometry(display, eff_settings["display.guest_size"], eff_settings.get("display.pixel_scale", "auto"))
+    target = osx_target(machine, display, eff_settings)
+    w, h = target or guest_geometry(
+        display, eff_settings["display.guest_size"], eff_settings.get("display.pixel_scale", "auto"))
     if gfx_card == graphics.ATI:
-        screen = graphics.osx_ati_screen(display, eff_settings, exact=True)
+        screen = target or graphics.osx_ati_screen(display, eff_settings, exact=True)
         if eff_settings.get("display.guest_size", "auto") == "auto" and (w, h) != screen and (w < 1024 or h < 600):
             w, h = screen
     name = re.sub(r"[^A-Za-z0-9 ._-]", "", machine.name)[:40] or machine.id
@@ -265,8 +268,8 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
             if value in args:
                 index = args.index(value)
                 del args[index - 1:index + 1]
-        screen = graphics.osx_ati_screen(display, eff_settings, exact=True)
-        from .osx_graphics import (COHERENT_FEATURE, I8_FEATURE, YUV_VIEW_FEATURE, YUV_RAM_FEATURE,
+        from .osx_graphics import (TIGER_MONITOR_FEATURE, COHERENT_FEATURE, I8_FEATURE,
+                                   YUV_VIEW_FEATURE, YUV_RAM_FEATURE,
                                    DEPTH_MEMORY_FEATURE, SELECTIVE_2D_FEATURE,
                                    TEXTURE_PAGE_FEATURE, RAM_SOURCE_FEATURE)
         ram_source_profile = machine.guest_os == "macosx-10.4" and tested_build and {
@@ -285,6 +288,12 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
                   # vblank; QEMU's unspecified EDID default is 75 Hz. This
                   # describes the display without changing its timer.
                   f"xres={edid_screen[0]},yres={edid_screen[1]},refresh_rate=60000")
+        # Leave the paired 1280 x 800 game timing and login helper together.
+        # With one desktop timing the native Tiger R100 driver can choose
+        # that mode directly, even without a WindowServer preference.
+        if (target and edid_screen == target and machine.guest_os == "macosx-10.4"
+                and tested_build and TIGER_MONITOR_FEATURE in features):
+            device += ",x-tiger-monitor=on"
         if COHERENT_FEATURE in features:
             device += ",x-coherent-vram=on"
         if I8_FEATURE in features:

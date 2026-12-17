@@ -59,6 +59,11 @@ class ApplyEngine:
         """Family of the applied startup machine."""
         return getattr(self._display_machine(), "family", None)
 
+    def display_depends_on_mode(self) -> bool:
+        machine = self._display_machine()
+        return (dpolicy.is_68k(getattr(machine, "family", None))
+                or dpolicy.osx_target(machine, None, self.settings.applied) is not None)
+
     def display_config(self) -> dict:
         a = self.settings.applied
         machine = self._display_machine()
@@ -71,6 +76,10 @@ class ApplyEngine:
             # presenter keeps its 640 x 480 grid and draws the fixed Mac screen at that factor.
             ps = dpolicy.presenter_pixel_scale(int(mode[0]), int(mode[1]), ps, family)
         gs = dpolicy.presenter_guest_size(display, a["display.guest_size"], a["display.pixel_scale"], family)
+        # The G5 Radeon builds its EDID from the presenter's connect-time
+        # resize. Use the same timing as firmware, even with a 2x panel.
+        osx = dpolicy.osx_target(machine, display, a)
+        gs = osx or gs
         # With the ATI Radeon Mac OS starts at ATI's own 640 x 480 (graphics.py): the
         # startup indicator and the checkerboard anchor follow that size.
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
@@ -80,6 +89,7 @@ class ApplyEngine:
         if boot_only:
             gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"))
         return {**({"win311_boot": True} if boot_only else {}),
+                **({"osx_auto": True} if osx else {}),
                 "scaling": a["display.scaling"],
                 "pixel_scale": "auto" if ps == "auto" else int(ps),
                 "guest_size": ati or (list(gs) if gs else None),

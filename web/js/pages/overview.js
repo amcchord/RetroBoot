@@ -162,7 +162,7 @@ function hostBlock(status) {
     ['IP addresses', addrs.length ? h('ul', { class: 'plain-list' }, ...addrs.map((a) => h('li', null, h('code', null, a.address), a.interface ? h('span', { class: 'muted' }, ` ${a.interface}`) : null))) : 'None'],
     ['RetroBoot version', host.version],
     ['Up for', host.uptime_s != null ? formatDuration(host.uptime_s) : null],
-    [hw().Display, mode ? `${mode}${display.scale > 1 ? ` (scale ${display.scale}×)` : ''}` : null],
+    [hw().Display, mode ? `${mode}${display.scale > 1 ? ` (${display.target_size && !isWinTheme() ? 'RetroBoot ' : ''}scale ${display.scale}×)` : ''}` : null],
     otherDisplays(display) ? ['Other displays', otherDisplays(display)] : null,
     (display.failed_outputs || []).length ? ['Not working', `${display.failed_outputs.join(', ')} (could not be turned on at startup; Restart RetroBoot to try again)`] : null,
     [`${osName()} screen`, guestSize],

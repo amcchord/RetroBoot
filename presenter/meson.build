@@ -110,5 +110,8 @@ test('test_headless', find_program('python3'),
 test('test_dual', find_program('python3'),
      args : ['-B', files('tests/test_dual.py'), presenter], suite : 'presenter')
 
+test('test_osx_display', find_program('python3'),
+     args : ['-B', files('tests/test_osx_display.py'), presenter], suite : 'presenter')
+
 # Lab: render the installer startup screen (4.4.2) to PNG; not installed.
 executable('isplash-render', 'tools/isplash_render.c', dependencies : app_dep, include_directories : src_inc)

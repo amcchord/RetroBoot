@@ -17,7 +17,7 @@ import shutil
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .. import __version__, catalogs as _catalogs, hostinfo, schema
-from ..display import M68K_FAMILIES, SIZE_68K
+from ..display import M68K_FAMILIES, SIZE_68K, osx_target
 from ..catalog import download_of
 from ..jobs import Busy, FAILED, Job, SUCCEEDED
 from ..machines import (BLANK_SIZES_GB, COMPACT_68K, FAMILY_LABELS, OLDWORLD_PPC, POWERMAC, QUADRA800,
@@ -2861,6 +2861,10 @@ class DisplaySound(Screen):
         note = schema.fixed_size_note(v, mode, family=family) or (
             auto.replace("Automatic (", "Automatic: ").rstrip(")")
             if v["display.pixel_scale"] == "auto" and "(" in auto else None)
+        startup_mac = app.machines.get(v.get("machine.active"))
+        target = osx_target(startup_mac, {"mode": mode}, v)
+        if target and mode:
+            note = f"Request {target[0]} × {target[1]} for OS X"
         if windows:
             surface = getattr(app.supervisor, "guest_surface", None) if app.supervisor.active else None
             note = f"Windows is using {surface[0]} × {surface[1]}." if surface else None
@@ -2901,7 +2905,6 @@ class DisplaySound(Screen):
         # this Mac's disk can use it; otherwise disabled with the reason.  A 68k startup Mac
         # (quadra.py) never has the card: the choice is left out.
         gfx = app.graphics.ui_context()
-        startup_mac = app.machines.get(v.get("machine.active"))
         quadra = startup_mac is not None and startup_mac.quadra
         is_winpc = startup_mac is not None and getattr(startup_mac, "winpc", False)
         is_g5 = startup_mac is not None and getattr(startup_mac, "family", None) == "powermac-g5"

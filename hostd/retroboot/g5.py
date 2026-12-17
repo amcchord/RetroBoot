@@ -10,6 +10,7 @@ from typing import Any
 
 from . import g5_graphics, osx, roms as rom_mod
 from .audio import qemu_audiodev
+from .display import osx_target
 from .guestnet import slirp_hostfwd_suffix
 from .machines import MachineError, MachineUnavailable, disk_format, guest_geometry, resolved_extra_disks, safe_path
 from .quadra import read_regular, write_new
@@ -289,7 +290,9 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     if type(tb) is not int or tb not in (128, 256, 512):
         raise MachineError("Unsupported translation buffer size")
 
-    w, h = guest_geometry(display, settings.get("display.guest_size", "auto"), settings.get("display.pixel_scale", "auto"))
+    target = osx_target(machine, display, settings)
+    w, h = target or guest_geometry(
+        display, settings.get("display.guest_size", "auto"), settings.get("display.pixel_scale", "auto"))
     w = max(640, (w // 8) * 8)
     name = re.sub(r"[^A-Za-z0-9 ._-]", "", machine.name)[:40] or machine.id
     audio = (
@@ -349,6 +352,10 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     elif gfx["card"] == RADEON_7000:
         rom = safe_path(gfx["rom"], "ATI Radeon 7000 ROM")
         dev = f"ati-vga,model=rv100,bus=pci.0,addr=0x10,agp=on,romfile={rom}"
+        if target:
+            # Without a preferred timing RV100 describes a 1152 x 870 CRT.
+            # Keep this card's native refresh and change only its geometry.
+            dev += f",xres={w},yres={h}"
         if rv100_gl_capable(package):
             dev += f",gl={gfx['gl_mode']}"
         args += [
@@ -362,6 +369,10 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
             "-global", "VGA.vgamem_mb=64",
             "-g", f"{w}x{h}x32",
         ]
+
+        if target:
+            args += ["-global", f"VGA.xres={w}", "-global", f"VGA.yres={h}",
+                     "-global", "VGA.refresh_rate=60000"]
 
     args += ["-prom-env", "output-device=ttya"]
 

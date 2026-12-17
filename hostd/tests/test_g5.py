@@ -149,6 +149,20 @@ class G5BackendTests(unittest.TestCase):
         self.assertNotIn("ati-radeon9800", joined)
         self.assertIn("-g", argv)
 
+    def test_tiger_vga_fallback_follows_main_display_and_explicit_size(self):
+        from retroboot import schema
+        g5.prepare(self.machine)
+        for value, expected in (("auto", "1920x1080x32"), ("800x600", "800x600x32")):
+            settings = {**schema.defaults(), "display.guest_size": value}
+            argv = machines.build_argv(self.machine, settings, self.paths, {"mode": [1920, 1080, 60]})
+            self.assertEqual(argv[argv.index("-g") + 1], expected)
+            if value == "auto":
+                self.assertIn("VGA.xres=1920", argv)
+                self.assertIn("VGA.yres=1080", argv)
+                self.assertIn("VGA.refresh_rate=60000", argv)
+            else:
+                self.assertFalse(any(arg.startswith("VGA.xres") for arg in argv))
+
     def test_argv_with_radeon9800_gl_fast_and_off_and_radeon7000(self):
         from retroboot import schema
         rom9800_bytes = b"\x55\xAA" + b"\x00" * 131_070
@@ -183,7 +197,8 @@ class G5BackendTests(unittest.TestCase):
         roms.RomManager(self.paths.roms_dir).add_bytes(b"\x55\xAA" + b"\x01" * 131_070, kind=roms.RADEON_7000_KIND)
         settings["display.g5_graphics"] = "ati-radeon7000"
         argv_7000 = machines.build_argv(self.machine, settings, self.paths, {"mode": [1280, 1024]}, LaunchOptions())
-        self.assertTrue(any(a.startswith("ati-vga,model=rv100,") for a in argv_7000))
+        rv100 = next(a for a in argv_7000 if a.startswith("ati-vga,model=rv100,"))
+        self.assertIn("xres=1280,yres=1024", rv100)
 
     def test_g4_idle_irq_and_virtio_slot_fixes(self):
         from retroboot import schema

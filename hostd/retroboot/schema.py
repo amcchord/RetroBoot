@@ -357,6 +357,9 @@ class Setting:
                 d.update(available=False, unavailable_reason="3dfx Voodoo2 requires Windows 95 or 98.")
         if ctx is not None and (ctx.machine_guest_os or {}).get((ctx.values or {}).get("machine.active"),
                                                                "classic").startswith("macosx-"):
+            if self.key == "display.pixel_scale":
+                d["help"] = ("With automatic screen size, Automatic requests 1× for OS X where supported. "
+                             "RetroBoot controls scale separately.")
             if self.key == "display.guest_size":
                 d["label"] = "Startup screen size"
                 d["help"] = ("The early startup screen size. Choose the desktop size in Mac OS X System "
@@ -742,6 +745,15 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     out = []
     for v in PIXEL_SCALES:
         c: dict[str, Any] = {"value": v, "label": pixel_scale_label(v, mode, family)}
+        if (v == "auto" and ctx and (ctx.machine_guest_os or {}).get(
+                (ctx.values or {}).get("machine.active"), "").startswith("macosx-")):
+            c["label"] = "Automatic"
+            if mode and (ctx.values or {}).get("display.guest_size", "auto") == "auto":
+                gw, gh = dpolicy.osx_auto_size(*mode)
+                c["label"] += f" (OS X startup {gw} × {gh})"
+            c["help"] = "Use the main display for OS X. A saved resolution in Displays can take precedence."
+            out.append(c)
+            continue
         if family == "winpc":
             # The desktop driver or a full-screen game can choose another resolution.
             c["label"] = "Automatic" if v == "auto" else f"{v}×"
