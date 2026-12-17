@@ -1,0 +1,28 @@
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -29,6 +29,7 @@
+ #include "qemu/timer.h"
+ #include "qom/object.h"
+ #include "ui/console.h"
++#include "console-priv.h"
+ #include "ui/input.h"
+ #include "ui/kbd-state.h"
+ #ifdef CONFIG_TCG
+@@ -1140,6 +1141,16 @@
+         return;
+     }
+     pixman_region32_union_rect(&rbd->damage, &rbd->damage, x, y, w, h);
++    /*
++     * Voodoo2 presents a completed front buffer. Waiting for the next
++     * periodic VGA scan here creates a second, independent frame clock.
++     * Keep the usual accumulated damage path for ordinary VGA updates.
++     */
++    if (dcl->con && dcl->con->passthrough_ops && rbd->mem &&
++        x == 0 && y == 0 && w == rbd->mem_width && h == rbd->mem_height) {
++        rbd_flush(rbd);
++        rbd_active(rbd);
++    }
+ }
+
+ static void rbd_gfx_switch(DisplayChangeListener *dcl,

@@ -157,6 +157,24 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-x86-present.patch",
+      "sha256": "f64d3c7478f325768486a671c4556d56eec1c15a82eb32306d03c6ce4129f882",
+      "shared_with_ppc": false,
+      "purpose": "Deliver complete Voodoo2 frames to the presenter without waiting for another VGA refresh",
+      "files": [
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-tablet.patch",
+      "sha256": "82d19427487ae4e0525b1fa4afc57d829ab5a25bbba13dde76f713548c975fcf",
+      "shared_with_ppc": false,
+      "purpose": "2 ms full-speed tablet polling for Windows 98 on x86-64 hosts",
+      "files": [
+        "hw/usb/dev-hid.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-x86-voodoo2.patch",
       "sha256": "d68cec4a76b939a4e46ea1cb4b570210ddfce3d4877c0710d26093e7d7f51383",
       "shared_with_ppc": false,

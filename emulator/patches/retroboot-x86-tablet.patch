@@ -1,0 +1,16 @@
+diff --git a/hw/usb/dev-hid.c b/hw/usb/dev-hid.c
+--- a/hw/usb/dev-hid.c
++++ b/hw/usb/dev-hid.c
+@@ -163,7 +163,12 @@
+             .bEndpointAddress      = USB_DIR_IN | 0x01,
+             .bmAttributes          = USB_ENDPOINT_XFER_INT,
+             .wMaxPacketSize        = 8,
++#if defined(__x86_64__)
++            /* Full-speed absolute tablet on the Windows 98 PC. */
++            .bInterval             = 0x02,
++#else
+             .bInterval             = 0x0a,
++#endif
+         },
+     },
+ };
