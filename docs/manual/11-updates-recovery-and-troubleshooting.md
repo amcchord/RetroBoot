@@ -285,9 +285,15 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 ### Frequently Asked Questions
 
 **Why is a Quadra using CPU while Finder is idle?**
-Check that **RetroBoot Idle** is enabled in **Extensions Manager** and **Virtual Memory** is off in the Mac's **Memory** control panel. Restart Mac OS after changing either setting. An active screen saver or a background application can also keep the emulated CPU busy.
+After an update, RetroBoot installs **RetroBoot Idle 1.2** on the existing disk the next time you start a Quadra. This version supports System 7.1 Deluxe as well as System 7.5.5 and Mac OS 8.1. It leaves disabled extensions disabled.
 
-RetroBoot Idle 1.1 lets the Quadra wait sooner while the standard Mac OS 8.1 **Launcher** is in front and input has settled (cutting ARM Linux foreground Launcher CPU significantly while preserving full responsiveness during interaction and in other apps). RetroBoot **5.1.0** also fixes the Quadra framebuffer (`QFB`) dirty-page race where a stale scanline could briefly linger before redraw, wakes active display refresh on relative pointer motion, and advances the first ADB poll in a burst. Start Mac OS again after updating to load the new extension.
+Check that **RetroBoot Idle** is in **System Folder → Extensions** and **Virtual Memory** is off in the Mac's **Memory** control panel. Restart Mac OS after changing either setting. An active screen saver or a background application can also keep the emulated CPU busy.
+
+On Mac OS 8.1, RetroBoot Idle lets the Quadra wait sooner when **Launcher** is in front and you stop using the keyboard and mouse.
+
+**Does a Macintosh Plus need the extension?**
+
+No. RetroBoot paces the Macintosh Plus clock for System 3.2 and System 3.2 Deluxe. This reduces CPU use while Finder waits for input. Startup and CPU-intensive work can take longer. You can keep your existing floppy or hard disk.
 
 **Why does the checkerboard remain on screen for several seconds at power-on?**
 RetroBoot starts the Linux kernel, display compositor, audio, and Mac emulator silently underneath so you never see console text or half-painted boot frames. The Happy Mac progress bar scales dynamically to your computer's learned boot time.
