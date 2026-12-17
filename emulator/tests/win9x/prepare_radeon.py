@@ -22,6 +22,7 @@ def display_patches():
         if hashlib.sha256(patch.read_bytes()).hexdigest() != entry["sha256"]:
             raise ValueError(f"Digest mismatch for {patch}")
         yield patch
+    yield EMU / "patches/retroboot-win9x-radeon.patch"
 
 
 def prepare():

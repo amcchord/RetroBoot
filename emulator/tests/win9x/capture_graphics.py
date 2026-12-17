@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Boot a private, prepared Deluxe disk in snapshot mode and capture graphics.c."""
 import argparse
-from contextlib import ExitStack
 import json
+import re
 from pathlib import Path
-import socket
 import sys
 import time
 
@@ -48,28 +47,8 @@ def guest(args):
               "-device", f"pcnet,netdev=net0,addr={5 if win98 else 4}", "-display", "none",
               "-qmp", f"unix:{filename(q.qmp_sock)},server=on,wait=off", "-no-reboot",
               "-rtc", "base=localtime", "-debugcon", f"file:{filename(out / 'dbg')}"]
-    if args.seed:
-        q.cmd += ["-qtest", f"unix:{filename(out / 'ctl')}", "-qtest-log", "/dev/null"]
     (out / "args.json").write_text(json.dumps(q.cmd, indent=2))
     return q
-
-
-def seed_wait(q, stream):
-    # A single diagnostic value, only on this process's emulated RV100.
-    time.sleep(5)
-    devices = q.qmp("query-pci")[0]["devices"]
-    card = next(d for d in devices if d["qdev_id"] == "rv")
-    bar = next(r for r in card["regions"] if r["bar"] == 2)
-    address = bar["address"] + 0x7b0
-    if (card["id"]["vendor"], card["id"]["device"]) != (0x1002, 0x5159) or (
-            bar["type"] != "memory" or bar["address"] <= 0 or bar["size"] < 0x7b4):
-        raise RuntimeError("No mapped RV100 MMIO BAR")
-    for op, expected in [(f"readl {address:#x}", 0), (f"writel {address:#x} 8", None),
-                         (f"readl {address:#x}", 8)]:
-        stream.write((op + "\n").encode())
-        reply = stream.readline().split()
-        if reply[:1] != [b"OK"] or (expected is not None and int(reply[1], 0) != expected):
-            raise RuntimeError((op, reply))
 
 
 def capture(args):
@@ -83,17 +62,7 @@ def capture(args):
         with Image.open(path) as image:
             return image.size
 
-    with ExitStack() as stack:
-        if args.seed:
-            listener = stack.enter_context(socket.socket(socket.AF_UNIX))
-            listener.bind(str(out / "ctl"))
-            listener.listen(1)
-            listener.settimeout(10)
-        stack.enter_context(q)
-        if args.seed:
-            sock = stack.enter_context(listener.accept()[0])
-            sock.settimeout(10)
-            seed_wait(q, stack.enter_context(sock.makefile("rwb", buffering=0)))
+    with q:
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
             log = (out / "dbg").read_text(encoding="latin-1")
@@ -101,6 +70,13 @@ def capture(args):
                 if f"frame {frame}\n" in log and not (out / f"triangle{frame}.png").exists():
                     time.sleep(0.25)
                     shot(f"triangle{frame}")
+            for view in re.findall(r"^view ([a-z0-9-]{1,32})\n", log, re.MULTILINE):
+                if not (out / f"{view}.png").exists():
+                    time.sleep(0.25)
+                    shot(view)
+            if "failed " in log:
+                shot("failure")
+                raise RuntimeError(log)
             if log.endswith("\nend\n"):
                 break
             time.sleep(0.2)
@@ -134,8 +110,4 @@ if __name__ == "__main__":
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--windows", choices=["95", "98"], required=True)
     parser.add_argument("--rom", type=Path, help="use the experimental RV100 with this private PC ROM")
-    parser.add_argument("--seed", action="store_true", help="diagnostic RV100 initialization response")
-    options = parser.parse_args()
-    if options.seed and not options.rom:
-        parser.error("--seed requires --rom")
-    capture(options)
+    capture(parser.parse_args())

@@ -1,0 +1,512 @@
+diff --git a/hw/display/ati.c b/hw/display/ati.c
+index ec2beda..1aa29f0 100644
+--- a/hw/display/ati.c
++++ b/hw/display/ati.c
+@@ -62,6 +62,28 @@ static void ati_vga_set_offset(VGACommonState *vga, uint32_t offs)
+     vga->vbe_start_addr = offs / 4;
+ }
+
++static int64_t ati_refresh_ns(const ATIVGAState *s)
++{
++    return NANOSECONDS_PER_SECOND / CLAMP(s->vblank_hz, 1, 1000);
++}
++
++/* Scanout keeps running even when the driver masks the vertical IRQ. */
++static void ati_update_scanout_timer(ATIVGAState *s)
++{
++    if ((s->regs.gen_int_cntl & CRTC_VBLANK_INT) ||
++        (ati_is_radeon(s) && s->mode == EXT_MODE &&
++         (s->regs.crtc_gen_cntl & CRTC2_EN))) {
++        if (!timer_pending(&s->vblank_timer)) {
++            s->vblank_next = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
++                             ati_refresh_ns(s);
++            timer_mod(&s->vblank_timer, s->vblank_next);
++        }
++    } else {
++        timer_del(&s->vblank_timer);
++        s->vblank_next = 0;
++    }
++}
++
+ static void ati_vga_switch_mode(ATIVGAState *s)
+ {
+     s->flip_pending = false;     /* RetroBoot: a new mode shows its own start */
+@@ -70,6 +92,7 @@ static void ati_vga_switch_mode(ATIVGAState *s)
+     if (s->regs.crtc_gen_cntl & CRTC2_EXT_DISP_EN) {
+         /* Extended mode enabled */
+         s->mode = EXT_MODE;
++        ati_update_scanout_timer(s);
+         if (s->regs.crtc_gen_cntl & CRTC2_EN) {
+             /* CRT controller enabled, use CRTC values */
+             /* FIXME Should these be the same as VGA CRTC regs? */
+@@ -134,6 +157,7 @@ static void ati_vga_switch_mode(ATIVGAState *s)
+     } else {
+         /* VGA mode enabled */
+         s->mode = VGA_MODE;
++        ati_update_scanout_timer(s);
+         vbe_ioport_write_index(&s->vga, 0, VBE_DISPI_INDEX_ENABLE);
+         vbe_ioport_write_data(&s->vga, 0, VBE_DISPI_DISABLED);
+     }
+@@ -350,7 +374,7 @@ static void ati_vga_vblank_irq(void *opaque)
+ {
+     ATIVGAState *s = opaque;
+     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+-    int64_t period = NANOSECONDS_PER_SECOND / MAX(s->vblank_hz, 1);
++    int64_t period = ati_refresh_ns(s);
+
+     /*
+      * Scanout of a 3D render target.  Skipped while the vCPU waits for the
+@@ -546,6 +570,24 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
+     case CRTC_H_SYNC_STRT_WID:
+         val = s->regs.crtc_h_sync_strt_wid;
+         break;
++    case CRTC_VLINE_CRNT_VLINE:
++    {
++        uint32_t total = (s->regs.crtc_v_total_disp & 0x7ff) + 1;
++        uint32_t visible = ((s->regs.crtc_v_total_disp >> 16) & 0x7ff) + 1;
++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        int64_t period = ati_refresh_ns(s);
++        uint32_t line = 0;
++
++        if (s->vblank_next) {
++            int64_t phase = (now - s->vblank_next) % period;
++            if (phase < 0) {
++                phase += period;
++            }
++            line = (visible + phase * total / period) % total;
++        }
++        val = (s->regfile[CRTC_VLINE_CRNT_VLINE / 4] & 0xffff) | (line << 16);
++        break;
++    }
+     case CRTC_V_TOTAL_DISP:
+         val = s->regs.crtc_v_total_disp;
+         break;
+@@ -819,12 +861,8 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+     }
+     case GEN_INT_CNTL:
+         s->regs.gen_int_cntl = data;
+-        if (data & CRTC_VBLANK_INT) {
+-            ati_vga_vblank_irq(s);
+-        } else {
+-            timer_del(&s->vblank_timer);
+-            ati_vga_update_irq(s);
+-        }
++        ati_update_scanout_timer(s);
++        ati_vga_update_irq(s);
+         break;
+     case GEN_INT_STATUS:
+         if (ati_is_radeon(s) && (data & RADEON_SW_INT_FIRE)) {
+@@ -1536,6 +1574,7 @@ static void ati_vga_reset(DeviceState *dev)
+     ATIVGAState *s = ATI_VGA(dev);
+
+     timer_del(&s->vblank_timer);
++    s->vblank_next = 0;
+     ati_vga_update_irq(s);
+
+     /* reset vga */
+diff --git a/hw/display/ati_2d.c b/hw/display/ati_2d.c
+index ab6a9e8..48566a9 100644
+--- a/hw/display/ati_2d.c
++++ b/hw/display/ati_2d.c
+@@ -525,6 +525,57 @@ static bool ati_2d_fast(ATI2DCtx *c, const QemuRect *vis, int sx, int sy,
+     return false;
+ }
+
++/*
++ * Win9x stages DDBs in a PCI GART scratch surface. Only the visible bytes of
++ * each row are copied. A pitch may extend beyond the end of the aperture.
++ * Never turn an arbitrary out-of-range VRAM offset into a DMA transaction.
++ */
++static bool ati_2d_gart_copy(ATIVGAState *s, ATI2DCtx *c, const QemuRect *vis,
++                             int sx, int sy)
++{
++    bool to_bus = c->dst_offset >= c->vram_size;
++    uint64_t src, dst, src_end, dst_end, lo, hi;
++    uint32_t fb = s->regfile[MC_FB_LOCATION / 4];
++    uint64_t fb_start = (uint64_t)(fb & 0xffff) << 16;
++    uint64_t fb_end = (fb & 0xffff0000u) | 0xffff;
++    unsigned bytes = vis->width * c->bypp;
++
++    if (c->src_kind != SRC_MEM_COLOR || c->rop3 != ROP3_SRCCOPY ||
++        c->wmask_en || c->cmp_en || sx < 0 || sy < 0 ||
++        vis->x < 0 || vis->y < 0 || !c->bypp ||
++        (sx + vis->width) * c->bypp > c->src_stride ||
++        (vis->x + vis->width) * c->bypp > c->dst_stride ||
++        !(s->regfile[ATI_AIC_CNTL / 4] & 1)) {
++        return false;
++    }
++    lo = s->regfile[ATI_AIC_LO_ADDR / 4];
++    hi = s->regfile[ATI_AIC_HI_ADDR / 4];
++    src = c->src_offset + (uint64_t)sy * c->src_stride + sx * c->bypp;
++    dst = c->dst_offset + (uint64_t)vis->y * c->dst_stride + vis->x * c->bypp;
++    src_end = src + (uint64_t)(vis->height - 1) * c->src_stride + bytes;
++    dst_end = dst + (uint64_t)(vis->height - 1) * c->dst_stride + bytes;
++    /* The MC gives local memory precedence over the aperture. Do not
++     * allow the bus side to resolve back into the same VRAM mapping. */
++    if (lo <= fb_end && hi >= fb_start) {
++        return false;
++    }
++    if (to_bus ? (dst < lo || dst_end - 1 > hi || src_end > c->vram_size)
++               : (src < lo || src_end - 1 > hi || dst_end > c->vram_size)) {
++        return false;
++    }
++    for (int i = 0; i < vis->height; i++) {
++        uint64_t bus = to_bus ? dst : src;
++        uint8_t *local = c->vram + (to_bus ? src : dst);
++
++        if (!ati_mc_rw(s, bus, local, bytes, to_bus)) {
++            return false;
++        }
++        src += c->src_stride;
++        dst += c->dst_stride;
++    }
++    return true;
++}
++
+ /* clip, bounds-check and run one operation; returns false if nothing done */
+ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+                        int buf_stride)
+@@ -544,6 +595,21 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+     if (!qemu_rect_intersect(&c->dst, &c->scissor, &vis)) {
+         return false;
+     }
++    sx = c->sx + (vis.x - c->dst.x);
++    sy = c->sy + (vis.y - c->dst.y);
++    if (c->src_kind == SRC_MEM_COLOR && !rop_uses_src(c->rop3 >> 16)) {
++        c->src_kind = SRC_NONE;
++    }
++    if (ati_is_radeon(s) && c->src_kind == SRC_MEM_COLOR &&
++        (c->src_offset >= c->vram_size || c->dst_offset >= c->vram_size)) {
++        if (!ati_2d_gart_copy(s, c, &vis, sx, sy)) {
++            return false;
++        }
++        if (c->dst_offset < c->vram_size) {
++            goto written;
++        }
++        goto counted;
++    }
+     dst_end = (uint64_t)c->dst_offset + (uint64_t)(vis.y + vis.height) *
+               c->dst_stride;
+     if (vis.x + vis.width > c->dst_stride / c->bypp + 1 ||
+@@ -551,8 +617,6 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+         qemu_log_mask(LOG_UNIMP, "ati: 2D blit outside VRAM\n");
+         return false;
+     }
+-    sx = c->sx + (vis.x - c->dst.x);
+-    sy = c->sy + (vis.y - c->dst.y);
+     trace_ati_2d_op(c->bpp, c->rop3 >> 16, c->src_kind, vis.x, vis.y,
+                     vis.width, vis.height, c->dst_offset, c->dst_stride);
+     if (c->src_kind == SRC_MEM_COLOR || c->src_kind == SRC_MEM_MONO) {
+@@ -566,6 +630,7 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+     if (!ati_2d_fast(c, &vis, sx, sy, s->use_pixman)) {
+         ati_2d_generic(c, &vis, sx, sy, buf, buf_stride);
+     }
++written:
+     ati_set_dirty(&s->vga, c, &vis);
+     if (ati_is_radeon(s)) {
+         /* GL's copy of a 3D target here is stale now */
+@@ -574,6 +639,7 @@ static bool ati_2d_run(ATIVGAState *s, ATI2DCtx *c, const uint8_t *buf,
+                             (uint64_t)(vis.height - 1) * c->dst_stride +
+                             vis.width * c->bypp);
+     }
++counted:
+     s->accel.ops2d++;
+     s->accel.pixels2d += (uint64_t)vis.width * vis.height;
+     return true;
+@@ -980,9 +1046,16 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+         }
+     }
+     switch (op) {
++    case 0x1e:
++        if (n >= 2) {
++            ati_reg_write(s, SC_TOP_LEFT, d[0]);
++            ati_reg_write(s, SC_BOTTOM_RIGHT, d[1]);
++        }
++        break;
++    case 0x11:  /* PAINT with register state */
+     case 0x91:  /* CNTL_PAINT: corners (top<<16|left), (bottom<<16|right),
+                    right/bottom exclusive (unlike the _MULTI forms) */
+-        i = ati_2d_packet_header(s, d, n);
++        i = op == 0x11 ? 0 : ati_2d_packet_header(s, d, n);
+         for (; i + 1 < n; i += 2) {
+             uint32_t y1 = d[i] >> 16, x1 = d[i] & 0xffff;
+             uint32_t y2 = d[i + 1] >> 16, x2 = d[i + 1] & 0xffff;
+@@ -1000,14 +1073,18 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+             ati_reg_write(s, DST_WIDTH_HEIGHT, d[i + 1]);
+         }
+         break;
++    case 0x1b:  /* BITBLT_MULTI with register state */
+     case 0x92:  /* CNTL_BITBLT */
+     case 0x9b:  /* CNTL_BITBLT_MULTI: src (x<<16|y), dst, (w<<16|h) */
+-    case 0x9c:  /* CNTL_TRANS_BITBLT: + CLR_CMP_CNTL, CLR_CMP_CLR, mask */
+-        i = ati_2d_packet_header(s, d, n);
++    case 0x9c:  /* CNTL_TRANS_BITBLT: control, source key, destination key */
++        i = op == 0x1b ? 0 : ati_2d_packet_header(s, d, n);
+         if (op == 0x9c && i + 2 < n) {
+             ati_reg_write(s, CLR_CMP_CNTL, d[i++]);
+             ati_reg_write(s, CLR_CMP_CLR_SRC, d[i++]);
+-            ati_reg_write(s, CLR_CMP_MASK, d[i++]);
++            ati_reg_write(s, CLR_CMP_CLR_DST, d[i++]);
++            /* This packet supplies new compare functions after the GMC
++             * reset. CLR_CMP_MASK is programmed separately. */
++            s->regs.dp_gui_master_cntl &= ~GMC_DST_CLR_CMP_FCN_CLEAR;
+         }
+         for (; i + 2 < n; i += 3) {
+             ati_reg_write(s, SRC_X_Y, d[i]);
+@@ -1015,6 +1092,42 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+             ati_reg_write(s, DST_WIDTH_HEIGHT, d[i + 2]);
+         }
+         break;
++    case 0x93:  /* CNTL_SMALL_TEXT: foreground, baseline, packed glyphs */
++    {
++        int x, y;
++
++        i = ati_2d_packet_header(s, d, n);
++        if (i + 1 >= n || ((d[0] >> 24) & 7) != 3 ||
++            ((d[0] >> 12) & 3) != 1) {
++            break;
++        }
++        ati_reg_write(s, DP_SRC_FRGD_CLR, d[i++]);
++        x = (int16_t)d[i];
++        y = (int16_t)(d[i++] >> 16);
++        while (i < n) {
++            uint32_t metrics = d[i++];
++            int left = x + (int8_t)metrics;
++            int top = y - (int8_t)(metrics >> 8);
++            unsigned w = extract32(metrics, 16, 8);
++            unsigned h = metrics >> 24;
++            unsigned words = DIV_ROUND_UP(w * h, 32);
++
++            if (words > n - i) {
++                break;
++            }
++            if (words && left >= 0 && top >= 0 && left < 0x4000 && top < 0x4000) {
++                ati_reg_write(s, DST_Y_X, (top << 16) | left);
++                ati_reg_write(s, DST_HEIGHT_WIDTH, (h << 16) | w);
++                for (unsigned k = 0; k < words; k++) {
++                    ati_reg_write(s, k + 1 == words ? HOST_DATA_LAST : HOST_DATA0,
++                                  d[i + k]);
++                }
++            }
++            x = left;
++            i += words;
++        }
++        break;
++    }
+     case 0x94:
+         /*
+          * CNTL_HOSTDATA_BLT: header, source fg and bg colours (always),
+@@ -1036,6 +1149,33 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+             }
+         }
+         break;
++    case 0x98:  /* solid spans: band count, runs, height/y, right/left */
++    {
++        unsigned bands;
++
++        i = ati_2d_packet_header(s, d, n);
++        if (i == n || ((d[0] >> 4) & 15) != 13) {
++            break;
++        }
++        bands = d[i++];
++        for (unsigned band = 0; band < bands && i + 1 < n; band++) {
++            unsigned runs = d[i++];
++            unsigned y = d[i] & 0xffff, h = d[i] >> 16;
++            i++;
++            if (runs > n - i) {
++                break;
++            }
++            for (unsigned run = 0; run < runs; run++, i++) {
++                unsigned left = d[i] & 0xffff, right = d[i] >> 16;
++                if (right > left && right <= 0x4000 && y < 0x4000 &&
++                    h && h <= 0x3fff) {
++                    ati_reg_write(s, DST_Y_X, (y << 16) | left);
++                    ati_reg_write(s, DST_HEIGHT_WIDTH, (h << 16) | (right - left));
++                }
++            }
++        }
++        break;
++    }
+     default:
+         qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
+                       "implemented\n", op, n);
+diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
+index 8858bd9..0a11c27 100644
+--- a/hw/display/ati_3d.c
++++ b/hw/display/ati_3d.c
+@@ -57,7 +57,8 @@
+ #define PP_TEX_NPOT_STRIDE      0x08
+ #define PP_BORDER_COLOR_0       0x1d40
+ #define RB3D_STENCILREFMASK     0x1d7c
+-#define RB3D_DEPTHCLEARVALUE    0x1c30  /* R100 (R200: 0x3230) */
++#define RB3D_DEPTHCLEARVALUE    0x1c30
++#define RB3D_DEPTHCLEARVALUE_ALT 0x3230
+ #define RB3D_ROPCNTL            0x1d80
+ #define RB3D_PLANEMASK          0x1d84
+ #define SE_VPORT_XSCALE         0x1d98
+@@ -171,6 +172,7 @@ struct ATI3DState {
+     uint64_t tex_evictions;
+     /* Global so retiring and recreating a track cannot reuse an old snapshot. */
+     uint64_t render_seq, tex_copies, tex_fallbacks;
++    uint32_t pending_zmask[2], pending_depth;
+     uint64_t zclears, upload_skips, flips, vblank_waits, readbacks_joined;
+     uint64_t retired;           /* RetroBoot: tracks overlapped by a new one */
+     uint64_t gl_presents, present_waits, cpu_merges;
+@@ -1967,6 +1969,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+     }
+ }
+
++static void flush_zmask(ATIVGAState *s);
++
+ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+                  ATIVertex *v, unsigned n)
+ {
+@@ -1991,6 +1995,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+     if (!decode_state(s, &st)) {
+         return;
+     }
++    if (st.z_test && t->pending_zmask[1] && st.depth_mc == t->pending_depth) {
++        flush_zmask(s);
++    }
+     en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
+     trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
+                       st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
+@@ -2152,42 +2159,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+
+ /*
+  * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
+- * Depth lives in the host renderer, so the rows covered by the tiles are
+- * set to RB3D_DEPTHCLEARVALUE.  Mac OS's driver clears 2400 tiles for
+- * 640x480 with 16-bit Z, i.e. 128 pixels per tile in pixel order; the
+- * rows touched are cleared across the whole width.
++ * The renderer stores Z by row. R100 covers 128 pixels per tile,
++ * RV100 covers 256 and can have a padded depth pitch independent of
++ * the colour target. As before, clear full rows intersecting the range.
+  */
+-#define ZMASK_TILE_PIXELS 128
+-
+-static void clear_zmask(ATIVGAState *s, const uint32_t *d, unsigned n)
++static void clear_zmask(ATIVGAState *s, const uint32_t *d, uint32_t depth)
+ {
+     ATI3DState *t = s->r3d;
+     ATIDrawState st;
+-    uint32_t zs = R(s, RB3D_ZSTENCILCNTL), cv = R(s, RB3D_DEPTHCLEARVALUE);
+-    uint64_t p0, p1;
++    bool rv = s->dev_id == PCI_DEVICE_ID_ATI_RADEON_QY;
++    uint32_t zs = R(s, RB3D_ZSTENCILCNTL);
++    uint32_t cv = R(s, rv ? RB3D_DEPTHCLEARVALUE_ALT : RB3D_DEPTHCLEARVALUE);
++    unsigned tile = rv ? 256 : 128;
++    unsigned pitch = rv ? R(s, RB3D_DEPTHPITCH) & 0x1ff8 : 0;
++    uint64_t p0 = (uint64_t)d[0] * tile;
++    uint64_t p1 = p0 + (uint64_t)d[1] * tile;
+     unsigned y0, y1;
+     float z;
+
+-    if (n < 2 || !decode_targets(s, &st) || !st.color.w) {
++    if (!decode_targets(s, &st) || !st.color.w) {
+         return;
+     }
+-    p0 = (uint64_t)d[0] * ZMASK_TILE_PIXELS;
+-    p1 = (uint64_t)(d[0] + d[1]) * ZMASK_TILE_PIXELS;
+-    y0 = MIN(p0 / st.color.w, 2048);
+-    y1 = MIN(DIV_ROUND_UP(p1, st.color.w), 2048);
++    if (!pitch) {
++        pitch = st.color.w;
++    }
++    y0 = MIN(p0 / pitch, 2048);
++    y1 = MIN(DIV_ROUND_UP(p1, pitch), 2048);
+     if (y1 <= y0) {
+         return;
+     }
+     z = (zs & 15) == 0 ? (cv & 0xffff) / 65535.0f : (cv & 0xffffff) / 16777215.0f;
+     track_acquire(s, &st.color);
+-    trace_ati_3d_zclear(st.color.mc, R(s, RB3D_DEPTHOFFSET) & ~15u, st.color.w,
++    trace_ati_3d_zclear(st.color.mc, depth, st.color.w,
+                         y1 - y0, cv, zs);
+-    ati_glr_depth_clear(t->r, &st.color, R(s, RB3D_DEPTHOFFSET) & ~15u, z,
++    ati_glr_depth_clear(t->r, &st.color, depth, z,
+                         (zs & 15) == 0 ? -1 : (int)(cv >> 24),
+                         0, y0, st.color.w, y1 - y0);
+     t->zclears++;
+ }
+
++/* The Windows ICD resets the Z mask first and then sets the clear
++ * value at 0x3230. Resolve the mask when depth is next consumed. */
++static void flush_zmask(ATIVGAState *s)
++{
++    ATI3DState *t = s->r3d;
++
++    if (t->pending_zmask[1]) {
++        clear_zmask(s, t->pending_zmask, t->pending_depth);
++        t->pending_zmask[1] = 0;
++    }
++}
++
+ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+ {
+     ATI3DState *t = s->r3d;
+@@ -2259,7 +2281,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+         }
+         break;
+     case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
+-        clear_zmask(s, d, n);
++        if (n >= 2 && d[1]) {
++            flush_zmask(s);
++            t->pending_depth = R(s, RB3D_DEPTHOFFSET) & ~15u;
++            if (s->dev_id == PCI_DEVICE_ID_ATI_RADEON_QY) {
++                memcpy(t->pending_zmask, d, sizeof(t->pending_zmask));
++            } else {
++                clear_zmask(s, d, t->pending_depth);
++            }
++        }
+         break;
+     default:
+         qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
+@@ -2308,6 +2338,7 @@ void ati_3d_tex_reset(ATIVGAState *s)
+     if (!t) {
+         return;
+     }
++    t->pending_zmask[1] = 0;
+     tex_cache_init(t);
+     if (t->r) {
+         ati_glr_tex_reset(t->r);
+diff --git a/hw/display/ati_cp.c b/hw/display/ati_cp.c
+index 7731814..7067b9f 100644
+--- a/hw/display/ati_cp.c
++++ b/hw/display/ati_cp.c
+@@ -187,6 +187,9 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
+                        by the 3D draw that uses it */
+             ati_3d_packet(s, op, &pkt[1], count);
+             break;
++        case 0x11:  /* PAINT */
++        case 0x1b:  /* BITBLT_MULTI */
++        case 0x1e:  /* SET_SCISSORS */
+         case 0x91 ... 0x9f:   /* 2D CNTL packets */
+             ati_2d_packet(s, op, &pkt[1], count);
+             break;
+@@ -385,6 +388,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
+         *val = s->cp.me_ram[s->cp.me_addr].lo;
+         s->cp.me_addr = (s->cp.me_addr + 1) & 0xff;
+         return true;
++    case DMA_GUI_STATUS:
++    case DMA_VID_STATUS:
++        /* No requests pending on either DMA channel. Bits 4:0 report
++         * available descriptors. An idle RV100 has eight free slots. */
++        *val = 8;
++        return true;
+     case CP_CSQ_CNTL:
+         /*
+          * CSQ_CNT_PRIMARY (bits 7:0) counts free primary-queue entries; the
+diff --git a/hw/display/ati_regs.h b/hw/display/ati_regs.h
+index e3a26d2..d859d24 100644
+--- a/hw/display/ati_regs.h
++++ b/hw/display/ati_regs.h
+@@ -182,6 +182,8 @@
+ #define CP_CSQ_MODE                             0x0744
+ #define SCRATCH_UMSK                            0x0770
+ #define SCRATCH_ADDR                            0x0774
++#define DMA_GUI_STATUS                          0x0790
++#define DMA_VID_STATUS                          0x07b0
+ #define CP_STAT                                 0x07c0
+ #define CP_ME_CNTL                              0x07d0
+ #define CP_ME_RAM_ADDR                          0x07d4

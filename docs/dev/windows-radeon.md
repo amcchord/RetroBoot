@@ -1,14 +1,11 @@
 # Windows 95 and 98 SE graphics experiments
 
-Keep standard VGA with the existing Windows display driver and the separate
-Voodoo2. The Radeon experiment shows that some of the Mac 2D work transfers to
-the PC. It also shows why installing a PC ROM and getting the driver to
-initialize is insufficient. The Windows 98 SE desktop lost text and icon
-detail. Both 3D APIs returned incorrect pixels. No Windows 95 Radeon driver
-was validated.
-
-These are developer tests against the 7.4.0 public tree at `db49318`. They
-change no package, launcher, disk template, firmware download or default.
+The experimental Radeon 7000 PCI primary passes the Windows 98 SE pixel
+workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
+the standard VGA configuration for existing guests. This is an opt-in
+developer build against the public 7.4.0 tree (`db49318`). Production PC,
+PowerPC and ARM packages, launcher defaults, templates and firmware downloads
+are unchanged. These results cover a software-rendered VM.
 
 ## What the guest actually uses
 
@@ -64,6 +61,8 @@ contains a generic `PCI\VEN_1002&DEV_5159` match in `C5_30314.INF` under
 The running DirectDraw driver identified itself as `ati3duag.dll`. Windows
 95 needs separate driver qualification.
 
+## Initial failures before the PC patch
+
 | Experiment | Observation |
 | --- | --- |
 | PC bus test without Windows or an option ROM | RV100 and R100 each passed explicit-pitch 32-bit fill, copy and guard-pixel checks. Two textured triangles submitted through a PM4 indirect buffer returned the expected colors on Mesa llvmpipe. |
@@ -71,15 +70,54 @@ The running DirectDraw driver identified itself as `ati3duag.dll`. Windows
 | Seed that emulated register once through qtest, VGA-only PC ROM | 1024 × 768 × 32 desktop, GDI and DirectDraw copies. Missing text and black icons. Windows submitted opcode `0x93`, unimplemented in `ati_2d_packet`. Its exact contribution to the corruption remains unproven. Direct3D reached 640 × 480 and polled `0x210` at zero. |
 | Also simulate a moving scanline | The HAL created a device. QEMU counted two draws, six vertices and two readbacks. Both captured frames were solid blue, missing both triangles. ATI's OpenGL provider reported `RADEON 7000 DDR x86` and returned black after a green clear with no GL error. The desktop resized to 800 × 600 and back. |
 
-The seed is a diagnostic input. Its hardware semantics remain unknown.
-[The optional patch](../../emulator/tests/win9x/scanline.patch) estimates
-[the current line in bits 26–16](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/radeon/radeon_reg.h)
-from virtual time, refresh rate and programmed vertical total. It omits PLL
-timing, interrupt phase and interlace. Neither experiment is suitable for
-the product. In particular, two successful draw submissions can produce
-two incorrect pictures.
+## PC device changes
 
-## Guest results
+[The PC-only patch](../../emulator/patches/retroboot-win9x-radeon.patch)
+applies after the Mac patches. The following changes operate on device
+commands from the guest. Tests no longer seed registers through qtest.
+
+* The driver polls the video DMA status at `0x7b0`. Idle GUI and video
+  queues report eight free entries. Descriptor DMA execution is unimplemented.
+* [Current scanline](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/radeon/radeon_reg.h)
+  follows virtual time, the configured refresh rate and the programmed
+  vertical total. Scanout and flips continue with the interrupt masked.
+  This approximation omits PLL timing and interlace.
+* The command processor accepts packed proportional glyphs (`0x93`),
+  bands of spans (`0x98`), register-based paint, copy and scissor commands,
+  and separate source and destination keys in `0x9c`. The mask comes from
+  the compare mask register. Color copies can use a PCI GART surface on
+  one side, with bounds checks and translation across physical pages.
+* The ICD sends the Z mask reset before writing the depth value at
+  `0x3230`. RV100 defers the clear until depth use. The observed 312
+  units at 256 pixels apiece cover 208 rows at depth pitch 384 for a
+  320 × 200 target. See also the [Linux Radeon clear paths](https://android.googlesource.com/kernel/omap/+/efffbeee5bc4168059683714b300d307f5193d69/drivers/char/drm/radeon_state.c).
+  Partial Z clears are still approximated as whole rows. The model does
+  not implement general compressed depth storage or arbitrary tile masks.
+
+## Windows 98 SE stress results
+
+The renderer reported `RADEON 7000 DDR x86` and DirectDraw identified
+`1002:5159`. Captures use QMP on the unscaled display. The Python checker
+replays the cases with independent drawing code and checks every RGB byte
+inside the specified rectangles, including edges and untouched pixels.
+The text case uses the same Windows font on the standard VGA disk as its
+reference. The OpenGL test also reads the back buffer before each swap and
+reports a 32-bit FNV-1a checksum in RGB order from the top row down.
+
+| Workload | Frames | Pixels compared | Mismatches |
+| --- | ---: | ---: | ---: |
+| GDI fills, overlapping scrolls, clipped inversions and text | 4 | 256,000 | 0 |
+| DirectDraw fills, copies, zero and nonzero source keys | 4 | 256,000 | 0 |
+| OpenGL quads, depth ordering, two clear values, texture and update | 6 | 384,000 | 0 |
+| Direct3D 7 primary HAL, two full-screen flips and textured tiles | 3 | 921,600 | 0 |
+
+Both tests also check a visible 800 × 600 resize and return to 1024 × 768.
+The comparisons cover those scenes only. In particular the 2D and GL
+areas are 320 × 200 windows, and the Direct3D targets are 640 × 480 × 16
+using colors exactly representable in RGB565. Game frames need separate
+validation.
+
+## Earlier control runs and diagnostic timings
 
 Tests used separate, verified copies of Windows 95 OSR2.5 Deluxe v4
 (Pentium, 64 MiB) and Windows 98 SE Deluxe v6 (Pentium II, 128 MiB).
@@ -143,15 +181,12 @@ Use a stopped **disposable copy** of a Deluxe disk with DirectX 7 or later.
 Set `DISK` to that copy and `PRIVATE` to a private working directory.
 The FAT offset and Startup folder below are specific to these copies.
 The probe writes to QEMU debugcon port `0xe9` and requires an emulated guest.
-For the ATI run only, add `-DTEST_RADEON -DGL_LAST` to target the primary
-HAL and run OpenGL after Direct3D.
+Build all four probes. Use one Startup executable at a time on each copy.
 
 ```sh
-i686-w64-mingw32-gcc -march=i586 -Os -Wall -Wextra -Werror -ffreestanding \
-  -mwindows -nostdlib -Wl,-e,_start,--major-subsystem-version,4,--minor-subsystem-version,0,--no-insert-timestamp \
-  -o "$PRIVATE/RBGFX.EXE" "$t/graphics.c" \
-  -lddraw -ldxguid -lopengl32 -lgdi32 -luser32 -lkernel32 -lgcc
-mcopy -i "$DISK@@1048576" "$PRIVATE/RBGFX.EXE" ::/WINDOWS/STARTM~1/PROGRAMS/STARTUP/
+OUT="$PRIVATE" "$t/build-probes.sh"
+probe=::/WINDOWS/STARTM~1/PROGRAMS/STARTUP/ATIQA.EXE
+mcopy -o -i "$DISK@@1048576" "$PRIVATE/RBGFX.EXE" "$probe"
 python3 "$t/capture_graphics.py" --windows 98 --qemu "$PC_QEMU" --support "$SUPPORT" \
   --disk "$DISK" --output "$PRIVATE/control98"
 python3 "$t/check_graphics.py" "$PRIVATE/control98"
@@ -167,22 +202,31 @@ For the experimental guest, stage the extracted `C5_30314.INF` and its
 `B_30408` files on another private 98 SE copy. Install the Radeon 7000 driver
 using Have Disk, restart and finish hardware detection before adding the
 probe. Use `-vga none` and `-device ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=2,romfile=...`.
-Keep Voodoo2 in slot 3. Set `ROM` to the private x86 option ROM. Run the
-capture command with `--qemu "$qemu" --rom "$ROM"`, first without and then
-with `--seed`. Timeouts are expected at the two waits described above.
-For the final diagnostic, rebuild only the isolated tree and repeat with
-`--seed` and a fresh output path.
+Keep Voodoo2 in slot 3. Set `ROM` to the private x86 option ROM. Set `ATI_DISK`
+to that stopped copy. The following commands run the original smoke probe,
+a standard VGA text reference and the two stress programs. `ATIQA.EXE` uses
+the primary HAL and runs system OpenGL after Direct3D.
 
 ```sh
-git -C "$w/qemu" apply "$t/scanline.patch"
-ninja -C "$w/out" -j2 qemu-system-i386
-python3 "$t/capture_graphics.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
-  --disk "$DISK" --rom "$ROM" --seed --output "$PRIVATE/rv100"
-python3 "$t/check_graphics.py" --radeon "$PRIVATE/rv100"
+run_probe() {
+  disk=$1
+  exe=$2
+  output=$3
+  shift 3
+  mcopy -o -i "$disk@@1048576" "$PRIVATE/$exe.EXE" "$probe"
+  python3 "$t/capture_graphics.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
+    --disk "$disk" --output "$PRIVATE/$output" "$@"
+}
+run_probe "$ATI_DISK" ATIQA smoke --rom "$ROM"
+python3 "$t/check_graphics.py" --radeon "$PRIVATE/smoke"
+run_probe "$DISK" RB2D vga2d
+run_probe "$ATI_DISK" RB2D rv2d --rom "$ROM"
+python3 "$t/check_stress.py" --radeon "$PRIVATE/rv2d" --text-control "$PRIVATE/vga2d"
+run_probe "$ATI_DISK" RB3D rv3d --rom "$ROM"
+python3 "$t/check_stress.py" --radeon "$PRIVATE/rv3d"
 ```
 
-Inspect `dbg`, both triangle images, `desktop.png`, `rv` and `qemu.log`.
-The Radeon check currently fails on both triangle images and OpenGL.
+Inspect `dbg`, the captures, `rv`, `v2` and `qemu.log`.
 
 For the separate game check launch
 `C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set s_volume 0.5`
@@ -197,10 +241,8 @@ the console, verify the deferred mode, request `1024x768` and shut down.
    versions. Start with Windows 95 video-memory copies and separate guest
    CPU time, emulator work and visible frame delivery. Retain Voodoo2 for
    Glide games and applications that explicitly select its Direct3D HAL.
-2. Before considering Radeon, model the initialization wait and scanout
-   timing, decode the missing 2D commands, and check glyphs, clipping,
-   overlaps and cursor composition. Trace vertex conversion, render-target
-   writes, flips and ICD readback until the real driver passes pixel tests.
+2. Test additional formats, cursor composition, arbitrary clipping,
+   partial depth clears and full-screen transitions across games.
 3. Require separate driver and mode coverage on each OS, live resize and
    fullscreen restoration, a recoverable driver migration, representative
    games, and physical timing and sound checks. Preserve ARM software paths.

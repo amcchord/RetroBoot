@@ -84,6 +84,88 @@ def check_2d(card):
     assert card.read(card.BAR0 + address, len(expected)) == expected, card.stats_raw()
 
 
+def packet(card, op, words):
+    card.exec_ib([0xc0000000 | ((len(words) - 1) << 16) | (op << 8), *words])
+
+
+def check_glyphs_and_spans(card):
+    # Independent, synthetic 5x7 bitmaps, non-byte-aligned rows, signed
+    # pen motion, transparent background and a crop through the last glyph.
+    offset = 0x40000
+    surface = (4 << 22) | (offset >> 10)
+    expected = bytearray(b'\x23' * (256 * 16))
+    card.write(card.BAR0 + offset, expected)
+    color = 0xff5555ee
+    glyph = ['10001', '01010', '11011', '11111', '10001', '01110', '10000']
+    bits = int(''.join(glyph) + '0' * 29, 2).to_bytes(8, 'big')
+    bitmap = struct.unpack('<II', bits)
+    words = [0x73cc16fa, surface, (2 << 16) | 5, (10 << 16) | 22,
+             color, (10 << 16) | 2]
+    for x, dx in [(3, 1), (19, 16), (12, -7)]:
+        words.extend([0x07050700 | (dx & 0xff), *bitmap])
+        for y, row in enumerate(glyph, 3):
+            for px, bit in enumerate(row, x):
+                if bit == '1' and 5 <= px < 22:
+                    struct.pack_into('<I', expected, y * 256 + px * 4, color)
+    packet(card, 0x93, words)
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+    # One incomplete glyph, lacking the second dword, must not draw.
+    packet(card, 0x93, words[:5] + [0x07050706, 0xffffffff])
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+
+    paint = 0xff40ac01
+    packet(card, 0x98, [0x72f036da, surface, 0, 0x00100040, paint,
+                       1, 3, 0x0001000c, 0x000b0004, 0x00210016, 0x00400038])
+    for left, right in [(4, 11), (22, 33), (56, 64)]:
+        for x in range(left, right):
+            struct.pack_into('<I', expected, 12 * 256 + x * 4, paint)
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+
+
+def check_gart(card):
+    # Split a visible row across two non-contiguous physical pages.
+    aperture = 0x40000000
+    pte = 0x200000
+    pages = (0x302000, 0x300000)
+    card.write(pte, struct.pack('<II', *pages))
+    card.reg(0x1d8, pte)
+    card.reg(0x1dc, aperture)
+    card.reg(0x1e0, aperture + 8191)
+    card.reg(0x1d0, 3)
+    source = 0x40000
+    dest = 0x50000
+    packed = lambda addr: (5 << 22) | (addr >> 10)
+    pattern = bytes((x * 17 + x // 320) & 255 for x in range(320 * 16))
+    blank = bytes([0x33]) * 8192
+    card.write(card.BAR0 + source, pattern)
+    card.write(card.BAR0 + dest, blank)
+    for p in pages:
+        card.write(p, blank[:4096])
+
+    def copy(src, dst):
+        packet(card, 0x92, [0x72cc36ff, packed(src), packed(dst), 0x00100050,
+                            0x00010003, 0x0010004f, 0, 0, 0x00500010])
+
+    expected = bytearray(blank)
+    for y in range(1, 16):
+        start = y * 320 + 12
+        expected[start:start + 304] = pattern[start:start + 304]
+    copy(source, aperture)
+    assert b''.join(card.read(p, 4096) for p in pages) == expected
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == expected
+    # A transfer extending past the aperture must not write even its
+    # in-bounds prefix. Reading with translation disabled also does nothing.
+    card.reg(0x1e0, aperture + 4095)
+    card.write(card.BAR0 + dest, blank)
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == blank
+    card.reg(0x1e0, aperture + 8191)
+    card.reg(0x1d0, 0)
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == blank
+
+
 def exercise(qemu, support, model):
     with TemporaryDirectory() as path:
         card = PCRadeon(qemu, support, Path(path), model)
@@ -101,6 +183,10 @@ def exercise(qemu, support, model):
                 assert pixel == color, (hex(pixel), hex(color), card.stats_raw())
             stats = card.stats()
             assert stats['draws3d'] == 2 and stats['ib_dw'] > 0, stats
+            for status in (0x790, 0x7b0):
+                assert card.rreg(status) & 31 == 8
+            check_glyphs_and_spans(card)
+            check_gart(card)
             print(model, card.stats_raw())
         finally:
             card.close()

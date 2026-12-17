@@ -1,0 +1,125 @@
+/* Win9x GDI and DirectDraw stress, verified from the outer display. */
+#include "stress.h"
+
+static void gdi(void)
+{
+    HDC dc = GetDC(window);
+    EXPECT(dc);
+    EXPECT(PatBlt(dc, 0, 0, WIDTH, HEIGHT, BLACKNESS));
+    seed = 1;
+    for (int n = 0; n < 1024; n++) {
+        RECT r = rectangle();
+        HBRUSH brush = CreateSolidBrush(sample(0x1000000));
+        EXPECT(brush && FillRect(dc, &r, brush));
+        DeleteObject(brush);
+    }
+    ready("gdi-fill");
+    for (int n = 0; n < 512; n++) {
+        int x = 8 + sample(WIDTH - 80);
+        int y = 8 + sample(HEIGHT - 48);
+        int dx = (int)sample(17) - 8;
+        int dy = (int)sample(17) - 8;
+        EXPECT(BitBlt(dc, x + dx, y + dy, 64, 32, dc, x, y, SRCCOPY));
+    }
+    ready("gdi-scroll");
+    EXPECT(IntersectClipRect(dc, 11, 7, 301, 165) != ERROR);
+    for (int n = 0; n < 256; n++) {
+        RECT r = rectangle();
+        EXPECT(PatBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, DSTINVERT));
+    }
+    ready("gdi-clip");
+    SelectClipRgn(dc, NULL);
+    EXPECT(PatBlt(dc, 0, 0, WIDTH, HEIGHT, WHITENESS));
+    EXPECT(SelectObject(dc, GetStockObject(SYSTEM_FONT)));
+    SetBkMode(dc, TRANSPARENT);
+    for (int row = 0; row < 10; row++) {
+        char text[40];
+        int length = wsprintfA(text, "AaZz %02d Windows 95/98 0123456789", row);
+        SetTextColor(dc, RGB(row * 19, row * 11, 128));
+        EXPECT(TextOutA(dc, 4, row * 19 + 2, text, length));
+    }
+    ready("gdi-text");
+    ReleaseDC(window, dc);
+}
+
+static IDirectDrawSurface7 *surface(IDirectDraw7 *dd, DWORD flags)
+{
+    IDirectDrawSurface7 *result;
+    DDSURFACEDESC2 d = { .dwSize = sizeof(d), .dwFlags = DDSD_CAPS };
+    d.ddsCaps.dwCaps = flags;
+    if (flags & DDSCAPS_OFFSCREENPLAIN) {
+        d.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT;
+        d.dwWidth = WIDTH;
+        d.dwHeight = HEIGHT;
+    }
+    DX(IDirectDraw7_CreateSurface(dd, &d, &result, NULL));
+    return result;
+}
+
+static void fill(IDirectDrawSurface7 *s, RECT *r, DWORD rgb)
+{
+    DDBLTFX fx = { .dwSize = sizeof(fx), .dwFillColor = rgb };
+    DX(IDirectDrawSurface7_Blt(s, r, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx));
+}
+
+static void directdraw(void)
+{
+    IDirectDraw7 *dd;
+    DDDEVICEIDENTIFIER2 id = {0};
+    RECT dest = { LEFT, TOP, LEFT + WIDTH, TOP + HEIGHT };
+    DX(DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL));
+    DX(IDirectDraw7_SetCooperativeLevel(dd, window, DDSCL_NORMAL));
+    DX(IDirectDraw7_GetDeviceIdentifier(dd, &id, 0));
+    line("primary %04lx:%04lx", id.dwVendorId, id.dwDeviceId);
+    IDirectDrawSurface7 *screen = surface(dd, DDSCAPS_PRIMARYSURFACE);
+    IDirectDrawSurface7 *a = surface(dd, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface7 *b = surface(dd, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    fill(a, NULL, 0);
+    fill(b, NULL, 0x123456);
+    seed = 2;
+    for (int n = 0; n < 768; n++) {
+        RECT r = rectangle();
+        fill(a, &r, sample(0x1000000));
+    }
+    DX(IDirectDrawSurface7_Blt(screen, &dest, a, NULL, DDBLT_WAIT, NULL));
+    ready("dd-fill");
+    for (int n = 0; n < 512; n++) {
+        RECT r = rectangle();
+        LONG w = r.right - r.left, h = r.bottom - r.top;
+        LONG x = sample(WIDTH - w + 1);
+        LONG y = sample(HEIGHT - h + 1);
+        RECT to = { x, y, x + w, y + h };
+        DX(IDirectDrawSurface7_Blt(b, &to, a, &r, DDBLT_WAIT, NULL));
+    }
+    DX(IDirectDrawSurface7_Blt(screen, &dest, b, NULL, DDBLT_WAIT, NULL));
+    ready("dd-copy");
+    for (int n = 0; n < 96; n++) {
+        RECT r = rectangle();
+        fill(a, &r, 0);
+    }
+    DDCOLORKEY key = {0, 0};
+    DX(IDirectDrawSurface7_SetColorKey(a, DDCKEY_SRCBLT, &key));
+    DX(IDirectDrawSurface7_Blt(b, NULL, a, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL));
+    DX(IDirectDrawSurface7_Blt(screen, &dest, b, NULL, DDBLT_WAIT, NULL));
+    ready("dd-key");
+    fill(b, NULL, 0xf4b809);
+    RECT bar = {13, 7, 309, 42};
+    fill(a, &bar, 0x452381);
+    key.dwColorSpaceLowValue = key.dwColorSpaceHighValue = 0x452381;
+    DX(IDirectDrawSurface7_SetColorKey(a, DDCKEY_SRCBLT, &key));
+    DX(IDirectDrawSurface7_Blt(b, NULL, a, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL));
+    DX(IDirectDrawSurface7_Blt(screen, &dest, b, NULL, DDBLT_WAIT, NULL));
+    ready("dd-color-key");
+    IDirectDrawSurface7_Release(b);
+    IDirectDrawSurface7_Release(a);
+    IDirectDrawSurface7_Release(screen);
+    IDirectDraw7_Release(dd);
+}
+
+void start(void)
+{
+    open_test("stress2d");
+    gdi();
+    directdraw();
+    finish();
+}
