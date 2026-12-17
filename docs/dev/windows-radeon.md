@@ -8,6 +8,9 @@ PowerPC and ARM packages, launcher defaults and templates are unchanged.
 The tests below separate software GL in a Linux VM from KVM and host GPU
 results on two PCs. No ARM hardware was tested.
 
+See the [desktop latency and resolution comparison](windows-radeon-desktop.md)
+for the physical input tests and the Windows 98 SE widescreen fallbacks.
+
 ## What the guest actually uses
 
 * [The launcher](../../hostd/retroboot/winpc.py) pairs standard VGA
