@@ -521,6 +521,7 @@ def check_power_mac_timing():
     for patch, script, key in (
         ('retroboot-adb-cuda-autopoll.patch', 'qtest_cuda_adb.py', 'cuda_delayed_reads'),
         ('retroboot-via-mac99-calibration.patch', 'qtest_oldworld_via.py', 'power_mac_boot_timers'),
+        ('qemu-oldworld-idle.patch', 'qtest_oldworld_idle.py', 'pmac7500_idle'),
     ):
         if required is not None and patch not in required:
             continue
