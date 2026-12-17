@@ -1,15 +1,12 @@
 # RetroBoot for families and kids
 
-RetroBoot **6.0.2** is built to turn any spare laptop, mini PC, or Raspberry Pi into an approachable, joyful classic Macintosh or **Apple / Bandai Pippin** console that kids and families can explore right away.
+Use **Ctrl+Alt+Delete → Download a System** to add a Mac or Windows PC. Each system has its own disk. Save drawings and schoolwork to the shared folder if you want to open them from another machine.
 
-## Recommended first pick: Mega Deluxe v7 vs. Clean Mac OS 9.2.2
+## Choose a Mac
 
-When setting up a PC or choosing a system in **Download a System** (`Ctrl+Alt+Delete`), RetroBoot highlights two great starting points right at the top:
-
-- **Kids & Family: Mac OS 9.2.2 Mega Deluxe v7** — Packed with **126 unique titles across 8 tabs in a 4-row Launcher** (with a focused 13-app productivity & audio `Applications` tab), **Color *The Oregon Trail* (v1.2 + Oregon Color v1.1)**, **clean ACTION Menus™** (far-left/far-right corner menus removed), on-demand Virtual CDs (0 mounted at boot), and the **ACTION GoMac** bar with **Battery Monitor** (2-second bottom-edge delay). Favorites include **Kid Pix Studio Deluxe**, **Logical Journey of the Zoombinis**, **The Oregon Trail**, **SimCity 2000**, **DinoPark Tycoon**, **Marble Drop**, and **ClarisWorks 5**.
-- **Clean Mac OS 9.2.2** — A fast, minimal system with classic browsers, QuickTime 6, AirPort, and plenty of room to install your own favorite discs.
-
-If you have a **Raspberry Pi Zero 2 W**, choose **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher tuned for `64 MB` RAM), **Mac OS 7.5.5 Deluxe v4**, or **Mac OS 8.1 Deluxe v3** (23 classic 68k games including After Dark Flying Toasters and ClarisWorks 5).
+- **Mac OS 9.2.2 Mega Deluxe v7** opens a Launcher with 126 titles across eight tabs. Try Kid Pix Studio Deluxe, Logical Journey of the Zoombinis, The Oregon Trail or SimCity 2000. Open **Applications** for ClarisWorks, QuickTime and audio tools.
+- **Clean Mac OS 9.2.2** includes classic browsers and QuickTime 6. Choose it if you plan to install your own software.
+- **Raspberry Pi Zero 2 W** supports the smaller 68k systems. Try **Mac OS 8.1 Mega Deluxe** for 99 activities across eight Launcher tabs, **Mac OS 7.5.5 Deluxe v4** or **Mac OS 8.1 Deluxe v3**.
 
 ## Windows 3.11 activities
 
@@ -29,13 +26,11 @@ Choose [Windows 98 SE Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-
 
 On **Windows 98 SE Mega Deluxe v2**, double-click **LEGO Island** on the desktop. On **Windows 98 SE Deluxe v6**, open **Games → 3dfx 3D Games → LEGO Island**. Both include the sound fix. Wait for Windows to return to the desktop before closing the PC.
 
-## Automatic "Fresh Install" safety checkpoints
+## Keep a copy before experimenting
 
-Kids love experimenting—moving system folders, trying control panels, or switching off the power strip. RetroBoot protects your setup automatically:
+After installing a Mac, RetroBoot saves a **Fresh Install** checkpoint. To save a later state, shut down Mac OS, press **Ctrl+Alt+Delete** and open **Startup Disk → Checkpoints…**.
 
-1. **Instant golden backup:** Whenever you download or import a Mac through RetroBoot's catalog or importer, RetroBoot automatically saves an instant reflink checkpoint named **Fresh Install**.
-2. **Pre-repair safety snapshot:** After an unclean shutdown or power cut, RetroBoot snapshots the disk before repairing it (`fsck.hfsplus`). If a disk ever fails offline repair, RetroBoot pauses with a clear recovery dialog letting you choose **Restore Last Clean Checkpoint** or **Reset to Fresh Install** rather than booting a damaged disk.
-3. **Manual checkpoints anytime:** Shut down Mac OS, press **Ctrl+Alt+Delete → Startup Disk → Checkpoints…**, and save or restore checkpoints in seconds.
+Restoring a checkpoint replaces later changes on the disk. Keep a separate backup of projects and saved games. If a power cut interrupts a save, even a successful disk repair can leave recent work missing. See the [recovery guide](../manual/11-updates-recovery-and-troubleshooting.md).
 
 ## Print to PDF from Kid Pix & ClarisWorks
 
