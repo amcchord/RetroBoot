@@ -152,6 +152,11 @@ class Checkpoints:
                 disk_bytes = stat.st_size
                 alloc_bytes = stat.st_blocks * 512
                 diskless = False
+            if machine.quadra and kind == "before-state":
+                from .quadra import open_regular, read_regular, write_new
+                write_new(staging, staging / "pram.img", read_regular(machine.pram, 512), 0o660)
+                with os.fdopen(open_regular(staging / "disk.img"), "rb") as disk:
+                    await asyncio.to_thread(os.fsync, disk.fileno())
             if machine.compact68k:
                 for extra in ("floppy.img", "floppy2.img", "pram.img", "nvram.img"):
                     src_extra = machine.dir / extra
@@ -195,7 +200,7 @@ class Checkpoints:
                 meta.update(schema=2, guest_os=machine.guest_os, nvram_sha256=hashlib.sha256(nvram).hexdigest())
             atomic_write_json(staging / "checkpoint.json", meta)
             os.rename(staging, d / cp_id)
-            if nvram is not None:
+            if nvram is not None or kind == "before-state":
                 fsync_directory(d)
         finally:
             if staging.exists():
@@ -226,6 +231,7 @@ class Checkpoints:
             src_extra = cp / extra
             if src_extra.is_file():
                 tmp_extra = machine.dir / f".{extra}.restore"
+                tmp_extra.unlink(missing_ok=True)
                 await asyncio.to_thread(shutil.copyfile, src_extra, tmp_extra)
                 os.chmod(tmp_extra, 0o660)
                 os.replace(tmp_extra, machine.dir / extra)

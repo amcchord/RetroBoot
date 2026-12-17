@@ -2180,6 +2180,10 @@ class Hostd:
             n += 1
         return candidate
 
+    def state_busy(self, machine_id):
+        job = self.jobs.holder("guest")
+        return job and job.kind.startswith("state.") and job.params.get("machine") == machine_id
+
     async def add_extra_disk(self, machine_id: str, spec: dict, *, origin: str = "web") -> dict:
         m = self.machines.get(machine_id)
         if m is None:
@@ -2188,6 +2192,8 @@ class Hostd:
             raise ExtraDiskError(409, "not-supported",
                                  "Additional hard drives are not supported for this machine family.")
         sup = self.supervisor
+        if self.state_busy(machine_id):
+            raise ExtraDiskError(409, "busy", "Wait for the save state operation to finish.")
         if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == m.id:
             raise ExtraDiskError(409, "guest-running",
                                  "Shut down this machine before adding or removing hard drives.")
@@ -2280,6 +2286,8 @@ class Hostd:
             os.close(fd)
             try:
                 await copy_disk(src, Path(tmp))
+                if self.state_busy(machine_id):
+                    raise ExtraDiskError(409, "busy", "Wait for the save state operation to finish.")
                 os.chmod(tmp, 0o660)
                 os.replace(tmp, m.dir / name)
             except BaseException:
@@ -2299,6 +2307,8 @@ class Hostd:
         if m is None:
             raise ExtraDiskError(404, "not_found", "That machine isn't installed on this RetroBoot.")
         sup = self.supervisor
+        if self.state_busy(machine_id):
+            raise ExtraDiskError(409, "busy", "Wait for the save state operation to finish.")
         if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == m.id:
             raise ExtraDiskError(409, "guest-running",
                                  "Shut down this machine before adding or removing hard drives.")
@@ -2417,6 +2427,8 @@ class Hostd:
         m = self.machines.get(machine_id)
         if m is None:
             raise MachineError("That machine is not installed.")
+        if self.state_busy(machine_id):
+            raise MachineError("Wait for the save state operation to finish.")
         gl_avail = g5_graphics.hardware_ready() if m.g5 else self.graphics.capable()
         updated = validate_machine_settings(
             m, changes, host_ram_mb=self.platform.ram_mb,

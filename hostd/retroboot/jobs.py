@@ -48,6 +48,7 @@ OUTCOMES = {
 
 # How a job kind is named to people (never the internal kind).
 LABELS = {
+    "state.save": "Save State", "state.restore": "Restore State", "state.delete": "Delete State",
     "guest.start": "Start Mac OS", "guest.restart": "Restart", "guest.shutdown": "Shut Down",
     "guest.force-stop": "Force Stop", "guest.force-restart": "Force Restart",
     "host.poweroff": "Turn Off", "host.reboot": "Restart RetroBoot",
