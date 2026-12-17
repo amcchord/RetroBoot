@@ -524,6 +524,10 @@ export function render() {
         kinds: ['ati-radeon-9800', 'ati-radeon-7000'],
       },
       {
+        title: 'Windows PC (95 and 98 SE)',
+        kinds: ['ati-radeon-7000-pc'],
+      },
+      {
         title: 'Apple / Bandai Pippin',
         kinds: ['pippin'],
       },
@@ -554,7 +558,7 @@ export function render() {
 
     swap(
       romEl,
-      h('p', { class: 'win-intro' }, 'Apple system and video ROMs are copyrighted firmware and are not bundled in RetroBoot. Download verified ROMs over HTTPS or upload your own .rom files.'),
+      h('p', { class: 'win-intro' }, 'System and video ROMs are copyrighted firmware. RetroBoot does not bundle them. Download verified ROMs over HTTPS or upload your own .rom files.'),
       kv([
         ['68k emulator', roms.emulator_68k ? 'Installed' : 'Not in this version of RetroBoot'],
         ['Quadra 800 ROM', haveQuadra ? 'On this computer' : 'Not added yet'],

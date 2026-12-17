@@ -252,3 +252,17 @@ def install_fake_prep(app, module: FakePrepModule | None = None,
     module = module or FakePrepModule()
     app.guestprep = GuestPrep(Path("/nonexistent"), module=module, module_68k=module_68k)
     return module
+
+
+def pc_radeon_rom() -> bytes:
+    """A non-executable RV100 PCI image with a valid checksum."""
+    data = bytearray(36 * 1024)
+    data[:3] = b"\x55\xaa\x48"
+    data[0x18] = 0x40
+    data[0x40:0x48] = b"PCIR\x02\x10\x59\x51"
+    data[0x4a] = 24
+    data[0x4f] = 3
+    data[0x50] = data[2]
+    data[0x55] = 0x80
+    data[-1] = -sum(data) & 255
+    return bytes(data)

@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Test the optional x86 Radeon port without firmware, a disk or a guest OS."""
+import argparse
+import os
+from pathlib import Path
+import socket
+import struct
+from tempfile import TemporaryDirectory
+
+from qtest_radeon_texture_eviction import QMP, RadeonCard
+
+
+class PCRadeon(RadeonCard):
+    BAR0 = 0x80000000
+    BAR2 = 0x90000000
+
+    def __init__(self, qemu, support, directory, model, accel="tcg"):
+        endpoint = str(directory / 'qtest')
+        with socket.socket(socket.AF_UNIX) as listener:
+            listener.bind(endpoint)
+            listener.listen(1)
+            listener.settimeout(10)
+            self.qmp = QMP([
+                str(qemu), '-M', 'pc', '-accel', accel, '-S', '-nodefaults',
+                '-L', str(support), '-display', 'none', '-vga', 'none',
+                '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb=32,addr=2',
+                '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
+                '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull,
+            ])
+            try:
+                self.sock, _ = listener.accept()
+                self.sock.settimeout(10)
+                self.stream = self.sock.makefile('rwb', buffering=0)
+            except Exception:
+                self.qmp.close()
+                raise
+
+    def command(self, cmd):
+        self.stream.write((cmd + '\n').encode())
+        reply = self.stream.readline().strip().split()
+        if not reply or reply[0] != b'OK':
+            raise RuntimeError((cmd, reply))
+        return int(reply[1], 0) if len(reply) > 1 else None
+
+    def config(self, reg, val):
+        self.command(f'outl 0xcf8 {0x80001000 | reg:#x}')
+        self.command(f'outl 0xcfc {val:#x}')
+
+    def pci_id(self, slot):
+        self.command(f'outl 0xcf8 {0x80000000 | (slot << 11):#x}')
+        return self.command('inl 0xcfc')
+
+    def close(self):
+        self.stream.close()
+        self.sock.close()
+        return self.qmp.close()
+
+
+def check_pll(qemu, support):
+    """Advance virtual time explicitly through a PC BIOS-style delay."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100', accel='qtest')
+        try:
+            card.init_card()
+            card.reg(8, 0x93)  # PLL_TEST_CNTL with writes enabled
+            card.reg(12, 0x123456)
+            assert card.rreg(12) == 0x123456
+            card.command('clock_step 1000')
+            assert card.rreg(12) == (27 << 24) | 0x123456
+            card.command(f'writeb {card.BAR2 + 15:#x} 0')
+            assert card.rreg(12) == 0x123456
+            card.command('clock_step 5000')
+            assert card.command(f'readb {card.BAR2 + 15:#x}') == 135
+            card.command('clock_step 1000000')
+            assert card.rreg(12) == 0xff123456
+            card.reg(8, 0x13)
+            card.reg(12, 0)
+            assert card.rreg(12) == 0xff123456
+        finally:
+            card.close()
+
+
+def check_vga_handoff(card, model):
+    # A Win9x VDD can switch back to VGA with port writes alone. A clock
+    # change outside reset or with the extended DAC active is insufficient.
+    mode = card.rreg(0x50)
+    assert mode & (1 << 24)
+    card.command('outb 0x3c4 0')
+    card.command('outb 0x3c5 3')
+    card.reg(0x58, 0)
+    card.command('outb 0x3c2 0x63')
+    assert card.rreg(0x50) == mode
+    card.reg(0x58, 0x100)
+    card.command('outb 0x3c5 1')
+    card.command('outb 0x3c2 0x63')
+    assert card.rreg(0x50) == mode
+    card.reg(0x58, 0)
+    card.command('outb 0x3c2 0x63')
+    card.command('outb 0x3c5 3')
+    expected = mode & ~(1 << 24) if model == 'rv100' else mode
+    assert card.rreg(0x50) == expected
+    card.reg(0x50, mode)
+    assert card.rreg(0x50) == mode
+
+
+def check_vesa_banks(card):
+    # Both halves must agree before the A000 window changes. Compare guest
+    # CPU accesses with the linear BAR and confirm the preceding bank survives.
+    def bank(r, w):
+        card.reg(0x3c, r)
+        card.reg(0x38, w)
+
+    card.reg(0x50, 0x03000300)
+    bank(0x40000, 0x40000)
+    card.word(0xa0000, 0x11223344)
+    bank(0xc0008, 0xc0008)
+    card.word(0xa0000, 0x55667788)
+    card.word(0xa8000, 0xaabbccdd)
+    assert card.rword(card.BAR0 + 0x10000) == 0x55667788
+    assert card.rword(card.BAR0 + 0x18000) == 0xaabbccdd
+    bank(0x40000, 0xc0008)
+    assert card.rword(0xa0000) == 0x55667788
+    bank(0x10041000, 0x10041000)  # outside 32 MiB
+    assert card.rword(0xa0000) == 0x55667788
+    bank(0x40000, 0x40000)
+    assert card.rword(0xa0000) == 0x11223344
+
+
+def check_blending(card):
+    # D3DBLEND and GL use different codes for identical operations.
+    card.reg(0x1c58, 6 | (1 << 6))  # sample stored alpha
+    for alpha, inverse, multiply, zero in [(5, 6, 9, 1), (38, 39, 36, 32)]:
+        card.reg(0x1c3c, 6 << 10)
+        card.set_tex_argb(0, 0xffffff00)
+        assert card.draw_one(0) == 0xffffff00
+        card.reg(0x1c3c, (6 << 10) | 1)
+        card.reg(0x1c20, alpha << 16 | inverse << 24)
+        card.set_tex_argb(1, 0x000000ff)
+        assert card.draw_one(1) == 0xffffff00
+        card.reg(0x1c20, multiply << 16 | zero << 24)
+        card.set_tex_argb(1, 0xff00ffff)
+        assert card.draw_one(1) == 0xff00ff00
+    card.reg(0x1c3c, 6 << 10)
+    card.set_single_tex_mode()
+    card.set_tex_argb(0, 0xff22cc55)
+
+
+def check_rectangles(card):
+    # The Win9x driver emits three consecutive corners. Exercise both
+    # pixel-space and normalized texture coordinates, including the inferred
+    # corner and the untouched pixels around each rectangle.
+    addr = card.tex_mc(16)
+    colors = (0xff221144, 0xff993311, 0xffaa6633, 0xff115588, 0xffbb4466, 0xff0088ff)
+    card.write(card.BAR0 + addr, struct.pack("<3I20x3I20x", *colors))
+    screen = card.BAR0 + card.FB_MC
+    guard = 0xffaabbcc
+    card.write(screen, struct.pack("<I", guard) * (64 * 64))
+    card.reg(0x1c5c, addr)
+    card.reg(0x1d04, (1 << 16) | 2)  # 3x2, 32-byte pitch
+    card.reg(0x1d08, 0)
+    expected = [guard] * (64 * 64)
+    card.reg(0x26f0, 1 << 28)  # auxiliary scissor 0
+    card.reg(0x1cd8, (16 << 16) | 23)
+    card.reg(0x1cdc, (26 << 16) | 36)
+    for left, width, fmt, s, t, clip in [(20, 3, 0x86, 3, 2, True),
+                                         (43, 2, 0x1106, 1, 1, False)]:
+        card.reg(0x1c38, 0x1012 if clip else 0x1010)
+        card.reg(0x1c58, fmt)
+        corners = [(left + 6 * width, 13, s, 0), (left, 13, 0, 0), (left, 29, 0, t)]
+        commands = card.pkt3_draw_immd(1 << 7, 8, corners)
+        commands[0] = (commands[0] & ~0xff00) | 0x2500
+        card.exec_ib(commands)
+        for y in range(16):
+            for x in range(6 * width):
+                if clip and not (23 <= left + x <= 36 and 16 <= 13 + y <= 26):
+                    continue
+                expected[(13 + y) * 64 + left + x] = colors[y // 8 * 3 + x // 6]
+    card.sync_and_sample()
+    actual = struct.unpack("<4096I", card.read(screen, 4096 * 4))
+    for i, (a, b) in enumerate(zip(actual, expected)):
+        assert a == b, ("RECT_LIST", i % 64, i // 64, hex(a), hex(b))
+    card.reg(0x26f0, 0)
+    card.set_single_tex_mode()
+
+
+def check_draw_batches(card):
+    # Alternate textures across many small draws, crossing the batch and
+    # shader specialization thresholds. Order must survive the transitions.
+    before = card.stats()['draws3d']
+    for n in range(10):
+        commands = []
+        for i in range(33):
+            index = (n + i) & 1
+            commands += card.pkt0(0x1c5c, [card.tex_mc(index)])
+            commands += card.pkt3_draw_immd(1 << 7, 4 + i % 3, card.TRI_1TEX)
+        card.exec_ib(commands)
+        assert card.sync_and_sample() == (0xff22cc55, 0xffcc4422)[n & 1]
+    assert card.stats()['draws3d'] == before + 330
+    card.draw_one(1, sync=False)
+    card.set_tex_argb(1, 0xff34789a)
+    assert card.draw_one(1) == 0xff34789a
+
+
+def check_2d(card):
+    # Use a nonzero surface offset and inspect the untouched guard pixels too.
+    address = 0x40000
+    pitch = 256
+    pitch_offset = (pitch // 64 << 22) | (address >> 10)
+    card.write(card.BAR0 + address, bytes(pitch * 16))
+    card.reg(0x16e8, (16 << 16) | 64)       # DEFAULT_SC_BOTTOM_RIGHT
+    card.reg(0x16c0, 3)                     # DP_CNTL, left to right, top to bottom
+    card.reg(0x16cc, 0xffffffff)            # DP_WRITE_MASK
+    card.reg(0x142c, pitch_offset)
+    card.reg(0x1428, pitch_offset)
+    common = 0x70000003 | (6 << 8) | 0x3000  # explicit pitches, ARGB8888, color
+    card.reg(0x146c, common | 0xf00000 | 0xd0)  # PATCOPY, solid brush
+    card.reg(0x147c, 0xff123456)
+    card.reg(0x1438, (2 << 16) | 5)
+    card.reg(0x143c, (4 << 16) | 11)
+    card.reg(0x146c, common | 0x02000000 | 0xcc0000)  # SRCCOPY from memory
+    card.reg(0x1434, (2 << 16) | 5)
+    card.reg(0x1438, (9 << 16) | 30)
+    card.reg(0x143c, (4 << 16) | 11)
+    expected = bytearray(pitch * 16)
+    for x, y in [(5, 2), (30, 9)]:
+        for row in range(y, y + 4):
+            start = row * pitch + x * 4
+            expected[start:start + 44] = struct.pack('<I', 0xff123456) * 11
+    assert card.read(card.BAR0 + address, len(expected)) == expected, card.stats_raw()
+
+
+def packet(card, op, words):
+    card.exec_ib([0xc0000000 | ((len(words) - 1) << 16) | (op << 8), *words])
+
+
+def check_glyphs_and_spans(card):
+    # Independent, synthetic 5x7 bitmaps, non-byte-aligned rows, signed
+    # pen motion, transparent background and a crop through the last glyph.
+    offset = 0x40000
+    surface = (4 << 22) | (offset >> 10)
+    expected = bytearray(b'\x23' * (256 * 16))
+    card.write(card.BAR0 + offset, expected)
+    color = 0xff5555ee
+    glyph = ['10001', '01010', '11011', '11111', '10001', '01110', '10000']
+    bits = int(''.join(glyph) + '0' * 29, 2).to_bytes(8, 'big')
+    bitmap = struct.unpack('<II', bits)
+    words = [0x73cc16fa, surface, (2 << 16) | 5, (10 << 16) | 22,
+             color, (10 << 16) | 2]
+    for x, dx in [(3, 1), (19, 16), (12, -7)]:
+        words.extend([0x07050700 | (dx & 0xff), *bitmap])
+        for y, row in enumerate(glyph, 3):
+            for px, bit in enumerate(row, x):
+                if bit == '1' and 5 <= px < 22:
+                    struct.pack_into('<I', expected, y * 256 + px * 4, color)
+    packet(card, 0x93, words)
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+    # One incomplete glyph, lacking the second dword, must not draw.
+    packet(card, 0x93, words[:5] + [0x07050706, 0xffffffff])
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+
+    paint = 0xff40ac01
+    packet(card, 0x98, [0x72f036da, surface, 0, 0x00100040, paint,
+                       1, 3, 0x0001000c, 0x000b0004, 0x00210016, 0x00400038])
+    for left, right in [(4, 11), (22, 33), (56, 64)]:
+        for x in range(left, right):
+            struct.pack_into('<I', expected, 12 * 256 + x * 4, paint)
+    assert card.read(card.BAR0 + offset, len(expected)) == expected
+
+
+def check_gart(card):
+    # Split a visible row across two non-contiguous physical pages.
+    aperture = 0x40000000
+    pte = 0x200000
+    pages = (0x302000, 0x300000)
+    card.write(pte, struct.pack('<II', *pages))
+    card.reg(0x1d8, pte)
+    card.reg(0x1dc, aperture)
+    card.reg(0x1e0, aperture + 8191)
+    card.reg(0x1d0, 3)
+    source = 0x40000
+    dest = 0x50000
+    packed = lambda addr: (5 << 22) | (addr >> 10)
+    pattern = bytes((x * 17 + x // 320) & 255 for x in range(320 * 16))
+    blank = bytes([0x33]) * 8192
+    card.write(card.BAR0 + source, pattern)
+    card.write(card.BAR0 + dest, blank)
+    for p in pages:
+        card.write(p, blank[:4096])
+
+    def copy(src, dst):
+        packet(card, 0x92, [0x72cc36ff, packed(src), packed(dst), 0x00100050,
+                            0x00010003, 0x0010004f, 0, 0, 0x00500010])
+
+    expected = bytearray(blank)
+    for y in range(1, 16):
+        start = y * 320 + 12
+        expected[start:start + 304] = pattern[start:start + 304]
+    copy(source, aperture)
+    assert b''.join(card.read(p, 4096) for p in pages) == expected
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == expected
+    # A transfer extending past the aperture must not write even its
+    # in-bounds prefix. Reading with translation disabled also does nothing.
+    card.reg(0x1e0, aperture + 4095)
+    card.write(card.BAR0 + dest, blank)
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == blank
+    card.reg(0x1e0, aperture + 8191)
+    card.reg(0x1d0, 0)
+    copy(aperture, dest)
+    assert card.read(card.BAR0 + dest, 8192) == blank
+
+
+def check_compressed(card):
+    # Sample texel (2,2), index 10 in a single 4x4 block. Keep the other
+    # selectors at zero to distinguish bit order and a stale cache entry.
+    def sample(fmt, data, expected, size=2):
+        card.reg(0x1c58, 0x40 | fmt | size << 8 | size << 12)
+        card.write(card.BAR0 + card.tex_mc(8), data.ljust(32, b'\0'))
+        pixel = card.draw_one(8)
+        assert pixel == expected, (fmt, hex(pixel), hex(expected))
+
+    def colors(a, b, index):
+        return struct.pack('<HHI', a, b, index << 20)
+
+    red, blue = 0xf800, 0x001f
+    sample(12, colors(red, blue, 1), 0xff0000ff)
+    sample(12, colors(red, blue, 2), 0xffaa0055)
+    sample(12, colors(red, blue, 3), 0xff5500aa)
+    sample(12, colors(blue, red, 2), 0xff7f007f)
+    sample(12, colors(blue, red, 3), 0x00000000)
+    # The two smallest mip dimensions still require one encoded block.
+    for size in (0, 1):
+        sample(12, colors(red, blue, 0), 0xffff0000, size)
+    sample(14, (11 << 40).to_bytes(8, 'little') + colors(blue, red, 3), 0xbbaa0055)
+    for a, b, index, value in [(210, 0, 2, 180), (0, 200, 2, 40),
+                               (0, 200, 6, 0), (0, 200, 7, 255)]:
+        alpha = bytes((a, b)) + (index << 30).to_bytes(6, 'little')
+        sample(15, alpha + colors(red, blue, 0), (value << 24) | 0xff0000)
+    card.set_single_tex_mode()
+
+
+def check_raw_tiles(card):
+    # Two 256-byte by 8-row tiles. Draw into the left one only.
+    start = 0x60000
+    addr = card.BAR0 + start
+    card.write(addr, bytes(4096))
+    card.reg(0x1c40, start)
+    card.reg(0x1c48, 128 | 1 << 16)
+    card.reg(0x1c44, 7 << 16 | 127)
+    card.draw_one(0, sync=False)
+    packet(card, 0x26, [0x11111111])
+    assert card.rword(addr + 256) == 0xff22cc55
+    assert card.rword(addr + 2048) == 0
+    # An unaligned access through the raw aperture spans two tiles.
+    card.write(addr + 2046, b'abcd')
+    assert card.read(addr + 2046, 4) == b'abcd'
+    # A surface descriptor covering the buffer exposes linear rows.
+    card.reg(0xb04, start)
+    card.reg(0xb08, start + 4095)
+    card.reg(0xb0c, 32)
+    assert card.read(addr + 256, 2) == b'cd'
+    assert card.read(addr + 7 * 512 + 254, 2) == b'ab'
+    assert card.rword(addr + 2048) == 0xff22cc55
+
+
+def check_rop3(card):
+    # Each bit position encodes one combination of pattern, source and
+    # destination. Evaluating the raster op should reproduce its own byte.
+    start = 0x80000
+    addr = card.BAR0 + start
+    card.write(addr, b"\xaa" * (64 * 16))
+    for rop in range(256):
+        packet(card, 0x94, [0x740006da | (rop << 16), (1 << 22) | (start >> 10),
+                            0, 0x100010, 0xf0f0f0f0, 0xcccccccc, 0,
+                            ((rop >> 4) << 16) | (rop & 15), 0x10001, 1, 0x80])
+    actual = card.read(addr, 64 * 16)
+    for rop in range(256):
+        assert actual[4 * rop:4 * rop + 4] == bytes([rop]) * 4, hex(rop)
+
+
+def check_mono_brush(card):
+    start = 0x7c000
+    addr = card.BAR0 + start
+    rows = bytes([1, 0x42, 0x14, 8, 0xfe, 0x71, 0xba, 0x30])
+    fg, bg = 0xff235599, 0xff913517
+    expected = bytearray([0x35]) * (64 * 16)
+    card.write(addr, expected)
+    packet(card, 0x9a, [0x72f0360a, (1 << 22) | (start >> 10), 0, 0x100010,
+                        bg, fg, *struct.unpack("<II", rows), 0x30002, 0xb000d])
+    for y in range(2, 15):
+        for x in range(3, 14):
+            pixel = fg if rows[y % 8] & (1 << (x % 8)) else bg
+            struct.pack_into("<I", expected, 64 * y + x * 4, pixel)
+    assert card.read(addr, len(expected)) == expected
+
+
+def check_solid_lines(card):
+    start = 0x78000
+    addr = card.BAR0 + start
+    expected = bytearray([0x39]) * (64 * 16)
+    card.write(addr, expected)
+    params = [0x72f036da, (1 << 22) | (start >> 10), 0x20001, 0xc000d]
+    # Test each endpoint before a subsequent edge can cover it. The last
+    # two segments cross a clip edge and start outside the surface.
+    lines = [(3, 4, 9, 4), (9, 4, 9, 10), (9, 10, 3, 10), (3, 10, 3, 4),
+             (-4, 5, 20, 5), (7, 16, 7, -1)]
+    for i, (x, y, end_x, end_y) in enumerate(lines):
+        color = 0xff556600 + i
+        packet(card, 0x95, [*params, color, (y << 16) | (x & 0xffff),
+                            ((end_y & 0xffff) << 16) | (end_x & 0xffff)])
+        while (x, y) != (end_x, end_y):
+            if 1 <= x < 13 and 2 <= y < 12:
+                struct.pack_into("<I", expected, 64 * y + x * 4, color)
+            x += (x < end_x) - (x > end_x)
+            y += (y < end_y) - (y > end_y)
+        assert card.read(addr, len(expected)) == expected, i
+    # Each segment shares a vertex with the next one.
+    color = 0xffab3210
+    packet(card, 0x95, [*params, color, 0x60002, 0x60005, 0x80005, 0x80002])
+    for x, y in [(2, 6), (3, 6), (4, 6), (5, 6), (5, 7), (5, 8), (4, 8), (3, 8)]:
+        struct.pack_into("<I", expected, 64 * y + x * 4, color)
+    assert card.read(addr, len(expected)) == expected
+    # A white border uses ROP 0xff regardless of the brush color. Four
+    # clipped diagonals share vertices and end in a horizontal segment.
+    packet(card, 0x95, [0x72ff36da, *params[1:], 0, 0x50000, 0x10004,
+                        0x60009, 0xb0004, 0x70000, 0x70004])
+    for x, y in [(1, 4), (2, 3), (3, 2), (5, 2), (6, 3), (7, 4), (8, 5),
+                 (9, 6), (8, 7), (7, 8), (6, 9), (5, 10), (4, 11), (3, 10),
+                 (2, 9), (1, 8), (1, 7), (2, 7), (3, 7)]:
+        struct.pack_into("<I", expected, 64 * y + x * 4, 0xffffffff)
+    assert card.read(addr, len(expected)) == expected
+    # GDI tie breaking for steep and shallow lines in both directions.
+    for points, pixels in [
+        ([0x30002, 0x70004], [(2, 3), (2, 4), (3, 5), (3, 6)]),
+        ([0x70007, 0x30009], [(7, 7), (8, 6), (8, 5), (9, 4)]),
+        ([0x3000a, 0x50006], [(10, 3), (9, 3), (8, 4), (7, 4)]),
+        ([0x90009, 0x70005], [(9, 9), (8, 8), (7, 8), (6, 7)]),
+    ]:
+        packet(card, 0x95, [*params, 0xffcc5500, *points])
+        for x, y in pixels:
+            struct.pack_into("<I", expected, 64 * y + x * 4, 0xffcc5500)
+        assert card.read(addr, len(expected)) == expected
+    for points in ([0x30002], [0x30002, 0x30002]):
+        packet(card, 0x95, [*params, 0xff001122, *points])
+        assert card.read(addr, len(expected)) == expected
+    # Source-dependent operations need separate line semantics.
+    packet(card, 0x95, [0x72cc36da, *params[1:], 0xff001122, 0x30002, 0x30009])
+    assert card.read(addr, len(expected)) == expected
+
+
+def check_mono_rows(card):
+    # The same clipped bitmap in packed and byte-aligned HOST_DATA. Each
+    # row spans two bytes and the last band starts after the first flush.
+    start = 0x74000
+    addr = card.BAR0 + start
+    fg, bg = 0xff65a923, 0xff022347
+    for source in (3, 4):
+        expected = bytearray([0x71]) * (64 * 42)
+        card.write(addr, expected)
+        bits = ""
+        for y in range(39):
+            for x in range(13):
+                on = (x + 3 * y) % 7 < 3
+                bits += "1" if on else "0"
+                if 2 <= y < 38 and 1 <= x < 12:
+                    struct.pack_into("<I", expected, y * 64 + x * 4, fg if on else bg)
+            if source == 4:
+                bits += "101"  # padding must never become visible pixels
+        bits += "0" * (-len(bits) % 32)
+        data = int(bits, 2).to_bytes(len(bits) // 8, "big")
+        count = len(data) // 4
+        packet(card, 0x94, [0x70cc06fa | (source << 24), (1 << 22) | (start >> 10),
+                            0x20001, 0x26000c, fg, bg, 0, 0x27000d, count,
+                            *struct.unpack(f"<{count}I", data)])
+        assert card.read(addr, len(expected)) == expected, source
+
+
+def check_host_rows(card):
+    # The driver sets up the target once, then sends scanlines including
+    # padding in the final word for an odd count of RGB565 pixels.
+    start = 0x6c000
+    address = card.BAR0 + start
+    expected = bytearray([0x65]) * 256
+    card.write(address, expected)
+    packet(card, 0x94, [0x74cc34fa, (1 << 22) | (start >> 10), 0, 0x40020,
+                        0, 0, 0, 0, 0])
+    data = [0x07e0f800, 0xdeaf001f]
+    packet(card, 0x19, [0x10003, 0x10003, data[0]])
+    assert card.read(address, 256) == expected
+    for y in (1, 3):
+        packet(card, 0x19, [y << 16 | 3, 0x10003, *data])
+        struct.pack_into('<HHH', expected, y * 64 + 6, 0xf800, 0x07e0, 0x001f)
+    assert card.read(address, 256) == expected
+
+
+def check_indexed(card):
+    # Two five-pixel rows, little-endian indices, padding and clipping.
+    start = 0x68000
+    addr = card.BAR0 + start
+    colors = [(v << 16) | ((v ^ 0xaa) << 8) | (255 - v) for v in range(256)]
+    card.write(addr, bytes([0x77]) * 128)
+    packet(card, 0x2c, [2, *colors])
+    packet(card, 0x2c, [2, 0])  # short upload leaves the table intact
+    params = [0x7ccc16fa, (1 << 22) | (start >> 10), 1, 0x20005, 0, 0, 0, 0x20005]
+    data = [0x04030201, 0xffffff05, 0x00ff4080, 0x76543204]
+    packet(card, 0x94, [*params, 3, *data[:3]])
+    assert card.read(addr, 128) == bytes([0x77]) * 128
+    packet(card, 0x94, [*params, 4, *data])
+    expected = bytearray([0x77]) * 128
+    for off, indices in [(4, [2, 3, 4, 5]), (68, [64, 255, 0, 4])]:
+        struct.pack_into('<4I', expected, off, *(colors[i] for i in indices))
+    assert card.read(addr, 128) == expected
+
+
+def exercise(qemu, support, model):
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), model)
+        try:
+            assert card.pci_id(2) == {'rv100': 0x51591002, 'r100': 0x51441002}[model]
+            assert card.pci_id(3) == 0x0002121a
+            card.init_card()
+            check_vga_handoff(card, model)
+            check_2d(card)
+            stats = card.stats()
+            assert stats['ops2d'] == 2 and stats['pixels2d'] == 88, stats
+            assert stats['gl'] == 'on', stats
+            for i, color in enumerate((0xff22cc55, 0xffcc4422)):
+                card.set_tex_argb(i, color)
+                pixel = card.draw_one(i)
+                assert pixel == color, (hex(pixel), hex(color), card.stats_raw())
+            stats = card.stats()
+            assert stats['draws3d'] == 2 and stats['ib_dw'] > 0, stats
+            for status, depth in ((0x790, 2), (0x7b0, 8)):
+                assert card.rreg(status) & 31 == depth
+            # Read through BAR0 immediately after WAIT_FOR_IDLE, without
+            # the RBBM_STATUS read normally done by sync_and_sample().
+            card.draw_one(0, sync=False)
+            packet(card, 0x26, [0x11111111])
+            screen = card.BAR0 + card.FB_MC
+            assert card.rword(screen + (8 * 64 + 8) * 4) == 0xff22cc55
+            check_compressed(card)
+            check_glyphs_and_spans(card)
+            check_gart(card)
+            check_mono_rows(card)
+            check_solid_lines(card)
+            check_mono_brush(card)
+            check_rop3(card)
+            check_host_rows(card)
+            check_indexed(card)
+            # The ICD uses 0x25 for immediate draws. Verify that a preceding
+            # palette load cannot affect dispatch or alter the texture.
+            commands = card.pkt3_draw_immd(1 << 7, 4, card.TRI_1TEX)
+            commands[0] = (commands[0] & ~0xff00) | 0x2500
+            card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
+            assert card.sync_and_sample() == 0xffcc4422
+            check_draw_batches(card)
+            check_blending(card)
+            check_rectangles(card)
+            if model == 'rv100':
+                check_raw_tiles(card)
+                check_vesa_banks(card)
+            print(model, card.stats_raw())
+        finally:
+            card.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--qemu', required=True, type=Path)
+    parser.add_argument('--support', required=True, type=Path)
+    args = parser.parse_args()
+    check_pll(args.qemu, args.support)
+    for variant in ('rv100', 'r100'):
+        exercise(args.qemu, args.support, variant)

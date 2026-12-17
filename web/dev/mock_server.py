@@ -2200,6 +2200,7 @@ class Mock:
             {"kind": "quadra800", "family": "quadra800", "present": "quadra800" in have, "label": "Quadra 800 ROM", "models": "Quadra 610, 650 and 800", "sha256": (have.get("quadra800") or {}).get("sha256"), "size_bytes": 1 << 20, "downloadable": True, "copyright_required": True},
             {"kind": "ati-radeon-9800", "family": "powermac-g5", "present": "ati-radeon-9800" in have, "label": "ATI Radeon 9800 Mac FCode ROM", "models": "Power Mac G5 (AGP / QEMU)", "sha256": (have.get("ati-radeon-9800") or {}).get("sha256"), "size_bytes": 131072, "downloadable": True, "copyright_required": True},
             {"kind": "ati-radeon-7000", "family": "powermac-g5", "present": "ati-radeon-7000" in have, "label": "ATI Radeon 7000 Mac FCode ROM", "models": "Power Mac G5 (fallback FCode)", "sha256": (have.get("ati-radeon-7000") or {}).get("sha256"), "size_bytes": 131072, "downloadable": True, "copyright_required": True},
+            {"kind": "ati-radeon-7000-pc", "family": "winpc", "present": "ati-radeon-7000-pc" in have, "label": "ATI Radeon 7000 PCI for Windows (36 KB)", "models": "Windows 95 and 98 SE", "sha256": (have.get("ati-radeon-7000-pc") or {}).get("sha256"), "size_bytes": 36 * 1024, "downloadable": True, "copyright_required": True},
             {"kind": "pippin", "family": "pippin", "present": "pippin" in have, "label": "Apple Pippin Kinka 1.3 ROM", "models": "Bandai / Apple Pippin Atmark & @WORLD", "sha256": (have.get("pippin") or {}).get("sha256"), "size_bytes": 4 << 20, "downloadable": True, "copyright_required": True},
             {"kind": "mac-128k", "family": "compact68k", "present": "mac-128k" in have, "label": "Macintosh 128K ROM (64 KB)", "models": "Macintosh 128K", "sha256": (have.get("mac-128k") or {}).get("sha256"), "size_bytes": 65536, "downloadable": True, "copyright_required": True},
             {"kind": "mac-512k", "family": "compact68k", "present": "mac-512k" in have, "label": "Macintosh 512K ROM (64 KB)", "models": "Macintosh 512K", "sha256": (have.get("mac-512k") or {}).get("sha256"), "size_bytes": 65536, "downloadable": True, "copyright_required": True},
@@ -2221,6 +2222,7 @@ class Mock:
             "quadra800": "Quadra 800 ROM",
             "ati-radeon-9800": "ATI Radeon 9800 Mac FCode ROM",
             "ati-radeon-7000": "ATI Radeon 7000 Mac FCode ROM",
+            "ati-radeon-7000-pc": "ATI Radeon 7000 PCI for Windows (36 KB)",
             "pippin": "Apple Pippin Kinka 1.3 ROM",
             "mac-128k": "Macintosh 128K ROM (64 KB)",
             "mac-512k": "Macintosh 512K ROM (64 KB)",
@@ -2239,10 +2241,12 @@ class Mock:
             else "pippin" if kind == "pippin"
             else "compact68k" if kind.startswith("mac-")
             else "oldworld-ppc" if kind.startswith("pmac-")
+            else "winpc" if kind == "ati-radeon-7000-pc"
             else "powermac-g5"
         )
         sizes = {
             "quadra800": 1 << 20, "ati-radeon-9800": 131072, "ati-radeon-7000": 131072, "pippin": 4 << 20,
+            "ati-radeon-7000-pc": 36 * 1024,
             "mac-128k": 65536, "mac-512k": 65536, "mac-plus": 131072, "mac-se-fdhd": 262144, "mac-classic": 524288,
             "pmac-7500": 4 << 20, "pmac-g3-beige": 4 << 20,
         }
@@ -3260,12 +3264,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 else "pippin" if kind == "pippin"
                 else "compact68k" if kind.startswith("mac-")
                 else "oldworld-ppc" if kind.startswith("pmac-")
+                else "winpc" if kind == "ati-radeon-7000-pc"
                 else "powermac-g5"
             )
             lbl = {
                 "quadra800": "Quadra 800 ROM",
                 "ati-radeon-9800": "ATI Radeon 9800 Mac FCode ROM",
                 "ati-radeon-7000": "ATI Radeon 7000 Mac FCode ROM",
+                "ati-radeon-7000-pc": "ATI Radeon 7000 PCI for Windows (36 KB)",
                 "pippin": "Apple Pippin Kinka 1.3 ROM",
                 "mac-128k": "Macintosh 128K ROM (64 KB)",
                 "mac-512k": "Macintosh 512K ROM (64 KB)",

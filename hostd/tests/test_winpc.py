@@ -233,6 +233,48 @@ class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WinpcBackendTests(unittest.TestCase):
+    def test_radeon_requires_prepared_pc_package_and_bios(self):
+        from retroboot import roms
+        td, root = helpers.scratch()
+        with td:
+            paths = Paths(root)
+            paths.ensure()
+            paths.serial_log.parent.mkdir(parents=True, exist_ok=True)
+            paths.serial_log.touch()
+            machine = _make_win_machine(root)
+            machine.meta["template"]["win9xDisplay"] = "radeon7000"
+            _make_x86_pkg(root)
+            with self.assertRaisesRegex(machines.MachineUnavailable, "package"):
+                build_argv(machine, {}, paths, None, LaunchOptions())
+            _make_x86_pkg(root, features=["voodoo2", winpc.RB_DISPLAY_FEATURE, winpc.RADEON_FEATURE])
+            with self.assertRaisesRegex(machines.MachineUnavailable, "video BIOS"):
+                build_argv(machine, {}, paths, None, LaunchOptions())
+            store = roms.RomManager(paths.roms_dir)
+            store.add_bytes(helpers.pc_radeon_rom(), roms.RADEON_PC_KIND)
+            for profile in ("win95", "win98"):
+                pc = _make_win_machine(root, "pc-" + profile, profile)
+                argv = build_argv(pc, {}, paths, None, LaunchOptions())
+                self.assertEqual(argv[argv.index("-vga") + 1], "std")
+                pc.meta["template"]["win9xDisplay"] = "radeon7000"
+                argv = build_argv(pc, {}, paths, None, LaunchOptions())
+                self.assertEqual(argv[argv.index("-vga") + 1], "none,retrace=precise")
+                self.assertNotIn("VGA.vgamem_mb=32", argv)
+                dest = pc.dir / "ati-radeon-7000-pc.rom"
+                self.assertIn(f"ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=0x2,romfile={dest.resolve()}", argv)
+                self.assertEqual(dest.read_bytes(), helpers.pc_radeon_rom())
+                self.assertEqual(dest.stat().st_mode & 0o777, 0o644)
+                self.assertEqual(store.find(roms.RADEON_PC_KIND).stat().st_mode & 0o777, 0o600)
+                self.assertTrue(any(a.startswith("rb-display,") for a in argv))
+                self.assertTrue(any(a.startswith("voodoo2,") for a in argv))
+                pc.meta["settings"]["winpc_3d"] = "off"
+                argv = build_argv(pc, {}, paths, None, LaunchOptions())
+                self.assertFalse(any(a.startswith("voodoo2,") for a in argv))
+                self.assertTrue(any(a.startswith("ati-vga,") for a in argv))
+            legacy = _make_win_machine(root, "legacy", "win311")
+            legacy.meta["template"]["win9xDisplay"] = "radeon7000"
+            argv = build_argv(legacy, {}, paths, None, LaunchOptions())
+            self.assertIn("cirrus", argv)
+
     def test_winpc_profiles_ram_3d_bios_and_qemu_argv(self):
         td, root = helpers.scratch()
         with td:

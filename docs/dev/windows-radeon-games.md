@@ -1,0 +1,458 @@
+# Windows Radeon game checks
+
+Keep the two PCI devices. The Radeon 7000 serves the desktop, DirectDraw,
+the primary Direct3D HAL and the system OpenGL driver. Retain Voodoo2 for
+Glide and existing 3dfx launchers. Installing the PC firmware does not
+switch any existing machine. See the [build, firmware, driver and pixel
+tests](windows-radeon.md) before preparing a new test disk.
+
+## Physical test setup
+
+On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
+Intel UHD 620) and a Beelink SER9 (Ryzen AI 9 HX 370, Radeon 890M). Both
+used Mesa GLES on the host GPU and one active 1920 × 1080 output near
+60 Hz. Results apply to these two PCs only. The Windows guests saw a
+64 MiB RV100 in slot 2 and a Voodoo2 in slot 3.
+
+We built the experimental display changes together with the Windows
+performance work at `751d0f5`, using QEMU 11.0.2 with `-O2`. The
+performance changes are a separate integration dependency. The tests
+started QEMU directly under a diagnostic presenter. Each run used a
+fresh copy of a driver-prepared Deluxe disk, restricted networking, a
+1024 × 768 desktop and a WAV backend. The existing guests were suspended
+during display tests. The tests did not exercise an installer upgrade,
+live speaker output or fallback after a failed KVM launch.
+
+* For Windows 98 SE use 128 MiB, one Pentium II, ES1370 and
+  `-accel kvm -cpu pentium2,vendor=GenuineIntel`. The performance build
+  also enabled the experimental ordered Voodoo2 FIFO for the KVM runs.
+  Check the host GL renderer and QMP `query-kvm`. A translated run or
+  llvmpipe has different performance.
+* Run Quake II Test with `+set vid_ref gl +set gl_driver opengl32 +set vid_fullscreen 1 +set s_volume 0.5`.
+  Let the built-in demo play. For Quake III Arena Demo use
+  `+set r_glDriver opengl32 +set r_mode 3 +set com_introplayed 1 +set com_maxfps 125 +demo demo001`.
+  The 125 fps option is confined to the test copy. Both games ran at
+  640 × 480. The Quake III log from the default-cap run reported the
+  ATI OpenGL driver, 32-bit color and 16-bit depth.
+* For the two-game sequence, quit Quake II through its console first.
+  In Quake III leave the original frame cap, enable `+set logfile 2`
+  and set `s_volume` to 0.5. For the high-cap test start a fresh copy
+  directly into Quake III without the console log. These are separate
+  workloads. Several variables differ between them.
+* Wait for more than 32 scanout readbacks and 22,000 Radeon draws for
+  Quake II or 38,000 for Quake III. Wait one more second, then take 181
+  counter samples at 250 ms intervals. Count the change in `rb_scanout`
+  over elapsed monotonic time and check `draws3d` and Voodoo2 `swaps`.
+  This estimates submitted frame rate. For Voodoo2 measure swaps instead.
+* To measure presentation, sample the RGB values at intervals of 64
+  columns and rows starting at the origin of each submitted buffer.
+  Match each 30 × 17 grid hash to a completed kernel page flip using the
+  guest, output epoch, CRTC and presentation number. Check the kernel
+  monotonic clock, pitch, offset and bounds. Count the first sample and
+  each subsequent changed hash inside the timed window. No interpolation
+  or extrapolation across gaps. A repeated grid can miss motion between
+  samples. The measurement ends at the DRM flip and excludes panel response.
+  Normal builds do not perform this sampling.
+
+## Quake results
+
+With the rectangle and clipping fixes applied, the Windows 98 SE two-game sequence
+produced these 45-second measurements with the installed Quake III
+cap of 85. A client
+can round its millisecond frame budget, so the measured submission rate
+can exceed the requested setting.
+
+| PC | Game | Radeon readbacks/s | Changed images/s | Longest gap |
+| --- | --- | ---: | ---: | ---: |
+| X1 | Quake II | 235.07 | 59.84 | 66.6 ms |
+| X1 | Quake III | 90.87 | 60.04 | 16.7 ms |
+| SER9 | Quake II | 709.56 | 59.84 | 83.3 ms |
+| SER9 | Quake III | 90.91 | 60.02 | 16.7 ms |
+
+The 95th percentile gap was 16.7 ms in all four windows. In Quake II
+the grid changed on 2,693 of 2,702 X1 flips and 2,693 of 2,700 SER9
+flips. All repeats occurred between 26.12 and 26.35 seconds. Across the
+two quarter-second samples covering that interval, the X1 recorded
+116 scanout readbacks and the SER9 recorded 289. In Quake III the grid
+changed on all 2,702 X1 and 2,701 SER9 flips. Both Windows guests shut
+down and both original guests resumed.
+
+We checked Quake II again in a separate 29-second run. From seconds
+25.4 to 27.2 we copied the full 640 × 480 presenter remote image on
+each update. All consecutive images differed across 113 captures on
+the X1 and 112 on the SER9. Sampling the same 64-pixel grid on those
+images missed changes in five X1 and seven SER9 pairs. In each pair,
+2,028–2,582 RGB pixels changed around a small particle effect.
+This demonstrates that a grid repeat can miss visible movement. The
+remote image updates and kernel flips have separate timing, so the
+45-second measurements above retain all grid repeats.
+
+Before the scaling fixes, the same test measured 59.84 and 59.89
+changed images/s in Quake II and 60.04 and 60.00 in Quake III.
+Before the disabled-menu and sloped-line fixes we measured 59.98 and 59.91
+changed images/s in Quake II and 60.04 and 60.02 in Quake III.
+
+In the earlier shader cache comparison, the X1's Quake III
+test after Quake II improved from 53.60 to 60.02 changed images/s when
+the shader cache grew from 32 to 64 tracked modes and from 12 to 32
+link attempts. Intel render-engine utilization fell from 51.8% to
+19.6% of elapsed time. The earlier budget could leave the second game
+using a general-purpose shader. The fallback is still available.
+
+The high-cap Quake III trials each started from a fresh disk. The first
+two builds used identical KVM dirty-page handling and the smaller shader
+cache. Every observed flip in those trials had a different grid. On the
+larger cache build one X1 sample repeated. Counts above 2,700 reflect the X1's
+slightly shorter refresh period.
+
+| PC | Radeon readbacks/s | Changed images / flips in 45 s | Longest gap |
+| --- | ---: | ---: | ---: |
+| X1, first | 124.71 | 2,703 / 2,703 | 16.7 ms |
+| X1, repeat | 124.65 | 2,702 / 2,702 | 16.7 ms |
+| X1, larger cache | 124.64 | 2,701 / 2,702 | 33.3 ms |
+| SER9, first | 125.00 | 2,700 / 2,700 | 16.7 ms |
+| SER9, repeat | 125.00 | 2,700 / 2,700 | 16.7 ms |
+| SER9, larger cache | 124.98 | 2,699 / 2,699 | 16.7 ms |
+
+With the two earlier builds, the 45-second Quake II runs delivered
+59.91–59.96 changed images/s on the X1 and 59.87–60.00 on the SER9.
+One SER9 interval reached 83 ms. When Quake III ran second with the
+original cap, the X1 delivered only 52.07–53.60 changed images/s despite
+79–80 scanout readbacks/s. The SER9 delivered 60.00. An experimental
+callback on GL readback completion did not improve this sequence and
+was removed.
+
+On the earlier Voodoo2 control, both games delivered about 60 changed
+images/s over 20 seconds on both machines. The control used the same
+dual-card guest with `3dfxgl` for Quake II and `3dfxvgl` for Quake III.
+These results support keeping both paths. In earlier TCG trials Radeon
+Quake III produced about 17 readbacks/s on the X1 and 51 on the SER9.
+The KVM results do not generalize to translated CPUs.
+
+Windows 95 OSR2.5 used a Pentium and 64 MiB. Stock startup under KVM
+stalled with DOSIDLE. On test copies with DOSIDLE removed from AUTOEXEC,
+Quake II reached 59.95 changed images/s on the X1 and 57.60 on the SER9
+over 20 seconds. A previous SER9 run reached 59.95. These experimental
+results do not qualify KVM for Windows 95.
+
+### DOS Quake
+
+The software renderer uses VGA, with neither Radeon 3D draws nor 3dfx
+swaps. The 969-frame `timedemo demo1` console reported 235.4 fps on the X1
+and 284.2 on the SER9. The separate 36-second opening demo measured
+58.78 and 58.86 changed images/s respectively. The 95th percentile
+was 16.7 ms on both, with maximum gaps of 216 and 200 ms. Both physical
+sessions returned to the desktop, responded to the Start menu and resized
+to 800 × 600. The timedemo number is game throughput.
+
+### Windows 98 SE DOS exit
+
+A longer X1 run left a black screen. We reproduced the failure in the
+Linux lab with TCG. Use a fresh snapshot for every attempt. Launch the
+installed Quake PIF, wait six seconds after reaching 640 × 400, open the
+console, enter `quit` and check both the 1024 × 768 desktop and Start
+menu. Then request 800 × 600 and inspect the result. These are small
+diagnostic batches. Boot timing, run order and lab load varied.
+
+| Primary display and driver | Restored and resized | Black | Exception |
+| --- | ---: | ---: | ---: |
+| Radeon 64 MiB, 9165 | 1/7 | 4 | 2 |
+| Radeon 32 MiB, 9165 | 6/7 | 1 | 0 |
+| Radeon 64 MiB, 9031 | 2/3 | 1 | 0 |
+| Radeon 32 MiB, 9031 | 2/3 | 0 | 1 |
+| Standard VGA 32 MiB, VBE Miniport | 5/5 | 0 | 0 |
+
+Both Radeon sizes used the same 128 MiB PCI memory window. Shrinking
+that window to 64 MiB with 32 MiB of VRAM still failed twice in three
+attempts. The 9031 comparison used a separate installation on the same
+edition of Windows. The guest reported the older driver version and the
+installed VxD matched the 95 copy. Its graphics performance on 98 SE is
+unqualified.
+
+Windows sometimes reported 1024 × 768 while the entire image was black.
+In one traced failure the guest used a null base with offset 0x44,
+read a BIOS interrupt vector as a pointer and faulted. Other runs
+displayed exception 0E at 0028:C0031CA8. The trace does not establish
+the cause of the null pointer. The 64 MiB 9165 guest failed in three
+of four attempts without Voodoo2 and in five of eight with a DOS prompt
+open before launch. A second PC option ROM reached the desktop and
+returned from DOS in three of five attempts after dismissing monitor
+detection. One additional attempt stopped at hardware detection.
+Changing the retrace setting or forcing fullscreen also failed to resolve it.
+
+The DOS and OpenGL probes save the first image at each requested
+desktop size and wait for two consecutive samples with more than
+two colors. This rejects a blank frame and simple two-color transitions. Check the content of the saved
+images and the shutdown result as well.
+
+The repeated Windows 98 SE TCG checks of Quake II and III on both Radeon and 3dfx
+each had 16 distinct gameplay captures, a visible 800 × 600 desktop,
+a visible 1024 × 768 desktop and a clean shutdown. The Radeon runs
+recorded 526,140 and 478,751 draws with zero Voodoo2 swaps.
+The 3dfx runs recorded 82 and 120 swaps with zero Radeon draws. The
+counts include startup and depend on the sampling window.
+
+All four nested KVM trials with both devices and the 64 MiB 9165 guest
+ended with a black desktop. These ran in the Linux VM, separate from
+the two physical PCs.
+
+The [DOS capture](../../emulator/tests/win9x/capture_dos.py)
+now saves the frame hashes before quitting, checks Start, resizes to
+800 × 600 and back and requires a clean Windows shutdown. The initial
+run on each OS passed with 12 distinct frames. With the stricter
+repaint check, Windows 95 passed again. Windows 98 SE showed 12 distinct
+game frames, then stayed black at 1024 × 768 until the probe timed out.
+Keep checking repeated exits before considering any default change.
+
+The [standalone mode test](../../emulator/tests/win9x/capture_vga.py)
+reproduced a failure without Quake on Windows 98 SE under TCG. Standard
+VGA and two Radeon attempts each matched all 256,000 displayed RGB
+pixels of the mode 13h test. Standard VGA printed the mode 03 prompt,
+waited for the second key, returned to Windows and passed the input,
+resize and shutdown checks. Both 64 MiB Radeon attempts stopped after
+the graphics marker, before the text marker or program exit. This narrows
+the failure to the return from graphics through printing the text prompt.
+
+For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
+wait for the windowed game, then open the console and enter `quit`.
+Four runs of `capture_dos.py --windowed-exit` on two builds each showed
+12 distinct fullscreen captures, the windowed console, the finished DOS
+window, Start, both requested sizes and a clean shutdown. This remains
+an opt-in test. It does not resolve the fullscreen return failure.
+
+## Hardware pixel checks
+
+On both PCs two earlier builds passed the Windows 98 SE KVM
+stress suite, with 2,316,800 exact pixels in 21 frames per PC per run.
+The expanded 24-frame suite, including clipped bitmap scaling, ran
+under TCG on both guest releases.
+There was no matching physical Windows 95 pixel run.
+
+## Deluxe library checks
+
+We enumerated the installed Games folders under Programs and copied the
+shortcuts to short paths on private test disks. There are 47 entries on 95
+and 61 on 98 SE. They include duplicates, a benchmark and a guide. We
+captured all 108 launches across development builds, including retries
+on new snapshots. The checks range from seeing a launch dialog to playing a
+level. They do not establish 108 unique working games. Use the independent
+pixel tests and the Hover! reference for repeatable exact comparisons.
+
+| Titles | Observation |
+| --- | --- |
+| Hover! | The entire 512 × 384 title area matched standard VGA on both systems. Each run produced 16 distinct forward and 16 steering captures. |
+| Quake II and Quake III | The original 3dfx shortcuts produced Voodoo2 swaps. Explicit system OpenGL runs used ATI. Both routes had gameplay captures, deferred resize and Windows shutdown checks. |
+| 3DMark 99 MAX | The Direct3D race had a white sky before handling the driver's blend factors. Clouds, ship and gauges appeared on both physical systems after the fix. Only the first race scene was checked. |
+| Golf 1998 Lite | The 800 × 600 menu was black except for an animation and a few controls. Handling packet 0x19 restored the background. Three paired images each differed from VGA by 106 pixels within the cursor rectangle. The course prompt requested a disc. |
+| Need for Speed II SE and GTA2 | Both reached gameplay on Voodoo2. GTA2 also played on Radeon Direct3D without the Glide edge artifacts in the opening scene. |
+| Doom, Doom II, Doom 95, Wolfenstein 3D, Commander Keen 4, Prince of Persia | DOS or Windows game views appeared. Wolfenstein had polled retrace indefinitely before precise VGA retrace was enabled. Doom 95 reached a level on each PC guest OS. |
+| Duke Nukem 3D | The game expected IRQ 7. On 95, changing BlasterInterrupt to 5 on a test copy matched the Sound Blaster setting. We reached the rooftop, moved, fired, returned to Windows and recorded nonzero PCM with audio enabled. On 98 SE, IRQ 5 still failed. A separate copy reached the game with sound and music disabled. |
+| Tomb Raider | The installed launcher could not assign D: while the CD device occupied it. With the installed data mounted on a read-only virtual CD, the opening movie and the first level rendered. One 640 × 400 gameplay pair matched VGA across all 256,000 pixels. In a second pair the differences were confined to the character. Both cards then showed a DOS exception during the input sequence in both trials. |
+| Scorched Earth and Age of Empires | Scorched Earth requested a restart into DOS and reached a two-player match in a separate 95 DOS boot. A shot changed the terrain. Age of Empires rendered its menu and requested the game CD for both single-player and Scenario Builder. |
+| StarCraft Demo | The Windows 98 SE Boot Camp briefing, map, units, interface and scrolling rendered. All eight samples after scrolling were distinct. Neither 3D counter advanced. |
+| LEGO Island | Registered a player locally, selected a character, reached the gas station and garage, then walked and turned on the street. Six consecutive movement captures differed. The installed shortcut used 2D transfers with zero Radeon 3D draws and zero Voodoo2 swaps. |
+| SimCity 2000, SimFarm and SimTower | On 98 SE the Maxis SimCity shortcut opened the city charter, terrain and map. SimFarm showed the selected region, farm and overview. A drag in SimTower built a lobby as the sky changed color. |
+| Windows editions of the Trail games | In Oregon we bought supplies and started travel. In Amazon we chose a guide and reached the river and jungle. In Yukon we visited the Seattle wharf and outfitter. Amazon and Yukon displayed 256-color warnings on the true-color desktop. |
+| Munchers and Odell Down Under | Word and Math each scored five on a move. Knowledge displayed the Animals board and moved the character. Odell showed the reef and a changing score after selecting a fish. |
+| Castle of the Winds and WinTrek | Castle reached the village after character and spell selection. WinTrek showed the short-range scan and switched between navigation and shields. |
+| Indiana Jones and Yoda Stories | Both outdoor scenes scrolled in response to arrow keys. In Yoda Stories, click the arrow on the dialogue box first. |
+| Space Cadet, Lose Your Marbles and Spider Solitaire | Launched the ball and reached 12,500 points on 95. On 98 SE the marbles moved on both boards. A drag between Spider stacks moved a card and exposed a new one. |
+| Windows 95 Entertainment Pack | Dr. Black Jack dealt and resolved a hand. Fuji Golf reached the first tee. Klotski displayed the Daisy puzzle. TriPeaks dealt cards. JigSawed loaded a fish picture as scattered puzzle pieces. |
+| Civilization, SimCity Classic, SkiFree, Chip's Challenge and the other Windows puzzle, board and card collections | Coverage ranges from the initial dialog to a board or map. SkiFree also paused and resumed. |
+
+The firmware and driver preparation steps, desktop resize checks and
+reproducible probes are in the [Radeon developer guide](windows-radeon.md).
+Retain the standard VGA path for existing disks and the current ARM builds.
+
+### Storybook Weaver Deluxe
+
+On Windows 98 SE the border picker originally drew partial triangles
+in place of the previews. A white triangle remained on the desktop
+after the picker closed. The trace showed eight 3D draws while opening
+the picker, selecting and applying a border. The driver used textured
+rectangles to scale the bitmaps. Correcting the fourth corner and
+texture coordinates restored the previews. A separate partial redraw
+test exposed a missing clip. The [device changes](windows-radeon.md#pc-device-changes)
+also cover that case.
+
+Use the [library runner](#repeat-the-library-checks) on both displays.
+Start at 1024 × 768. Enter dismisses the startup warning when present.
+Wait for the room, click the open book, choose New, enter a title and
+select a border. Check the named captures before comparing results.
+Different startup times can put the clicks on the wrong screen.
+
+```sh
+python3 "$t/capture_library.py" --windows 98 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" \
+  --match 'Storybook Weaver Deluxe' --output "$PRIVATE/book" --delay 6 \
+  --keys ret wait=20 click=483,502 wait=1 click=421,438 wait=2 \
+  click=493,420 t e s t click=210,307 wait=1 click=694,477 \
+  click=489,564 click=573,571 move=1000,735
+```
+
+On the matched VGA run omit `--rom` and change the disk and output.
+Compare the same numbered directories. The preview strip in `key11.png`
+still differed at 7,158 pixels within the rectangle from (241,441)
+through (804,512). In a separate 146 × 146 coordinate test, reducing to
+72 × 72 selected different source pixels on the two drivers. Radeon
+sampled at pixel centers. Both displays agreed when enlarging to
+200 × 171. Clipping a 72 × 72 destination to 36 × 46 now changed only
+1,656 pixels, down from 5,184.
+
+The finished page previously had 1,653 incorrect pixels outside the
+window. On the new build the only 106 differences in `key15.png`
+were at the pointer. After parking it, `check_boards.py` matched all
+719,200 pixels in `key16.png`.
+
+### GTA2 on Direct3D and Glide
+
+For the tested opening, use **Direct3D** and **Primary Display Driver**
+on the Video tab in GTA2 Manager. Keep Voodoo2 available for Glide games.
+We changed this setting only on disposable Windows 98 SE snapshots.
+
+1. Open `C:\GAMES\GTA2\GTA2MA~1.EXE`. Leave the frame limiter on, lighting
+   at Dusk and display mode at Full Screen. Use 800 × 600 in both runs.
+   On the control snapshot keep the original 3DFX Glide selection.
+2. Click GTA2. Wait for the 640 × 480 menu and press Enter on Play.
+   Press Enter on Start Play in Area 1 and wait through loading.
+3. Capture four views at the initial position, then eight more while
+   pressing Up for about 320 ms per second. Check the side walls, road,
+   roof, HUD and scrolling. Check the counters on both devices.
+
+Each run produced 12 distinct 800 × 600 captures. Between the first and
+last captures the Radeon trial added 53,260 draws and zero Voodoo2 swaps.
+The Glide trial added 135 swaps and zero Radeon draws. The lab VM used
+TCG, Mesa llvmpipe for Radeon and the software Voodoo2 renderer.
+
+At the initial camera position the Glide images had black triangular
+gaps in the walls and road. In the rightmost 48 columns, rows 110–489,
+each of the first four frames contained 2,155 pure black pixels on
+Glide and zero on Direct3D. The earlier physical SER9 Glide test also
+showed the gaps. The count describes that region only. Legitimate dark
+pixels occur elsewhere. A separate Direct3D run returned through the
+game menus to the 1024 × 768 desktop and opened Start.
+
+We repeated the Direct3D test on both physical PCs with KVM and host
+GPU rendering. The first automation attempt clicked before the manager
+appeared. Neither PC recorded any draws, so we discarded those attempts.
+Wait for the window and verify the selected renderer before launching.
+On both PCs all four opening views had zero black pixels in the same
+right-edge strip, with no visible wedges. Each PC produced 12 distinct
+gameplay captures. Between the first and last, the X1 recorded 53,915
+Radeon draws and the SER9 recorded 53,440. Both had zero Voodoo2 swaps,
+returned to 1024 × 768 and shut down through Windows. This comparison
+covers the opening area. The Glide rendering issue remains open.
+
+### Comparing Windows games against standard VGA
+
+Use matching Deluxe snapshots with Voodoo2 installed, the same desktop
+theme and 1024 × 768 true color. Compare RGB values in the upper left
+992 × 725 rectangle (719,200 pixels). Exclude the taskbar and park the
+pointer outside the rectangle. These checks ran under TCG. Counts are
+pixels differing from the standard VGA capture of the same OS and scene.
+
+| Scene | Windows | Before | After |
+| --- | --- | ---: | ---: |
+| FreeCell deal 1 | 95 | 17,977 | 0 |
+| FreeCell deal 1 | 98 SE | 17,966 | 0 |
+| FreeCell deal 42 | 98 SE | 12,212 | 0 |
+| Minesweeper, initial board | 95 and 98 SE, each | 2,261 | 0 |
+| Pegged, initial board | 95 | 858 | 0 |
+| Chess, initial board and controls | 95 | 3,413 | 0 |
+| Chess, initial board and controls | 98 SE | 3,599 | 279 |
+| Klotski, initial dialog and disabled menu | 98 SE | 1,896 | 0 |
+
+* In FreeCell press F3, enter 1 and press Enter. Capture the deal, press
+  1 to select the first stack and press 0 to move a card to a free cell.
+  The selection and move also matched on both releases. On 98 SE press
+  F3, confirm with Y, enter 42 and press Enter for the second deal.
+  Missing slot outlines accounted for 2,770 pixels on the first deal.
+  Byte-aligned card bitmaps accounted for the remaining 15,196 on 98 SE.
+* On 98 SE the remaining Chess differences form one row at Y=39 above
+  the board. The driver copied a repeating 32-pixel tile there. The
+  disabled button labels now match. No correction targets individual
+  games or screen positions.
+* In Bang! Bang! the sky filled green through gaps in the hillside.
+  Rendering the original sloping segments closed those gaps. The sky
+  and terrain became distinct. Hills and clouds varied by launch.
+  A separate pair of 320 × 200 test images covered 320 short line
+  segments across all octants and matched the VGA reference.
+* We also checked 24 puzzle, card and arcade shortcuts across both
+  systems in two sequences per OS, one per adapter. Matching initial
+  views included Tic Tac Toe, Tic Tac Drop, JigSawed and LifeGenesis on
+  95, Taipei and Tetris on 98 SE and Fuji Golf on both. Several matches
+  are dialogs or title screens. Random deals, moving sprites and windows
+  left open behind other games prevented whole-scene comparisons in
+  some runs. These observations cover the captured states only.
+
+To repeat a board comparison with the [library runner](#repeat-the-library-checks),
+use `--match FreeCell --keys f3 1 ret 1 0` on both configurations. Use
+the matching numbered game directories from the two runs for `VGA_GAME`
+and `ATI_GAME`. Confirm the control shows deal 1, the selected card
+and the move. Pass the corresponding frames in action order.
+
+```sh
+python3 emulator/tests/win9x/check_boards.py "$VGA_GAME" "$ATI_GAME" \
+  key02.png key03.png key04.png
+```
+
+The checker rejects an unexpected desktop size, a blank or two-color
+region and consecutive identical control states. It counts a pixel once
+if any RGB channel differs and reports the bounding rectangle of the
+first failing image. Equal images alone cannot identify the game or
+confirm the expected action.
+
+## Repeat the library checks
+
+Use the [graphics test setup](windows-radeon.md), a stopped raw Deluxe
+test disk and the READY startup probe. Keep the results outside Git.
+The following example uses the Windows 98 SE shortcuts. It requires
+GNU cp, mtools, Python, Pillow and enough space for one temporary copy.
+Choose short output paths to fit the QMP socket name.
+
+```sh
+t=emulator/tests/win9x
+python3 -B -m unittest discover -s "$t" -p test_game_probes.py
+python3 "$t/capture_library.py" --windows 98 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" \
+  --match 'Golf 1998 Lite' --keys esc wait=1 ret --output "$PRIVATE/golf98"
+```
+
+The runner enumerates `.lnk` and `.pif` entries under the installed Games
+folders. It uses the Deluxe FAT offset of 1 MiB and creates short aliases
+in a new directory on a temporary copy. Each launch starts with a fresh
+snapshot and ends by closing that snapshot. Use a separate, prepared
+standard VGA disk without `--rom` for the control. Omit both `--match`
+and `--keys` to capture every launch without further input. A complete
+pass boots once per shortcut. A selected run can use `--cd` with a
+read-only test ISO. The key sequence and CD options require a single match.
+
+On Windows 98 SE the USB tablet accepts `click=x,y` and `move=x,y`
+in the current display's pixel coordinates, starting at the top left.
+The runner saves a frame before each pointer action to check the mode
+and rejects coordinates outside it. The Windows 95 probe uses a relative
+mouse and accepts keyboard input and waits only. For Word Munchers
+Deluxe, use `--delay 14 --keys spc wait=1 click=349,576 ret right spc up left up move=1000,735`
+and check the category screen, character position and score.
+
+Review the inventory and plan, then the launch, key and final eight frames
+in each numbered directory. Compare the before and after device counters.
+A rise in `draws3d` indicates Radeon drawing and a rise in `swaps` indicates
+3dfx swaps. Window updates can also increase `ops2d`. Distinct image hashes
+can come from menus, videos or a blinking caret. Capture success alone
+does not establish gameplay, a clean Windows exit or physical refresh rate.
+
+For a Windows 95 Duke Nukem 3D trial, first check `SET BLASTER` in
+`AUTOEXEC.BAT`. On the test copy with IRQ 5, change only
+`BlasterInterrupt = 7` to `BlasterInterrupt = 5` in
+`C:\GAMES\DUKE3D\DUKE3D.CFG`. Leave sound and music enabled.
+
+```sh
+python3 "$t/capture_library.py" --windows 95 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$DUKE_COPY" --rom "$ROM" \
+  --match 'Duke Nukem 3D' --delay 13 --output "$PRIVATE/duke95" \
+  --keys ret wait=3 ret wait=2 ret wait=2 ret wait=3 ret wait=4 up up ctrl left ctrl
+```
+
+The library tests use a silent host audio backend. The separate PCM check used
+a WAV backend. Neither verifies the speaker path.

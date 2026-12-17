@@ -1,0 +1,240 @@
+"""Fixture-free checks for the private Win9x capture runners."""
+import argparse
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+import capture_dos
+import capture_modes
+import capture_vga
+import check_boards
+import capture_library as library
+from capture_graphics import guest as graphics_guest
+from game_session import GameSession
+
+
+class LibraryTests(unittest.TestCase):
+    def test_inventory_keeps_duplicate_titles_and_subfolders(self):
+        names = ["Games/Main.lnk", "Accessories/Games/Main.lnk", "Games/DOS/Test.PIF",
+                 "Games/README.txt", "Programs/Game/Setup.lnk", "Games/Uninstall.exe"]
+        paths = [library.PROGRAMS + name for name in names]
+        self.assertEqual(library.shortcuts(paths + ["::/other/games/hidden.lnk"]),
+                         sorted(paths[:3]))
+        self.assertEqual(library.alias(1, paths[2]), "rbg00001.pif")
+
+    def test_iso_is_read_only_and_both_cards_stay_installed(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            args = argparse.Namespace(windows="95", disk=root / "disk.img", output=root,
+                                      qemu=root / "qemu", support=root, rom=root / "pc.rom",
+                                      cd=root / "disc,one.iso")
+            cmd = graphics_guest(args, trace=False).cmd
+            self.assertIn("if=ide,index=2,media=cdrom,id=cd0,readonly=on,"
+                          f"format=raw,file={root}/disc,,one.iso", cmd)
+            self.assertTrue(any("snapshot=on" in arg for arg in cmd))
+            for card in ("ati-vga,", "voodoo2,"):
+                self.assertTrue(any(arg.startswith(card) for arg in cmd))
+
+    def test_key_and_delay_are_distinct(self):
+        self.assertEqual(library.step("1"), "1")
+        self.assertEqual(library.step("ctrl-esc"), "ctrl-esc")
+        self.assertEqual(library.step("wait=0.25"), 0.25)
+        for value in ("", "wait=-1", "wait=301", "wait=nan", "ctrl--x",
+                      "click=-1,0", "move=1", "click=0,1,2", "click=3.1,2"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                library.step(value)
+
+    @patch("capture_library.time.sleep")
+    def test_pointer_tracks_mode_and_rejects_out_of_bounds(self, sleep):
+        session = Mock()
+        desktop = Image.new("RGB", (1024, 768))
+        game = Image.new("RGB", (640, 480))
+        session.shot.side_effect = [desktop, game, game, game, game, game]
+        library.action(session, 0, library.step("click=512,384"))
+        library.action(session, 1, library.step("move=160,120"))
+        session.q.mouse_click.assert_called_once_with(16384, 16384)
+        session.q.mouse_move_abs.assert_called_once_with(8192, 8192)
+        session.shot.assert_called_with("key01")
+        for coords in ("640,0", "0,480"):
+            with self.assertRaisesRegex(ValueError, "outside 640x480"):
+                library.action(session, 2, library.step("click=" + coords))
+        self.assertEqual(session.q.mouse_click.call_count, 1)
+
+    @patch("sys.argv", ["capture_library.py", "--windows", "95", "--disk", "test",
+                        "--support", ".", "--output", "out", "--qemu", "test",
+                        "--keys", "click=100,200"])
+    @patch("sys.stderr")
+    def test_relative_mouse_guest_rejected_before_disk_access(self, stderr):
+        with self.assertRaises(SystemExit):
+            library.main()
+        self.assertIn("Windows 98 USB tablet", str(stderr.write.call_args))
+
+    @patch("capture_library.subprocess")
+    def test_shortcut_bytes_reach_only_the_private_folder(self, sp):
+        path = library.PROGRAMS + "Games/Test Game.lnk"
+        sp.check_output.return_value = b"sample\x00\x1a\r\n"
+        library.prepare(Path("temporary.img"), [(2, path)])
+        drive = "temporary.img@@1048576"
+        sp.run.assert_any_call(["mmd", "-i", drive, "::/rbgames"], check=True)
+        sp.check_output.assert_called_once_with(["mtype", "-i", drive, path])
+        sp.run.assert_called_with(["mcopy", "-i", drive, "-", "::/rbgames/rbg00002.lnk"],
+                                  input=sp.check_output.return_value, check=True)
+
+    @patch("capture_library.time.sleep")
+    @patch("game_session.guest")
+    def test_a_static_dialog_is_recorded_without_claiming_gameplay(self, guest, sleep):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "001"
+            q = guest.return_value
+            q.qmp.side_effect = ['swaps=0', 'swaps=1']
+
+            def ready(args, trace):
+                (args.output / "dbg").write_text("begin ready\nend\n")
+                return q
+
+            guest.side_effect = ready
+            options = argparse.Namespace(output=Path(tmp), keys=["ret", 0.1], delay=0, cd=None, rom=None)
+            image = Image.new("RGB", (1024, 768), "gray")
+            with patch.object(GameSession, "shot", return_value=image):
+                count = library.capture(options, 1, "Test.lnk")
+            self.assertEqual(count, 1)
+            q.send_text.assert_called_once_with("c:\\rbgames\\rbg00001.lnk\n", 0.075)
+            self.assertEqual(len(json.loads((out / "frames.json").read_text())), 8)
+            self.assertEqual((out / "before-v2").read_text().strip(), "swaps=0")
+            self.assertEqual((out / "after-v2").read_text().strip(), "swaps=1")
+            self.assertFalse((out / "after-rv").exists())
+            q.__exit__.assert_called_once()
+            q.wait_exit.assert_not_called()
+
+
+class ModeTests(unittest.TestCase):
+    def test_ack_requires_the_requested_serial_after_the_request(self):
+        request = "host-resize-request 1920x1080 -> serial=2\n"
+        ack = "guest ack_serial=2 (serial=2)\n"
+        for trace in (ack + request, request + "guest ack_serial=1 (serial=2)",
+                      request + "guest ack_serial=2 (serial=3)", ack):
+            self.assertFalse(capture_modes.acknowledged(trace, "1920x1080"))
+        self.assertTrue(capture_modes.acknowledged(request + ack, "1920x1080"))
+        self.assertFalse(capture_modes.acknowledged(request + ack, "800x600"))
+
+    @patch("capture_modes.time.sleep")
+    def test_acknowledged_fallback_black_and_reverted_modes_fail(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = Mock(out=Path(tmp))
+            log = session.out / "qemu.log"
+            log.touch()
+
+            def request(*args):
+                with log.open("a") as trace:
+                    trace.write("host-resize-request 800x600 -> serial=2\n"
+                                "guest ack_serial=2 (serial=2)\n")
+
+            session.q.qmp.side_effect = request
+            good = Image.new("RGB", (800, 600), "teal")
+            good.putpixel((1, 1), (0, 0, 0))
+            good.putpixel((2, 1), (255, 255, 255))
+            fallback = good.crop((0, 0, 640, 480))
+            for first, second, passed in (
+                    (good, good, True), (good, fallback, False),
+                    (fallback, fallback, False), (Image.new("RGB", good.size), good, False)):
+                session.shot.side_effect = [first, second]
+                result = capture_modes.measure(session, "800x600")
+                self.assertTrue(result["acknowledged"])
+                self.assertEqual(result["passed"], passed)
+            session.q.qmp.side_effect = None
+            session.shot.side_effect = [good, good]
+            self.assertFalse(capture_modes.measure(session, "800x600")["passed"])
+
+
+class BoardTests(unittest.TestCase):
+    @patch("check_boards.board")
+    def test_counts_pixels_once_across_channels_and_rejects_stale_control(self, board):
+        first = Image.new("RGB", (10, 10), "white")
+        second = first.copy()
+        second.putpixel((3, 5), (0, 0, 0))
+        board.side_effect = [first, second]
+        with self.assertRaisesRegex(ValueError, r"mismatch count 1 in \(3, 5, 4, 6\)"):
+            check_boards.compare(Path("std"), Path("rv"), ["deal.png"])
+        board.side_effect = [first, first, first, first]
+        with patch("builtins.print"), self.assertRaisesRegex(ValueError, "no change"):
+            check_boards.compare(Path("std"), Path("rv"), ["deal.png", "move.png"])
+
+    def test_rejects_blank_or_fallback_and_excludes_taskbar(self):
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "board.png"
+            for size in [(800, 600), (1024, 768)]:
+                Image.new("RGB", size).save(file)
+                with self.assertRaises(ValueError):
+                    check_boards.board(file)
+            frame = Image.new("RGB", (1024, 768))
+            frame.putpixel((0, 0), (0, 255, 0))
+            frame.putpixel((991, 724), (255, 0, 0))
+            frame.paste("white", (0, 725, 1024, 768))
+            frame.save(file)
+            result = check_boards.board(file)
+            self.assertEqual(result.size, (992, 725))
+            self.assertEqual(result.getpixel((991, 724)), (255, 0, 0))
+
+
+class VGATests(unittest.TestCase):
+    def test_scanout_doubles_the_half_line_palette_boundaries(self):
+        frame = capture_vga.bars()
+        self.assertEqual(frame.size, (640, 400))
+        self.assertEqual([n for n, _ in frame.getcolors()], [16000] * 16)
+        self.assertEqual(frame.getpixel((319, 25)), (0, 0, 168))
+        self.assertEqual(frame.getpixel((320, 24)), (0, 168, 0))
+        self.assertEqual(frame.getpixel((639, 49)), (0, 168, 0))
+        self.assertEqual(frame.getpixel((0, 50)), (0, 168, 168))
+
+    @patch("capture_vga.time.sleep")
+    def test_text_requires_ordered_dos_markers_after_ready(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = Mock(out=Path(tmp))
+            log = session.out / "dbg"
+            for data in (b"GT", b"begin ready\nend\nG", b"begin ready\nend\nT"):
+                log.write_bytes(data)
+                with self.assertRaises(TimeoutError):
+                    capture_vga.marker(session, b"GT")
+                session.shot.assert_called_with("timeout-GT")
+            session.shot.reset_mock()
+            log.write_bytes(b"begin ready\nend\nGT")
+            capture_vga.marker(session, b"GT")
+            session.shot.assert_not_called()
+
+
+class DesktopTests(unittest.TestCase):
+    @patch("game_session.time.sleep")
+    def test_resize_waits_past_black_and_reverted_frames(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.q = Mock()
+            session.out = Path(tmp)
+            size = (800, 600)
+            black = Image.new("RGB", size)
+            desktop = Image.new("RGB", size, "teal")
+            desktop.paste("gray", (0, 570, 800, 600))
+            desktop.paste("white", (0, 570, 60, 595))
+            other = desktop.resize((1024, 768))
+            session.shot = Mock(side_effect=[black, desktop, other, desktop, black,
+                                             desktop, desktop])
+            capture_dos.resize(session, size)
+            self.assertEqual(session.shot.call_count, 7)
+            with Image.open(session.out / "800x600-first.png") as image:
+                self.assertIsNone(image.getbbox())
+
+    @patch("game_session.time.sleep")
+    def test_permanent_black_desktop_times_out(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.out = Path(tmp)
+            session.shot = Mock(return_value=Image.new("RGB", (32, 24)))
+            with self.assertRaises(TimeoutError):
+                session.wait_desktop("back", (32, 24))
+
+
+if __name__ == "__main__":
+    unittest.main()

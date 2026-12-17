@@ -1149,6 +1149,24 @@ class WebApi(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({m["id"]: m["family"] for m in (await r.json())["machines"]},
                          {"mac-os-9": "powermac", "quadra": "quadra800"})
 
+    async def test_pc_radeon_rom_endpoints(self):
+        from retroboot import roms
+        kind = roms.RADEON_PC_KIND
+        for value in (None, False, "false", 1):
+            r = await self.client.post("/api/v1/roms/download",
+                                       json={"kind": kind, "copyright_accepted": value},
+                                       headers=self.h())
+            self.assertEqual(r.status, 422)
+            self.assertEqual((await r.json())["error"]["code"], "copyright-required")
+        r = await self.client.post(f"/api/v1/roms?kind={kind}", data=helpers.pc_radeon_rom(),
+                                   headers=self.h())
+        self.assertEqual(r.status, 201)
+        self.assertEqual((await r.json())["rom"]["kind"], kind)
+        r = await self.client.get("/api/v1/roms", headers=self.h())
+        kinds = {item["kind"]: item for item in (await r.json())["kinds"]}
+        self.assertTrue(kinds[kind]["present"])
+        self.assertFalse(kinds[roms.RADEON_7000_KIND]["present"])
+
     async def test_roms_download_quadra800_endpoint(self):
         from unittest import mock
         r = await self.client.post("/api/v1/roms/download", json={"kind": "quadra800", "copyright_accepted": False},
