@@ -251,6 +251,20 @@ typedef struct V2CpuTexSlot {
     uint64_t lru;
 } V2CpuTexSlot;
 
+typedef struct V2Program {
+    GLuint prog;
+    GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
+    GLint u_color0, u_color1, u_fog_color, u_chroma_key, u_za_color;
+    GLint u_tex_en, u_tex_mode0, u_tex_mode1, u_tex_scale0, u_tex_scale1;
+    GLint u_tex0, u_tex1, u_fog_table, u_fog_delta;
+} V2Program;
+
+typedef struct V2Variant {
+    uint32_t key[7];
+    unsigned uses;
+    V2Program program;
+} V2Variant;
+
 struct Voodoo2GL {
     Voodoo2State *dev;
     QemuThread thread;
@@ -274,12 +288,12 @@ struct Voodoo2GL {
     GLuint fbo[2];
     GLuint color_tex[2];
     GLuint depth_rb;
-    GLuint vao, vbo, prog;
+    GLuint vao, vbo;
 
-    GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
-    GLint u_color0, u_color1, u_fog_color, u_chroma_key, u_za_color;
-    GLint u_tex_en, u_tex_mode0, u_tex_mode1, u_tex_scale0, u_tex_scale1;
-    GLint u_tex0, u_tex1, u_fog_table, u_fog_delta;
+    V2Program generic;
+    V2Variant variants[32];
+    unsigned used, attempts;
+    uint32_t compiled; /* GL thread writes, QMP reads */
 
     V2TexEntry texs[V2_MAX_TEX_CACHE];
     V2CpuTexSlot cpu_texs[V2_MAX_TEX_CACHE];
@@ -644,7 +658,7 @@ static const char *v2_vs_src =
     "    v_oow = a_pos.w;\n"
     "}\n";
 
-static const char *v2_fs_src =
+static const char *v2_fs_inputs =
     "in vec4 v_col;\n"
     "in vec4 v_tex0;\n"
     "in vec4 v_tex1;\n"
@@ -668,8 +682,9 @@ static const char *v2_fs_src =
     "uniform sampler2D u_tex1;\n"
     "uniform float u_fog_table[64];\n"
     "uniform float u_fog_delta[64];\n"
-    "out vec4 frag_color;\n"
-    "\n"
+    "out vec4 frag_color;\n";
+
+static const char *v2_fs_src =
     "vec4 v2_tmu_combine(int mode, vec4 tlocal, vec4 tother) {\n"
     "    vec3 co = ((mode & (1 << 12)) != 0) ? vec3(0.0) : tother.rgb;\n"
     "    if ((mode & (1 << 13)) != 0) co -= tlocal.rgb;\n"
@@ -808,10 +823,11 @@ static GLuint v2_compile_shader(Voodoo2GL *v, GLenum type, const char *body)
     return sh;
 }
 
-static bool v2_init_resources(Voodoo2GL *v)
+static bool v2_link(Voodoo2GL *v, V2Program *p, const char *defines)
 {
+    g_autofree char *fs_src = g_strconcat(v2_fs_inputs, defines, v2_fs_src, NULL);
     GLuint vs = v2_compile_shader(v, GL_VERTEX_SHADER, v2_vs_src);
-    GLuint fs = v2_compile_shader(v, GL_FRAGMENT_SHADER, v2_fs_src);
+    GLuint fs = v2_compile_shader(v, GL_FRAGMENT_SHADER, fs_src);
     GLint ok = 0;
 
     if (!vs || !fs) {
@@ -823,39 +839,50 @@ static bool v2_init_resources(Voodoo2GL *v)
         }
         return false;
     }
-    v->prog = v->gl.CreateProgram();
-    v->gl.AttachShader(v->prog, vs);
-    v->gl.AttachShader(v->prog, fs);
-    v->gl.LinkProgram(v->prog);
+    p->prog = v->gl.CreateProgram();
+    v->gl.AttachShader(p->prog, vs);
+    v->gl.AttachShader(p->prog, fs);
+    v->gl.LinkProgram(p->prog);
     v->gl.DeleteShader(vs);
     v->gl.DeleteShader(fs);
-    v->gl.GetProgramiv(v->prog, GL_LINK_STATUS, &ok);
+    v->gl.GetProgramiv(p->prog, GL_LINK_STATUS, &ok);
     if (!ok) {
         char log[512];
-        v->gl.GetProgramInfoLog(v->prog, sizeof(log), NULL, log);
+        v->gl.GetProgramInfoLog(p->prog, sizeof(log), NULL, log);
         warn_report("voodoo2: program link failed: %s", log);
+        v->gl.DeleteProgram(p->prog);
+        p->prog = 0;
         return false;
     }
 
-    v->u_fbsize = v->gl.GetUniformLocation(v->prog, "u_fbsize");
-    v->u_fbz_cp = v->gl.GetUniformLocation(v->prog, "u_fbz_cp");
-    v->u_fbz_mode = v->gl.GetUniformLocation(v->prog, "u_fbz_mode");
-    v->u_alpha_mode = v->gl.GetUniformLocation(v->prog, "u_alpha_mode");
-    v->u_fog_mode = v->gl.GetUniformLocation(v->prog, "u_fog_mode");
-    v->u_color0 = v->gl.GetUniformLocation(v->prog, "u_color0");
-    v->u_color1 = v->gl.GetUniformLocation(v->prog, "u_color1");
-    v->u_fog_color = v->gl.GetUniformLocation(v->prog, "u_fog_color");
-    v->u_chroma_key = v->gl.GetUniformLocation(v->prog, "u_chroma_key");
-    v->u_za_color = v->gl.GetUniformLocation(v->prog, "u_za_color");
-    v->u_tex_en = v->gl.GetUniformLocation(v->prog, "u_tex_en");
-    v->u_tex_mode0 = v->gl.GetUniformLocation(v->prog, "u_tex_mode0");
-    v->u_tex_mode1 = v->gl.GetUniformLocation(v->prog, "u_tex_mode1");
-    v->u_tex_scale0 = v->gl.GetUniformLocation(v->prog, "u_tex_scale0");
-    v->u_tex_scale1 = v->gl.GetUniformLocation(v->prog, "u_tex_scale1");
-    v->u_tex0 = v->gl.GetUniformLocation(v->prog, "u_tex0");
-    v->u_tex1 = v->gl.GetUniformLocation(v->prog, "u_tex1");
-    v->u_fog_table = v->gl.GetUniformLocation(v->prog, "u_fog_table");
-    v->u_fog_delta = v->gl.GetUniformLocation(v->prog, "u_fog_delta");
+    p->u_fbsize = v->gl.GetUniformLocation(p->prog, "u_fbsize");
+    p->u_fbz_cp = v->gl.GetUniformLocation(p->prog, "u_fbz_cp");
+    p->u_fbz_mode = v->gl.GetUniformLocation(p->prog, "u_fbz_mode");
+    p->u_alpha_mode = v->gl.GetUniformLocation(p->prog, "u_alpha_mode");
+    p->u_fog_mode = v->gl.GetUniformLocation(p->prog, "u_fog_mode");
+    p->u_color0 = v->gl.GetUniformLocation(p->prog, "u_color0");
+    p->u_color1 = v->gl.GetUniformLocation(p->prog, "u_color1");
+    p->u_fog_color = v->gl.GetUniformLocation(p->prog, "u_fog_color");
+    p->u_chroma_key = v->gl.GetUniformLocation(p->prog, "u_chroma_key");
+    p->u_za_color = v->gl.GetUniformLocation(p->prog, "u_za_color");
+    p->u_tex_en = v->gl.GetUniformLocation(p->prog, "u_tex_en");
+    p->u_tex_mode0 = v->gl.GetUniformLocation(p->prog, "u_tex_mode0");
+    p->u_tex_mode1 = v->gl.GetUniformLocation(p->prog, "u_tex_mode1");
+    p->u_tex_scale0 = v->gl.GetUniformLocation(p->prog, "u_tex_scale0");
+    p->u_tex_scale1 = v->gl.GetUniformLocation(p->prog, "u_tex_scale1");
+    p->u_tex0 = v->gl.GetUniformLocation(p->prog, "u_tex0");
+    p->u_tex1 = v->gl.GetUniformLocation(p->prog, "u_tex1");
+    p->u_fog_table = v->gl.GetUniformLocation(p->prog, "u_fog_table");
+    p->u_fog_delta = v->gl.GetUniformLocation(p->prog, "u_fog_delta");
+
+    return true;
+}
+
+static bool v2_init_resources(Voodoo2GL *v)
+{
+    if (!v2_link(v, &v->generic, "")) {
+        return false;
+    }
 
     v->gl.GenVertexArrays(1, &v->vao);
     v->gl.GenBuffers(1, &v->vbo);
@@ -1006,6 +1033,66 @@ static void v2_unpack_rgb565_color(uint32_t c, float out[4])
     out[3] = a / 255.0f;
 }
 
+/*
+ * Specialize the existing shader after a combination has proven hot.
+ * Keep the number of link operations bounded even for constant churn.
+ * GLSL names are defined after the uniforms so only uses are replaced.
+ */
+static V2Program *v2_select_program(Voodoo2GL *v, const Voodoo2DrawState *st,
+                                    int tex_en)
+{
+    /*
+     * Only include bits read by v2_fs_src. Apply the fixed-function
+     * state (e.g. blend factors) separately on every draw.
+     */
+    const uint32_t key[7] = {
+        st->fbz_color_path & 0x0fffffffu,
+        st->fbz_mode & 0x1000au,
+        (st->alpha_mode & 1) ? st->alpha_mode & 0xff00000fu : 0,
+        (st->fog_mode & 1) ? st->fog_mode & 63 : 0,
+        tex_en,
+        (tex_en & 1) ? st->tex_mode[0] & 0x3ffff001u : 0,
+        (tex_en & 2) ? st->tex_mode[1] & 0x3ffff001u : 0,
+    };
+
+#if !defined(__x86_64__)
+    /* Keep the existing single shader on ARM hosts. */
+    return &v->generic;
+#endif
+    for (unsigned i = 0; i < v->used; i++) {
+        V2Variant *variant = &v->variants[i];
+
+        if (memcmp(variant->key, key, sizeof(key))) {
+            continue;
+        }
+        if (variant->uses < 256 && ++variant->uses == 256 &&
+            v->attempts < 12) {
+            g_autofree char *src = g_strdup_printf(
+                "#define u_fbz_cp int(0x%xu)\n"
+                "#define u_fbz_mode int(0x%xu)\n"
+                "#define u_alpha_mode int(0x%xu)\n"
+                "#define u_fog_mode int(0x%xu)\n"
+                "#define u_tex_en int(0x%xu)\n"
+                "#define u_tex_mode0 int(0x%xu)\n"
+                "#define u_tex_mode1 int(0x%xu)\n",
+                key[0], key[1], key[2], key[3], key[4], key[5], key[6]);
+
+            v->attempts++;
+            if (v2_link(v, &variant->program, src)) {
+                qatomic_inc(&v->compiled);
+            }
+        }
+        return variant->program.prog ? &variant->program : &v->generic;
+    }
+    if (v->used < ARRAY_SIZE(v->variants)) {
+        V2Variant *variant = &v->variants[v->used++];
+
+        memcpy(variant->key, key, sizeof(key));
+        variant->uses = 1;
+    }
+    return &v->generic;
+}
+
 static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
 {
     const Voodoo2DrawState *st = &cmd->st;
@@ -1014,6 +1101,7 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
     float vbuf[V2_BATCH_TRIS * 3 * 16];
     float c0[4], c1[4], fc[4], ck[4], fogt[64], fogd[64];
     int tex_en = 0;
+    V2Program *p;
 
     v2_ensure_fb(v, st->width, st->height);
     if (!v->fb_w || !v->fb_h) {
@@ -1067,32 +1155,40 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
         v->gl.Disable(GL_BLEND);
     }
 
-    v->gl.UseProgram(v->prog);
-    v->gl.Uniform2f(v->u_fbsize, (float)v->fb_w, (float)v->fb_h);
-    v->gl.Uniform1i(v->u_fbz_cp, (GLint)st->fbz_color_path);
-    v->gl.Uniform1i(v->u_fbz_mode, (GLint)st->fbz_mode);
-    v->gl.Uniform1i(v->u_alpha_mode, (GLint)st->alpha_mode);
-    v->gl.Uniform1i(v->u_fog_mode, (GLint)st->fog_mode);
+    for (int t = 0; t < 2; t++) {
+        if ((st->fbz_color_path & (1u << 27)) && cmd->tex_up[t].valid &&
+            (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
+            tex_en |= 1 << t;
+        }
+    }
+    p = v2_select_program(v, st, tex_en);
+
+    v->gl.UseProgram(p->prog);
+    v->gl.Uniform2f(p->u_fbsize, (float)v->fb_w, (float)v->fb_h);
+    v->gl.Uniform1i(p->u_fbz_cp, (GLint)st->fbz_color_path);
+    v->gl.Uniform1i(p->u_fbz_mode, (GLint)st->fbz_mode);
+    v->gl.Uniform1i(p->u_alpha_mode, (GLint)st->alpha_mode);
+    v->gl.Uniform1i(p->u_fog_mode, (GLint)st->fog_mode);
 
     v2_unpack_rgb565_color(st->color0, c0);
     v2_unpack_rgb565_color(st->color1, c1);
     v2_unpack_rgb565_color(st->fog_color, fc);
     v2_unpack_rgb565_color(st->chroma_key, ck);
-    v->gl.Uniform4f(v->u_color0, c0[0], c0[1], c0[2], c0[3]);
-    v->gl.Uniform4f(v->u_color1, c1[0], c1[1], c1[2], c1[3]);
-    v->gl.Uniform4f(v->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
-    v->gl.Uniform4f(v->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
-    v->gl.Uniform1i(v->u_za_color, (GLint)st->za_color);
+    v->gl.Uniform4f(p->u_color0, c0[0], c0[1], c0[2], c0[3]);
+    v->gl.Uniform4f(p->u_color1, c1[0], c1[1], c1[2], c1[3]);
+    v->gl.Uniform4f(p->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
+    v->gl.Uniform4f(p->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
+    v->gl.Uniform1i(p->u_za_color, (GLint)st->za_color);
     for (int i = 0; i < 64; i++) {
         fogt[i] = st->fog_table[i] / 255.0f;
         fogd[i] = st->fog_delta[i] / 255.0f;
     }
-    v->gl.Uniform1fv(v->u_fog_table, 64, fogt);
-    v->gl.Uniform1fv(v->u_fog_delta, 64, fogd);
+    v->gl.Uniform1fv(p->u_fog_table, 64, fogt);
+    v->gl.Uniform1fv(p->u_fog_delta, 64, fogd);
 
     if (st->fbz_color_path & (1u << 27)) {
         for (int t = 0; t < 2; t++) {
-            if (cmd->tex_up[t].valid && (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
+            if (tex_en & (1 << t)) {
                 /* Cache misses upload on the active unit. A second texture
                  * must not replace the first one for the whole batch. */
                 v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
@@ -1101,16 +1197,15 @@ static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
                                         cmd->tex_up[t].gen, cmd->tex_up[t].w,
                                         cmd->tex_up[t].h, cmd->tex_up[t].rgba);
                 v->gl.BindTexture(GL_TEXTURE_2D, tx);
-                v->gl.Uniform1i(t == 0 ? v->u_tex0 : v->u_tex1, t);
-                tex_en |= (1 << t);
+                v->gl.Uniform1i(t == 0 ? p->u_tex0 : p->u_tex1, t);
             }
         }
     }
-    v->gl.Uniform1i(v->u_tex_en, tex_en);
-    v->gl.Uniform1i(v->u_tex_mode0, (GLint)st->tex_mode[0]);
-    v->gl.Uniform1i(v->u_tex_mode1, (GLint)st->tex_mode[1]);
-    v->gl.Uniform2f(v->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
-    v->gl.Uniform2f(v->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
+    v->gl.Uniform1i(p->u_tex_en, tex_en);
+    v->gl.Uniform1i(p->u_tex_mode0, (GLint)st->tex_mode[0]);
+    v->gl.Uniform1i(p->u_tex_mode1, (GLint)st->tex_mode[1]);
+    v->gl.Uniform2f(p->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
+    v->gl.Uniform2f(p->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
 
     for (unsigned i = 0; i < cmd->nverts; i++) {
         float *o = vbuf + i * 16;
@@ -1314,7 +1409,12 @@ static void *v2_gl_thread(void *opaque)
             v->gl.DeleteRenderbuffers(1, &v->depth_rb);
             v->gl.DeleteBuffers(1, &v->vbo);
             v->gl.DeleteVertexArrays(1, &v->vao);
-            v->gl.DeleteProgram(v->prog);
+            v->gl.DeleteProgram(v->generic.prog);
+            for (unsigned i = 0; i < v->used; i++) {
+                if (v->variants[i].program.prog) {
+                    v->gl.DeleteProgram(v->variants[i].program.prog);
+                }
+            }
             v2_egl_close(v);
             if (cmd->done) {
                 qemu_event_set(cmd->done);
@@ -1654,12 +1754,14 @@ char *voodoo2_gl_format_stats(Voodoo2State *s)
     return g_strdup_printf(
         "gl=%s (%s) drawn=%" PRIu64 " fallback=%" PRIu64
         " (%.2f%% offloaded) swaps=%" PRIu64 " fastfills=%" PRIu64
-        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64 " batches=%" PRIu64,
+        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64 " batches=%" PRIu64
+        " variants=%u",
         (v && v->ok) ? "on" : "off",
         (v && v->info[0]) ? v->info : "none",
         gl_draws, s->sw_draws, pct, s->swaps,
         v ? qatomic_read(&v->fastfills) : 0, v ? qatomic_read(&v->tex_uploads) : 0,
-        v ? qatomic_read(&v->readbacks) : 0, s->triangles_out, v ? qatomic_read(&v->batches) : 0);
+        v ? qatomic_read(&v->readbacks) : 0, s->triangles_out,
+        v ? qatomic_read(&v->batches) : 0, v ? qatomic_read(&v->compiled) : 0);
 }
 
 #else /* !__linux__ */

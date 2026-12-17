@@ -2,6 +2,7 @@
 """Exercise Voodoo2 GL ordering, front/back visibility and reset without a guest."""
 import argparse
 import os
+import platform
 from pathlib import Path
 import re
 import socket
@@ -85,6 +86,35 @@ def exercise(qemu, support, directory, software):
                 after = stats()
                 for k, delta in [('drawn', 66), ('batches', 3), ('readbacks', 1)]:
                     assert after[k] - before[k] == delta, (k, before, after)
+                # Keep color1 dynamic while the color combiner becomes
+                # constant. Compare every pixel before and after linking.
+                def triangle(rgb, repeats):
+                    fill(0, True)
+                    reg(0x104, 2)  # RGB from color1
+                    reg(0x148, rgb)
+                    for i in range(repeats):
+                        reg(0x144, i)  # split batches without changing the RGB selector
+                        reg(0x080, 0)
+                    reg(0x128, 0)
+                    path = directory / 'frame.ppm'
+                    end = time.monotonic() + 3
+                    while True:
+                        qmp.cmd('screendump', filename=str(path))
+                        data = path.read_bytes().split(b'\n', 3)[3]
+                        if data[(4 * 320 + 4) * 3: (4 * 320 + 5) * 3] == rgb.to_bytes(3, 'big'):
+                            return data
+                        assert time.monotonic() < end, (data[:6], stats())
+                        time.sleep(.01)
+
+                first = triangle(0x123456, 1)
+                assert stats()['variants'] == 0
+                triangle(0x654321, 258)
+                assert first == triangle(0x123456, 1)
+                if platform.machine() == 'x86_64':
+                    assert stats()['variants'] == 1, stats()
+                changed = triangle(0x654321, 1)
+                assert changed == first.replace(bytes.fromhex('123456'), bytes.fromhex('654321'))
+                reg(0x104, 0)
                 # Consecutive swaps, resize and return to VGA while busy.
                 for i in range(16):
                     fill(0x00ff00 if i % 2 else 0xff0000, True)
@@ -102,7 +132,7 @@ def exercise(qemu, support, directory, software):
                 fill(0xff0000, True)
                 reg(0x128, 0)
                 qmp.cmd('system_reset')
-                print('PASS Voodoo2 batching, front and back colors, swaps and resize')
+                print('PASS Voodoo2 batching, shader pixels, front and back colors, swaps and resize')
         finally:
             print(qmp.close().strip())
 
