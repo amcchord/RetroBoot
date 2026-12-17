@@ -1,4 +1,4 @@
-"""RetroBoot guest preparation for a stopped 68k Mac disk (D044: Mac OS 7.5.5 to 8.1
+"""RetroBoot guest preparation for a stopped 68k Mac disk (D044: System 7.1 to Mac OS 8.1
 on the emulated Quadra 800).
 
 68k Macs start up from HFS (Mac OS Standard) volumes only, so this is the HFS
@@ -77,7 +77,8 @@ from .prep import PrepError as _PrepError
 #   2  RetroBoot Idle 1.1 with an earlier wait for the Mac OS 8.1 Launcher
 #   3  catalog repair: no reserved file-flag bits (Disk First Aid), next catalog
 #      node ID above every one in use
-PREP_VERSION = 3
+#   4  RetroBoot Idle 1.2 also handles System 7.1 on a Quadra
+PREP_VERSION = 4
 
 SHUTDOWN_CHECK = "Shutdown Check"
 SMRT_CHECK_DISK = 0x40

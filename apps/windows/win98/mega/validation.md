@@ -46,8 +46,9 @@ Windows 98 build 2222 and DirectX 8.1.
 
 WordPad reopened the saved text and formatting after a power cycle and again
 after Windows Restart and 64 seconds idle. The host profile exits the emulator
-on reboot, so the test relaunched the same writable disk. Windows did not need
-an idle driver change.
+on reboot, so the test relaunched the same writable disk. These runs used the stock
+Windows power drivers. See the [separate idle polling tests](../../idle/validation-98.md)
+for an intermittent high CPU reading at the desktop.
 
 ## Audio and scope
 

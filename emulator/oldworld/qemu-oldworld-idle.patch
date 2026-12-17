@@ -1,0 +1,141 @@
+--- a/target/ppc/helper.h
++++ b/target/ppc/helper.h
+@@ -9,6 +9,9 @@
+ DEF_HELPER_4(HASHSTP, void, env, tl, tl, tl)
+ DEF_HELPER_4(HASHCHKP, void, env, tl, tl, tl)
+ #if !defined(CONFIG_USER_ONLY)
++#if !defined(TARGET_PPC64)
++DEF_HELPER_2(pmac7500_idle, void, env, i32)
++#endif
+ DEF_HELPER_2(store_msr, void, env, tl)
+ DEF_HELPER_1(ppc_maybe_interrupt, void, env)
+ DEF_HELPER_1(rfi, void, env)
+--- a/target/ppc/translate.c
++++ b/target/ppc/translate.c
+@@ -39,6 +39,11 @@
+
+ #include "qemu/qemu-print.h"
+ #include "qapi/error.h"
++#if !defined(CONFIG_USER_ONLY) && !defined(TARGET_PPC64)
++#include "accel/tcg/getpc.h"
++#include "hw/ppc/mac_pmac7500.h"
++#include "system/memory.h"
++#endif
+
+ #define HELPER_H "helper.h"
+ #include "exec/helper-info.c.inc"
+@@ -6847,6 +6852,104 @@
+     return opc1(insn) == 1;
+ }
+
++#if !defined(CONFIG_USER_ONLY) && !defined(TARGET_PPC64)
++/*
++ * The 7500 does not have Mac99's idle interrupt path. Classic Mac OS can
++ * spend an entire host core polling for events. Wait only at a known idle
++ * site, with external interrupts enabled. The normal PPC interrupt path
++ * wakes the vCPU (including the next VIA tick). Never edit ROM or guest RAM.
++ */
++static bool pmac7500_synch_idle(CPUPPCState *env)
++{
++    /* Single-vCPU board. These hints belong to the vCPU thread. */
++    static __thread uint32_t last_tick, polls;
++    const uint8_t *ram;
++    uint32_t tick;
++
++    /*
++     * System 7.5.5 through Mac OS 8.1 execute SynchIdleTime in the ROM's
++     * 68k emulator. Require its PC and saved supervisor SR high byte,
++     * with no trace or interrupt mask. See guest/rbidle for the 68k case.
++     */
++    if (!FIELD_EX64(env->msr, MSR, PR) ||
++        !FIELD_EX64(env->msr, MSR, IR) ||
++        !FIELD_EX64(env->msr, MSR, DR) ||
++        env->gpr[24] != 0xffc15c94 || env->gpr[25] != 0x20 ||
++        current_machine->ram_size < 0x16e) {
++        return false;
++    }
++    ram = memory_region_get_ram_ptr(current_machine->ram);
++    tick = ldl_be_p(ram + 0x16a); /* Ticks */
++    if (tick != last_tick) {
++        last_tick = tick;
++        polls = 0;
++    }
++    if (ldl_be_p(ram + 0x14c)) { /* EventQueue.qHead */
++        polls = 0;
++        return false;
++    }
++    /* Don't slow applications polling for work once per frame. */
++    if (++polls < 4) {
++        return false;
++    }
++    polls = 0;
++    return true;
++}
++
++static bool pmac7500_idle_task(CPUPPCState *env)
++{
++    /* Mac OS 8.6 runs a stackless, real-mode kernel task. The register
++     * pair holding its "idle"/"task" tag varies across installations. */
++    if (FIELD_EX64(env->msr, MSR, PR) ||
++        FIELD_EX64(env->msr, MSR, IR) ||
++        FIELD_EX64(env->msr, MSR, DR) ||
++        env->gpr[1] || env->lr) {
++        return false;
++    }
++    for (int i = 14; i <= 24; i++) {
++        if (env->gpr[i] == 0x69646c65 && env->gpr[i + 1] == 0x7461736b) {
++            return true;
++        }
++    }
++    return false;
++}
++
++void HELPER(pmac7500_idle)(CPUPPCState *env, uint32_t branch_target)
++{
++    CPUState *cs = env_cpu(env);
++
++    if (!FIELD_EX64(env->msr, MSR, EE) || env->pending_interrupts) {
++        return;
++    }
++    if (branch_target ? !pmac7500_idle_task(env) : !pmac7500_synch_idle(env)) {
++        return;
++    }
++
++    cs->halted = 1;
++    cs->exception_index = EXCP_HLT;
++    if (branch_target) {
++        /* Finish the unconditional branch so the task can check for work. */
++        env->nip = branch_target;
++        cpu_loop_exit(cs);
++    }
++    /* Resume the 68k interpreter at the unmodified PPC instruction. */
++    cpu_loop_exit_restore(cs, GETPC());
++}
++
++static void gen_pmac7500_idle(DisasContext *ctx, uint32_t insn)
++{
++    /* Only the native idle task's relative branch back by 168 bytes. */
++    bool native = ctx->cia == 0xb9534 && insn == 0x4bffff58;
++
++    if ((native || ctx->cia == 0x680d06e8) &&
++        !(ctx->singlestep_enabled & CPU_SINGLE_STEP) &&
++        object_dynamic_cast(OBJECT(current_machine), TYPE_PMAC7500_MACHINE)) {
++        gen_helper_pmac7500_idle(tcg_env,
++                                 tcg_constant_i32(native ? 0xb948c : 0));
++    }
++}
++#endif
++
+ static void ppc_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
+ {
+     DisasContext *ctx = container_of(dcbase, DisasContext, base);
+@@ -6863,6 +6966,9 @@
+
+     ctx->cia = pc = ctx->base.pc_next;
+     insn = translator_ldl_end(env, dcbase, pc, mo_endian);
++#if !defined(CONFIG_USER_ONLY) && !defined(TARGET_PPC64)
++    gen_pmac7500_idle(ctx, insn);
++#endif
+     ctx->base.pc_next = pc += 4;
+
+     if (!is_prefix_insn(ctx, insn)) {

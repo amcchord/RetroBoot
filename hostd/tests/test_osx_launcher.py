@@ -9,6 +9,7 @@ from unittest import IsolatedAsyncioTestCase, mock
 import helpers
 from retroboot import osx, osx_graphics
 from retroboot.launcher import Launcher
+from retroboot.machines import POWERMAC_G5
 
 
 class OSXLauncherBoundary(IsolatedAsyncioTestCase):
@@ -65,15 +66,22 @@ class OSXLauncherBoundary(IsolatedAsyncioTestCase):
             self.assertEqual(spawn.call_args.kwargs['env']['MESA_SHADER_CACHE_MAX_SIZE'], '256M')
         self.assertTrue(cache.is_dir())
 
-    async def test_only_opted_in_tiger_requests_qemu_worker_names(self):
-        for profile, build, enabled, named in [('macosx-10.4', '8S165', True, True),
-                                                ('macosx-10.4', '8S165', False, False),
-                                                ('macosx-10.3', '7W98', True, False)]:
-            with self.subTest(profile=profile, enabled=enabled):
+    async def test_g4_names_cpu_workers_independently_of_placement_and_graphics(self):
+        for profile, build, enabled, egl, family, named in [
+            ('macosx-10.4', '8S165', True, True, None, True),
+            ('macosx-10.4', '8S165', False, True, None, True),
+            ('macosx-10.3', '7W98', False, True, None, True),
+            ('macosx-10.2', '6R73', False, False, None, True),
+            ('macosx-10.4', '8S165', False, False, POWERMAC_G5, False),
+            ('macos-9', None, False, False, None, False),
+        ]:
+            with self.subTest(profile=profile, family=family, enabled=enabled):
                 name = 'Mac OS X 10.4.11 Deluxe,, Lab'
                 original = [*self.spec['argv'], '-name', name]
                 spec = {**self.spec, 'argv': original, 'guest_os': profile, 'os_build': build,
-                        'osx_fast_cores': enabled}
+                        'osx_fast_cores': enabled, 'family': family}
+                if not egl:
+                    del spec['egl_render_node']
                 launcher = Launcher(spec, SimpleNamespace(event=mock.Mock()), verify=False)
                 with mock.patch('retroboot.launcher.asyncio.create_subprocess_exec',
                                 new=mock.AsyncMock(side_effect=OSError('stop at Popen'))) as spawn:
@@ -82,6 +90,14 @@ class OSXLauncherBoundary(IsolatedAsyncioTestCase):
                 self.assertEqual(actual.count('-name'), 1)
                 self.assertEqual(actual, [*original[:-1], name + ',debug-threads=on' if named else name])
                 self.assertEqual(spec['argv'][-1], name)
+
+    async def test_g4_without_a_machine_name_still_exposes_the_tcg_thread(self):
+        launcher = Launcher(self.spec, SimpleNamespace(event=mock.Mock()), verify=False)
+        with mock.patch('retroboot.launcher.asyncio.create_subprocess_exec',
+                        new=mock.AsyncMock(side_effect=OSError('stop at Popen'))) as spawn:
+            self.assertEqual(await launcher.run(), 1)
+        self.assertEqual(list(spawn.call_args.args), [*self.spec['argv'], '-name', 'debug-threads=on'])
+        self.assertNotIn('-name', self.spec['argv'])
 
     async def test_exact_panther_and_tiger_reach_popen(self):
         for profile, build in [('macosx-10.3', '7W98'), ('macosx-10.4', '8S165')]:
@@ -237,7 +253,8 @@ class OSXShaderCache(IsolatedAsyncioTestCase):
 
     def test_wrong_location_and_symlink_leave_other_files_untouched(self):
         outside = self.root/'other'
-        outside.mkdir(mode=0o750)
+        outside.mkdir()
+        outside.chmod(0o750)  # Establish the asserted mode even under umask 077.
         (outside/'sentinel').write_text('unchanged')
         self.assertEqual(self.launcher(shader_cache=str(outside))._shader_cache_environment(None), {})
         self.cache.parent.mkdir()
@@ -249,7 +266,8 @@ class OSXShaderCache(IsolatedAsyncioTestCase):
 
     def test_parent_symlink_and_group_writable_parent_do_not_gain_ownership_changes(self):
         outside = self.root/'outside'
-        outside.mkdir(mode=0o750)
+        outside.mkdir()
+        outside.chmod(0o750)  # Establish the asserted mode even under umask 077.
         self.cache.parent.symlink_to(outside, target_is_directory=True)
         self.assertEqual(self.launcher()._shader_cache_environment(None), {})
         self.assertEqual(outside.stat().st_mode & 0o777, 0o750)

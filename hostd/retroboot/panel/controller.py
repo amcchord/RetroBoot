@@ -737,7 +737,7 @@ class RetroBootWindow(Screen):
         mac = None
         if sup.active and not sup.paused:
             try:
-                mac = sup._guest_load().busy(mono(), 2.0)
+                mac = sup._guest_load().utilization(mono(), 2.0)
             except Exception:  # noqa: BLE001 -- a bar only
                 mac = None
         host = self.cpu.sample()
@@ -1560,7 +1560,7 @@ class SpeedLimit(Screen):
         mac = None
         if sup.active and not sup.paused:
             try:
-                mac = sup._guest_load().busy(mono(), 2.0)
+                mac = sup._guest_load().utilization(mono(), 2.0)
             except Exception:  # noqa: BLE001 -- a bar only
                 mac = None
         host = self.cpu.sample()

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the RetroBoot x86 (linux-x86-r5) package contract without proprietary media."""
+"""Verify the RetroBoot x86 (linux-x86-r6) package contract without proprietary media."""
 import array
 import fcntl
 import hashlib
@@ -472,7 +472,7 @@ def main() -> None:
         at.start()
 
         cmd = [
-            str(q), '-M', 'pc', '-m', '64',
+            str(q), '-M', 'pc', '-m', '64', '-cpu', 'pentium2,x-rb-irq-poll=on',
             '-L', str(share), '-bios', str(share / 'bios-256k.bin'),
             '-acpitable', f'file={share / "acpi-rb-battery.aml"}',
             '-vga', 'std',

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the RetroBoot x86 (linux-x86-r5) emulator package for Linux x86_64 or arm64.
+# Build the RetroBoot x86 (linux-x86-r6) emulator package for Linux x86_64 or arm64.
 set -euo pipefail
 PORT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOCK="$PORT_ROOT/emulator/manifests/x86.lock.json"
 PORT_WORK="${PORT_WORK:-$PORT_ROOT/build/linux-x86}"
-PORT_PACKAGE="${PORT_PACKAGE:-$PORT_ROOT/output/linux-x86-r5}"
+PORT_PACKAGE="${PORT_PACKAGE:-$PORT_ROOT/output/linux-x86-r6}"
 PORT_OPT_CFLAGS="${PORT_OPT_CFLAGS:--O2}"
 PORT_ARCH="${PORT_ARCH:-x86_64}"
 

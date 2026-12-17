@@ -1442,7 +1442,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
                 if name == "paused":
                     return False
                 if name == "_guest_load":
-                    return lambda: type("_GL", (), {"busy": staticmethod(lambda _now, _win: 0.72)})()
+                    return lambda: type("_GL", (), {"utilization": staticmethod(lambda _now, _win: 0.72)})()
                 return getattr(self._real, name)
 
         app.supervisor = _RunningSpeedProxy(saved_sup)
@@ -1710,7 +1710,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     sup.machine, sup.family, sup.active, sup.state = machine, machine.family, True, "running"
     sup.failure = None
     sup.guest_surface = (800, 600)
-    sup._guest_load = lambda: SimpleNamespace(busy=lambda *_: 0.12)
+    sup._guest_load = lambda: SimpleNamespace(utilization=lambda *_: 0.12)
 
     panel = Panel(app)
     home = RetroBootWindow(panel)

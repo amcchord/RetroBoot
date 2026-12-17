@@ -118,7 +118,7 @@ def macbinary(name: str, type_: bytes, creator: bytes, data: bytes = b"", rsrc: 
 HFSUTILS = all(shutil.which(t) for t in ("hformat", "hmount", "hmkdir", "hcopy", "humount"))
 
 
-def build_volume(directory: str) -> str:
+def build_volume(directory: str, extra_files=None) -> str:
     """A 4 MB HFS volume with a System Folder like a 68k Mac's (hfsutils)."""
     image = os.path.join(directory, "vol.img")
     # hfsutils keeps its state in ~/.hcwd (RetroBoot's isolated build: $RB_HFS_STATE)
@@ -145,6 +145,7 @@ def build_volume(directory: str) -> str:
             "System Folder:Preferences:TCP/IP Preferences": macbinary(
                 "TCP/IP Preferences", b"pref", b"ztcp", rsrc=fork(prep68k.TCPIP_68K_RESOURCES)),
         }
+        files.update(extra_files or {})
         for i, (dest, blob) in enumerate(files.items()):
             src = os.path.join(directory, f"f{i}.bin")
             with open(src, "wb") as f:
@@ -189,6 +190,26 @@ class HFSVolumeTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.dir, ignore_errors=True)
+
+    def test_idle_upgrade_preserves_disabled_and_unrelated_files(self):
+        self.assertGreater(prep68k.PREP_VERSION, 3)  # Existing 7.4 disks need the upgrade.
+        for folder, creator, expected in (
+                ("Extensions", b"RBid", "updated"),
+                ("Extensions (Disabled)", b"RBid", "disabled-by-user"),
+                ("Extensions", b"TEST", "foreign-file")):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as tmp:
+                path = f"System Folder:{folder}:RetroBoot Idle"
+                old = macbinary("RetroBoot Idle", b"INIT", creator, rsrc=b"old")
+                image = build_volume(tmp, {path: old})
+                with mock.patch.object(prep68k, "idle_tree", return_value="tree"), \
+                        mock.patch.object(prep68k, "_idle_files", return_value=(b"new", b"info")), \
+                        mock.patch.object(prep68k, "_write_file") as write:
+                    self.assertEqual(prep68k.install_idle(image), expected)
+                if expected == "updated":
+                    write.assert_called_once_with(image, ["System Folder", "Extensions"],
+                                                  "RetroBoot Idle", b"new", b"info", replace=True)
+                else:
+                    write.assert_not_called()
 
     def test_reader(self):
         self.assertEqual(hfs.locate_volume(self.image), (0, 4 << 20))

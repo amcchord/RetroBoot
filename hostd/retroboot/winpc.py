@@ -355,6 +355,10 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     feats = package_features(root)
     vga = "std" if native_311(machine) else spec["vga"]
     cpu, _ = resolve_cpu(machine)
+    # The 98 SE virtual machine manager can poll for
+    # interrupts instead of reaching its normal ACPI idle handler.
+    if profile == "win98" and "x86-irq-poll-1" in feats:
+        cpu += ",x-rb-irq-poll=on"
     ram_mb = resolve_ram_mb(machine, settings, max_ram_mb=getattr(options, "winpc_ram_max_mb", 512))
     r3d = resolve_3d(
         machine,

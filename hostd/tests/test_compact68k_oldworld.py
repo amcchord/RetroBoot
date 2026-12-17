@@ -115,13 +115,13 @@ class Compact68kTests(unittest.TestCase):
         cd.write_bytes(b"\x00" * 4096)
 
         cases = [
-            ("mac128k", 128, "128K", False, {}),
-            ("mac512k", 512, "512K", False, {}),
-            ("macplus", 4096, "4", True, {}),
-            ("macse", 2048, "2", True, {"ram_kb": 2048}),
-            ("macclassic", 4096, "4", True, {"rom_disk": True}),
+            ("mac128k", 10, 128, "128K", False, {}),
+            ("mac512k", 10, 512, "512K", False, {}),
+            ("macplus", 8, 4096, "4", True, {}),
+            ("macse", 6, 2048, "2", True, {"ram_kb": 2048}),
+            ("macclassic", 6, 4096, "4", True, {"rom_disk": True}),
         ]
-        for model, exp_kb, exp_m_arg, has_scsi, extra in cases:
+        for model, shift, exp_kb, exp_m_arg, has_scsi, extra in cases:
             spec = compact68k.MODELS[model]
             rom_bytes = b"\xAA" * spec["rom_bytes"]
             self.store.add_bytes(rom_bytes, kind=spec["rom_kind"])
@@ -153,14 +153,9 @@ class Compact68kTests(unittest.TestCase):
                 self.assertEqual(m_flag, f"{model},audiodev=snd0")
             self.assertEqual(argv[argv.index("-m") + 1], exp_m_arg)
             accel = argv[argv.index("-accel") + 1]
-            if model != "macplus":
-                self.assertEqual(accel, "tcg,tb-size=128,thread=single")
-                self.assertEqual(argv.count("-icount"), 1)
-                shift = 10 if model in ("mac128k", "mac512k") else 6
-                self.assertEqual(argv[argv.index("-icount") + 1], f"shift={shift},align=on")
-            else:
-                self.assertEqual(accel, "tcg,tb-size=128")
-                self.assertNotIn("-icount", argv)
+            self.assertEqual(accel, "tcg,tb-size=128,thread=single")
+            self.assertEqual(argv.count("-icount"), 1)
+            self.assertEqual(argv[argv.index("-icount") + 1], f"shift={shift},align=on")
             self.assertEqual(argv[argv.index("-bios") + 1], str(m.rom.resolve()))
             self.assertIn(f"file={m.pram.resolve()},if=mtd,format=raw", argv)
             self.assertIn(f"file={flp0.resolve()},if=floppy,index=0,format=raw", argv)
@@ -202,6 +197,7 @@ class Compact68kTests(unittest.TestCase):
         (m.dir / "floppy2.img").write_bytes(b"\x00" * 4096)
         compact68k.prepare(m, self.paths.qemu_m68k_package, self.paths)
         argv = build_argv(m, _base_settings(), self.paths, None, LaunchOptions())
+        self.assertEqual(argv[argv.index("-icount") + 1], "shift=8,align=on")
         self.assertIn(f"file={(m.dir / 'floppy.img').resolve()},if=floppy,index=0,format=raw", argv)
         self.assertIn(f"file={(m.dir / 'floppy2.img').resolve()},if=floppy,index=1,format=raw", argv)
         lspec = launch_spec(m, argv, self.paths, "sess-f", _base_settings(), "rbguest", "retroboot")

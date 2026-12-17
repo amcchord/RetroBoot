@@ -2,6 +2,7 @@
 """Exercise Power Mac VIA calibration with original PowerPC code and no guest media."""
 
 import argparse
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import re
@@ -127,21 +128,17 @@ def exercise(qmp):
     execute('quit')
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument('--qemu', required=True)
-    parser.add_argument('--support', help='also check Mac99 with this QEMU firmware directory')
-    args = parser.parse_args()
-    if args.support:
-        exercise_mac99(args.qemu, args.support)
+@contextmanager
+def machine(qemu, write_rom, support=None):
     with tempfile.TemporaryDirectory() as folder:
         rom = Path(folder) / 'probe.bin'
-        firmware(rom)
+        write_rom(rom)
         client, server = socket.socketpair()
         with client, server:
             client.settimeout(10)
             proc = subprocess.Popen([
-                args.qemu, '-M', 'pmac7500,audiodev=snd', '-accel', 'tcg', '-S',
+                qemu, *(['-L', support] if support else []),
+                '-M', 'pmac7500,audiodev=snd', '-accel', 'tcg', '-S',
                 '-nodefaults', '-display', 'none', '-audiodev', 'none,id=snd',
                 '-bios', str(rom), '-chardev', f'socket,id=control,fd={server.fileno()}',
                 '-mon', 'chardev=control,mode=control',
@@ -149,13 +146,24 @@ def main():
             try:
                 server.close()
                 with client.makefile('rwb', buffering=0) as qmp:
-                    exercise(qmp)
+                    yield qmp
                 status = proc.wait(timeout=5)
                 assert status == 0
             finally:
                 if proc.poll() is None:
                     proc.kill()
                     proc.wait()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--qemu', required=True)
+    parser.add_argument('--support', help='also check Mac99 with this QEMU firmware directory')
+    args = parser.parse_args()
+    if args.support:
+        exercise_mac99(args.qemu, args.support)
+    with machine(args.qemu, firmware, args.support) as qmp:
+        exercise(qmp)
 
 
 if __name__ == '__main__':

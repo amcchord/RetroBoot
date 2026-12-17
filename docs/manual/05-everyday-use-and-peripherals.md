@@ -249,12 +249,18 @@ Classic Macintosh games and busy applications often spin the emulated CPU contin
 <img src="../images/manual/panel-speed-limit.png" width="564" alt="Speed Limit window showing Mac OS and host processor meters, Emulator CPU limit popup set to 75% CPU, and active quota notice">
 
 1. Press **Ctrl+Alt+Delete** (or **Home** / **Select+Start** on a game controller) and open **Speed Limit** (or open **Machine & Startup → CPU speed limit** in the paired Web UI).
-2. The **Speed Limit** window shows live **Mac OS** and host **Processor** activity meters alongside the **Emulator CPU limit** selector (`machine.cpu_limit`, applies live across Classic PowerPC, 68k Quadra 800, Power Mac G4/G5 OS X, and Apple Pippin):
+2. The **Speed Limit** window shows live machine and computer activity meters alongside the **Emulator CPU limit** selector (`machine.cpu_limit`, applies live across Classic PowerPC, 68k Quadra 800, Power Mac G4/G5 OS X, Windows and Apple Pippin):
    - **Full speed (no limit)** (`100`, default)
    - **75% CPU** (`75`)
    - **50% CPU** (`50`)
    - **25% CPU** (`25`)
    - **10% CPU** (`10`)
+
+### Reading the CPU meters
+
+The first bar in **Speed Limit** and the main RetroBoot window shows the time the guest processors spent running over about two seconds. On a two-CPU G5, one fully busy processor and one idle processor give a reading of 50%. A single-CPU guest can show 100% while the computer uses about 13% across eight processors. Display, sound, storage and other programs also contribute to the computer reading.
+
+RetroBoot 7.4.0 included time waiting for a processor in the machine reading. It could also count other emulator work on Mac OS X or add several processors together. Updated builds exclude those counts. The first bar has no percentage until per-processor samples are available.
 
 ### How the Live CPU Quota Works
 

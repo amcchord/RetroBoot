@@ -49,6 +49,10 @@ Open **Screen** in a browser that was paired before startup. Choose **Recovery�
 
 On a disk with the RetroBoot display driver, press **Ctrl+Alt+Delete** and open **Display & Sound → Monitor**. Choose **640 × 480** and restart Windows. You can also use **Display & Input** in a paired browser. If a previous startup never reached its requested size, RetroBoot tries VGA on the next start. A temporary VGA start leaves the saved size unchanged. For an older disk without the desktop list, use Windows Setup.
 
+### Windows shows 100% at the desktop
+
+Check [Windows CPU use](14-windows-311-95-98.md#checking-windows-cpu-use) in **Speed Limit**. A screen saver or game can keep running even when you are not using the keyboard. Dismiss the screen saver and close the game before checking again. Windows 98 SE can also keep a single processor busy while waiting for an interrupt. The updated PC emulator reduces that polling on existing disks. Keep the Windows 3.11 idle driver off Windows 95 and 98.
+
 ### Windows 98 shows a blinking cursor after sitting idle
 
 On older versions, Windows 98 SE can enter standby and fail to wake. If you can still use Windows, save your work and install RetroBoot 7.1.3 or later from **Software Update**. On a frozen desktop, press **Ctrl+Alt+Delete** to open RetroBoot. Try a normal restart first. Force Restart can lose unsaved changes.
@@ -287,9 +291,15 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 ### Frequently Asked Questions
 
 **Why is a Quadra using CPU while Finder is idle?**
-Check that **RetroBoot Idle** is enabled in **Extensions Manager** and **Virtual Memory** is off in the Mac's **Memory** control panel. Restart Mac OS after changing either setting. An active screen saver or a background application can also keep the emulated CPU busy.
+After an update, RetroBoot installs **RetroBoot Idle 1.2** on the existing disk the next time you start a Quadra. This version supports System 7.1 Deluxe as well as System 7.5.5 and Mac OS 8.1. It leaves disabled extensions disabled.
 
-RetroBoot Idle 1.1 lets the Quadra wait sooner while the standard Mac OS 8.1 **Launcher** is in front and input has settled (cutting ARM Linux foreground Launcher CPU significantly while preserving full responsiveness during interaction and in other apps). RetroBoot **5.1.0** also fixes the Quadra framebuffer (`QFB`) dirty-page race where a stale scanline could briefly linger before redraw, wakes active display refresh on relative pointer motion, and advances the first ADB poll in a burst. Start Mac OS again after updating to load the new extension.
+Check that **RetroBoot Idle** is in **System Folder → Extensions** and **Virtual Memory** is off in the Mac's **Memory** control panel. Restart Mac OS after changing either setting. An active screen saver or a background application can also keep the emulated CPU busy.
+
+On Mac OS 8.1, RetroBoot Idle lets the Quadra wait sooner when **Launcher** is in front and you stop using the keyboard and mouse.
+
+**Does a Macintosh Plus need the extension?**
+
+No. RetroBoot paces the Macintosh Plus clock for System 3.2 and System 3.2 Deluxe. This reduces CPU use while Finder waits for input. Startup and CPU-intensive work can take longer. You can keep your existing floppy or hard disk.
 
 **Why does the checkerboard remain on screen for several seconds at power-on?**
 RetroBoot starts the Linux kernel, display compositor, audio, and Mac emulator silently underneath so you never see console text or half-painted boot frames. The Happy Mac progress bar scales dynamically to your computer's learned boot time.

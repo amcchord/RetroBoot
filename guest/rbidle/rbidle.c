@@ -13,8 +13,8 @@
  * emulator: STOP #$2000 waits for the next interrupt and QEMU idles the host
  * thread meanwhile.
  *
- * What it patches.  The idle routine Mac OS 7.5.x and 8.x install in the
- * system heap contains, within 0x80 bytes before the Power Manager call
+ * What it patches.  From System 7.1 through Mac OS 8.1 the idle routine
+ * in the system heap contains, within 0x80 bytes before the Power Manager call
  * "moveq #3,d0 ; _PowerDispatch" (7003 A09F), the instruction pair
  *
  *     movea.l ExpandMem($2B6).w,a0 ; lea $80(a0),a0      2078 02B6 41E8 0080
@@ -61,15 +61,15 @@
  * threshold continues to serve games and other applications.
  *
  * When it does nothing.  On anything but a 68040 (Gestalt 'proc'), on a
- * PowerPC Mac ('cput'), before System 7.5, with virtual memory on (Mac OS
+ * PowerPC Mac ('cput'), before System 7.1, with virtual memory on (Mac OS
  * may then run tasks in user mode, where STOP and moving from SR trap), when
  * it is already active (Gestalt 'RBid' exists: a second copy installs
  * nothing), when no signature is found, or when more than RBIDLE_MAX_SITES
  * are found.  It never patches a site twice: a patched site no longer
  * matches the signature.
  *
- * Checking it from outside.  Gestalt('RBid') returns the address of the info
- * block (layout below: magic "RBidIdle", layout version, patched sites,
+ * Checking it from outside.  On System 7.5 and later, Gestalt('RBid')
+ * returns the address of the info block (layout below: magic "RBidIdle", layout version, patched sites,
  * idle-call and STOP counters, the patched addresses).  A lab tool can find
  * the block in a RAM dump by its magic and verify each recorded site holds
  * "jsr handler ; nop" (guest/rbidle/tools/rbidle_check.py).
@@ -90,7 +90,7 @@
 #endif
 #define RBIDLE_MAX_SITES 4
 #define RBIDLE_SEARCH_BACK 0x80          /* bytes before 7003 A09F */
-#define RBIDLE_VERSION 0x0110            /* 1.1, as in 'vers' */
+#define RBIDLE_VERSION 0x0120            /* 1.2, as in 'vers' */
 #define RBIDLE_MAC_OS_81 0x0810
 #define RBIDLE_LAUNCHER_QUIET_TICKS 3
 #define kRBidSelector 'RBid'
@@ -286,7 +286,7 @@ static UInt16 supported_system_version(void)
 
     if (Gestalt(kRBidSelector, &r) == noErr)
         return 0;                           /* already active */
-    if (Gestalt(gestaltSystemVersion, &r) != noErr || (r & 0xFFFF) < 0x0750)
+    if (Gestalt(gestaltSystemVersion, &r) != noErr || (r & 0xFFFF) < 0x0710)
         return 0;
     system = (UInt16)r;
     if (Gestalt(gestaltProcessorType, &r) != noErr || r != gestalt68040)
@@ -337,7 +337,10 @@ static void run(void)
     __asm__ volatile("move.w %0,%%sr" : : "d"(sr) : "memory");
     FlushDataCache();
     FlushInstructionCache();
-    NewGestaltValue(kRBidSelector, (long)block);
+    /* System 7.1 lacks the GestaltValue dispatch trap. The signature
+     * replacement itself prevents a second INIT from patching twice. */
+    if (system >= 0x0750)
+        NewGestaltValue(kRBidSelector, (long)block);
 }
 
 void _start(void)

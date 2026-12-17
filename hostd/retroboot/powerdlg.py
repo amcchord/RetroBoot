@@ -539,11 +539,11 @@ def _tcg_threads(pid: int) -> list[Path]:
     return out
 
 
-def _thread_ns(t: Path) -> int | None:
+def _thread_ns(t: Path) -> tuple[int, int] | None:
     """Time a thread ran or waited to run (schedstat)."""
     try:
         run, wait = (int(v) for v in (t / "schedstat").read_text().split()[:2])
-        return run + wait
+        return run, wait
     except (OSError, ValueError):
         return None
 
@@ -558,56 +558,74 @@ def _process_ns(pid: int) -> int | None:
 
 
 class GuestLoad:
-    """How busy Mac OS keeps the emulated CPU: the share of wall time QEMU's TCG
-    thread ran or waited to run (so a loaded host does not look idle).  An idle
-    Mac OS naps between events (about 20-30 % on the lab builder), against nearly
-    100 % while it loads extensions, opens its startup items or launches an
-    application.  Without a TCG thread (a test fake, or before QEMU created it) the
-    whole process's CPU time is measured; without /proc nothing is (``busy`` and
-    ``peak`` return None and callers rely on the screen alone)."""
+    """Collect vCPU execution and runnable time in a single scheduler read.
+
+    The panel displays execution per vCPU. Power actions use total runnable
+    time so a guest waiting for a host CPU still counts as busy. Only the
+    readiness checks fall back to process time when no TCG names are available.
+    """
 
     def __init__(self, pid: int | None):
         self.pid = pid
         self.paths: list[Path] | None = None
         self.source: str | None = None
         self.samples: list[tuple[float, int]] = []
+        self.runtime: list[tuple[float, int]] = []
 
-    def _read(self) -> tuple[str, int] | None:
+    def _read(self) -> tuple[str, int, int] | None:
         if not self.pid:
             return None
         if not self.paths:
             self.paths = _tcg_threads(self.pid)
         if self.paths:
-            total = 0
+            runtime = delay = 0
             for p in self.paths:
-                v = _thread_ns(p)
-                if v is None:
+                counters = _thread_ns(p)
+                if counters is None:
                     self.paths = None
+                    # A replacement worker has its own counter origin.
+                    self.samples.clear()
+                    self.runtime.clear()
                     return None
-                total += v
-            return "tcg", total
+                runtime += counters[0]
+                delay += counters[1]
+            return "tcg", runtime, delay
         v = _process_ns(self.pid)
-        return None if v is None else ("process", v)
+        return None if v is None else ("process", v, 0)
 
     def sample(self, now: float) -> None:
         r = self._read()
         if r is None:
             return
-        source, v = r
+        source, runtime, delay = r
         if source != self.source:
             self.samples.clear()
+            self.runtime.clear()
             self.source = source
-        self.samples.append((now, v))
+        self.samples.append((now, runtime + delay))
+        self.runtime.append((now, runtime))
         while len(self.samples) > 2 and self.samples[1][0] < now - 30.0:
             self.samples.pop(0)
+            self.runtime.pop(0)
+
+    def utilization(self, now: float, window: float = 2.0) -> float | None:
+        """Panel meter: mean execution time per vCPU, excluding run queue delay."""
+        if self.source != "tcg" or not self.paths:
+            return None
+        used = self._share(self.runtime, now, window)
+        return None if used is None else min(1.0, used / len(self.paths))
 
     def busy(self, now: float, window: float = 1.0) -> float | None:
-        """Busy share over about the last ``window`` seconds (None when not measurable)."""
-        if len(self.samples) < 2:
+        """Power readiness counts all runnable time, including scheduler delay."""
+        return self._share(self.samples, now, window)
+
+    @staticmethod
+    def _share(samples: list[tuple[float, int]], now: float, window: float) -> float | None:
+        if len(samples) < 2:
             return None
-        t1, v1 = self.samples[-1]
-        older = [s for s in self.samples[:-1] if t1 - s[0] >= window * 0.8]
-        t0, v0 = older[-1] if older else self.samples[0]
+        t1, v1 = samples[-1]
+        older = [s for s in samples[:-1] if t1 - s[0] >= window * 0.8]
+        t0, v0 = older[-1] if older else samples[0]
         if t1 - t0 <= 0.05 or now - t1 > max(2.0, window * 2):
             return None
         return max(0.0, (v1 - v0) / 1e9 / (t1 - t0))

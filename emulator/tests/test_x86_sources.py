@@ -34,7 +34,7 @@ class X86Sources(unittest.TestCase):
         self.assertEqual(X86['qemu'], PPC['qemu'])
         self.assertEqual(X86['target_list'], 'i386-softmmu')
         self.assertEqual(X86['package'], 'linux-x86')
-        self.assertEqual(X86['package_revision'], 'r5')
+        self.assertEqual(X86['package_revision'], 'r6')
 
     def test_shared_patches_match_ppc_and_all_hashes_valid(self):
         ppc = {e['path']: e['sha256'] for e in PPC['retroboot_patches']}
@@ -158,7 +158,8 @@ class X86Sources(unittest.TestCase):
                      'tcg-hot-data-pages', 'x86-voodoo2-1',
                      'x86-voodoo2-egl-1', 'x86-wifi-pci-1',
                      'x86-battery-1', 'x86-seabios-quiet-apm-1',
-                     'x86-acpi-battery-1', 'rb-display-1', 'rb-wheel-1', 'x86-es1370-subword-1'):
+                     'x86-acpi-battery-1', 'rb-display-1', 'rb-wheel-1', 'x86-es1370-subword-1',
+                     'x86-irq-poll-1'):
             self.assertIn(feat, X86['features'])
 
 

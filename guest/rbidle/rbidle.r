@@ -12,7 +12,7 @@ resource 'INIT' (128, locked) {
 };
 
 resource 'vers' (1) {
-    0x01, 0x10, release, 0x00, verUS,
-    "1.1",
-    "1.1, RetroBoot: stops the 68040 while Mac OS is idle"
+    0x01, 0x20, release, 0x00, verUS,
+    "1.2",
+    "1.2, RetroBoot: stops the 68040 while Mac OS is idle"
 };

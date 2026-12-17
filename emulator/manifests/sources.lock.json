@@ -807,6 +807,15 @@
         "hw/ppc/mac_pmac7500.c",
         "include/hw/ppc/mac-via-boot.h"
       ]
+    },
+    {
+      "path": "emulator/oldworld/qemu-oldworld-idle.patch",
+      "sha256": "378e12a41427920c88952db959788f1fce0d62208b96913e8084c01050e95f2b",
+      "purpose": "Let the Power Mac 7500 vCPU wait for interrupts during repeated empty SynchIdleTime polls and the Mac OS 8.6 kernel idle task",
+      "files": [
+        "target/ppc/helper.h",
+        "target/ppc/translate.c"
+      ]
     }
   ],
   "retroboot_assets": [
