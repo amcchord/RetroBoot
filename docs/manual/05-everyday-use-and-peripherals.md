@@ -90,9 +90,11 @@ Pressure support is experimental. Leave **Drawing tablet pressure** off to use t
 
 To try pressure on a Power Mac G4 running Mac OS 9, use a pen that RetroBoot detects as a drawing tablet and a drawing program with a pressure-sensitive brush.
 
-1. Install a licensed Wacom PenPartner driver in Mac OS 9. RetroBoot does not include the driver. The contributor who requested this feature reports using Wacom Tablet Driver 4.5.0.
+1. Install a Wacom PenPartner driver licensed for your virtual Mac. RetroBoot does not include the driver. We tested Wacom Tablet Driver 4.5.0 with simulated pen input in Mac OS 9.2.2.
 2. Open **Keyboard & Mouse** and select **Drawing tablet pressure**. In a paired browser, use **Display & Input → Keyboard and Pointer**.
-3. Choose **Apply and Restart**. In the drawing program, enable pressure for size or opacity. Draw a line from light to firm pressure with the same brush.
+3. Choose **Apply and Restart**. After Mac OS starts, open **Apple menu → Control Panels → Wacom Tablet**. With 4.5.0, leave **Mapping** set to **Pen Mode**, **Inset Mapping Mode**, **Entire Display** and **To Fit**. Changing the tablet area can shift the pointer.
+4. Open **Tip Feel** and draw from light to firm pressure in **Draw here**. The line should widen as you press harder. Check it before lifting the pen, which clears the test area.
+5. In the drawing program, enable pressure for brush size. Try the same stroke again.
 
 The driver controls the first barrel button in pen mode. The second still sends a middle click. A USB or Bluetooth pad maps to the whole Mac screen, excluding the borders. When a RetroBoot panel is open, the pad maps to the panel. A pen display follows its physical screen. Lift the pen before switching between the Mac and RetroBoot controls.
 
