@@ -4,6 +4,8 @@ The G4 OS X emulator in RetroBoot 7.4.0 leaves its threads unnamed by default. T
 
 With the original G4 launch arguments, Jaguar's vCPU used 6.81% of one core. The meter read 13.49%, the same as the emulator process. With thread names, the vCPU used 6.77% and the meter read 10.85%, including time waiting for a host processor. The process used 12.99%. This change improves attribution. It has no demonstrated effect on the time the guest spends executing instructions.
 
+The revised panel averages the CPU threads’ execution time and excludes scheduler delay. Replaying the 15 idle intervals per dual G5 below through `GuestLoad.utilization` gave median readings of 10.53% for Period and 14.29% for Deluxe. At the old 131.40% peak, the updated meter calculation returned 19.10%. This replay used recorded scheduler measurements. Power readiness still uses the sum of execution and queue time.
+
 ## Measurements
 
 All four library images reached idle using disposable overlays and unchanged backing disks. The table gives medians of fifteen two-second samples with no input after the listed wait from Aqua menu detection. The final column gives the median of six more two-second samples after opening and closing a Finder window. CPU values are percentages.

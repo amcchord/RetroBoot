@@ -68,7 +68,7 @@ Below the icon grid, the **RetroBoot** window displays an *About This Computer*�
 
 - **Hardware Summary:** RetroBoot version, computer model, processor name/core count, and built-in memory.
 - **Live CPU Meters (1-second refresh):**
-  - **Mac OS bar:** Shows the active Mac's emulator CPU load (or `Paused` / `Not running`).
+  - **Machine bar** shows the share of time the guest processors ran, averaged across those processors. It shows `Paused` or `Not running` when applicable.
   - **Host processor bar:** Shows total CPU usage across `All N processors` (or `Processor`).
 - **Pending Notices:** Alerts you if a staged Software Update is ready to install or if a newly selected Mac is queued to start on the next restart.
 - **Bottom Action Row:**
@@ -101,6 +101,8 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 ---
 
 ### First start on Power Mac 7500
+
+On System 7.5.5 through Mac OS 8.6, RetroBoot lets an idle Power Mac 7500 wait for interrupts. Existing Macs can use this change without a new disk. If the CPU meter stays high, close Launcher and check again after Finder settles.
 
 When HFS tools are available, RetroBoot checks and repairs the disk before registering a new **Mac OS 7.6.1** or **Mac OS 8.1** Power Mac 7500 download. For 8.1, it also clears a stale shutdown notice after the disk check and applies the system’s Energy Saver defaults. Change those settings in **Apple menu → Control Panels → Energy Saver**. This step leaves existing Macs and USB or uploaded archives alone.
 

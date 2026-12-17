@@ -313,3 +313,41 @@ def test_black_and_white_screen_of_a_68k_mac():
     dialog(undimmed, 1024, 310, 148, buttons=3, body=WHITE)
     assert not powerdlg.find_power_dialog(frame(before), frame(undimmed))["found"]
     assert not powerdlg.monochrome(frame(desktop()))
+
+
+def test_meter_separates_execution_from_power_readiness(tmp_path, monkeypatch):
+    paths = [tmp_path / str(tid) for tid in (1, 2)]
+    for p in paths:
+        p.mkdir()
+        (p / "schedstat").write_text("0 0 0")
+    monkeypatch.setattr(powerdlg, "_tcg_threads", lambda _: paths.copy())
+    load = powerdlg.GuestLoad(1)
+    load.sample(10)
+    assert load.utilization(10) is None
+    (paths[0] / "schedstat").write_text("300000000 1000000000 123")
+    (paths[1] / "schedstat").write_text("500000000 800000000 456")
+    load.sample(12)
+    assert load.utilization(12) == 0.20
+    assert load.busy(12) == 1.30
+    assert load.peak(12, 2) == 1.30
+    assert load.utilization(17) is None
+    (paths[1] / "schedstat").unlink()
+    load.sample(13)
+    assert load.utilization(13) is None
+    paths.pop()
+    load.sample(14)
+    assert load.utilization(14) is None
+    (paths[0] / "schedstat").write_text("2300000000 1000000000 234")
+    load.sample(16)
+    assert load.utilization(16) == 1.0
+
+
+def test_meter_excludes_process_fallback(monkeypatch):
+    monkeypatch.setattr(powerdlg, "_tcg_threads", lambda _: [])
+    counters = iter([0, 1500000000])
+    monkeypatch.setattr(powerdlg, "_process_ns", lambda _: next(counters))
+    load = powerdlg.GuestLoad(1)
+    load.sample(10)
+    load.sample(12)
+    assert load.busy(12) == 0.75
+    assert load.utilization(12) is None
