@@ -4,6 +4,8 @@ For a Windows startup disk, use **Start** to open a settings window. Use the arr
 
 Use **Display & Input** to choose the main connector and the resolution of each monitor. On a Quadra 800 with System 7.5.5 or Mac OS 8.1, **Extend** gives Finder two screens after a Mac restart. **Screen** shows both in one view. See [Two displays](../manual/06-display-and-3d-graphics.md#two-displays).
 
+On supported laptops, use **Display & Input → Current Display → Built-in display brightness** to adjust the backlight without the laptop's keyboard.
+
 For Mac OS X, **Guest screen** shows the desktop size. **RetroBoot scale** describes the local controls. [Check the startup resolution](../manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution).
 
 When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).

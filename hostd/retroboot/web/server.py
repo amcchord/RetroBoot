@@ -32,6 +32,7 @@ from aiohttp import web
 from .. import __version__, schema
 from ..catalog import MAX_ARCHIVE, RESERVE, download_of
 from ..jobs import Busy
+from ..laptop import Backlight
 from ..machines import BLANK_SIZES_GB, ExtraDiskError, MachineError
 from ..network import NetworkError
 from ..security import PairingError, ensure_certificate
@@ -147,6 +148,7 @@ class WebServer:
         r.add_post("/api/v1/machines/{id}/restore", self.checkpoints_restore)
         r.add_post("/api/v1/machines/{id}/checkpoints/{cp}/restore", self.checkpoints_restore)
         r.add_post("/api/v1/machines/{id}/reset-fresh", self.checkpoints_reset_fresh)
+        r.add_post("/api/v1/display/brightness", self.display_brightness)
         r.add_get("/api/v1/audio/outputs", self.audio_outputs)
         r.add_post("/api/v1/audio/test", self.audio_test)
         r.add_get("/api/v1/usb/devices", self.usb_devices)
@@ -1017,6 +1019,16 @@ class WebServer:
         except ExtraDiskError as exc:
             raise ApiError(exc.status, exc.code, exc.message)
         return web.json_response(res)
+
+    async def display_brightness(self, request):
+        data = await self.body(request)
+        pct = data.get("percent")
+        if set(data) != {"percent"} or type(pct) is not int or not Backlight.MIN_PERCENT <= pct <= 100:
+            raise ApiError(422, "invalid", f"Choose a brightness from {Backlight.MIN_PERCENT:g}% to 100%.")
+        actual = self.hostd.laptop.backlight.set_percent(pct)
+        if actual is None:
+            raise ApiError(409, "backlight-unavailable", "RetroBoot couldn't adjust the built-in display.")
+        return web.json_response({"backlight_percent": actual})
 
     async def audio_outputs(self, request):
         return web.json_response({"outputs": self.hostd.list_audio_outputs(),

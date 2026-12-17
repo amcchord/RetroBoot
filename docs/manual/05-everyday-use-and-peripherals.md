@@ -281,6 +281,8 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
 
 ### Brightness, Volume & Mute Keys (Native Mac OS HUD vs. RetroBoot HUD)
 
+If the brightness keys don't work, open **Display & Input → Current Display** in a paired browser. Use **Built-in display brightness** to adjust the backlight.
+
 - **When Mac OS is at the Finder (`input.mac_os_keys` on):**
   - **Volume Up / Down & Mute** control Mac OS's own sound level and mute state, displaying Mac OS's native **Volume** and **Mute On/Off** HUDs.
   - **Brightness keys** (and the **Brightness** slider in Mac OS's **Monitors** control panel for **Color LCD**) adjust your laptop's real backlight along a 16-step perceptual square-law curve and display Mac OS's native **Brightness** HUD.

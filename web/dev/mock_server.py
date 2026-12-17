@@ -870,6 +870,7 @@ class Mock:
         self.form_factor = args.form_factor or ("portable" if args.profile == "laptop" else "desktop")
         # hostd's capabilities (Hostd.capabilities) for this profile; "screenshots" is the mock's own.
         laptop = args.profile == "laptop"
+        self.backlight_percent = 65 if laptop else None
         self.caps = {
             "display_modes": True, "second_display": False, "presenter": True,
             "audio": not args.no_audio, "audio_output": not args.no_audio,
@@ -1878,6 +1879,7 @@ class Mock:
         return {
             "ui_theme": theme,
             "startup_style": "winpc" if theme == "win98" else "classic",
+            "power": {"backlight_percent": self.backlight_percent},
             "guest": guest,
             "boot": {"started_at": iso(self.boot_started), "events": self.boot_events},
             "host": {
@@ -3401,6 +3403,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ApiError(404, "not-found", "That USB drive is no longer attached.")
             m.usb_drives.remove(hit)
             return self._json(200, {"ok": True, "ejected": dev_path})
+        if path == "/api/v1/display/brightness" and method == "POST":
+            body = self._body()
+            pct = body.get("percent")
+            if set(body) != {"percent"} or type(pct) is not int or not 2 <= pct <= 100:
+                raise ApiError(422, "invalid-request", "Choose a brightness from 2% to 100%.")
+            if m.backlight_percent is None:
+                raise ApiError(409, "backlight-unavailable", "RetroBoot couldn't adjust the built-in display.")
+            m.backlight_percent = pct
+            return self._json(200, {"backlight_percent": pct})
         if path == "/api/v1/audio/test" and method == "POST":
             body = self._body()
             unknown = set(body) - {"output"}

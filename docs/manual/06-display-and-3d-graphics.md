@@ -42,6 +42,8 @@ On Windows 95 and 98, RetroBoot limits desktop requests to **2560 × 1600** in l
 
 On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. Scaling and monitor adjustments can be made while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
 
+On laptops with a supported backlight, open **Display & Input → Current Display** in a paired browser. **Built-in display brightness** affects only the built-in screen. Some panels round the percentage to the nearest available level.
+
 Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input** in the Web UI) to configure how Mac pixels map onto your physical display (`hostd/retroboot/display.py`, `presenter/src/scale.c`):
 
 <table>

@@ -332,9 +332,53 @@ function current() {
   ]);
 }
 
+function brightnessControl() {
+  const slider = h('input', { id: uid('brightness'), type: 'range', min: 2, max: 100, step: 1 });
+  const value = h('output', { class: 'range-value', for: slider.id, 'aria-hidden': 'true' });
+  const el = h('div', { class: 'field', hidden: true },
+    h('label', { for: slider.id }, 'Built-in display brightness'),
+    h('div', { class: 'range-wrap' }, h('span', null, 'Dim'), slider, h('span', null, 'Bright'), value));
+  let saving = false;
+  let pending = null;
+
+  function show(pct) {
+    slider.value = String(Math.round(pct));
+    value.textContent = Math.round(pct) + '%';
+    slider.setAttribute('aria-valuetext', value.textContent);
+  }
+  function update() {
+    const pct = store.status?.power?.backlight_percent;
+    el.hidden = !Number.isFinite(pct);
+    if (!el.hidden && !slider.matches(':active') && !saving) show(pct);
+  }
+  slider.addEventListener('input', () => show(slider.valueAsNumber));
+  slider.addEventListener('change', async () => {
+    pending = slider.valueAsNumber;
+    if (saving) return;
+    saving = true;
+    // Keep keyboard focus and serialize rapid changes so the last one wins.
+    try {
+      while (pending != null) {
+        const percent = pending;
+        pending = null;
+        const result = await post('/api/v1/display/brightness', { percent });
+        if (pending == null && !slider.matches(':active')) show(result.backlight_percent);
+      }
+    } catch (err) {
+      pending = null;
+      toast(friendlyMessage(err), { level: 'error' });
+    } finally {
+      saving = false;
+      await refreshStatus().catch(update);
+    }
+  });
+  return { el, update };
+}
+
 export function render() {
   const scope = new Scope();
   const curEl = h('div');
+  const brightness = brightnessControl();
   const gfxEl = h('div');
   const ajEl = h('div');
   const piEl = h('div');
@@ -382,7 +426,7 @@ export function render() {
         'div',
         { class: 'col' },
         win({ title: hw().Screen, icon: 'display' }, outer.el, h('p', { class: 'muted small' }, `What the ${hw().display} shows right now. Watch it here when you change the display mode.`)),
-        win({ title: 'Current Display', icon: 'display' }, curEl),
+        win({ title: 'Current Display', icon: 'display' }, curEl, brightness.el),
         win({ title: '3D Acceleration & Graphics', icon: 'display' }, gfxEl),
       ),
     ),
@@ -492,6 +536,7 @@ export function render() {
     swap(piEl, piDisplay());
     swap(ajEl, appleJackWindow());
     swap(curEl, current());
+    brightness.update();
     swap(gfxEl, graphicsInfo(installATI));
   };
   update();

@@ -71,6 +71,31 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.get("/api/v1/status", headers={"Cookie": "rb_session=forged"})
         self.assertEqual(r.status, 401)
 
+    async def test_display_brightness(self):
+        from test_laptop import make_backlight
+
+        path = "/api/v1/display/brightness"
+        body = {"percent": 62}
+        r = await self.client.post(path, json=body)
+        self.assertEqual(r.status, 401)
+        await self.pair()
+        r = await self.client.post(path, json=body, headers=self.h(csrf=False))
+        self.assertEqual(r.status, 403)
+        r = await self.client.post(path, json=body, headers=self.h())
+        self.assertEqual(r.status, 409)
+        panel = make_backlight(self.root, cur=10, mx=20)
+        bad_requests = [{"percent": v} for v in (None, True, "30", 2.5, 0, 1, 101)]
+        for invalid in [{}, {"percent": 50, "device": "other"}, *bad_requests]:
+            r = await self.client.post(path, json=invalid, headers=self.h())
+            self.assertEqual(r.status, 422, invalid)
+        self.assertEqual(int((panel / "brightness").read_text()), 10)
+        for pct, raw in ((62, 12), (2, 1), (100, 20)):
+            r = await self.client.post(path, json={"percent": pct}, headers=self.h())
+            self.assertEqual(r.status, 200, await r.text())
+            self.assertEqual((await r.json())["backlight_percent"], raw * 5)
+            self.assertEqual(int((panel / "brightness").read_text()), raw)
+            self.assertEqual(self.app.laptop.public()["backlight_percent"], raw * 5)
+
     async def test_pairing_rules(self):
         code, _ = self.app.pairing.current_code()
         wrong = "000000" if code != "000000" else "999999"
