@@ -21,6 +21,8 @@ flowchart LR
 
 ---
 
+The [Windows 98 SE Mega Deluxe builder](../../apps/windows/win98/mega/README.md) builds a separate disk from Deluxe v6. The staging tool checks the catalog entry and imports the archive. Use a new ID and URL for any revised image. Keep the original Base and Deluxe entries intact.
+
 For Windows 3.11, use the [Win16 image builder](../../apps/windows/win311/README.md). Its `config.json` includes `"win311Display": "rb-vbe-1"` only on disks with the matching startup driver. Adding the marker to an older disk selects an incompatible adapter. The thin archive format is unchanged. The [Mega Deluxe builder](../../apps/windows/win311/mega/README.md) uses a copy of the Deluxe v3 archive and checks the additional files against a manifest.
 
 ## Part 1 — Building Your Own Mac Image

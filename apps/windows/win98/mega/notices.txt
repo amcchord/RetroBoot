@@ -1,0 +1,24 @@
+Windows 98 SE Mega Deluxe - private museum evaluation
+
+Windows, Plus!, LEGO Island, Encarta, Office, the Entertainment Pack
+games and other installed Deluxe programs remain subject to their
+original terms. Use only with the necessary permissions.
+
+Microsoft Encarta 98 Encyclopedia (c) 1993-1997 Microsoft Corporation.
+All rights reserved.
+
+The Humongous Entertainment games marked Demo are the Windows demos,
+not the full games. Keep the original files together.
+
+The following programs are in C:\KIDS. Please read their original
+documentation before use. The addresses and offers are historical.
+
+ABC      Living Letters 2.0, LarKen Software, shareware (VENDOR.DOC)
+COUNT    Living Numbers 1.0, LarKen Software, shareware (VENDOR.DOC)
+EUROPE   Europe! 2.0, Torpedo Software (EUROWIN.TXT)
+MIDI     General MIDI Keyboard 1.4, H. Seib (GMKBD.WRI)
+PLANET   Home Planet 3.0, John Walker, Fourmilab, public domain
+TYPE     Typing Game, Jon and Paul Elosegui, shareware (READ.ME)
+
+No registrations for the added software are supplied. Respect the
+evaluation and distribution conditions. Do not redistribute this disk.
