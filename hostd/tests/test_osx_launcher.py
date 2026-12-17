@@ -253,7 +253,8 @@ class OSXShaderCache(IsolatedAsyncioTestCase):
 
     def test_wrong_location_and_symlink_leave_other_files_untouched(self):
         outside = self.root/'other'
-        outside.mkdir(mode=0o750)
+        outside.mkdir()
+        outside.chmod(0o750)  # Establish the asserted mode even under umask 077.
         (outside/'sentinel').write_text('unchanged')
         self.assertEqual(self.launcher(shader_cache=str(outside))._shader_cache_environment(None), {})
         self.cache.parent.mkdir()
@@ -265,7 +266,8 @@ class OSXShaderCache(IsolatedAsyncioTestCase):
 
     def test_parent_symlink_and_group_writable_parent_do_not_gain_ownership_changes(self):
         outside = self.root/'outside'
-        outside.mkdir(mode=0o750)
+        outside.mkdir()
+        outside.chmod(0o750)  # Establish the asserted mode even under umask 077.
         self.cache.parent.symlink_to(outside, target_is_directory=True)
         self.assertEqual(self.launcher()._shader_cache_environment(None), {})
         self.assertEqual(outside.stat().st_mode & 0o777, 0o750)

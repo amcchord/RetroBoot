@@ -9,6 +9,7 @@ import ssl
 import tarfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import helpers
 from retroboot import catalog, machines, schema
@@ -901,7 +902,9 @@ class GuestPrepAdapterTests(unittest.IsolatedAsyncioTestCase):
         res = await GuestPrep(Path("/nonexistent"), module=mod).repair(self.disk)
         self.assertEqual(res["result"], "ok")
         self.assertEqual(mod.calls, [("fsck", str(self.disk), True)])
-        res = await GuestPrep(self.root / "no-such-lib").repair(self.disk)
+        # Another test or the build environment may already have loaded the library.
+        with mock.patch.dict("sys.modules", {"rbguestprep.prep": None}):
+            res = await GuestPrep(self.root / "no-such-lib").repair(self.disk)
         self.assertEqual(res["result"], "unavailable")
 
 
