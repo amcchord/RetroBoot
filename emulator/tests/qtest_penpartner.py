@@ -162,10 +162,13 @@ def exercise(qemu, support):
         mode(True)
         assert feature() == 0x0202
         # Mac OS 9's default Inset Mapping Mode clips the outer 200 counts.
+        # Entering range adds exactly one neutral report before the sample.
         for xy, x, y in [(0, 200, 200), (0xffff, 4839, 200),
                          (0xffff0000, 200, 3579), (0xffffffff, 4839, 3579),
                          (0x80008000, 2520, 1890)]:
             pen(xy, 0x100)
+            if xy == 0:
+                report(x, y, False, -127)
             report(x, y, False, -127)
         pen(0x80008000, 0x197)
         report(2520, 1890, False, 24)
@@ -175,6 +178,12 @@ def exercise(qemu, support):
         assert struct.unpack("<BHHBb", data) == (2, 2520, 1890, 128, 24)
         pen(0, 0)
         report(2520, 1890, False, -127, prox=False)
+        # A tip and button already down on entry must survive a quick lift.
+        pen(0xffff, 0x3fe)
+        pen(0, 0)
+        report(4839, 200, False, -127)
+        report(4839, 200, True, 127)
+        report(4839, 200, False, -127, prox=False)
         protocol(0)
         mode(False)
         assert feature() == 0x0102
