@@ -229,7 +229,7 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.4.0/audit/vm361-ship-welcome.png"),
+    ("installer-welcome.png", "7.5.0/audit/vm361-ship-welcome.png"),
 ]
 
 GROUP_A_FULL = [
@@ -389,7 +389,7 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.5.0-20261217T213116Z-59eb8245"
+CURRENT_BUILD = "7.5.0-20261217T214002Z-5e2f2952"
 PREVIOUS_BUILD = "7.4.0-20261217T034212Z-6bb9b81c"
 
 
