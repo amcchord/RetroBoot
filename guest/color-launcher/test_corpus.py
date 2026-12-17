@@ -1,7 +1,6 @@
 """Game-link planning checks; no guest media or toolchain needed."""
 import copy
 import importlib.util
-import json
 from pathlib import Path
 import unittest
 
@@ -14,10 +13,17 @@ from rbapps.tree import TreeError
 
 class CorpusPlanTests(unittest.TestCase):
     def setUp(self):
-        self.roster = json.loads((HERE.parents[1] /
-                                 'apps/manifests/68k-games-utilities-v1.json').read_text())
+        # Exercise the public planner without a private installation manifest.
+        games = [
+            {'id': f'game-{i}', 'title': f'Game {i}', 'required_depth': 8,
+             'installed_app': ['Games', f'Game {i}', f'Game {i}']}
+            for i in range(22)
+        ]
+        games.append({'id': 'loom', 'title': 'Loom', 'required_depth': 4,
+                      'installed_app': ['Games', 'Loom', 'Loom™']})
+        self.roster = {'games': games}
 
-    def test_common_roster_has_unique_project_links_and_qualified_depths(self):
+    def test_roster_has_unique_project_links_and_expected_depths(self):
         links = corpus.plan(self.roster)
         self.assertEqual(len(links), 23)
         self.assertEqual(sum(item['depth'] == 8 for item in links), 22)
