@@ -208,9 +208,8 @@ static void opengl(void)
 
 struct Vertex { float x, y, z, rhw; DWORD c; float u, v; };
 
-static void draw(IDirect3DDevice7 *dev, RECT r, DWORD color)
+static void draw_argb(IDirect3DDevice7 *dev, RECT r, DWORD c)
 {
-    DWORD c = color | 0xff000000;
     struct Vertex a = { r.left, r.top, 0.5f, 1, c, 0, 0 };
     struct Vertex b = { r.right, r.top, 0.5f, 1, c, 1, 0 };
     struct Vertex d = { r.left, r.bottom, 0.5f, 1, c, 0, 1 };
@@ -255,7 +254,7 @@ static void direct3d(void)
             RECT r = rectangle();
             r.left *= 2; r.right *= 2;
             r.top = 40 + 2 * r.top; r.bottom = 40 + 2 * r.bottom;
-            draw(dev, r, palette(sample(8)));
+            draw_argb(dev, r, 0xff000000 | palette(sample(8)));
         }
         DX(IDirect3DDevice7_EndScene(dev));
         DX(IDirectDrawSurface7_Flip(front, NULL, DDFLIP_WAIT));
@@ -287,7 +286,7 @@ static void direct3d(void)
     for (int y = 0; y < 480; y += 32) {
         for (int x = 0; x < 640; x += 32) {
             RECT tile = { x, y, x + 32, y + 32 };
-            draw(dev, tile, 0xffffff);
+            draw_argb(dev, tile, 0xffffffff);
         }
     }
     DX(IDirect3DDevice7_EndScene(dev));
@@ -295,6 +294,24 @@ static void direct3d(void)
     ready("d3d-texture");
     IDirect3DDevice7_SetTexture(dev, 0, NULL);
     IDirectDrawSurface7_Release(tex);
+    /* Exact endpoints in RGB565. A fallback to additive blending turns
+     * the three yellow-background strips white, yellow and white. */
+    DX(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_COLORARG1, D3DTA_DIFFUSE));
+    DX(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG1));
+    DX(IDirect3DDevice7_SetTextureStageState(dev, 0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE));
+    DX(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xffffff00, 1, 0));
+    DX(IDirect3DDevice7_BeginScene(dev));
+    DX(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ALPHABLENDENABLE, TRUE));
+    DX(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_SRCALPHA));
+    DX(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_INVSRCALPHA));
+    draw_argb(dev, (RECT){0, 0, 640, 160}, 0x000000ff);
+    draw_argb(dev, (RECT){0, 160, 640, 320}, 0xffff0000);
+    DX(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_SRCBLEND, D3DBLEND_DESTCOLOR));
+    DX(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_DESTBLEND, D3DBLEND_ZERO));
+    draw_argb(dev, (RECT){0, 320, 640, 480}, 0xff00ffff);
+    DX(IDirect3DDevice7_EndScene(dev));
+    DX(IDirectDrawSurface7_Flip(front, NULL, DDFLIP_WAIT));
+    ready("d3d-blend");
     IDirect3DDevice7_Release(dev);
     IDirectDrawSurface7_Release(back);
     IDirectDrawSurface7_Release(front);

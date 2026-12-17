@@ -80,6 +80,71 @@ def check_pll(qemu, support):
             card.close()
 
 
+def check_vga_handoff(card, model):
+    # A Win9x VDD can switch back to VGA with port writes alone. A clock
+    # change outside reset or with the extended DAC active is insufficient.
+    mode = card.rreg(0x50)
+    assert mode & (1 << 24)
+    card.command('outb 0x3c4 0')
+    card.command('outb 0x3c5 3')
+    card.reg(0x58, 0)
+    card.command('outb 0x3c2 0x63')
+    assert card.rreg(0x50) == mode
+    card.reg(0x58, 0x100)
+    card.command('outb 0x3c5 1')
+    card.command('outb 0x3c2 0x63')
+    assert card.rreg(0x50) == mode
+    card.reg(0x58, 0)
+    card.command('outb 0x3c2 0x63')
+    card.command('outb 0x3c5 3')
+    expected = mode & ~(1 << 24) if model == 'rv100' else mode
+    assert card.rreg(0x50) == expected
+    card.reg(0x50, mode)
+    assert card.rreg(0x50) == mode
+
+
+def check_vesa_banks(card):
+    # Both halves must agree before the A000 window changes. Compare guest
+    # CPU accesses with the linear BAR and confirm the preceding bank survives.
+    def bank(r, w):
+        card.reg(0x3c, r)
+        card.reg(0x38, w)
+
+    card.reg(0x50, 0x03000300)
+    bank(0x40000, 0x40000)
+    card.word(0xa0000, 0x11223344)
+    bank(0xc0008, 0xc0008)
+    card.word(0xa0000, 0x55667788)
+    card.word(0xa8000, 0xaabbccdd)
+    assert card.rword(card.BAR0 + 0x10000) == 0x55667788
+    assert card.rword(card.BAR0 + 0x18000) == 0xaabbccdd
+    bank(0x40000, 0xc0008)
+    assert card.rword(0xa0000) == 0x55667788
+    bank(0x10041000, 0x10041000)  # outside 32 MiB
+    assert card.rword(0xa0000) == 0x55667788
+    bank(0x40000, 0x40000)
+    assert card.rword(0xa0000) == 0x11223344
+
+
+def check_blending(card):
+    # D3DBLEND and GL use different codes for identical operations.
+    card.reg(0x1c58, 6 | (1 << 6))  # sample stored alpha
+    for alpha, inverse, multiply, zero in [(5, 6, 9, 1), (38, 39, 36, 32)]:
+        card.reg(0x1c3c, 6 << 10)
+        card.set_tex_argb(0, 0xffffff00)
+        assert card.draw_one(0) == 0xffffff00
+        card.reg(0x1c3c, (6 << 10) | 1)
+        card.reg(0x1c20, alpha << 16 | inverse << 24)
+        card.set_tex_argb(1, 0x000000ff)
+        assert card.draw_one(1) == 0xffffff00
+        card.reg(0x1c20, multiply << 16 | zero << 24)
+        card.set_tex_argb(1, 0xff00ffff)
+        assert card.draw_one(1) == 0xff00ff00
+    card.reg(0x1c3c, 6 << 10)
+    card.set_single_tex_mode()
+    card.set_tex_argb(0, 0xff22cc55)
+
+
 def check_draw_batches(card):
     # Alternate textures across many small draws, crossing the batch and
     # shader specialization thresholds. Order must survive the transitions.
@@ -261,6 +326,24 @@ def check_raw_tiles(card):
     assert card.rword(addr + 2048) == 0xff22cc55
 
 
+def check_host_rows(card):
+    # The driver sets up the target once, then sends scanlines including
+    # padding in the final word for an odd count of RGB565 pixels.
+    start = 0x6c000
+    address = card.BAR0 + start
+    expected = bytearray([0x65]) * 256
+    card.write(address, expected)
+    packet(card, 0x94, [0x74cc34fa, (1 << 22) | (start >> 10), 0, 0x40020,
+                        0, 0, 0, 0, 0])
+    data = [0x07e0f800, 0xdeaf001f]
+    packet(card, 0x19, [0x10003, 0x10003, data[0]])
+    assert card.read(address, 256) == expected
+    for y in (1, 3):
+        packet(card, 0x19, [y << 16 | 3, 0x10003, *data])
+        struct.pack_into('<HHH', expected, y * 64 + 6, 0xf800, 0x07e0, 0x001f)
+    assert card.read(address, 256) == expected
+
+
 def check_indexed(card):
     # Two five-pixel rows, little-endian indices, padding and clipping.
     start = 0x68000
@@ -287,6 +370,7 @@ def exercise(qemu, support, model):
             assert card.pci_id(2) == {'rv100': 0x51591002, 'r100': 0x51441002}[model]
             assert card.pci_id(3) == 0x0002121a
             card.init_card()
+            check_vga_handoff(card, model)
             check_2d(card)
             stats = card.stats()
             assert stats['ops2d'] == 2 and stats['pixels2d'] == 88, stats
@@ -308,6 +392,7 @@ def exercise(qemu, support, model):
             check_compressed(card)
             check_glyphs_and_spans(card)
             check_gart(card)
+            check_host_rows(card)
             check_indexed(card)
             # The ICD uses 0x25 for immediate draws. Verify that a preceding
             # palette load cannot affect dispatch or alter the texture.
@@ -316,8 +401,10 @@ def exercise(qemu, support, model):
             card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
             assert card.sync_and_sample() == 0xffcc4422
             check_draw_batches(card)
+            check_blending(card)
             if model == 'rv100':
                 check_raw_tiles(card)
+                check_vesa_banks(card)
             print(model, card.stats_raw())
         finally:
             card.close()

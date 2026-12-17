@@ -407,7 +407,8 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         "-m", str(ram_mb),
         "-L", str(share),
         "-bios", bios,
-        "-vga", "none" if radeon else vga,
+        # DOS games poll multiple retrace phases on port 0x3da.
+        "-vga", "none,retrace=precise" if radeon else vga,
     ]
     if profile == "win98":
         # Windows 98 SE hangs in 720x400 text mode on S3 resume, including

@@ -257,7 +257,7 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("-vga") + 1], "std")
                 pc.meta["template"]["win9xDisplay"] = "radeon7000"
                 argv = build_argv(pc, {}, paths, None, LaunchOptions())
-                self.assertEqual(argv[argv.index("-vga") + 1], "none")
+                self.assertEqual(argv[argv.index("-vga") + 1], "none,retrace=precise")
                 self.assertNotIn("VGA.vgamem_mb=32", argv)
                 dest = pc.dir / "ati-radeon-7000-pc.rom"
                 self.assertIn(f"ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=0x2,romfile={dest.resolve()}", argv)

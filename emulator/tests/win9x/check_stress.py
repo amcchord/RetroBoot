@@ -167,6 +167,10 @@ def references_3d():
             screen.paste(palette(r.sample(8)), (x0 * 2, y0 * 2 + 40, x1 * 2, y1 * 2 + 40))
         yield name, screen
     yield "d3d-texture", tiles(640, 480, 0)
+    blend = Image.new("RGB", (640, 480), (255, 255, 0))
+    blend.paste((255, 0, 0), (0, 160, 640, 320))
+    blend.paste((0, 255, 0), (0, 320, 640, 480))
+    yield "d3d-blend", blend
 
 
 def checksum(image):

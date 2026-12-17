@@ -19,14 +19,20 @@ def filename(path):
 
 def guest(args, trace=True):
     win98 = args.windows == "98"
+    kvm = getattr(args, "kvm", False)
+    if kvm and not win98:
+        raise ValueError("The KVM probe requires a prepared Windows 98 SE disk")
+    cpu = "pentium2" if win98 else "pentium"
+    if kvm:
+        cpu += ",vendor=GenuineIntel"
     out = args.output
     q = QemuSession(args.disk, out)
-    q.cmd = [str(args.qemu.resolve()), "-accel", "tcg,tb-size=512",
+    q.cmd = [str(args.qemu.resolve()), "-accel", "kvm" if kvm else "tcg,tb-size=512",
              "-M", "pc,acpi=on,vmport=off" if win98 else "pc,acpi=off",
-             "-cpu", "pentium2" if win98 else "pentium", "-m", "128" if win98 else "64",
+             "-cpu", cpu, "-m", "128" if win98 else "64",
              "-L", str(args.support), "-bios", str(args.support / "bios-256k.bin")]
     if args.rom:
-        q.cmd += ["-vga", "none", "-device", "ati-vga,id=rv,model=rv100,vgamem_mb=64,"
+        q.cmd += ["-vga", "none,retrace=precise", "-device", "ati-vga,id=rv,model=rv100,vgamem_mb=64,"
                   f"addr=2,romfile={filename(args.rom)}"]
         if trace:
             q.cmd += ["-trace", "ati_cp_packet3", "-trace", "ati_3d_draw"]
@@ -110,6 +116,8 @@ def arguments(description):
     for key in ("qemu", "support", "disk", "output"):
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--windows", choices=["95", "98"], required=True)
+    parser.add_argument("--kvm", action="store_true",
+                        help="use KVM on a prepared Windows 98 SE image (default TCG)")
     parser.add_argument("--rom", type=Path, help="use the experimental RV100 with this private PC ROM")
     return parser
 
