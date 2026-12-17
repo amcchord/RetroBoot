@@ -21,6 +21,8 @@ flowchart LR
 
 ---
 
+The [Windows 98 SE Mega Deluxe builder](../../apps/windows/win98/mega/README.md) creates a private disk and a proposed 7.3 catalog entry from Deluxe v6. It verifies a separate import. Keep the original Base and Deluxe entries intact.
+
 For Windows 3.11, use the [Win16 image builder](../../apps/windows/win311/README.md). Its `config.json` includes `"win311Display": "rb-vbe-1"` only on disks with the matching startup driver. Adding the marker to an older disk selects an incompatible adapter. The thin archive format is unchanged.
 
 ## Part 1 — Building Your Own Mac Image

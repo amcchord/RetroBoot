@@ -11,6 +11,10 @@ When setting up a PC or choosing a system in **Download a System** (`Ctrl+Alt+De
 
 If you have a **Raspberry Pi Zero 2 W**, choose **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher tuned for `64 MB` RAM), **Mac OS 7.5.5 Deluxe v4**, or **Mac OS 8.1 Deluxe v3** (23 classic 68k games including After Dark Flying Toasters and ClarisWorks 5).
 
+## Use the Kids folder on Windows 98
+
+If you have [Windows 98 SE Mega Deluxe](../manual/14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids), double-click **Start Here**. Try drawing a postcard in Paint, then type a note in WordPad. Both are under **Kids → Make Things**. The folder includes offline activities and demos. It does not limit access to the other programs on the PC.
+
 ## Explore Encarta
 
 Choose **Windows 95 Deluxe** for the 1997 encyclopedia or **Windows 98 SE Deluxe** for the 1998 edition. Double-click Encarta on the Windows desktop. Pick a subject in **Encyclopedia articles** and compare it to a current reference. Try the videos in **Media features** or play **MindMaze**.
