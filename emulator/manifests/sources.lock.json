@@ -807,6 +807,15 @@
         "hw/ppc/mac_pmac7500.c",
         "include/hw/ppc/mac-via-boot.h"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-hid-penpartner.patch",
+      "sha256": "dbeba3e8e6ae36df9059df902260c48342b25b75cd262b3b644111d9b53ac488",
+      "purpose": "Optional PenPartner pressure reports over the private presenter connection",
+      "files": [
+        "hw/usb/dev-wacom.c",
+        "ui/retroboot.c"
+      ]
     }
   ],
   "retroboot_assets": [

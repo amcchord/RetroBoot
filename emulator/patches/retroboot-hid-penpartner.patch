@@ -1,0 +1,292 @@
+RetroBoot: provide opt-in PenPartner report 2 from the presenter.
+Keep QEMU's existing license header and normal usb-wacom-tablet behaviour.
+Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tablet.md.
+
+--- a/hw/usb/dev-wacom.c
++++ b/hw/usb/dev-wacom.c
+@@ -27,6 +27,8 @@
+  */
+
+ #include "qemu/osdep.h"
++#include "hw/core/qdev-properties.h"
++#include "qapi/visitor.h"
+ #include "ui/console.h"
+ #include "hw/usb/usb.h"
+ #include "hw/usb/hid.h"
+@@ -52,6 +54,12 @@
+     } mode;
+     uint8_t idle;
+     int changed;
++
++    /* Dedicated pen input never registers a generic mouse handler. */
++    bool retroboot;
++    uint64_t samples[16];
++    unsigned pending;
++    uint64_t last;
+ };
+
+ #define TYPE_USB_WACOM "usb-wacom-tablet"
+@@ -300,6 +308,87 @@
+     return 7;
+ }
+
++/*
++ * RBD pen sample, low to high: normalized X and Y (16 bits each),
++ * pressure (0..254), proximity, barrel switch. Zero is proximity out.
++ * Keep transitions even when multiple input events arrive in one USB frame.
++ */
++#define PEN_PROX (1ULL << 40)
++#define PEN_BARREL (1ULL << 41)
++#define PEN_FORCE(v) (((v) >> 32) & 255)
++
++static bool pen_ready(Object *obj, Error **errp)
++{
++    USBWacomState *s = USB_WACOM(obj);
++
++    return s->retroboot && s->mode == WACOM_MODE_WACOM;
++}
++
++static void pen_sample(Object *obj, Visitor *v, const char *name, void *opaque,
++                       Error **errp)
++{
++    USBWacomState *s = USB_WACOM(obj);
++    uint64_t sample, prev;
++
++    if (!visit_type_uint64(v, name, &sample, errp) || !pen_ready(obj, NULL) ||
++        sample >> 42 || PEN_FORCE(sample) == 255 ||
++        (sample && !(sample & PEN_PROX))) {
++        return;
++    }
++    prev = s->pending ? s->samples[s->pending - 1] : s->last;
++    if (sample == prev) {
++        return;
++    }
++    if (s->pending && !((sample ^ prev) & (PEN_PROX | PEN_BARREL)) &&
++        !!PEN_FORCE(sample) == !!PEN_FORCE(prev)) {
++        s->pending--;
++    }
++    if (s->pending == ARRAY_SIZE(s->samples)) {
++        /* On overflow, resync with a release before the current state. */
++        s->samples[0] = 0;
++        s->pending = 1;
++    }
++    s->samples[s->pending++] = sample;
++    s->changed = 1;
++    usb_wakeup(s->intr, 0);
++}
++
++static int pen_poll(USBWacomState *s, uint8_t *buf, size_t len, bool consume)
++{
++    uint64_t sample = s->last;
++
++    if (s->mode == WACOM_MODE_HID) {
++        /* Neutral report during enumeration, before a tablet driver loads. */
++        if (len) {
++            memset(buf, 0, MIN(len, 5));
++            buf[0] = 1;
++        }
++        return MIN(len, 5);
++    }
++    if (len < 7) {
++        s->changed = !!s->pending;
++        return 0;
++    }
++    if (consume && s->pending) {
++        sample = s->last = s->samples[0];
++        s->pending--;
++        memmove(s->samples, s->samples + 1, s->pending * sizeof(sample));
++        s->changed = !!s->pending;
++    }
++    /* PenPartner report 2 has no separate proximity-out packet. Lift
++     * at the last position instead of moving the pointer to the origin. */
++    if (sample & PEN_PROX) {
++        s->x = ((sample & 65535) * 5040 + 32767) / 65535;
++        s->y = (((sample >> 16) & 65535) * 3780 + 32767) / 65535;
++    }
++    buf[0] = 2;
++    stw_le_p(buf + 1, s->x);
++    stw_le_p(buf + 3, s->y);
++    buf[5] = (sample & PEN_BARREL) ? 0x40 : 0;
++    buf[6] = (int)PEN_FORCE(sample) - 127;
++    return 7;
++}
++
+ static void usb_wacom_handle_reset(USBDevice *dev)
+ {
+     USBWacomState *s = (USBWacomState *) dev;
+@@ -311,6 +400,9 @@
+     s->y = 0;
+     s->buttons_state = 0;
+     s->mode = WACOM_MODE_HID;
++    if (s->retroboot) {
++        s->pending = s->last = s->idle = s->changed = 0;
++    }
+ }
+
+ static void usb_wacom_handle_control(USBDevice *dev, USBPacket *p,
+@@ -337,6 +429,19 @@
+         }
+         break;
+     case WACOM_SET_REPORT:
++        if (s->retroboot) {
++            if (length < 1 || (data[0] != 1 && data[0] != 2) ||
++                (length > 1 && data[0] == 2 && data[1] > 2)) {
++                p->status = USB_RET_STALL;
++                break;
++            }
++            /* HID feature 2 carries [report ID, mode]. Also accept the
++             * older single-byte selection used by the original device. */
++            s->mode = length >= 2 && data[0] == 2 && data[1] == 1 ?
++                      WACOM_MODE_HID : data[0];
++            s->pending = s->last = s->changed = 0;
++            break;
++        }
+         if (s->mouse_grabbed) {
+             qemu_remove_mouse_event_handler(s->eh_entry);
+             s->mouse_grabbed = 0;
+@@ -350,6 +455,16 @@
+         break;
+     /* USB HID requests */
+     case HID_GET_REPORT:
++        if (s->retroboot) {
++            if ((value >> 8) == 3) {
++                data[0] = value & 255;
++                data[1] = s->mode;
++                p->actual_length = MIN(length, 2);
++            } else {
++                p->actual_length = pen_poll(s, data, length, false);
++            }
++            break;
++        }
+         if (s->mode == WACOM_MODE_HID)
+             p->actual_length = usb_mouse_poll(s, data, length);
+         else if (s->mode == WACOM_MODE_WACOM)
+@@ -382,7 +497,13 @@
+                 return;
+             }
+             s->changed = 0;
+-            if (s->mode == WACOM_MODE_HID)
++            if (s->retroboot) {
++                len = pen_poll(s, buf, p->iov.size, true);
++                if (!len) {
++                    p->status = USB_RET_NAK;
++                    return;
++                }
++            } else if (s->mode == WACOM_MODE_HID)
+                 len = usb_mouse_poll(s, buf, p->iov.size);
+             else if (s->mode == WACOM_MODE_WACOM)
+                 len = usb_wacom_poll(s, buf, p->iov.size);
+@@ -409,6 +530,11 @@
+ static void usb_wacom_realize(USBDevice *dev, Error **errp)
+ {
+     USBWacomState *s = USB_WACOM(dev);
++    if (s->retroboot) {
++        object_property_add_bool(OBJECT(s), "pen-ready", pen_ready, NULL);
++        object_property_add(OBJECT(s), "pen-sample", "uint64", NULL,
++                            pen_sample, NULL, NULL);
++    }
+     usb_desc_create_serial(dev);
+     usb_desc_init(dev);
+     s->intr = usb_ep_get(dev, USB_TOKEN_IN, 1);
+@@ -425,6 +551,11 @@
+     DeviceClass *dc = DEVICE_CLASS(klass);
+     USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
+
++    static const Property props[] = {
++        DEFINE_PROP_BOOL("retroboot", USBWacomState, retroboot, false),
++    };
++
++    device_class_set_props(dc, props);
+     uc->product_desc   = "QEMU PenPartner Tablet";
+     uc->usb_desc       = &desc_wacom;
+     uc->realize        = usb_wacom_realize;
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -103,6 +103,7 @@
+
+ enum {
+     RBD_MSG_GAMEPAD = 23,
++    RBD_MSG_PEN = 24,
+ };
+
+ typedef struct RBDCursor {
+@@ -177,6 +178,7 @@
+
+     QKbdState *kbd;
+     uint32_t buttons_down;
++    bool pen_ready;
+
+     bool icount_at_start;
+     bool handoff_seen;
+@@ -726,6 +728,30 @@
+     object_property_set_uint(aj, "buttons", mask, NULL);
+ }
+
++/* Only the opt-in USB tablet on the primary display accepts pressure.
++ * Retry mode changes on refresh if the display socket was full. */
++static void rbd_pen_mode(RetroBootDisplay *rbd)
++{
++    Object *pen = object_resolve_path("/machine/peripheral/rb-pen", NULL);
++    bool ready = pen && object_property_get_bool(pen, "pen-ready", NULL);
++    const char *event = ready ? "{\"event\":\"pen-mode\",\"ready\":true}" :
++                                "{\"event\":\"pen-mode\",\"ready\":false}";
++
++    if (ready != rbd->pen_ready &&
++        rbd_send(rbd, RBD_MSG_GUEST_EVENT, event, strlen(event), -1) > 0) {
++        rbd->pen_ready = ready;
++    }
++}
++
++static void rbd_pen(uint64_t sample)
++{
++    Object *pen = object_resolve_path("/machine/peripheral/rb-pen", NULL);
++
++    if (pen) {
++        object_property_set_uint(pen, "pen-sample", sample, NULL);
++    }
++}
++
+ static void rbd_release_all(RetroBootDisplay *rbd)
+ {
+     QemuConsole *con = rbd->dcl.con;
+@@ -742,6 +768,7 @@
+         qemu_input_event_sync();
+     }
+     rbd_gamepad(0);
++    rbd_pen(0);
+ }
+
+ /*
+@@ -898,6 +925,14 @@
+         return;
+     }
+
++    if (hdr.type == RBD_MSG_PEN) {
++        if (hdr.len == sizeof(pair) && rbd->pen_ready) {
++            memcpy(&pair, payload, sizeof(pair));
++            rbd_active(rbd);
++            rbd_pen(((uint64_t)pair.b << 32) | pair.a);
++        }
++        return;
++    }
+     if (hdr.type == RBD_MSG_POINTER_REL) {
+         if (hdr.len != sizeof(pair)) {
+             warn_report_once("retroboot: ignoring malformed relative pointer");
+@@ -1009,6 +1044,7 @@
+     if (session) {
+         pstrcpy(hello.session, sizeof(hello.session), session);
+     }
++    rbd->pen_ready = false;
+     rbd->interval_ms = RBD_REFRESH_CONNECTED_MS;
+     rbd->surface_pending = true;
+     rbd->full_damage_pending = false;
+@@ -1105,6 +1141,9 @@
+
+     graphic_hw_update(dcl->con);
+     rbd_check_clock(rbd);
++    if (rbd->fd >= 0) {
++        rbd_pen_mode(rbd);
++    }
+     rbd->drew = false;
+     rbd_flush(rbd);
+     if (rbd->drew || rbd->fd < 0) {

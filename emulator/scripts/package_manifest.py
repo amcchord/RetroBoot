@@ -21,6 +21,8 @@ manifest={'schema_version':1,'host':{'system':platform.system(),'machine':platfo
 patches = {Path(item["path"]).name for item in manifest["sources"]["retroboot_patches"]}
 if {"retroboot-display-idle-refresh.patch", "retroboot-relative-pointer.patch"} <= patches:
     manifest["features"].append("display-idle-input-wake")
+if "retroboot-hid-penpartner.patch" in patches:
+    manifest["features"].append("penpartner-1")
 if "retroboot-ati-render-texture.patch" in patches:
     manifest["features"].append("ati-render-texture-1")
 if "retroboot-cuda-idle-watchdog.patch" in patches:
