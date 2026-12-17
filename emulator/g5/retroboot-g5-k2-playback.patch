@@ -1,0 +1,58 @@
+diff --git a/hw/misc/macio/k2_sound.c b/hw/misc/macio/k2_sound.c
+index 9ebad1f..2c0f393 100644
+--- a/hw/misc/macio/k2_sound.c
++++ b/hw/misc/macio/k2_sound.c
+@@ -31,7 +31,7 @@
+ /* FIFO depth a (re)started stream waits for, and how long it waits */
+ #define K2_I2S_PREBUF_NS            (60 * 1000 * 1000)
+ #define K2_I2S_PREBUF_GIVEUP_NS     (100 * 1000 * 1000)
+-/* How far descriptor retirement may fall behind real time */
++/* Initial DMA lead, also the catch-up limit for capture. */
+ #define K2_I2S_MAX_DEBT_NS          (10 * 1000 * 1000)
+
+ static uint32_t k2_fcr1(K2SoundState *s)
+@@ -393,10 +393,20 @@ static void k2_i2s_dma_rw(DBDMA_io *io)
+     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+     int rate = k2_i2s_rate(s);
+     int frames = io->len / k2_i2s_frame_bytes(s);
++    int64_t debt = K2_I2S_MAX_DEBT_NS;
+
+     trace_k2_i2s_dma(io->is_dma_out, io->addr, io->len, rate);
+
+     if (io->is_dma_out) {
++        /*
++         * A delayed main loop can miss several output descriptors in
++         * one refresh. Recover the buffered interval before the next
++         * callback instead of losing all but 10 ms of each delay. Do
++         * not charge a new stream for a flush or a long idle interval.
++         */
++        if (d->deadline_ns && now - d->deadline_ns < K2_I2S_PREBUF_GIVEUP_NS) {
++            debt = K2_I2S_PREBUF_NS;
++        }
+         s->walk_frames += frames;
+         k2_i2s_tap_out(s, io, rate);
+     } else {
+@@ -404,16 +414,15 @@ static void k2_i2s_dma_rw(DBDMA_io *io)
+                        MEMTXATTRS_UNSPECIFIED);
+     }
+
+-    if (d->deadline_ns < now - K2_I2S_MAX_DEBT_NS) {
+-        d->deadline_ns = now - K2_I2S_MAX_DEBT_NS;
+-    }
++    d->deadline_ns = MAX(d->deadline_ns, now - debt);
+     d->deadline_ns += (int64_t)frames * NANOSECONDS_PER_SECOND / rate;
+-    if (d->deadline_ns <= now) {
+-        io->dma_end(io);
+-        return;
+-    }
++    /*
++     * dma_end starts the next command synchronously. Queue even overdue
++     * completions to bound stack use with short descriptors. A zero
++     * length command must also yield to the main loop.
++     */
+     d->pending = io;
+-    timer_mod(d->timer, d->deadline_ns);
++    timer_mod(d->timer, MAX(d->deadline_ns, now + (frames ? 1 : SCALE_US)));
+ }
+
+ /* The outstanding command completes before the channel reports stopped */

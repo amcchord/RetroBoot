@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Set PORT_OSX_NDRV_FROM to the same pinned qemu_vga.ndrv as build-osx-linux.sh,
 # or build the G4 package at its default location first.
-# Build the Power Mac G5 (linux-ppc64-g5-r5) emulator package for x86_64 Linux.
+# Build the Power Mac G5 (linux-ppc64-g5-r6) emulator package for x86_64 Linux.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 WORK="${PORT_WORK:-$ROOT/build/linux-g5}"
-PACKAGE="${PORT_PACKAGE:-$ROOT/output/linux-ppc64-g5-r5}"
+PACKAGE="${PORT_PACKAGE:-$ROOT/output/linux-ppc64-g5-r6}"
 LOCK="$ROOT/emulator/manifests/g5.lock.json"
 OPT_CFLAGS="${PORT_OPT_CFLAGS:--O2}"
 

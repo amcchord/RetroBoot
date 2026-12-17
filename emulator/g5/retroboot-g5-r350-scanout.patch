@@ -1,0 +1,254 @@
+diff --git a/hw/display/ati_r350.c b/hw/display/ati_r350.c
+index a63db42..dd42c3f 100644
+--- a/hw/display/ati_r350.c
++++ b/hw/display/ati_r350.c
+@@ -465,12 +465,13 @@ static uint32_t *ati_r350_draw_row(const ATIR350DispJob *j, int y)
+ static void ati_r350_draw_8bpp(const ATIR350DispJob *j)
+ {
+     const ATIR350Mode *mode = &j->mode;
+-    const uint8_t *src = j->vram + mode->fb_offset;
++    const uint8_t *src = j->vram + mode->fb_offset +
++                         j->first_row * mode->pitch;
+     const uint8_t (*pal)[3] = j->pal;
+     uint32_t *dst;
+     int x, y;
+
+-    for (y = 0; y < mode->height; y++) {
++    for (y = j->first_row; y < j->end_row; y++) {
+         dst = ati_r350_draw_row(j, y);
+         for (x = 0; x < mode->width; x++) {
+             uint8_t idx = src[x];
+@@ -514,13 +515,14 @@ static bool ati_r350_palette_identity(const uint8_t (*pal)[3])
+ static void ati_r350_draw_16bpp(const ATIR350DispJob *j, bool rgb565)
+ {
+     const ATIR350Mode *mode = &j->mode;
+-    const uint8_t *src = j->vram + mode->fb_offset;
++    const uint8_t *src = j->vram + mode->fb_offset +
++                         j->first_row * mode->pitch;
+     const uint8_t (*pal)[3] = j->pal;
+     bool lut = !ati_r350_palette_identity(pal);
+     uint32_t *dst;
+     int x, y;
+
+-    for (y = 0; y < mode->height; y++) {
++    for (y = j->first_row; y < j->end_row; y++) {
+         dst = ati_r350_draw_row(j, y);
+         for (x = 0; x < mode->width; x++) {
+             uint16_t pixel = ((uint16_t)src[2 * x + 1] << 8) |
+@@ -555,12 +557,13 @@ static void ati_r350_draw_16bpp(const ATIR350DispJob *j, bool rgb565)
+ static void ati_r350_draw_32bpp(const ATIR350DispJob *j)
+ {
+     const ATIR350Mode *mode = &j->mode;
+-    const uint8_t *src = j->vram + mode->fb_offset;
++    const uint8_t *src = j->vram + mode->fb_offset +
++                         j->first_row * mode->pitch;
+     const uint8_t (*pal)[3] = j->pal;
+     uint32_t *dst;
+     int x, y;
+
+-    for (y = 0; y < mode->height; y++) {
++    for (y = j->first_row; y < j->end_row; y++) {
+         dst = ati_r350_draw_row(j, y);
+         for (x = 0; x < mode->width; x++) {
+             /*
+@@ -583,12 +586,13 @@ static void ati_r350_draw_32bpp(const ATIR350DispJob *j)
+ static void ati_r350_draw_24bpp(const ATIR350DispJob *j)
+ {
+     const ATIR350Mode *mode = &j->mode;
+-    const uint8_t *src = j->vram + mode->fb_offset;
++    const uint8_t *src = j->vram + mode->fb_offset +
++                         j->first_row * mode->pitch;
+     const uint8_t (*pal)[3] = j->pal;
+     uint32_t *dst;
+     int x, y;
+
+-    for (y = 0; y < mode->height; y++) {
++    for (y = j->first_row; y < j->end_row; y++) {
+         dst = ati_r350_draw_row(j, y);
+         for (x = 0; x < mode->width; x++) {
+             /* chip-native little-endian: B,G,R in VRAM; palette RAM
+@@ -968,7 +972,7 @@ static void ati_r350_cursor_apply(ATIR350State *s);
+  * the mode, give the console a surface of its size, and say whether the
+  * picture changed. Returns false when there is nothing to show at all.
+  */
+-static bool ati_r350_refresh_prepare(ATIR350State *s, ATIR350Mode *out,
++static bool ati_r350_refresh_prepare(ATIR350State *s, ATIR350DispJob *job,
+                                      bool *out_redraw)
+ {
+     ATIR350Mode mode;
+@@ -1136,10 +1140,33 @@ static bool ati_r350_refresh_prepare(ATIR350State *s, ATIR350Mode *out,
+     if (memcmp(&s->mode, &mode, sizeof(mode)) != 0) {
+         redraw = true;
+     }
++    job->first_row = 0;
++    job->end_row = mode.height;
+     fb_len = (uint64_t)mode.pitch * mode.height;
+-    if (fb_len && (uint64_t)mode.fb_offset + fb_len <= ATI_R350_VRAM_SIZE &&
++    if (!redraw && fb_len &&
++        (uint64_t)mode.fb_offset + fb_len <= ATI_R350_VRAM_SIZE &&
+         memory_region_snapshot_get_dirty(&s->vram, snap, mode.fb_offset,
+                                          fb_len)) {
++        /*
++         * The surface still holds the preceding frame. Trim clean bands
++         * before handing the job to the worker, using this tick's snapshot
++         * only. Include pitch padding and both sides of a shared page.
++         * Mode, surface and LUT changes above always convert every row.
++         */
++        const uint32_t band = 16;
++        uint32_t bytes = band * mode.pitch;
++
++        while (job->first_row + band < job->end_row &&
++               !memory_region_snapshot_get_dirty(&s->vram, snap,
++                   mode.fb_offset + job->first_row * mode.pitch, bytes)) {
++            job->first_row += band;
++        }
++        while (job->first_row + band < job->end_row &&
++               !memory_region_snapshot_get_dirty(&s->vram, snap,
++                   mode.fb_offset + (job->end_row - band) * mode.pitch,
++                   bytes)) {
++            job->end_row -= band;
++        }
+         redraw = true;
+     }
+     g_free(snap);
+@@ -1148,7 +1175,7 @@ static bool ati_r350_refresh_prepare(ATIR350State *s, ATIR350Mode *out,
+     qatomic_set(&s->scan_fb, (uint64_t)mode.fb_offset << 32 |
+                 (fb_len <= UINT32_MAX ? fb_len : UINT32_MAX));
+     s->mode_dirty = false;
+-    *out = mode;
++    job->mode = mode;
+     *out_redraw = redraw;
+     return true;
+ }
+@@ -1202,11 +1229,10 @@ static void ati_r350_vram_peek(ATIR350State *s, const ATIR350Mode *mode)
+  * condition variable, so the main loop may wait for it with the BQL
+  * held (unrealize); it never does so on a refresh.
+  */
+-static void ati_r350_disp_post(ATIR350State *s, const ATIR350Mode *mode)
++static void ati_r350_disp_post(ATIR350State *s)
+ {
+     ATIR350DispJob *j = &s->disp_job;
+
+-    j->mode = *mode;
+     j->ds = qemu_console_surface(s->con);
+     j->vram = memory_region_get_ram_ptr(&s->vram);
+     memcpy(j->palette, s->palette, sizeof(j->palette));
+@@ -1240,7 +1266,6 @@ bool ati_r350_crtc_span(ATIR350State *s, uint32_t *lo, uint32_t *hi)
+
+ static bool ati_r350_update_async(ATIR350State *s)
+ {
+-    ATIR350Mode mode;
+     bool redraw;
+     unsigned state;
+
+@@ -1255,7 +1280,7 @@ static bool ati_r350_update_async(ATIR350State *s)
+     }
+     /* see ati_r350_update_display() */
+     ati_r350_gl_release(s, R350_GLR_SCANOUT);
+-    if (!ati_r350_refresh_prepare(s, &mode, &redraw)) {
++    if (!ati_r350_refresh_prepare(s, &s->disp_job, &redraw)) {
+         return true;
+     }
+     if (!redraw) {
+@@ -1263,8 +1288,8 @@ static bool ati_r350_update_async(ATIR350State *s)
+         return true;
+     }
+     s->force_redraw = false;
+-    ati_r350_vram_peek(s, &mode);
+-    ati_r350_disp_post(s, &mode);
++    ati_r350_vram_peek(s, &s->disp_job.mode);
++    ati_r350_disp_post(s);
+     return false;
+ }
+
+@@ -1282,9 +1307,14 @@ static void ati_r350_disp_handover(void *opaque)
+     qemu_mutex_unlock(&s->disp_lock);
+
+     if (qemu_console_surface(s->con) == s->disp_job.ds) {
++        const ATIR350DispJob *job = &s->disp_job;
++
+         s->disp_frames++;
++        s->disp_rows += job->end_row - job->first_row;
++        s->disp_rows_total += job->mode.height;
+         ati_r350_cursor_apply(s);
+-        qemu_console_update_full(s->con);
++        qemu_console_update(s->con, 0, job->first_row, job->mode.width,
++                            job->end_row - job->first_row);
+     } else {
+         s->force_redraw = true;
+     }
+@@ -1359,7 +1389,6 @@ static bool ati_r350_update_display(void *opaque)
+ {
+     ATIR350State *s = opaque;
+     ATIR350DispJob j;
+-    ATIR350Mode mode;
+     bool redraw;
+
+     if (s->disp_on) {
+@@ -1372,7 +1401,7 @@ static bool ati_r350_update_display(void *opaque)
+      * unnoticed until something else dirtied the same page.
+      */
+     ati_r350_gl_release(s, R350_GLR_SCANOUT);
+-    if (!ati_r350_refresh_prepare(s, &mode, &redraw)) {
++    if (!ati_r350_refresh_prepare(s, &j, &redraw)) {
+         return true;
+     }
+     if (!redraw) {
+@@ -1380,14 +1409,14 @@ static bool ati_r350_update_display(void *opaque)
+         return true;
+     }
+     s->force_redraw = false;
+-    ati_r350_vram_peek(s, &mode);
+-    j.mode = mode;
++    ati_r350_vram_peek(s, &j.mode);
+     j.ds = qemu_console_surface(s->con);
+     j.vram = memory_region_get_ram_ptr(&s->vram);
+     j.pal = (const uint8_t (*)[3])s->palette;
+     ati_r350_draw(&j);
+     ati_r350_cursor_apply(s);
+-    qemu_console_update_full(s->con);
++    qemu_console_update(s->con, 0, j.first_row, j.mode.width,
++                        j.end_row - j.first_row);
+
+     return true;
+ }
+@@ -6666,7 +6695,8 @@ static char *ati_r350_get_scanout(Object *obj, Error **errp)
+         "aperture swap at fb_offset: xor %u (SURFACE_CNTL=0x%08x), "
+         "force_redraw=%d\n"
+         "activity: %d/%d blocks live, longest run %d blocks at 0x%x\n"
+-        "async display: %s, frames %" PRIu64 ", deferred ticks %" PRIu64,
++        "async display: %s, frames %" PRIu64 ", deferred ticks %" PRIu64
++        ", converted rows %" PRIu64 "/%" PRIu64,
+         s->auto_fb_overriding ? "activity heuristic (CRTC overridden)"
+                               : "CRTC registers",
+         s->mode.width, s->mode.height, s->mode.bpp, s->mode.pitch,
+@@ -6681,7 +6711,8 @@ static char *ati_r350_get_scanout(Object *obj, Error **errp)
+         s->regs[R350_SURFACE_CNTL >> 2], s->force_redraw,
+         active, nblocks, best,
+         best_start < 0 ? 0 : best_start * ATI_R350_FB_SCAN_BLOCK,
+-        s->disp_on ? "on" : "off", s->disp_frames, s->disp_deferred);
++        s->disp_on ? "on" : "off", s->disp_frames, s->disp_deferred,
++        s->disp_rows, s->disp_rows_total);
+
+     return g_string_free(out, FALSE);
+ }
+diff --git a/hw/display/ati_r350_int.h b/hw/display/ati_r350_int.h
+index ddd13d7..962fd36 100644
+--- a/hw/display/ati_r350_int.h
++++ b/hw/display/ati_r350_int.h
+@@ -321,6 +321,7 @@ typedef struct ATIR350Mode {
+  */
+ typedef struct ATIR350DispJob {
+     ATIR350Mode mode;
++    uint32_t first_row, end_row;
+     struct DisplaySurface *ds;
+     const uint8_t *vram;
+     const uint8_t (*pal)[3];    /* palette, or the device's own */
+@@ -415,6 +416,7 @@ struct ATIR350State {
+     bool disp_tick_missed;
+     ATIR350DispJob disp_job;
+     uint64_t disp_frames, disp_deferred;
++    uint64_t disp_rows, disp_rows_total;
+     /* R300 memory-controller indirect register file (MC_IND_INDEX/DATA) */
+     uint32_t mc_ind[256];
+     /*
