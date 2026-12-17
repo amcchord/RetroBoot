@@ -1620,6 +1620,8 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("installer-done.png", installer.Done(ip).doc()),
             ("pi45-first-setup.png", welcome_doc),
             ("oobe-choose-system.png", choose_doc),
+            ("oobe-startup-system.png", c.RpiOobeStartupMac(p, back=None).doc()),
+            ("oobe-mac-installed.png", c.Installed(p, d9.name).doc()),
             ("oobe-g5-tiger.png", g5_doc),
             ("oobe-pippin-wizard.png", pip_wiz_doc),
             ("pippin-game-chooser.png", pip_chooser_doc),
@@ -1676,7 +1678,7 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
+GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "editions", "installed", "restart", "erase")
 
 
 async def generate_group_e_docs(doc_dir: Path) -> None:
@@ -1686,7 +1688,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     sys.path[:0] = [str(WORKTREE / "hostd"), str(WORKTREE / "hostd" / "tests")]
     from test_310_panel import _FakeApp, _FakeMachine
-    from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
+    from retroboot.panel.controller import DisplaySound, Installed, Panel, Printers, RetroBootWindow
     import helpers
     from test_310_panel import PUBLIC_CATALOG, _FakeCatalogs
     from retroboot.catalog import validate_catalog
@@ -1722,6 +1724,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     await helpers.wait_for(lambda: not editions.loading)
     screens = {
         "editions": editions,
+        "installed": Installed(panel, machine.id),
         "dialog": home,
         "display": DisplaySound(panel),
         "sound": DisplaySound(panel, page="sound"),
@@ -1802,6 +1805,8 @@ def verify_all(include_windows: bool = True) -> None:
             "installer-done.png",
             "pi45-first-setup.png",
             "oobe-choose-system.png",
+            "oobe-startup-system.png",
+            "oobe-mac-installed.png",
             "oobe-g5-tiger.png",
             "oobe-pippin-wizard.png",
             "pippin-game-chooser.png",

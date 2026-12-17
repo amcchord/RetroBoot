@@ -27,6 +27,16 @@ For Mac OS X 10.4 Tiger on a compatible PC, review **Power Mac Hardware & Graphi
 
 <img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac hardware and graphics options for Tiger">
 
+### Start the installed system
+
+If setup lists several disks, highlight the one you want. **Start Mac OS** or **Start Windows** starts the highlighted disk and saves it as your startup disk. You can change it later in **Startup Disk**.
+
+<img src="../images/manual/oobe-startup-system.png" width="540" alt="Startup system list with Mac OS 9.2.2 selected">
+
+If you see an installation confirmation, check the system name. Press **Return** to start that system or choose **More Setup…** to open the RetroBoot panel without starting it.
+
+<img src="../images/manual/oobe-mac-installed.png" width="464" alt="Mac installation confirmation with More Setup and Start Mac OS">
+
 After a download or USB import, leave **Pixel Size** on **Automatic** and the startup screen on **Best for this display** to use the main display. An imported Mac OS X disk can retain a resolution saved in **System Preferences → Displays**. [Mac OS X startup resolution](06-display-and-3d-graphics.md#mac-os-x-startup-resolution)
 
 ### Interrupted downloads

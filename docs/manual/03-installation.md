@@ -288,7 +288,7 @@ When flashing the dedicated Raspberry Pi SD images (`retroboot-7.4.0-rpi-product
 
   <img src="../images/manual/oobe-choose-system.png" width="540" alt="Mac, PC and Pippin choices">
 
-- **Raspberry Pi Zero 2 W:** Connect your keyboard and mouse through a **USB OTG adapter or powered USB hub** (and HDMI or a compatible GPIO DPI display—the Zero 2 W has no DSI port). After Network and Time Zone setup, Zero 2 W lets you choose between its preloaded clean **System 7.5.5 (v2)** and **Mac OS 8.1 (v3)** installs (or click **Download Another Mac…** to browse 68k editions such as **Mac OS 8.1 Mega Deluxe**), then starts Mac OS cleanly and skips onboarding on future boots. *(On the Zero 2 W, PowerPC and Pippin options are disabled with a clear hardware explanation, and authentic Mac OS icons are extracted locally from your 68k disk by `rbplatinum v8`.)*
+- **Raspberry Pi Zero 2 W:** Connect your keyboard and mouse through a **USB OTG adapter or powered USB hub** (and HDMI or a compatible GPIO DPI display—the Zero 2 W has no DSI port). After setting the time zone, select **System 7.5.5 (v2)** or **Mac OS 8.1 (v3)** and choose **Start Mac OS**. Use **Download a System…** to browse other editions. If you select an installed Windows disk, the button changes to **Start Windows**. *(On the Zero 2 W, PowerPC and Pippin options are disabled with a clear hardware explanation, and authentic Mac OS icons are extracted locally from your 68k disk by `rbplatinum v8`.)*
 
   <img src="../images/manual/zero2w-system755.png" width="640" alt="System 7.5.5 Finder running on the Raspberry Pi Zero 2 W image profile">
 
