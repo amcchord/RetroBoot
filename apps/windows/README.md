@@ -4,6 +4,8 @@ For Windows 3.11, 95 and 98 SE, see [wheel helper builds and image staging](whee
 
 See [Windows 3.11](win311/README.md) for the display driver, Base and Deluxe image builder, and Entertainment Packs. Stage the [3.11 idle driver](idle/README.md) on a fresh copy after the wheel helper. Windows 95 and 98 SE need no idle driver.
 
+The [Windows 98 game builder](win98/period/README.md) creates Deluxe v7 and Mega Deluxe v3 from separate, unbooted imports.
+
 The [Windows 98 SE Mega Deluxe builder](win98/mega/README.md) starts with the released Deluxe v6 disk, including its wheel helper. Skip the separate wheel staging step for this edition.
 
 ## Windows 95 and 98 Deluxe builders

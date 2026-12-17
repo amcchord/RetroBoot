@@ -20,7 +20,7 @@ Press **Tab** or **Shift+Tab** to move between controls. Use arrows to change a 
 
 - **Classic Mac & Mac OS X** opens **Download a System**. Mac OS 9.2.2 Clean is a smaller download. Mega Deluxe includes Kid Pix and games. Use **Browse all** to open a folder for another version. If space is tight, compare the space needed with the free space shown for the selected edition.
 - **USB Disk…** with Mac selected opens local import. Connect a disk with a RetroBoot `.tar.gz` archive and choose **Look Again** if necessary. A disk image or installation CD alone is not a RetroBoot archive.
-- **Classic Windows PC** opens the [Windows setup screens](14-windows-311-95-98.md). Read the software notice before choosing an edition. [Windows 3.11 Mega Deluxe](14-windows-311-95-98.md#windows-311-mega-deluxe-v3) opens a group of activities for children. Windows 98 SE also offers [Mega Deluxe for kids](14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids). The Power Mac G5 Radeon ROM is incompatible with Windows.
+- **Classic Windows PC** opens the [Windows setup screens](14-windows-311-95-98.md). Read the software notice before choosing an edition. [Windows 3.11 Mega Deluxe](14-windows-311-95-98.md#windows-311-mega-deluxe-v3) opens a group of activities for children. Windows 98 SE Deluxe v7 includes [Windows games](14-windows-311-95-98.md#windows-98-game-folders). For the same games in **Kids**, choose [Mega Deluxe for kids](14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids). The Power Mac G5 Radeon ROM is incompatible with Windows.
 - **Apple / Bandai Pippin** opens [Pippin setup](13-apple-bandai-pippin.md) for the startup ROM, controllers, games and console settings.
 
 For Mac OS X 10.4 Tiger on a compatible PC, review **Power Mac Hardware & Graphics**. The G5 and Radeon option may require an additional ROM. Follow the prompts for software you have the right to use. Standard VGA is also available.
@@ -58,8 +58,8 @@ The icon grid adapts automatically to your hardware capabilities (up to 12 items
 | **Bluetooth** | When BT adapter exists | Features RetroBoot's new royal-blue Apple Platinum **Bluetooth** icon (`rbplatinum 9`). Turn the Bluetooth radio on/off (**Use Bluetooth**), scan and pair keyboards, mice, trackpads, and game controllers, view battery levels, **Forget…** pairings, and toggle **Offer to pair a keyboard when none is connected**. |
 | **Download a System** or **Install Windows** | Always | Browse and download from the **OS-grouped Mac & Windows library** (`Mac OS 9`, `Mac OS 8`, `System 7`, `System 6`, `Early Macs (System 1–5)`, `Mac OS X`, `Windows 98`, `Windows 95`, `Windows 3.11`, plus **Apple / Bandai Pippin**), manage custom HTTPS **Image Servers…**, or import `.tar.gz` archives **From a USB Disk…**. |
 | **Software Update** | Always | Check for signed over-the-air `.rbu` updates from RetroBoot's public feed or a custom server (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W), install `.rbu` bundles from USB, run **Clean Update** (resetting disks/settings while keeping saved Wi-Fi networks), or roll back on A/B systems. |
-| **Date & Time** | Always | Set the guest time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
-| **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, guest state, first video and startup timings, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
+| **Date & Time** | Always | Set the Mac OS time zone via region popup, city search, UTC offset, live local clock preview, and network geolocation **Detect**. |
+| **Diagnostics** | Always | View RetroBoot & QEMU versions, hardware model, active display mode, Mac OS state & startup timeline, network addresses, last evidence ID, and **Capture Evidence** for troubleshooting bundles. |
 | **Start Installer** | Pi cards with installer | Restarts once (`0 tryboot`) into the RetroBoot installer kept on the SD card without overwriting your system. |
 
 ### System Facts, Live CPU Meters & Action Buttons
@@ -68,7 +68,7 @@ Below the icon grid, the **RetroBoot** window displays an *About This Computer*�
 
 - **Hardware Summary:** RetroBoot version, computer model, processor name/core count, and built-in memory.
 - **Live CPU Meters (1-second refresh):**
-  - **Machine bar** shows the share of time the guest processors ran, averaged across those processors. It shows `Paused` or `Not running` when applicable.
+  - **Mac OS bar:** Shows the active Mac's emulator CPU load (or `Paused` / `Not running`).
   - **Host processor bar:** Shows total CPU usage across `All N processors` (or `Processor`).
 - **Pending Notices:** Alerts you if a staged Software Update is ready to install or if a newly selected Mac is queued to start on the next restart.
 - **Bottom Action Row:**
@@ -89,11 +89,11 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 | **RetroBoot Printer (`Color LaserWriter 12/600 PS`)** | Mac OS 9 | Provisions an LPR Desktop Printer named **`RetroBoot Printer`** (`10.0.2.2`, queue `retroboot`, `LaserWriter 8`, matching `LaserWriter Color 12/600 PS` PPD) with **AppleTalk OFF** (`printer.py`, controlled by `printer.mac_auto_setup`). Preserves any user-created Desktop Printer untouched. |
 | **AirPort Software Base Station Disabled on Ethernet** | Mac OS 9 | Moves `System Folder:Extensions:AirPort AP` (1.3) to `Extensions (Disabled)` when using Ethernet (`basestation.py`), avoiding ~0.8–1.6 vCPU seconds of post-Finder startup work; automatically restores it if you switch to the emulated AirPort card. |
 | **AppleTalk Inactive** | Mac OS 7.5.5–9.2.2 | Configures AppleTalk Preferences as inactive (`appletalk.py` / `prep68k.py`) unless you customized it, saving ~5 seconds of AARP/ZIP/NBP probing at every startup. |
-| **Virtual Memory Off** | System 7.1–Mac OS 9.2.2 | Leave Virtual Memory off for predictable performance. On the Quadra, RetroBoot checks this setting and RetroBoot Idle stays inactive if it is on. |
+| **Virtual Memory Off** | Mac OS 7.5.5–9.2.2 | Keeps Virtual Memory off for deterministic emulation performance and clean idle behavior (`prep68k.py` checks `'vm  ' 0` before installing `rbidle`). |
 | **Time Synchronizer & City Seeding** | Mac OS 9 | Reads the guest's `loc#` city table (`macloc.py`) and passes `-prom-env retroboot-location=...` at each boot (`macclock.py`) so Mac OS 9.2.2 Time Synchronizer matches your zone without stalling Restart/Shut Down for ~100 s. |
 | **USB Overdrive 1.4** | Mac OS 8.5–9.2.2 | Preinstalled and registered on prepared OS 9 disks (`usboverdrive.py`): maps right-click to Control-click, scroll wheel to 3 lines/notch, and middle-click to Command-click when QEMU's `usb-mouse` is attached. |
 | **`rbdisplay` (`RetroBoot Display`)** | Mac OS 9 | Installs `RetroBoot Display` and ` RetroBoot Display Startup` in `Extensions` (`ati.py`) so ATI Radeon boots switch automatically from 640×480 to your configured RetroBoot resolution during the extension parade. |
-| **`rbidle` (`RetroBoot Idle`)** | Quadra 800 (7.1–8.1) | Installs or updates `RetroBoot Idle` to version 1.2 (`INIT`/`RBid`) in `Extensions` to let the guest CPU sleep between interrupts. If preparation previously ran without the extension bundle, RetroBoot retries the next time the Mac starts with the bundle available. It respects disabled extensions and requires Virtual Memory to be off. |
+| **`rbidle` (`RetroBoot Idle`)** | 68k (7.5.5–8.1) | Installs `RetroBoot Idle` (`INIT`/`RBid`) in `Extensions` to let the guest CPU sleep between interrupts. If preparation previously ran without the extension bundle, RetroBoot retries the next time the Mac starts with the bundle available. It respects disabled extensions and requires Virtual Memory to be off. |
 | **Clean Boot, Awake & DHCP** | Mac OS 7.5.5–9.2.2 | Disables General Controls' improper-shutdown dialog (`'Smrt'` bit `0x40` + removes `Shutdown Check` on 68k), sets Energy Saver desktop (`-300`) and portable (`-360`) sleep timers to **Never**, turns off Software Update's weekly auto-check (`'scpp'` bit `0x8000` so dead Apple servers don't hang Shut Down), and configures TCP/IP for DHCP on `Ethernet` or `AirPort` (preserving custom user configs). |
 | **Control Strip Place** | Mac OS 8.1 (Control Strip 1.4.1) & Mac OS 9 | Before each start, moves the Control Strip's saved place to fit the Mac screen Mac OS will start with (`controlstrip.py`), so a strip on the bottom edge stays on the bottom edge after the screen size changed while Mac OS was shut down. Mac OS 8.1 is covered from `5.2.1`, including `512 × 384` screens; System 7.5's Control Strip and Macs without saved Control Strip Preferences are left alone. |
 | **HFS Catalog Repair** | 68k (7.5.5–8.1) | Clears catalog flags Mac OS never uses from files RetroBoot writes to the HFS disk (`prep68k.py`), so Disk First Aid reports no catalog errors and Apple's installers don't warn about the startup disk. 68k Macs prepared earlier are repaired once at their next start. |
@@ -101,8 +101,6 @@ Whenever a Classic Mac disk is imported—or when a newer RetroBoot update intro
 ---
 
 ### First start on Power Mac 7500
-
-On System 7.5.5 through Mac OS 8.6, RetroBoot lets an idle Power Mac 7500 wait for interrupts. Existing Macs can use this change without a new disk. If the CPU meter stays high, close Launcher and check again after Finder settles.
 
 When HFS tools are available, RetroBoot checks and repairs the disk before registering a new **Mac OS 7.6.1** or **Mac OS 8.1** Power Mac 7500 download. For 8.1, it also clears a stale shutdown notice after the disk check and applies the system’s Energy Saver defaults. Change those settings in **Apple menu → Control Panels → Energy Saver**. This step leaves existing Macs and USB or uploaded archives alone.
 
