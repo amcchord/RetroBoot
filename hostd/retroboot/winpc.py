@@ -109,7 +109,8 @@ def profile_of(machine: "Machine | None") -> str:
 
 # Win95's image builder enumerates the network adapter before the Voodoo2.
 # Preserve the original layout for PCs that installed drivers under hostd.
-WIN95_NETWORK_FIRST = ("win-95-base-v1", "win-95-deluxe-v1", "win-95-base-v2", "win-95-base-v3", "win-95-deluxe-v2")
+WIN95_NETWORK_FIRST = ("win-95-base-v1", "win-95-deluxe-v1", "win-95-base-v2", "win-95-base-v3",
+                       "win-95-base-v4", "win-95-deluxe-v2")
 
 
 def _factory_template_id(machine: "Machine") -> str | None:
@@ -551,6 +552,7 @@ def launch_spec(machine: "Machine", argv: list[str], paths: "Paths", session: st
         "machine": machine.id,
         "family": WINPC,
         "guest_os": profile_of(machine),
+        "winpc_template": _factory_template_id(machine),
         "created": wall(),
         "argv": argv,
         "package": {"root": str(pkg_root), "verify": verify_list},

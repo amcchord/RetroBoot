@@ -1,0 +1,111 @@
+"""Runtime Windows accelerator policy, independent of this test host's KVM."""
+import os
+import stat
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import helpers
+from test_winpc import _make_win_machine, _make_x86_pkg
+from retroboot import machines, winpc_accel as accel
+from retroboot.config import Paths
+
+
+class WindowsAcceleration(unittest.TestCase):
+    def setUp(self):
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        _make_x86_pkg(root, features=[accel.FEATURE, "voodoo2"])
+        paths = Paths(root)
+        paths.ensure()
+        machine = _make_win_machine(root)
+        machine.meta["source"]["template_id"] = "win-98-deluxe-v6"
+        argv = machines.build_argv(machine, {}, paths, None, machines.LaunchOptions())
+        self.spec = machines.launch_spec(machine, argv, paths, "test", {}, "rbguest", "retroboot")
+        self.argv = argv
+        env = patch.dict(os.environ, {"RETROBOOT_WINPC_ACCEL": "auto"})
+        env.start()
+        self.addCleanup(env.stop)
+
+    @patch.object(accel, "kvm_group", return_value=992)
+    def test_default_and_idle_package(self, probe):
+        for suffix in ("", ",x-rb-irq-poll=on"):
+            argv = self.argv.copy()
+            argv[argv.index("-cpu") + 1] += suffix
+            chosen, group = accel.select(dict(self.spec, argv=argv))
+            self.assertEqual(group, 992)
+            self.assertEqual(chosen[1:5], ["-accel", "kvm", "-accel", argv[2]])
+            self.assertIn("pentium2" + suffix + ",vendor=GenuineIntel", chosen)
+            self.assertIn("voodoo2,gl=on,addr=0x3,x-ordered-fifo=on", chosen)
+            self.assertNotIn("kvm", argv)
+            self.assertIn("voodoo2,gl=on,addr=0x3", argv)
+
+    @patch.object(accel, "kvm_group", return_value=992)
+    def test_other_guests_and_nonstandard_modes_keep_original_argv(self, probe):
+        for override in (
+            dict(guest_os="win95"), dict(guest_os="win311"), dict(family="powermac"),
+            dict(winpc_template=None), dict(winpc_template="win-98-base-v1"),
+            dict(run_as=None), dict(run_as="other"),
+            dict(package=dict(self.spec["package"], verify=[])),
+            dict(argv=["/other/bin/qemu-system-i386", *self.argv[1:]]),
+            dict(argv=self.argv + ["-smp", "2"]), dict(argv=self.argv + ["-vnc", "none"]),
+            dict(argv=[x.replace("order=cd", "once=d,order=dc") for x in self.argv]),
+            dict(argv=[x.replace("pentium2", "486") for x in self.argv]),
+        ):
+            spec = dict(self.spec, **override)
+            self.assertEqual(accel.select(spec), (spec["argv"], None))
+        with patch.object(accel.winpc, "package_features", return_value=set()):
+            self.assertEqual(accel.select(self.spec), (self.argv, None))
+        with patch.dict(os.environ, {"RETROBOOT_WINPC_ACCEL": "tcg"}):
+            self.assertEqual(accel.select(self.spec), (self.argv, None))
+        probe.assert_not_called()
+
+    def test_device_and_architecture(self):
+        for flags in ("vmx", "svm"):
+            self.assertTrue(accel.physical_x86("flags : fpu " + flags))
+            self.assertFalse(accel.physical_x86("flags : hypervisor " + flags))
+        self.assertFalse(accel.physical_x86("flags : fpu"))
+        self.assertFalse(accel.physical_x86(""))
+        with patch.object(accel.platform, "system", return_value="Linux"), \
+                patch.object(accel.platform, "machine", return_value="aarch64") as arch, \
+                patch.object(accel.Path, "read_text", return_value="flags : fpu vmx"), \
+                patch.object(accel.Path, "exists", return_value=False), \
+                patch.object(accel.grp, "getgrnam", return_value=SimpleNamespace(gr_gid=992)), \
+                patch.object(accel.Path, "lstat") as device:
+            self.assertIsNone(accel.kvm_group())
+            arch.return_value = "x86_64"
+            dev = SimpleNamespace(st_gid=992, st_uid=0, st_mode=stat.S_IFCHR | 0o660)
+            device.return_value = dev
+            self.assertEqual(accel.kvm_group(), 992)
+            dev.st_gid = 991
+            self.assertIsNone(accel.kvm_group())
+            device.side_effect = FileNotFoundError()
+            self.assertEqual(accel.select(self.spec), (self.argv, None))
+
+    @patch.object(accel, "kvm_group", return_value=992)
+    def test_kvm_access_is_limited_to_the_verified_qemu_child(self, probe):
+        import asyncio
+        from unittest.mock import AsyncMock, Mock
+        from retroboot import launcher
+
+        for verify, extra, expect_kvm in ((True, [], True), (False, [], False),
+                                          (True, ["-no-reboot"], False)):
+            run = launcher.Launcher(self.spec, Mock(), verify=verify)
+            run._user = lambda: (SimpleNamespace(pw_uid=988, pw_gid=988), [29, 44])
+            run._prepare_paths = Mock()
+            run._developer_extra_args = lambda: extra
+            audio_groups = []
+
+            async def audio(spec, env, credentials):
+                audio_groups.extend(credentials["extra_groups"])
+                return ["-vnc", "unix:audio,audiodev=snd0"]
+
+            spawn = AsyncMock(side_effect=OSError("stop at spawn"))
+            with patch.object(launcher, "guest_audio_args", audio), \
+                    patch.object(asyncio, "create_subprocess_exec", spawn):
+                self.assertEqual(asyncio.run(run.run()), 1)
+            self.assertEqual(audio_groups, [29, 44])
+            args, kwargs = spawn.call_args
+            self.assertEqual(992 in kwargs["extra_groups"], expect_kvm)
+            self.assertEqual("kvm" in args, expect_kvm)
+            self.assertIn("unix:audio,audiodev=snd0", args)
