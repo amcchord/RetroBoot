@@ -49,6 +49,10 @@ Open **Screen** in a browser that was paired before startup. Choose **Recovery�
 
 On a disk with the RetroBoot display driver, press **Ctrl+Alt+Delete** and open **Display & Sound → Monitor**. Choose **640 × 480** and restart Windows. You can also use **Display & Input** in a paired browser. If a previous startup never reached its requested size, RetroBoot tries VGA on the next start. A temporary VGA start leaves the saved size unchanged. For an older disk without the desktop list, use Windows Setup.
 
+### Windows shows 100% at the desktop
+
+Check [Windows CPU use](14-windows-311-95-98.md#checking-windows-cpu-use) in **Speed Limit**. A screen saver or game can keep running even when you are not using the keyboard. Dismiss the screen saver and close the game before checking again. Windows 98 SE can also keep a single processor busy while waiting for an interrupt. The updated PC emulator reduces that polling on existing disks. Keep the Windows 3.11 idle driver off Windows 95 and 98.
+
 ### Windows 98 shows a blinking cursor after sitting idle
 
 On older versions, Windows 98 SE can enter standby and fail to wake. If you can still use Windows, save your work and install RetroBoot 7.1.3 or later from **Software Update**. On a frozen desktop, press **Ctrl+Alt+Delete** to open RetroBoot. Try a normal restart first. Force Restart can lose unsaved changes.
