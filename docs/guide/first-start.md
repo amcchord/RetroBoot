@@ -40,6 +40,7 @@ Everything you chose in the installer or in RetroBoot Setup can be changed later
 
 | Icon | What it controls |
 | --- | --- |
+| **Save States** | On a Quadra 800, [save a game and resume it later](../manual/05-everyday-use-and-peripherals.md#save-and-restore-a-game) |
 | **Startup Disk** | Pick the default Mac or Pippin console, manage [checkpoints](../manual/11-updates-recovery-and-troubleshooting.md#checkpoints--disk-safety) (including **Fresh Install**), configure G5 / Pippin **Options…**, create blank disks, or boot from a CD/ISO |
 | **Download a System** | Download any of the 24 Macs, add custom [image servers](image-servers.md), or import from USB |
 | **Software Update** | Check for signed over-the-air updates (PC, Raspberry Pi 4/5, and 4-part MBR Pi Zero 2 W) or install `.rbu` bundles from USB |

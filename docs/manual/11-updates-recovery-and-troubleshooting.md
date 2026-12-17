@@ -154,7 +154,7 @@ A changed session, update or erase choice invalidates an open confirmation. Reop
 
 ## Clean Update (3.3.0+)
 
-**Clean Update deletes every installed machine**, including Windows, Mac and Pippin disks. It also removes checkpoints, shared files, settings and browser pairings. RetroBoot keeps saved Wi-Fi networks and returns to Setup. Older versions may refer only to Macs in this warning. Leave **Clean Update** unchecked to keep your machines and data.
+**Clean Update deletes every installed machine**, including Windows, Mac and Pippin disks. It also removes checkpoints, saved states, shared files, settings and browser pairings. RetroBoot keeps saved Wi-Fi networks and returns to Setup. Older versions may refer only to Macs in this warning. Leave **Clean Update** unchecked to keep your machines and data.
 
 Back up important files to another device before erasing. In **Software Update**, select **Clean Update** before downloading or restarting. For a staged update, changing the checkbox saves that choice for the local panel and paired browsers. Check it again before confirming. To reinstall the current version, choose **Clean Update (version)…**. Confirm with **Erase and Update** only if you want to start over.
 
@@ -191,6 +191,14 @@ RetroBoot protects your Mac OS disks with zero-copy XFS reflinks and automatic p
   3. **Startup Disk…** (to switch to another Mac)
 
 ---
+
+## Save state recovery
+
+- **Mac OS is busy.** Quit the game and close any dialogs. In *Spectre Supreme*, you may need to press **Command+Q** twice to return to Finder. Try **Restore State…** again. A forced stop leaves the disk unclean. Start the Mac normally and shut down cleanly first.
+- **Not enough space.** Allow room for memory and a disk copy during a save, and for the saved disk plus a checkpoint of the current disk during restore. Each restore keeps a separate **Before Restore State** checkpoint. Review old checkpoints before deleting any.
+- **Incompatible state.** Use the original Mac, ROM, emulator build, RAM, display, input and network settings. Eject discs, disconnect additional drives and turn off Shared volume. Save progress inside the game before updating RetroBoot. A new emulator build can make the state unusable.
+- **Interrupted save or restore.** Start the Mac normally. An unfinished save does not replace a completed one. If a restore stops during startup, RetroBoot checks for an unfinished disk exchange before starting that Mac again. To return to your previous files after a successful restore, use **Startup Disk → Checkpoints…** and choose the corresponding **Before Restore State**.
+- **Privacy.** A state includes everything in Mac memory, which may contain passwords or open documents. Keep it on your computer. Use **Save States → Delete…** when you no longer need it.
 
 ## Recovery & Diagnostics
 

@@ -709,6 +709,8 @@ class RetroBootWindow(Screen):
                 *battery,
                 ui.row("network", "Network & Web Access", self._network_summary(), "network"),
                 ui.row("printers", "Printers…", self._printer_summary(), "printer")]
+        if getattr(self.app.supervisor.active_machine(), "quadra", False):
+            rows.insert(1, ui.row("states", "Save States", "Save or resume a running Mac", "disk"))
         if webproxy and webproxy.available():
             rows.append(ui.row("webhelper", "Modern Web Helper", self._webhelper_summary(), "web"))
         if self.app.bluetooth.capable():
@@ -854,6 +856,10 @@ class RetroBootWindow(Screen):
         self.selected = None
         if pane == "disk":
             await p.show(StartupDisk(p, back=p.show_recovery))
+        elif pane == "states":
+            m = self.app.supervisor.active_machine()
+            if m and m.quadra:
+                await p.show(SaveStates(p, m))
         elif pane == "usb":
             from .usb import UsbDevices
             await UsbDevices(p, back=p.show_recovery).load()
@@ -917,7 +923,7 @@ class RetroBootWindow(Screen):
             await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
-PANES = ("disk", "cdrom", "usb", "display", "keyboard", "speed", "battery", "network", "printers", "webhelper", "bluetooth", "download", "update",
+PANES = ("disk", "states", "cdrom", "usb", "display", "keyboard", "speed", "battery", "network", "printers", "webhelper", "bluetooth", "download", "update",
          "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 
@@ -4311,6 +4317,10 @@ class ConfirmDelete(Screen):
     def doc(self):
         n = len(self.app.checkpoints.list(self.machine.id))
         extra = f" and its {n} checkpoint{'s' if n != 1 else ''}" if n else ""
+        if self.machine.quadra:
+            from ..savestate import Slot
+            if Slot(self.app, self.machine).info():
+                extra += " and its saved state"
         return ui.alert(self.doc_id, "caution", f"Delete “{self.machine.name}”?",
                         f"Its disk{extra} will be deleted from this computer. This can't be undone.",
                         ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("delete", "Delete")))
@@ -4624,6 +4634,95 @@ class NeedsCD(Screen):
             await p.show(StartupDisk(p, back=p.show_startup_options))
         else:
             await p.show_startup_options()
+
+
+class SaveStates(Screen):
+    doc_id = "save-states"
+
+    def __init__(self, panel, machine):
+        super().__init__(panel)
+        from ..savestate import Slot
+        self.machine = machine
+        self.session = self.app.supervisor.session
+        self.info = Slot(self.app, machine).info()
+        self.confirm = None
+
+    def doc(self):
+        sup = self.app.supervisor
+        if self.confirm:
+            title, detail, button = {
+                "save": ("Replace the saved state?", "The previous game position will be lost.", "Replace"),
+                "restore": ("Restore the saved state?",
+                            "Mac OS shuts down first. Your current disk will be kept in Checkpoints "
+                            "as “Before Restore State”. Unsaved work in open applications may be lost.",
+                            "Restore State"),
+                "delete": ("Delete the saved state?", "This leaves the current disk and checkpoints in place.",
+                           "Delete"),
+                "share": ("Turn off Shared volume?",
+                          "Save your work first. Mac OS will restart. This turns off the shared folder "
+                          "for all systems. Your shared files stay on this computer.", "Turn Off and Restart"),
+            }[self.confirm]
+            return ui.alert("confirm-state", "caution", title, detail,
+                            ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("confirm", button)))
+        created = (self.info or {}).get("created")
+        when = created.replace("T", " ").split(".")[0] + " UTC" if created and created.endswith("Z") else created
+        items = [ui.facts(("Mac", self.machine.name), ("Saved", when or "No saved state"))]
+        blocked = self.app.settings.applied.get("share.enabled")
+        if blocked:
+            items += [ui.text("Save states need Shared volume turned off. Quit your game before restarting."),
+                      ui.buttons(ui.btn("share", "Turn Off Shared Volume…"))]
+        else:
+            items.append(ui.text("Save State pauses the Mac briefly to copy its disk and memory. "
+                                 "Restore State returns to that point, even after you turn off the computer."))
+        ready = sup.state == "running" and sup.mac_os_up and not sup.paused
+        items.append(ui.buttons(ui.btn("delete", "Delete…", align="left") if self.info else None,
+                                ui.btn("save", "Save State", disabled=blocked or not ready),
+                                ui.btn("restore", "Restore State…", disabled=blocked or not self.info
+                                       or (sup.active and not ready)), ui.btn("cancel", "Done", default=True)))
+        return ui.window(self.doc_id, "Save States", items, width=488)
+
+    async def action(self, id, values):
+        from ..savestate import start_job
+        p = self.panel
+        if id == "cancel":
+            if self.confirm:
+                self.confirm = None
+                await p.show(self)
+            else:
+                await p.show_recovery()
+            return
+        if self.confirm:
+            if id != "confirm":
+                return
+            id, self.confirm = self.confirm, None
+        elif id in ("restore", "delete", "share") or (id == "save" and self.info):
+            self.confirm = id
+            await p.show(self)
+            return
+        elif id != "save":
+            return
+        if id == "share":
+            settings = self.app.settings
+            if settings.pending_keys() or self.session != self.app.supervisor.session:
+                await p.message("caution", "Review pending settings before restarting.",
+                                then=p.show_recovery)
+                return
+            rev = settings.patch(settings.revision, {"share.enabled": False}, self.app.validation_context())
+            await p.start_job(lambda: self.app.apply_job(rev, True, origin="panel"),
+                              "Turning off Shared volume", self._after)
+            return
+        title = {"restore": "Restoring state", "save": "Saving state", "delete": "Deleting state"}[id]
+        await p.start_job(lambda: start_job(self.app, self.machine.id, self.session,
+                                            (self.info or {}).get("created"), id), title, self._after)
+
+    async def _after(self, job):
+        if job.state != SUCCEEDED:
+            await self.panel.message("caution", "Could not finish the operation.", job.message,
+                                     then=self.panel.show_recovery)
+        elif job.kind == "state.delete":
+            await self.panel.show(SaveStates(self.panel, self.machine))
+        else:
+            await self.panel.close()
 
 
 class ConfirmRestore(Screen):

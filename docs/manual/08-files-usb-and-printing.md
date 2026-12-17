@@ -34,6 +34,8 @@ Sidecar files, dot-prefixed staging files (`.retroboot-incoming`), and Mac OS's 
 
 ---
 
+Quadra [Save States](05-everyday-use-and-peripherals.md#save-and-restore-a-game) require **Shared volume** to be off. To use the share again, enable it in **Storage & Media** and restart Mac OS. Turn it off and restart before restoring a state.
+
 ## 8.2 Web Files Manager
 
 The **Files** page in the paired Web UI mirrors RetroBoot Share as a Finder-style list view (showing **Name**, **Date Modified**, **Size**, and **Kind**).

@@ -109,7 +109,7 @@ class M68kLock(unittest.TestCase):
         features |= {f for f, p in M68K['feature_patches'].items() if p in names}
         features |= {'classicvirtio-68k'}
         for f in ('q800', 'nubus-qfb', 'nubus-qfb-resize', 'asc-idle-silence', 'classicvirtio-68k',
-                  'display-retroboot', 'display-relative-pointer', 'q800-restart-reset',
+                  'asc-resume-volume', 'display-retroboot', 'display-relative-pointer', 'q800-restart-reset',
                   'nubus-qfb-snapshot-mode', 'nubus-qfb-placeholder-surface', 'q800-t2-hold-slow-host'):
             self.assertIn(f, features)
 

@@ -404,6 +404,36 @@ class Supervisor:
         self.session = handle.session
         st = handle.status() or {}
         self.machine = self.app.machines.get(st.get("machine"))
+        if self.machine and self.machine.quadra:
+            # The service may have restarted during a save or a deferred
+            # incoming launch. Resolve only a transaction we own.
+            from .savestate import Slot, continue_guest
+            slot = Slot(self.app, self.machine)
+            source = slot.source
+            if slot.pending.exists() or source.exists():
+                q = QMPClient(self.paths.qmp_control)
+                try:
+                    await q.connect()
+                    if slot.pending.exists():
+                        if (await q.query_status())["running"]:
+                            slot.commit()
+                        else:
+                            await handle.stop()
+                            await asyncio.wait_for(handle.wait(), 45)
+                            self.handle = None
+                            await asyncio.to_thread(slot.recover)
+                            await self.app.panel.show_stopped("The interrupted restore was cancelled.")
+                            return True
+                    elif read_json(source).get("session") == self.session:
+                        await continue_guest(q)
+                        source.unlink()
+                except (OSError, ValueError, QMPError, JobFailed):
+                    self.log.event("state_recovery_failed", session=self.session)
+                    if self.handle is None:
+                        await self.app.panel.show_stopped("Start this Mac to recover the interrupted restore.")
+                        return True
+                finally:
+                    await q.close()
         self.state = RUNNING
         self.content_seen = True
         # A guest adopted soon after its launch may still be starting up: a power key
@@ -1008,7 +1038,7 @@ class Supervisor:
         self.start_cancel = False
         return True
 
-    async def _start_locked(self, reason: str) -> bool:
+    async def _start_locked(self, reason: str, *, resume=None) -> bool:
         self.unavailable = None                    # only ever about the start being made now
         self.corrupt_disk_recovery = None
         self.manual_resize_notice = None
@@ -1017,12 +1047,24 @@ class Supervisor:
             self.log.event("guest_start_cancelled", reason=reason, why="shut down requested before launch")
             return False
         engine = getattr(self.app, "apply_engine", None)
-        if engine is not None:
+        if engine is not None and resume is None:
             try:   # restart-class changes made while Mac OS ran (e.g. Startup Disk's Use This Mac)
                 await engine.apply_pending_restart(reason)
             except Exception as exc:   # never let it stop Mac OS from starting
                 self.log.event("pending_restart_apply_failed", reason=reason, error=str(exc)[:200])
         machine = self.active_machine()
+        if resume is not None and (not machine or machine.id != resume.machine.id or not machine.quadra):
+            raise JobFailed("The startup Mac has changed.")
+        if resume is None and machine and getattr(machine, "quadra", False):
+            from .savestate import Slot
+            slot = Slot(self.app, machine)
+            try:
+                if slot.root.exists():
+                    await asyncio.to_thread(slot.before_boot)
+            except (OSError, KeyError, ValueError, JobFailed):
+                await self.app.panel.show_failure("Restore was interrupted.",
+                                                  "Check the disk and the Before Restore State checkpoint.", None)
+                return False
         problems = self.app.machines.validate(machine)
         if machine is not None:
             why = self.app.platform.machine_unavailable(machine.family)
@@ -1053,10 +1095,13 @@ class Supervisor:
         self.failure = None
         self.chime_played = False
         # A start from a CD has its own timing: it never teaches the disk's startup model.
-        await self.app.startup.on_start(reason, self.attempts, f"{machine.id}@cd" if plan["boot"] else machine.id)
+        if not resume:
+            await self.app.startup.on_start(reason, self.attempts, f"{machine.id}@cd" if plan["boot"] else machine.id)
         await self.app.show_scene("splash")
         self.app.panel.forget()
-        notice = await self.prepare_disk(machine, no_system=plan["no_system"])
+        # A resumed disk is a mounted filesystem paired with saved RAM. Never
+        # run cold-boot repair, guest preparation or PRAM edits against it.
+        notice = None if resume else await self.prepare_disk(machine, no_system=plan["no_system"])
         if notice is not None and notice.get("corrupt_disk_recovery"):
             recovery = notice["corrupt_disk_recovery"]
             noun = "Windows" if getattr(machine, "winpc", False) else "Mac OS"
@@ -1155,13 +1200,14 @@ class Supervisor:
                 if not q.package_present(self.paths):
                     raise MachineUnavailable(q.NO_PACKAGE)
                 try:
-                    await asyncio.to_thread(self.app.package_m68k.verify)
+                    state_package = await asyncio.to_thread(self.app.package_m68k.verify)
                 except MachineError as exc:
                     log.error("68k emulator package: %s", exc)
                     raise MachineUnavailable(q.BAD_PACKAGE) from None
                 ndrv = loader = None
-                prepared = await asyncio.to_thread(q.prepare, machine, self.paths.qemu_m68k_package, self.app.roms)
-                startup = await asyncio.to_thread(q.point_startup, machine, bool(boot))
+                prepared = {} if resume else await asyncio.to_thread(
+                    q.prepare, machine, self.paths.qemu_m68k_package, self.app.roms)
+                startup = None if resume else await asyncio.to_thread(q.point_startup, machine, bool(boot))
                 if prepared.get("rom") or prepared.get("pram") or startup:
                     self.log.event("quadra_prepared", machine=machine.id, rom=prepared.get("rom"),
                                    pram=prepared.get("pram"), startup_device=startup)
@@ -1244,7 +1290,7 @@ class Supervisor:
                         else:
                             await self.app.apply_engine.push_volume()
             chime_proc = None
-            if not plan["no_system"] and not winpc_m:
+            if not resume and not plan["no_system"] and not winpc_m:
                 if type(self).play_startup_chime is Supervisor.play_startup_chime:
                     chime_proc = await self._start_startup_chime(machine, audio_out=audio_out)
                 else:
@@ -1319,10 +1365,14 @@ class Supervisor:
             await self.app.panel.show_failure(f"{noun} could not start.",
                                               "RetroBoot's emulator files or machine settings are not valid.", eid)
             return False
+        if resume:
+            resume.launch(machine, argv, state_package)
         session = str(uuid.uuid4())
         spec = launch_spec(machine, argv, self.paths, session, settings,
                            self.cfg.run_as_user, self.cfg.display_backend, ndrv=ndrv, lab_qmp=lab_qmp,
                            loader=loader)
+        if quadra:
+            spec["state_package"] = state_package
         if self.cfg.display_backend == "retroboot":
             from .remote.hub import add_guest_audio
             add_guest_audio(spec, self.paths.guest_audio_sock, settings)
@@ -1423,6 +1473,28 @@ class Supervisor:
             await self.app.panel.show_failure(f"{self._guest_noun()} could not start.", "The emulator could not be started.", eid)
             return False
         self.handle = handle
+        if resume:
+            # Keep the incoming process out of normal crash retry and the
+            # startup watchdog until QEMU confirms the transfer and cont.
+            q = QMPClient(self.paths.qmp_control)
+            try:
+                await q.connect(timeout=20)
+                await resume.load(q)
+            except BaseException:
+                await handle.stop()
+                await asyncio.wait_for(handle.wait(), 45)
+                self.handle = None
+                self.state = STOPPED
+                self.exit_event.set()
+                self.app.startup.on_failed()
+                raise
+            finally:
+                await q.close()
+            self.started_seen = True
+            self.up_event.set()
+            # A resumed full-screen game may never show Finder during this session.
+            self.finder_timeout_logged = True
+            await self._sync_cpu_limit("ready")
         self._place(session, handle, audio_out)
         g = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"),
                            machine.family)
@@ -1448,11 +1520,17 @@ class Supervisor:
                        start_cd=boot["kind"] if boot else None, cd_drive=bool(plan["drive"]) or None,
                        argv_sha256=hashlib.sha256(json.dumps(argv).encode()).hexdigest()[:16],
                        **({"family": machine.family} if machine.family != POWERMAC else {}))
-        await self.app.show_scene("guest", reveal="first-content")
-        await self.app.startup.on_launched()
+        await self.app.show_scene("guest", reveal="now" if resume else "first-content")
+        if not resume:
+            await self.app.startup.on_launched()
         self._spawn(self._monitor(handle), "guest-monitor")
         self._spawn(self._qmp_session(session), "qmp-session")
-        self._arm_content_timer()
+        if resume:
+            # A game can legitimately be on a black frame. A Finder probe
+            # or the cold-boot timer must never restart a restored game.
+            self.state = RUNNING
+        else:
+            self._arm_content_timer()
         if self.boot_hold and reason == "boot":
             # Escape arrived while the launch was under way (after the disk prep check):
             # pause the new guest at once and show the boot options.
@@ -1523,6 +1601,9 @@ class Supervisor:
         from .media import MediaError
         if not self.active or self.qmp is None or not self.qmp.connected:
             raise MediaError(409, "not-supported", "Live disc changes require a running guest.")
+        holder = self.app.jobs.holder("guest") if hasattr(self.app, "jobs") else None
+        if holder and holder.kind.startswith("state."):
+            raise MediaError(409, "busy", "Wait for the save state operation to finish.")
         if self.paused:
             raise MediaError(409, "guest-paused", "Resume the guest before changing CD-ROM media.")
         try:

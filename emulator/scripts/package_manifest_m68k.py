@@ -25,6 +25,7 @@ PATCH_FEATURES = {
     'display-relative-pointer': 'retroboot-relative-pointer.patch',
     'char-socket-reconnect': 'qemu-char-socket-reconnect-yank.patch',
     'nubus-qfb-resize': 'retroboot-qfb-resize.patch',
+    'asc-resume-volume': 'retroboot-m68k-asc-resume.patch',
     'nubus-qfb-fit': 'retroboot-qfb-lengths.patch',
 }
 CLASSICMAC_FEATURES = {

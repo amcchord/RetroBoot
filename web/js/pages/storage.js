@@ -2009,6 +2009,7 @@ export function render() {
       danger: true,
       message: [
         `RetroBoot deletes this ${kindLabel}${sys} from this computer: ${what}.`,
+        ...(m.family === 'quadra800' ? ['Any saved game state for this Mac will also be deleted.'] : []),
         `This can’t be undone. Documents, applications and settings saved on this ${kindLabel}’s disk are lost. Files in the shared volume are not affected.`,
       ],
       acknowledge: `I understand that ${m.name} and the documents on it will be deleted.`,

@@ -74,6 +74,25 @@ Before sending a clean Shut Down or Restart request (from the power button, **Ct
 
 ---
 
+## Save and restore a game
+
+**Save States** keeps one position per Quadra 800 on this computer. It saves the running Mac, including its memory, disk and startup settings (PRAM). Use a single display and one internal disk. If a disc was attached at startup, eject it and restart the Mac before playing. Other Mac models, Windows, Pippin, extended desktops, extra drives, Direct USB, emulated AirPort and Voodoo2 are unsupported.
+
+The tested game is *Spectre Supreme* on Mac OS 7.5.5. Use single-player mode. A saved state cannot reconnect a network game.
+
+1. Before you play, press **Ctrl+Alt+Delete** and open **Save States**. If prompted, save any open documents and choose **Turn Off Shared Volume… → Turn Off and Restart**. This affects all systems. Your shared files stay on the computer.
+2. Start the game. At the position you want to keep, pause in the game if possible. Mac OS continues running behind the panel until the save begins.
+3. Open **Ctrl+Alt+Delete → Save States → Save State**. If a state already exists, **Replace** overwrites it. Wait for the panel to close. You can keep playing, or quit the game and shut down normally.
+4. After turning the computer back on, start the same Mac. At Finder, choose **Ctrl+Alt+Delete → Save States → Restore State…**. Save any open work before confirming. RetroBoot shuts down the current Mac, keeps its disk in **Checkpoints** as **Before Restore State**, then returns you to the saved position. You can restore the same position again.
+
+<img src="../images/manual/panel-save-states.png" width="552" alt="Save States showing the Mac, saved time, Delete, Save State and Restore State">
+
+*Local Platinum panel rendered with an example Mac and time.*
+
+**Delete…** removes the saved position. Your current disk and checkpoints stay in place. A [checkpoint](11-updates-recovery-and-troubleshooting.md#checkpoints--disk-safety) saves the disk after a clean shutdown. Restoring one starts Mac OS normally. For space, shutdown or compatibility errors, see [Save state recovery](11-updates-recovery-and-troubleshooting.md#save-state-recovery).
+
+---
+
 ## Keyboard & Mouse (`Keyboard & Mouse`)
 
 During [first start](04-first-start-and-mac-library.md), **Tab** and **Shift+Tab** move focus. Arrows select a row or edition. Press **Space** to activate the focused control. In the Platinum installer, **Return** activates the default button, including **Cancel** or **Back** on erase screens. You can leave the Command key at its default and change it later.
