@@ -38,6 +38,8 @@ flowchart LR
 
 Use **Sharp** for pixel art. RetroBoot repeats whole pixels and reuses rows when scaling up. **Fill the screen** uses the same viewport for drawing and pointer input. The Windows display readout follows the frame Windows sends, so a game can show 640×480 while the desktop is set to 1024×768. The physical monitor can stay in its current mode.
 
+On x86 PCs running Windows, RetroBoot checks the guest screen every 4 ms during input. After 120 ms without input it returns to the usual 16 ms interval. An idle desktop can refresh less often. The monitor keeps its selected refresh rate.
+
 On Windows 95 and 98, RetroBoot limits desktop requests to **2560 × 1600** in landscape and **1600 × 2560** in portrait. A stored **1×** setting on a 3840 × 2160 monitor uses **2×** for a 1920 × 1080 desktop. **Automatic** uses **4×** for a 960 × 540 desktop. These limits prevent crashes when Windows changes resolution. They leave the monitor resolution unchanged.
 
 On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. Scaling and monitor adjustments can be made while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).

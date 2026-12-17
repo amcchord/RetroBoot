@@ -78,6 +78,8 @@ Before sending a clean Shut Down or Restart request (from the power button, **Ct
 
 During [first start](04-first-start-and-mac-library.md), **Tab** and **Shift+Tab** move focus. Arrows select a row or edition. Press **Space** to activate the focused control. In the Platinum installer, **Return** activates the default button, including **Cancel** or **Back** on erase screens. You can leave the Command key at its default and change it later.
 
+On x86 PCs, RetroBoot checks for Windows screen changes more often while you move the pointer, click, type or scroll. This works with existing disks.
+
 For games that take over the mouse, move a mouse or trackpad to aim. A tap supplies a screen position. Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
 
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
