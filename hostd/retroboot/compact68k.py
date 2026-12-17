@@ -237,23 +237,23 @@ def build_argv(machine, settings: dict, paths, display: dict | None, options) ->
     # SE and Classic also calibrate delay loops against VIA timer 2. A
     # preempted vCPU can leave the count at one, leading to a divide error.
     # The shorter tick preserves their faster SCSI boot and startup sound.
-    shift = {"mac128k": 10, "mac512k": 10, "macse": 6, "macclassic": 6}.get(model)
+    # The Plus polls Finder events continuously. A 256 ns tick keeps its
+    # floppy and SCSI desktops from consuming a core while they wait.
+    shift = {"mac128k": 10, "mac512k": 10, "macplus": 8, "macse": 6, "macclassic": 6}[model]
     if model == "macclassic" and rom_disk and not machine.disk.is_file():
         # ROM-disk boot has a roughly 15 guest-second wait without a SCSI
         # disk. Keep that wait near real time on a busy host.
         shift = 9
-    accel = f"tcg,tb-size={tb}" + (",thread=single" if shift is not None else "")
     args = [
         qemu,
-        "-accel", accel,
+        "-accel", f"tcg,tb-size={tb},thread=single",
+        "-icount", f"shift={shift},align=on",
         "-M", machine_opts,
         "-m", ram_arg,
         "-bios", rom_path,
         "-L", str(share),
         "-drive", f"file={pram_path},if=mtd,format=raw",
     ]
-    if shift is not None:
-        args += ["-icount", f"shift={shift},align=on"]
 
     for idx, (key, default_name) in enumerate((("floppy", "floppy.img"), ("floppy_b", "floppy2.img"))):
         flp = ms.get(key)
