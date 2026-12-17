@@ -21,7 +21,7 @@ The [disk library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X
 
 With automatic sizing, [Mac OS X requests 1×](docs/manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution) on common displays up to 1920 × 1200.
 
-The [Windows 98 SE Mega Deluxe disk](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) adds a **Kids** folder with 26 offline activities, including seven playable demos.
+The [Windows 98 SE Mega Deluxe disk](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) has 38 offline activities in **Kids**, including seven demos. Both Deluxe editions include [LucasArts, MECC and Maxis games](docs/manual/14-windows-311-95-98.md#windows-98-game-folders).
 
 This source build supports [two displays](docs/manual/06-display-and-3d-graphics.md#two-displays). You can mirror the desktop or extend Finder on a Quadra 800 running System 7.5.5 or Mac OS 8.1.
 

@@ -16,7 +16,7 @@ Other Deluxe games remain accessible. Supervise browsing and ignore the old orde
 
 ## Use the Kids folder on Windows 98
 
-Choose [Windows 98 SE Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) in the disk library. After [installation](../manual/14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids), double-click **Start Here**. Try drawing a postcard in Paint, then type a note in WordPad. Both are under **Kids → Make Things**. The folder includes offline activities and demos. It does not limit access to the other programs on the PC.
+Choose [Windows 98 SE Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) in the disk library. After [installation](../manual/14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids), double-click **Start Here**. Try drawing a postcard in Paint, then type a note in WordPad. Both are under **Kids → Make Things**. In Mega Deluxe v3, try **Kids → MECC → The Oregon Trail**. Choose **Travel the Trail** and name your party. See the [game controls and first-run prompts](../manual/14-windows-311-95-98.md#windows-98-game-folders). It does not limit access to the other programs on the PC.
 
 ## Explore Encarta
 
@@ -24,7 +24,7 @@ Choose [Windows 98 SE Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-
 
 ## Play LEGO Island on Windows 98
 
-On **Windows 98 SE Mega Deluxe v2**, double-click **LEGO Island** on the desktop. On **Windows 98 SE Deluxe v6**, open **Games → 3dfx 3D Games → LEGO Island**. Both include the sound fix. Wait for Windows to return to the desktop before closing the PC.
+On **Windows 98 SE Mega Deluxe v3**, double-click **LEGO Island** on the desktop. On **Windows 98 SE Deluxe v7**, open **Games → 3dfx 3D Games → LEGO Island**. Both include the sound fix. Wait for Windows to return to the desktop before closing the PC.
 
 ## Keep a copy before experimenting
 

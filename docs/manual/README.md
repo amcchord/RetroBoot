@@ -52,7 +52,7 @@ flowchart LR
 | 11 | [Updates, Checkpoints & Recovery](11-updates-recovery-and-troubleshooting.md) | Signed A/B OTA updates, Pi `tryboot`, Clean Update, Fresh Install checkpoints, `fsck.hfsplus` & `fsck.fat` repair, Diagnostics GPU reporting, VirtualBox `VMSVGA`/SVGA3D FAQ, and release fixes |
 | 12 | [Complete Settings Reference](12-settings-reference.md) | Every setting in `hostd/retroboot/schema.py` (`83/83` keys, `79` standard + `4` hidden Developer Tools keys) with types, defaults, apply policies, and capability gates |
 | 13 | [Apple / Bandai Pippin Console Mode](13-apple-bandai-pippin.md) | `-M pippin` Taos hardware, 6-step OOBE wizard, Kinka 1.3 ROM, Archive.org Redump/non-Redump catalog, AppleJack + trackball mapping and button chart, Game Chooser vs Direct Boot |
-| 14 | [Windows 3.11, Windows 95 & Windows 98 PC Mode](14-windows-311-95-98.md) | `qemu-x86` (`win311`/`win95`/`win98`), Windows 3.11 desktop sizes and Entertainment Packs, Windows 98 SE Mega Deluxe for kids, BIOS POST splash, 3dfx Voodoo2 3D, ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery` APM/ACPI, `Z:` SMB1 share, SB16/ES1370 audio, Pi Zero 2 W rules, and local/Web Windows 98 theme |
+| 14 | [Windows 3.11, Windows 95 & Windows 98 PC Mode](14-windows-311-95-98.md) | `qemu-x86` (`win311`/`win95`/`win98`), Windows 3.11 desktop sizes and Entertainment Packs, Windows 98 SE game folders and Mega Deluxe for kids, BIOS POST splash, 3dfx Voodoo2 3D, ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery` APM/ACPI, `Z:` SMB1 share, SB16/ES1370 audio, Pi Zero 2 W rules, and local/Web Windows 98 theme |
 
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
