@@ -1,0 +1,48 @@
+WINDOWS CLUB
+
+Double-click a picture in Start Here. Try one at a time.
+To see another group, double-click a folder below.
+Use Window on the menu bar to find Start Here again.
+Press Alt+F4 to leave a Windows program. Save your work
+before you leave. To shut down, use File, Exit Windows
+in Program Manager.
+
+TRY THESE
+
+1. Color the barn. In Coloring Book, click a paintbrush
+   at the bottom and click inside the barn door.
+2. Find a bear. In Pictures ABC wait for OK, then type B.
+   Try another letter from A to M. Press Space to clear
+   the picture before you quit. Use the Animals row.
+3. Find the plank. In Freddi Fish, press Esc to skip
+   the cartoon. Click the board by the wreck. Can you
+   help the fish in the bowl? Press Alt+F4, then Yes.
+   The first time, let Windows finish testing the display.
+   The pattern may move for a minute or two.
+4. Play a tune. Open Studio and Lab, then Piano. Click
+   OK, pick an instrument and play Z X C V B N M.
+5. Visit the planets. Open Home Planet in Studio and Lab.
+   Choose Display, Orrery. Try Inner, then All. The clock
+   in this model uses Greenwich time.
+6. Make a postcard. Draw in Paintbrush, copy a selection
+   and paste it into Write. Type a greeting. Save as
+   C:\CLUB\MAIL.WRI. Use short names, up to eight letters.
+
+DOS GAMES
+
+In Word Rescue or Math Rescue, press Enter through the
+title cards. Use a nickname. Move with the arrow keys.
+To leave, press Esc, choose Quit and press Q.
+In Lemmings press 1 for VGA. Press Enter for the menu.
+Use F1 to play. Press Space to start the level.
+Press Esc to end a round and Esc to back out of menus.
+In Oregon Trail, choose a job and name your party.
+At the trail menu, use 3 for the map. Press Ctrl+Break
+at the trail menu to leave.
+In Prince press Space to start and Ctrl+Q to quit.
+In SimCity start a new city on Easy. Try placing a
+residential area. Choose System, Exit to leave.
+Wait for Windows before starting another program.
+
+All activities work from drive C. No disc is needed.
+Open Notes in Studio and Lab for the editions and limits.

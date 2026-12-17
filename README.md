@@ -17,7 +17,7 @@ Press the power button on a ThinkPad and watch Mac OS 9 boot straight to the Fin
 
 You can keep Mac OS 9 and Windows 98 on the same laptop. Press **Ctrl+Alt+Delete** to open RetroBoot, choose **Startup Disk** and pick what boots next. Each system keeps its own files and saved games.
 
-The [Mac library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X Tiger. You can also run [Windows 3.11, 95 and 98 SE](docs/manual/14-windows-311-95-98.md) or set up an [Apple/Bandai Pippin](docs/manual/13-apple-bandai-pippin.md).
+The [disk library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X Tiger. You can also run [Windows 3.11, 95 and 98 SE](docs/manual/14-windows-311-95-98.md) or set up an [Apple/Bandai Pippin](docs/manual/13-apple-bandai-pippin.md). [Windows 3.11 Mega Deluxe](docs/manual/14-windows-311-95-98.md#windows-311-mega-deluxe-v3) includes offline games, drawing, music and school activities.
 
 With automatic sizing, [Mac OS X requests 1×](docs/manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution) on common displays up to 1920 × 1200.
 

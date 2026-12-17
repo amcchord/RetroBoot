@@ -78,6 +78,7 @@ flowchart LR
 
 ## Windows Deluxe downloads
 
+- [Windows 3.11 Mega Deluxe v3](14-windows-311-95-98.md#windows-311-mega-deluxe-v3) opens **Start Here** in Program Manager. Choose **Read Me** for six activities and DOS exit keys.
 - **Windows 95 Deluxe v3** includes **Encarta 97**. **Windows 98 SE Deluxe v5** includes **Encarta 98**. Double-click Encarta on the desktop to read articles, play media or use MindMaze offline. [Using Encarta](14-windows-311-95-98.md#using-encarta).
 - **LEGO Island** on Windows 98 SE Deluxe v5 includes the sound fix. Open **Games → 3dfx 3D Games → LEGO Island**. If sound skips on an older disk, [install the sound update in Windows](14-windows-311-95-98.md#lego-island-sound).
 
