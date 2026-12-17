@@ -25,6 +25,8 @@ The [Windows 98 SE Mega Deluxe disk](https://mcchord.net/retroboot-downloads/#wi
 
 This source build supports [two displays](docs/manual/06-display-and-3d-graphics.md#two-displays). You can mirror the desktop or extend Finder on a Quadra 800 running System 7.5.5 or Mac OS 8.1.
 
+On a Quadra 800 with one display, this source build can [save a running game and restore it after shutdown](docs/manual/05-everyday-use-and-peripherals.md#save-and-restore-a-game). Open **Ctrl+Alt+Delete → Save States** before starting the game to check your setup.
+
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/manual/win98-deluxe-desktop.png">

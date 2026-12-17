@@ -45,11 +45,12 @@ Press **Ctrl+Alt+Delete** at any time—whether Mac OS is starting, running norm
 
 ### Control Panel Icons
 
-The icon grid adapts automatically to your hardware capabilities (up to 12 items):
+The icons depend on your hardware and startup system.
 
 | Icon | Availability | What It Controls |
 | --- | --- | --- |
 | **Startup Disk** | Always | Choose which Mac, Pippin console, or Windows PC starts next, open per-machine **Options…** (RAM, G4/G5 switch, G5 CPUs & Radeon 9800/7000/VGA, Pippin video/RAM/boot mode, or Windows PC RAM & 3dfx Voodoo2 3D), manage **Checkpoints…** (including **Fresh Install**), run **Set Up Mac, Pippin, or Windows…**, create **New Blank Disk…** (Mac OS 2–64 GB or Windows PC FAT disks), **Start Up from CD…**, eject mounted USB Share drives, and toggle **Start automatically** / **Show progress while starting**. |
+| **Save States** | Quadra 800 | [Save a running Mac or resume a game](05-everyday-use-and-peripherals.md#save-and-restore-a-game). Deleting the Mac also deletes its saved state. |
 | **Display & Sound** | Always | Four-tab control panel (`Monitor`, `Sound`, `Keyboard`, plus `Pi Display` on Raspberry Pi) with a live **Main Volume** slider and **Mute** toggle pinned at the bottom. **Apply** keeps the window open; **Close** (or **Cancel** while changes are unsaved) leaves it. |
 | **Keyboard & Mouse** | Always (`3.2.0+`) | Promoted to a top-level icon; opens the `Keyboard` tab directly for Command/Option mapping, recovery chord, pointer speed, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **Legacy mouse tracking**, live **Mouse DPI**, **Natural scrolling**, **Tap to click** (`input.tap_to_click`), **Touch gestures**, and **Touchscreen orientation** (`input.touch_transform` when a touchscreen is connected). |
 | **Network & Web Access** | Always | Connect to Wi-Fi (**Wi-Fi…**), view the Web UI address, **QR code**, 6-digit pairing code (with **New Code** regeneration), and TLS certificate SHA-256 fingerprint, toggle **Allow web management**, or jump to **Web Helper…**. |

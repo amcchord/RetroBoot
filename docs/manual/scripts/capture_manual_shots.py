@@ -1595,7 +1595,16 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         ]
         pip_buttons_doc = pippin_oobe.PippinButtonsScreen(p, back=lambda: None).doc()
 
+        # Synthetic running Quadra with a local saved position.
+        helpers.make_quadra_machine(root, "demo-755", "Mac OS 7.5.5 Deluxe", os_version="7.5.5")
+        app.supervisor.machine = app.machines.get("demo-755")
+        app.supervisor.state = "running"
+        app.supervisor.finder_seen = True
+        app.settings.applied["share.enabled"] = False
+        state_screen = c.SaveStates(p, app.supervisor.machine)
+        state_screen.info = {"created": "2026-12-17T15:08:00.000Z"}
         docs = [
+            ("panel-save-states.png", state_screen.doc()),
             ("panel-network-web-access.png", net_doc),
             ("panel-startup-disk.png", sd_doc),
             ("panel-direct-usb.png", usb.doc()),
@@ -1781,6 +1790,7 @@ def verify_all(include_windows: bool = True) -> None:
         + [name for name, _ in GROUP_A_FULL]
         + [name for name, *_ in GROUP_C_SHOTS]
         + [
+            "panel-save-states.png",
             "panel-network-web-access.png",
             "panel-startup-disk.png",
             "panel-direct-usb.png",
