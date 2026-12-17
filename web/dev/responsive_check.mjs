@@ -183,7 +183,7 @@ async function updatePrompts(cdp, check, os) {
       const clean = prompt('Restart for Clean Update…');
       return {
         mode: mode?.clean === true && mode.restart_id === 'normal',
-        shutdown: [normal, rollback, clean.text].every(t => t.includes(os + ' shuts down first') && !t.includes('Shut Down from Shut Down')),
+        shutdown: [normal, rollback, clean.text].every(t => t.includes('Any running system shuts down first') && !t.includes('Shut Down from Shut Down')),
         kept: [normal, rollback].every(t => /all machines/i.test(t) && /kept/i.test(t)),
         scope: labels.length === 2 && labels.every(l => warns(l.textContent)) && !/\bMacs\b/.test(page.innerText),
         guarded: clean.guarded && warns(clean.text) && clean.text.includes('checkpoints'),
@@ -815,19 +815,35 @@ async function run() {
 
     // Check #/display G5 Graphics card & host GPU status + AppleJack editor
     await cdp.eval(() => { location.hash = '#/display'; });
-    await cdp.waitFor(() => document.body.innerText.includes('G5 graphics card') && document.body.innerText.includes('Host GPU acceleration') && !!document.querySelector('#ctl-display-g5_graphics'));
-    const disp400 = await cdp.eval(() => ({
-      hasG5Gfx: !!document.querySelector('#ctl-display-g5_graphics'),
-      hasG5Gl: !!document.querySelector('#ctl-display-g5_gl_mode'),
-      hasG5Card: document.body.innerText.includes('G5 graphics card'),
-      hasGpuStatus: document.body.innerText.includes('AMD Radeon 890M'),
-      hasAppleJack: document.body.innerText.includes('AppleJack Pippin Controller'),
-      hasStickMode: !!document.querySelector('#ctl-input-pippin_stick_mode'),
-      ajRows: [...document.querySelectorAll('.aj-table tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent.trim())),
-      ajWide: (() => { const t = document.querySelector('.aj-table-wrap'); return t ? t.scrollWidth > t.clientWidth + 1 : null; })(),
-    }));
+    // A pending Tiger selection changes the configuration controls only.
+    // The live status should keep showing the G4 until the guest switches.
+    await cdp.waitFor(() => !!document.querySelector('#ctl-display-g5_graphics') && document.body.innerText.includes('ATI software in Mac OS'));
+    const disp400 = await cdp.eval(async () => {
+      const { store, emit } = await import('/js/store.js');
+      const active = store.status.guest;
+      const stillG4 = !document.body.innerText.includes('Host GPU acceleration');
+      try {
+        store.status.guest = { ...active, machine: 'osx104', guest_os: 'macosx-10.4', family: 'powermac-g5' };
+        emit('status', store.status);
+        return {
+          stillG4,
+          hasAcceleration: document.body.innerText.includes('Host GPU acceleration'),
+          hasG5Gfx: !!document.querySelector('#ctl-display-g5_graphics'),
+          hasG5Gl: !!document.querySelector('#ctl-display-g5_gl_mode'),
+          hasG5Card: document.body.innerText.includes('G5 graphics card'),
+          hasGpuStatus: document.body.innerText.includes('AMD Radeon 890M'),
+          hasAppleJack: document.body.innerText.includes('AppleJack Pippin Controller'),
+          hasStickMode: !!document.querySelector('#ctl-input-pippin_stick_mode'),
+          ajRows: [...document.querySelectorAll('.aj-table tbody tr')].map((tr) => [...tr.children].map((c) => c.textContent.trim())),
+          ajWide: (() => { const t = document.querySelector('.aj-table-wrap'); return t ? t.scrollWidth > t.clientWidth + 1 : null; })(),
+        };
+      } finally {
+        store.status.guest = active;
+        emit('status', store.status);
+      }
+    });
     check('4.0.0 display.js renders Power Mac G5 graphics controls, host GPU, and AppleJack controller mapping',
-      disp400.hasG5Gfx && disp400.hasG5Gl && disp400.hasG5Card && disp400.hasGpuStatus && disp400.hasAppleJack && disp400.hasStickMode,
+      disp400.stillG4 && disp400.hasAcceleration && disp400.hasG5Gfx && disp400.hasG5Gl && disp400.hasG5Card && disp400.hasGpuStatus && disp400.hasAppleJack && disp400.hasStickMode,
       JSON.stringify(disp400));
     check('#14 display.js AppleJack button chart: AppleJack -> controller -> keyboard rows',
       disp400.ajRows.length === 12 && JSON.stringify(disp400.ajRows[1]) === JSON.stringify(['Red (bottom)', 'A / Cross', 'Z'])
@@ -1083,7 +1099,7 @@ async function run() {
         hasStatusbar: !!statusbar && statusbar.textContent.includes('Windows'),
         cs,
         tc,
-        hasWinOverview: text.includes('Restart Windows') && text.includes('Shut Down Windows') && text.includes('Start menu') && text.includes('Use Windows from This Browser'),
+        hasWinOverview: text.includes('Restart Windows') && text.includes('Shut Down Windows') && text.includes('Start → Shut Down') && text.includes('Use Windows from This Browser'),
         noStaleMacOverview: !text.includes('Restart Mac OS') && !text.includes('Special menu'),
       };
     });
@@ -1250,13 +1266,13 @@ async function run() {
     const winPrintersOk = await cdp.eval(() => {
       const txt = document.body.innerText;
       return {
-        hasPreconfigured: txt.includes('RetroBoot Print to PDF') && txt.includes('RBTCP:'),
+        hasPreconfigured: txt.includes('RetroBoot Print to PDF') && txt.includes('On prepared Windows 98 SE disks'),
         noMacAutoSetup: !txt.includes('Auto-configure Mac OS 9 Desktop Printer'),
         noDpuSummary: !txt.includes('Desktop Printer Utility'),
         hasEnableLabel: txt.includes('Enable printing'),
       };
     });
-    check('7.1.0 Win98 Printers shows RetroBoot Print to PDF (RBTCP:) and hides Mac-only Desktop Printer setup',
+    check('7.1.0 Win98 Printers shows RetroBoot Print to PDF for prepared disks and hides Mac-only Desktop Printer setup',
       winPrintersOk.hasPreconfigured && winPrintersOk.noMacAutoSetup && winPrintersOk.noDpuSummary && winPrintersOk.hasEnableLabel,
       JSON.stringify(winPrintersOk));
 

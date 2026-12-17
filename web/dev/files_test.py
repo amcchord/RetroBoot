@@ -154,11 +154,16 @@ async def main(a) -> int:
             async with page.expect_response(lambda r: r.url.endswith("/api/v1/media/cd/change")
                                             and r.request.method == "POST") as mounted:
                 await dlg.locator("button[value=ok]").click()
-                await page.wait_for_selector(".copy-win")
-                title = await page.locator(".copy-win .doc-title-text").inner_text()
+                # Inspect the transient window in one browser task. It closes as
+                # soon as the mock finishes transferring these small files.
+                snapshot = await page.wait_for_function("""() => {
+                    const win = document.querySelector('.copy-win');
+                    const items = win?.querySelectorAll('.copy-item');
+                    return items?.length >= 5 && [win.querySelector('.doc-title-text').innerText, items.length];
+                }""")
+                title, count = await snapshot.json_value()
                 check("Copy to “RetroBoot Share”" in title, "the Copy window opens")
-                await page.wait_for_selector(".copy-win .copy-item >> nth=4", state="attached")
-                check(await page.locator(".copy-win .copy-item").count() == 5, "one row per dropped item")
+                check(count == 5, "one row per dropped item")
             check((await mounted.value).ok, "the running Mac accepts the disc without a restart")
             await page.wait_for_function("() => !document.querySelector('.copy-win')", timeout=20000)
             names = files_in()
@@ -234,7 +239,7 @@ async def main(a) -> int:
             await page.click(".fl-row:has-text('Album')")
             await page.click("button:has-text('Delete')")
             dlg = page.locator("dialog.dlg[open]")
-            check("can't be undone" in await dlg.inner_text(), "Delete asks first")
+            check("This permanently deletes the item." in await dlg.inner_text(), "Delete asks first")
             await dlg.locator("button[value=ok]").click()
             await page.wait_for_function("() => ![...document.querySelectorAll('.fl-row')].some(r => r.textContent.includes('Album'))")
             check("Album" not in files_in(), "...then deletes the folder")

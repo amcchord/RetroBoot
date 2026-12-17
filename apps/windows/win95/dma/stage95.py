@@ -65,6 +65,8 @@ def stage(source, output, faketime):
     if not pins or hashlib.sha256(raw).hexdigest() != pins[0]:
         raise ValueError("Unknown Windows 95 factory configuration")
     config["id"] = pins[2]
+    if config["id"] == "win-95-base-v4":
+        config["minimumAppVersion"] = "7.5.0"
     env = dict(os.environ, LD_PRELOAD=str(faketime.resolve(strict=True)),
                LC_ALL="C", TZ="UTC", FAKETIME="1999-12-01 12:00:00", MTOOLSRC="/dev/null")
     output.mkdir(mode=0o700)
