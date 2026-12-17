@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 import capture_dos
+import capture_modes
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
@@ -80,6 +81,45 @@ class LibraryTests(unittest.TestCase):
             self.assertFalse((out / "after-rv").exists())
             q.__exit__.assert_called_once()
             q.wait_exit.assert_not_called()
+
+
+class ModeTests(unittest.TestCase):
+    def test_ack_requires_the_requested_serial_after_the_request(self):
+        request = "host-resize-request 1920x1080 -> serial=2\n"
+        ack = "guest ack_serial=2 (serial=2)\n"
+        for trace in (ack + request, request + "guest ack_serial=1 (serial=2)",
+                      request + "guest ack_serial=2 (serial=3)", ack):
+            self.assertFalse(capture_modes.acknowledged(trace, "1920x1080"))
+        self.assertTrue(capture_modes.acknowledged(request + ack, "1920x1080"))
+        self.assertFalse(capture_modes.acknowledged(request + ack, "800x600"))
+
+    @patch("capture_modes.time.sleep")
+    def test_acknowledged_fallback_black_and_reverted_modes_fail(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = Mock(out=Path(tmp))
+            log = session.out / "qemu.log"
+            log.touch()
+
+            def request(*args):
+                with log.open("a") as trace:
+                    trace.write("host-resize-request 800x600 -> serial=2\n"
+                                "guest ack_serial=2 (serial=2)\n")
+
+            session.q.qmp.side_effect = request
+            good = Image.new("RGB", (800, 600), "teal")
+            good.putpixel((1, 1), (0, 0, 0))
+            good.putpixel((2, 1), (255, 255, 255))
+            fallback = good.crop((0, 0, 640, 480))
+            for first, second, passed in (
+                    (good, good, True), (good, fallback, False),
+                    (fallback, fallback, False), (Image.new("RGB", good.size), good, False)):
+                session.shot.side_effect = [first, second]
+                result = capture_modes.measure(session, "800x600")
+                self.assertTrue(result["acknowledged"])
+                self.assertEqual(result["passed"], passed)
+            session.q.qmp.side_effect = None
+            session.shot.side_effect = [good, good]
+            self.assertFalse(capture_modes.measure(session, "800x600")["passed"])
 
 
 class DesktopTests(unittest.TestCase):
