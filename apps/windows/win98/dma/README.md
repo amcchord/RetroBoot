@@ -30,6 +30,11 @@ transfer mode. No startup service repeats the change. The secondary channel,
 optical drive, BIOS, driver files, launch settings and existing user disks
 stay unchanged. Keep private disks, archives and catalog proposals out of Git.
 
+On Deluxe and Mega Deluxe, the same one-time import also removes the
+GTA2 debug value that disables sound. A zero DWORD still suppresses audio.
+The game’s volume and 3D sound preferences stay unchanged. Check the menu
+and street scene for sound after the first boot. Base has no GTA2 changes.
+
 ## Existing Windows 98 SE disks
 
 Use Device Manager or build the optional standalone utility with 32-bit

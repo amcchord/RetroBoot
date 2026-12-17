@@ -39,6 +39,14 @@ class FactoryTests(unittest.TestCase):
             br"[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\hdc\0001]",
             b'"IDEDMADRIVE0"=hex:01', b"", b""])
 
+    def test_game_editions_remove_only_the_gta2_audio_debug_flag(self):
+        self.assertEqual(stage.first_boot("win-98-base-v4"), stage.PRE_REG)
+        for edition in ("win-98-deluxe-v9", "win-98-mega-deluxe-v5"):
+            with self.subTest(edition=edition):
+                self.assertEqual(stage.first_boot(edition), stage.PRE_REG + (
+                    br"[HKEY_LOCAL_MACHINE\SOFTWARE\DMA Design Ltd\GTA2\Debug]"
+                    b'\r\n"skip_audio"=-\r\n\r\n'))
+
     def test_reject_unknown_config_wrong_edition_or_reused_id(self):
         for raw in (self.raw, b"{}", b"[]", b'{"id": []}'):
             with self.assertRaisesRegex(ValueError, "Unknown"):

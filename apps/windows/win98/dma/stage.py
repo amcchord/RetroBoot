@@ -43,6 +43,15 @@ PRE_REG = (b"REGEDIT4\r\n\r\n"
            b'\r\n"IDEDMADRIVE0"=hex:01\r\n\r\n')
 
 
+def first_boot(new_id):
+    # The stock GTA2 release treats even a zero skip_audio DWORD as
+    # enabled. Remove only that debug flag on the known game editions.
+    if new_id.startswith(("win-98-deluxe-v", "win-98-mega-deluxe-v")):
+        return (PRE_REG + br"[HKEY_LOCAL_MACHINE\SOFTWARE\DMA Design Ltd\GTA2\Debug]"
+                b'\r\n"skip_audio"=-\r\n\r\n')
+    return PRE_REG
+
+
 def prepare_config(raw, new_id):
     config = json.loads(raw)
     parent = config.get("id") if isinstance(config, dict) else None
@@ -86,8 +95,9 @@ def stage(source, output, faketime, new_id):
             raise ValueError("Expected the Windows 98 one-shot registry import")
         fat("mmd", "::/RBQA")
         target = "::/RBQA/PRE.REG"
-        fat("mcopy", "-D", "s", "-", target, data=PRE_REG)
-        if fat("mtype", target) != PRE_REG:
+        registry = first_boot(new_id)
+        fat("mcopy", "-D", "s", "-", target, data=registry)
+        if fat("mtype", target) != registry:
             raise ValueError("Registry import failed readback")
         output.mkdir(mode=0o700)
         (output / "config.json").write_bytes(config)
