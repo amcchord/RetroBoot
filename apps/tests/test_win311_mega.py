@@ -71,6 +71,16 @@ class MegaTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mega.native_icon(bytes(64))
 
+    def test_startup_reclaims_conventional_memory_without_changing_power_or_network(self):
+        cache = b"LH C:\\DOS\\SMARTDRV.EXE 2048\r\n"
+        start = b"@ECHO OFF\r\n"
+        commands = b"C:\\DOS\\RBNETCHK.COM\r\nC:\\WINDOWS\\WIN.COM\r\nC:\\DOS\\APM_OFF.COM\r\n"
+        result = mega.startup(start + cache + commands)
+        self.assertEqual(result, start + b"SET TZ=GMT0\r\n" + commands)
+        for invalid in (start + commands, start + cache * 2, cache + commands):
+            with self.assertRaisesRegex(ValueError, "startup script"):
+                mega.startup(invalid)
+
     def test_desktop_does_not_overwrite_pack_groups(self):
         self.assertEqual(set(mega.GROUPS), {14, 18, 19})
         self.assertEqual(mega.GROUPS[18][0], "Start Here")

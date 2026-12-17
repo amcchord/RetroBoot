@@ -16,7 +16,7 @@ from win311.build import Fat, items, seal
 
 BASE = "win-311-deluxe-v3"
 BASE_SHA = "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188"
-EDITION = "win-311-mega-deluxe-v2"
+EDITION = "win-311-mega-deluxe-v3"
 # Bind the edition to one canonical manifest, without exposing its private file list.
 MANIFEST_SHA = "9cc970d20f2a0dab9050ec99eff2d0996d0ce77a270afe0a03ee338d18555489"
 
@@ -263,6 +263,15 @@ def validate_media(media, lock):
     return folders, files
 
 
+def startup(auto):
+    # With PCnet loaded, Math Rescue needs the 28 KiB held by SMARTDRV.
+    cache = b"LH C:\\DOS\\SMARTDRV.EXE 2048\r\n"
+    if not auto.startswith(b"@ECHO OFF\r\n") or auto.count(cache) != 1:
+        raise ValueError("Unexpected Windows startup script")
+    # DOS reports local clock values. Use GMT for the planetarium model.
+    return auto.replace(cache, b"").replace(b"@ECHO OFF\r\n", b"@ECHO OFF\r\nSET TZ=GMT0\r\n", 1)
+
+
 def install(fat, media, lock):
     folders, files = validate_media(media, lock)
     for folder in sorted(folders | {"CLUB"}):
@@ -272,11 +281,7 @@ def install(fat, media, lock):
     for doc in ("START.TXT", "NOTES.TXT"):
         data = Path(__file__).with_name(doc).read_text(encoding="ascii")
         fat.write("CLUB/" + doc, data.replace("\n", "\r\n").encode())
-    # DOS reports local clock values. Use GMT for the planetarium model.
-    auto = fat.read("AUTOEXEC.BAT")
-    if not auto.startswith(b"@ECHO OFF\r\n"):
-        raise ValueError("Unexpected Windows startup script")
-    fat.write("AUTOEXEC.BAT", auto.replace(b"@ECHO OFF\r\n", b"@ECHO OFF\r\nSET TZ=GMT0\r\n", 1))
+    fat.write("AUTOEXEC.BAT", startup(fat.read("AUTOEXEC.BAT")))
     desktop(fat)
 
 
