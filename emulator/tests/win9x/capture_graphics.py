@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Boot a private, prepared Deluxe disk in snapshot mode and capture graphics.c."""
+"""Capture a Win9x graphics probe on a private Deluxe disk in snapshot mode."""
 import argparse
 import json
 import re
@@ -17,7 +17,7 @@ def filename(path):
     return str(path.resolve()).replace(",", ",,")
 
 
-def guest(args):
+def guest(args, trace=True):
     win98 = args.windows == "98"
     out = args.output
     q = QemuSession(args.disk, out)
@@ -27,8 +27,9 @@ def guest(args):
              "-L", str(args.support), "-bios", str(args.support / "bios-256k.bin")]
     if args.rom:
         q.cmd += ["-vga", "none", "-device", "ati-vga,id=rv,model=rv100,vgamem_mb=64,"
-                  f"addr=2,romfile={filename(args.rom)}", "-trace", "ati_cp_packet3",
-                  "-trace", "ati_3d_draw"]
+                  f"addr=2,romfile={filename(args.rom)}"]
+        if trace:
+            q.cmd += ["-trace", "ati_cp_packet3", "-trace", "ati_3d_draw"]
     else:
         q.cmd += ["-vga", "std", "-global", "VGA.vgamem_mb=32"]
     q.cmd += ["-device", "rb-display,id=rbdisp,width=1024,height=768,trace=on",
@@ -104,10 +105,14 @@ def capture(args):
                 raise ValueError(f"Mode {name} did not persist")
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+def arguments(description):
+    parser = argparse.ArgumentParser(description=description)
     for key in ("qemu", "support", "disk", "output"):
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve(), required=True)
     parser.add_argument("--windows", choices=["95", "98"], required=True)
     parser.add_argument("--rom", type=Path, help="use the experimental RV100 with this private PC ROM")
-    capture(parser.parse_args())
+    return parser
+
+
+if __name__ == "__main__":
+    capture(arguments(__doc__).parse_args())
