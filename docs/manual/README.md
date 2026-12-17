@@ -1,4 +1,4 @@
-# RetroBoot 7.4.0 User Manual
+# RetroBoot 7.5.0 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,14 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.5.0
+
+- [Windows](14-windows-311-95-98.md) shows the running system in setup, startup messages and web controls. The new 95 and 98 disks enable faster disk transfers. The 98 Deluxe and Mega Deluxe games include LucasArts, MECC and Maxis titles.
+- [Save States](05-everyday-use-and-peripherals.md) stores one position per Quadra 800. Use one internal disk, one display, no mounted disc and Shared Volume off.
+- [Pen input](05-everyday-use-and-peripherals.md) supports pressure on Mac OS 9 with a compatible Wacom driver that you supply.
+- [Laptop controls](05-everyday-use-and-peripherals.md) include browser brightness adjustment and an option for faulty battery gauges. Automatic shutdown stays on by default.
+- The [upgrade guide](../guide/upgrading.md) explains how to keep existing machines. Install new Windows disks separately.
 
 ## Changes in RetroBoot 7.4.0
 
