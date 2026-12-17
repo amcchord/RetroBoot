@@ -93,6 +93,11 @@ class X86Sources(unittest.TestCase):
             (ROOT / 'emulator/x86/include_hw_misc_rb_display.h').read_text(),
         )
 
+    def test_x87_header(self):
+        patch = (ROOT / 'emulator/patches/retroboot-x86-x87.patch').read_text()
+        self.assertEqual(patch_file(patch, 'target/i386/tcg/rb-x87.h'),
+                         (ROOT / 'emulator/x86/target_i386_tcg_rb-x87.h').read_text())
+
     def test_firmware_and_asl_contracts(self):
         sb = X86['seabios']
         self.assertEqual(sha(ROOT / sb['patch']), sb['patch_sha256'])
