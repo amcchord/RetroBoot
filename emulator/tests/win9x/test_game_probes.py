@@ -43,9 +43,35 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(library.step("1"), "1")
         self.assertEqual(library.step("ctrl-esc"), "ctrl-esc")
         self.assertEqual(library.step("wait=0.25"), 0.25)
-        for value in ("", "wait=-1", "wait=301", "wait=nan", "ctrl--x"):
+        for value in ("", "wait=-1", "wait=301", "wait=nan", "ctrl--x",
+                      "click=-1,0", "move=1", "click=0,1,2", "click=3.1,2"):
             with self.assertRaises(argparse.ArgumentTypeError):
                 library.step(value)
+
+    @patch("capture_library.time.sleep")
+    def test_pointer_tracks_mode_and_rejects_out_of_bounds(self, sleep):
+        session = Mock()
+        desktop = Image.new("RGB", (1024, 768))
+        game = Image.new("RGB", (640, 480))
+        session.shot.side_effect = [desktop, game, game, game, game, game]
+        library.action(session, 0, library.step("click=512,384"))
+        library.action(session, 1, library.step("move=160,120"))
+        session.q.mouse_click.assert_called_once_with(16384, 16384)
+        session.q.mouse_move_abs.assert_called_once_with(8192, 8192)
+        session.shot.assert_called_with("key01")
+        for coords in ("640,0", "0,480"):
+            with self.assertRaisesRegex(ValueError, "outside 640x480"):
+                library.action(session, 2, library.step("click=" + coords))
+        self.assertEqual(session.q.mouse_click.call_count, 1)
+
+    @patch("sys.argv", ["capture_library.py", "--windows", "95", "--disk", "test",
+                        "--support", ".", "--output", "out", "--qemu", "test",
+                        "--keys", "click=100,200"])
+    @patch("sys.stderr")
+    def test_relative_mouse_guest_rejected_before_disk_access(self, stderr):
+        with self.assertRaises(SystemExit):
+            library.main()
+        self.assertIn("Windows 98 USB tablet", str(stderr.write.call_args))
 
     @patch("capture_library.subprocess")
     def test_shortcut_bytes_reach_only_the_private_folder(self, sp):

@@ -54,9 +54,30 @@ def step(value):
         except ValueError:
             pass
         raise argparse.ArgumentTypeError("Wait must be between 0 and 300 seconds")
+    if re.fullmatch(r"(?:click|move)=[0-9]{1,5},[0-9]{1,5}", value):
+        return value
     if not re.fullmatch(r"[a-z0-9_]+(?:-[a-z0-9_]+)*", value):
-        raise argparse.ArgumentTypeError("Expected a key, key chord or wait=seconds")
+        raise argparse.ArgumentTypeError("Expected a key, chord, wait=seconds, click=x,y or move=x,y")
     return value
+
+
+def action(session, index, value):
+    if isinstance(value, float):
+        time.sleep(value)
+        return
+    if "=" in value:
+        kind, coords = value.split("=")
+        x, y = map(int, coords.split(","))
+        # A game can switch video modes between actions.
+        width, height = session.shot(f"before{index:02}").size
+        if not (0 <= x < width and 0 <= y < height):
+            raise ValueError(f"{value} outside {width}x{height}")
+        pointer = session.q.mouse_click if kind == "click" else session.q.mouse_move_abs
+        pointer(round(x * 32767 / width), round(y * 32767 / height))
+        time.sleep(1)
+    else:
+        session.key(*value.split("-"))
+    session.shot(f"key{index:02}")
 
 
 def capture(args, index, path):
@@ -69,12 +90,8 @@ def capture(args, index, path):
         session.run("c:\\rbgames\\" + alias(index, path))
         time.sleep(args.delay)
         session.shot("launch")
-        for n, key in enumerate(args.keys):
-            if isinstance(key, float):
-                time.sleep(key)
-            else:
-                session.key(*key.split("-"))
-                session.shot(f"key{n:02}")
+        for n, value in enumerate(args.keys):
+            action(session, n, value)
         frames = []
         for n in range(8):
             im = session.shot(f"frame{n:02}")
@@ -91,9 +108,11 @@ def main():
     parser.add_argument("--match", action="append", default=[], help="path substring, repeatable")
     parser.add_argument("--cd", type=Path, help="read-only test ISO")
     parser.add_argument("--keys", nargs="+", type=step, default=[],
-                        help="QEMU key chords or wait=seconds")
+                        help="QEMU key chords, wait=seconds or Windows 98 click=x,y and move=x,y")
     parser.add_argument("--delay", type=int, default=14, help="launch delay in seconds")
     args = parser.parse_args()
+    if args.windows != "98" and any(isinstance(v, str) and "=" in v for v in args.keys):
+        parser.error("Pointer actions require the Windows 98 USB tablet")
     if not 0 <= args.delay <= 300:
         parser.error("Use a launch delay from 0 to 300 seconds")
     listing = subprocess.check_output(["mdir", "-b", "-s", "-i", str(args.disk) + "@@1048576",
