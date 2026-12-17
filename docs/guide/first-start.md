@@ -18,6 +18,8 @@ After **Install RetroBoot Only…**, choose a system. The current installer save
 
 If the catalog fails, use **Network…** and **Try Again**. After **Stop Download**, select the same edition and choose **Resume** when available. Wait for verification and disk preparation to finish before starting the system.
 
+For Mac OS X, leave pixel size on **Automatic** to request 1× where supported. After a download or import, check the actual size in **System Preferences → Displays**. [Mac OS X startup resolution](../manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution)
+
 ## What RetroBoot does to a new Mac disk
 
 Whenever a Mac disk is imported, RetroBoot prepares it safely offline and saves a golden **"Fresh Install"** reflink checkpoint automatically:

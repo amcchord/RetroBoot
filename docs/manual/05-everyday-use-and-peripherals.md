@@ -30,7 +30,7 @@ While Linux, audio, and the emulator initialize silently underneath the checkerb
 
 - When starting a **Windows 3.11 / 95 / 98** PC (`winpc`), `rb-presenter` instead displays the **RetroBoot Modular BIOS v7.00PG** POST progress screen (`bios-post-60pct.png` / `bios-post-100pct.png` in [Chapter 14](14-windows-311-95-98.md)) while quiet SeaBIOS boots into Windows. For Windows 3.11 with the RetroBoot driver, open **Display & Sound → Monitor**, choose a desktop size and restart Windows. See [Windows desktop size](14-windows-311-95-98.md#windows-311-desktop-size).
 - To show a plain checkerboard without the progress bar on Classic Mac OS, uncheck **Show progress while Mac OS starts** in **Ctrl+Alt+Delete → Startup Disk** (`startup.progress_indicator`).
-- Mac OS X guests display Apple's own startup gray screen and spinner instead.
+- Mac OS X shows a gray screen and spinner. The desktop can change size as the display driver loads. To adjust it, open **System Preferences → Displays** in Mac OS X.
 
 ---
 

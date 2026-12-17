@@ -62,6 +62,8 @@ Because QEMU translates CPU instructions across architectures (68040, PowerPC, a
 
 ### Display & GPU
 
+**Mac OS X display size.** A 1920 × 1080 or 1920 × 1200 main display allows a 1× startup request. Higher resolutions can use whole-pixel scaling. The available desktop sizes also depend on the guest graphics driver. [See display settings](06-display-and-3d-graphics.md#mac-os-x-startup-resolution).
+
 - **2D Classic & OS X Desktop (`standard` VGA):** Works on any PC/VM graphics adapter supported by Linux KMS (`i915`, `xe`, `amdgpu`, `bochs-drm`, `virtio-gpu`, `qxl`), Raspberry Pi `vc4`/`RP1`, or Gemini `geminipda-drm`.
 - **3D Acceleration (`ati-radeon` on Power Mac G4; `ati-radeon9800` & `ati-radeon7000` on Power Mac G5):**
   - **Power Mac G4 (`ati-radeon` R100) & Power Mac G5 (`ati-radeon7000` RV100):** Require a host GPU exposing `/dev/dri/renderD*` with **hardware-accelerated OpenGL ES 3.0 via EGL surfaceless** (`libEGL.so.1` + `libGLESv2.so.2`, non-software Mesa renderer).

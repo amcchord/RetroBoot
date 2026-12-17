@@ -1212,6 +1212,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             "id": "osx-tiger",
             "name": "Mac OS X 10.4.11 Tiger",
             "os_version": "10.4.11",
+            "family": "powermac",
+            "guest_os": "macosx-10.4",
+            "nvram": "nvram.img",
             "disk": "disk.img",
             "template": {"machineFamily": "powerMacOSX", "guestOS": "macosx-10.4"},
         }))
@@ -1323,6 +1326,11 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         # 38. Display & Sound (Monitor tab)
         ds = c.DisplaySound(p, page="monitor")
         ds_doc = ds.doc()
+        app.settings.applied["machine.active"] = app.settings.desired["machine.active"] = "osx-tiger"
+        original_display = app.presenter.display
+        app.presenter.display = {**original_display, "mode": [1920, 1080, 60], "suggested_scale": 2, "scale": 2}
+        osx_display_doc = c.DisplaySound(p, page="monitor").doc()
+        app.presenter.display = original_display
         app.presenter.display["outputs"] = [
             {"connector": "Virtual-1", "role": "primary", "on": True, "mode": [1280, 800, 60]},
             {"connector": "Virtual-2", "role": "extended", "on": True, "mode": [1024, 768, 60],
@@ -1588,6 +1596,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-startup-disk.png", sd_doc),
             ("panel-direct-usb.png", usb.doc()),
             ("panel-display-sound.png", ds_doc),
+            ("panel-display-osx.png", osx_display_doc),
             ("panel-displays.png", screens_doc),
             ("panel-keyboard-mouse.png", km_doc),
             ("panel-speed-limit.png", speed_doc),
@@ -1769,6 +1778,7 @@ def verify_all(include_windows: bool = True) -> None:
             "panel-startup-disk.png",
             "panel-direct-usb.png",
             "panel-display-sound.png",
+            "panel-display-osx.png",
             "panel-keyboard-mouse.png",
             "panel-speed-limit.png",
             "panel-software-update.png",
