@@ -130,7 +130,7 @@ WINPC_ONLY = ("winpc",)
 # Keep the underlying settings across Startup Disk changes. Only the applicable
 # controls and explanatory text are exposed to the current guest.
 WINPC_HIDDEN = frozenset({
-    "audio.startup_chime", "input.swap_command_option", "input.legacy_mouse", "input.mouse_dpi",
+    "audio.startup_chime", "input.swap_command_option", "input.legacy_mouse", "input.mouse_dpi", "input.pen_pressure",
     "input.pippin_stick_mode", "input.pippin_keyboard_mode", "input.pippin_gamepad_map",
     "printer.mac_auto_setup",
 })
@@ -1111,6 +1111,9 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="input.legacy_mouse", type="bool", default=True, apply=GUEST_RESTART, group="input",
        label="Legacy mouse tracking",
        help="Let Mac OS 7, 8 or 9 track your local mouse. Takes effect when Mac OS restarts."),
+    _s(key="input.pen_pressure", type="bool", default=False, apply=GUEST_RESTART, group="input",
+       families=POWERMAC_ONLY, label="Drawing tablet pressure",
+       help="Experimental. Requires a Wacom PenPartner driver in Mac OS 9. Restart Mac OS to apply."),
     _s(key="input.mouse_dpi", type="int", default=0, range=(0, MOUSE_DPI_MAX), apply=LIVE, group="input",
        label="Mouse DPI", help="Enter your mouse's current DPI for Legacy tracking. Enter 0 for automatic."),
     _s(key="input.touch_gestures", type="bool", default=True, apply=LIVE, capability="touch", group="input",

@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 84 Keys)
+## Settings Schema Reference (All 85 Keys)
 
-The local panel and the Web UI share 84 settings keys. There are `80` standard settings and `4` hidden **Developer Tools** settings. Each setting has one of three apply policies.
+The local panel and the Web UI share 85 settings keys. There are `81` standard settings and `4` hidden **Developer Tools** settings. Each setting has one of three apply policies.
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -78,6 +78,7 @@ The Power Mac G5 uses the built-in USB controller for the keyboard and pointer. 
 | `input.recovery_chord` | Recovery keys | `"ctrl+alt+delete"` | `"ctrl+alt+delete"`, `"ctrl+alt+backspace"`, `"ctrl+alt+escape"`, `"ctrl+shift+delete"`, `"f12"`, `"f13"` (also Print Screen), `"pause"` (Pause/Break) | Live | Keys intercepted by `rb-presenter` to open the RetroBoot window (never forwarded to Mac OS). A single-key choice (`f12`, `f13`, `pause`) takes that key away from Mac OS entirely. Control-Shift-Delete and the single keys suit VM windows and desktops that keep Control-Alt. Gemini PDA defaults to `"ctrl+alt+backspace"`. An older RetroBoot reads a choice it lacks as its default. |
 | `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. Relative input retains fractional movement. |
 | `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
+| `input.pen_pressure` | Drawing tablet pressure | `false` | `true`, `false` | Mac OS Restart | Experimental on the classic Power Mac. Requires a compatible Wacom PenPartner driver and a pressure-aware app in Mac OS 9. [Setup](05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9) |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Sets the physical mouse DPI for Legacy mouse tracking. Trackpads and pointing sticks use Pointer speed. |
 | `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap (50 ms release), drag, long-press/two-finger right-click, two-finger scroll, and three-finger tap to open the RetroBoot menu. |
 | `input.touch_transform` | Touchscreen orientation | `"none"` | `"none"`, `"swap-xy"`, `"invert-x"`, `"invert-y"`, `"invert-x,invert-y"`, `"swap-xy,invert-x"`, `"swap-xy,invert-y"`, `"swap-xy,invert-x,invert-y"` | Live | Requires `touch` capability; adjusts touchscreen axes if touches land rotated or flipped relative to the display (`Standard`, `Swap X and Y`, `Flip horizontally`, `Flip vertically`, `Flip X and Y (180°)`, and rotated variants). |

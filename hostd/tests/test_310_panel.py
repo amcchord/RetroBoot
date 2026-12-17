@@ -732,6 +732,23 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertIs(panel.screen, ds)
         self.assertNotIn("Changes applied.", _all_text(ds.doc()))
 
+    async def test_drawing_tablet_on_classic_powermac(self):
+        mac = _FakeMachine("mac9", "Mac OS 9")
+        mac.family = "powermac"
+        app = _FakeApp(self.root, [mac])
+        app.settings.applied["machine.active"] = app.settings.desired["machine.active"] = mac.id
+        panel = Panel(app)
+        ds = DisplaySound(panel, page="keyboard")
+        await panel.show(ds)
+        key = "input.pen_pressure"
+        self.assertFalse(_find_id(ds.doc(), key)["value"])
+        await ds.change(key, True)
+        self.assertTrue(_find_id(ds.doc(), key)["value"])
+        mac.osx = True
+        self.assertIsNone(_find_id(ds.doc(), key))
+        mac.osx, mac.family = False, "quadra800"
+        self.assertIsNone(_find_id(ds.doc(), key))
+
     async def test_display_sound_keyboard_and_sound_controls(self):
         app = _FakeApp(self.root)
         panel = Panel(app)

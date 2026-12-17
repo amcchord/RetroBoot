@@ -510,7 +510,7 @@ checks['pmac7500']=pmac7500_contract()
 
 # New builds are verified before writing the manifest. When checking older
 # packages only require the regressions for patches they actually include.
-def check_power_mac_timing():
+def check_power_mac_devices():
     from osx_qtest import run_qtest
     tests = Path(__file__).resolve().parents[1] / 'tests'
     manifest = p / 'manifest.json'
@@ -519,6 +519,7 @@ def check_power_mac_timing():
         patches = json.loads(manifest.read_text()).get('sources', {}).get('retroboot_patches', [])
         required = {Path(entry['path']).name for entry in patches}
     for patch, script, key in (
+        ('retroboot-hid-penpartner.patch', 'qtest_penpartner.py', 'penpartner'),
         ('retroboot-adb-cuda-autopoll.patch', 'qtest_cuda_adb.py', 'cuda_delayed_reads'),
         ('retroboot-via-mac99-calibration.patch', 'qtest_oldworld_via.py', 'power_mac_boot_timers'),
         ('qemu-oldworld-idle.patch', 'qtest_oldworld_idle.py', 'pmac7500_idle'),
@@ -532,7 +533,7 @@ def check_power_mac_timing():
             raise RuntimeError(f'{script} failed\n{result.stdout}\n{result.stderr}')
         checks[key] = 'pass'
 
-check_power_mac_timing()
+check_power_mac_devices()
 
 def screamer_dma_pacing():
     """Mac OS's double-buffered sound DMA must complete one half at a time at

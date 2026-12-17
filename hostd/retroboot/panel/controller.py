@@ -3112,8 +3112,8 @@ class DisplaySound(Screen):
                      str(float(v["input.pointer_speed"]))),
             ui.popup("input.gamepad_mode", "Game controller:", gamepad_opts, str(v.get("input.gamepad_mode", "arrows"))),
             ui.columns(
-                ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]),
-                ui.checkbox("input.natural_scroll", "Natural scrolling", bool(v.get("input.natural_scroll", False))),
+                dict(ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]), width=180),
+                dict(ui.checkbox("input.natural_scroll", "Natural scrolling", bool(v.get("input.natural_scroll"))), width=145),
                 ui.checkbox("input.tap_to_click", "Tap to click", bool(v.get("input.tap_to_click", True))),
             ),
             ui.columns(
@@ -3121,6 +3121,9 @@ class DisplaySound(Screen):
                 ui.field("input.mouse_dpi", "", str(v["input.mouse_dpi"]), max_length=6, width=80),
                 ui.text("0 = automatic", "small"),
             ),
+            ui.checkbox("input.pen_pressure", "Drawing tablet pressure (requires Mac OS 9 Wacom driver)",
+                        bool(v.get("input.pen_pressure")))
+            if self._display_family() == "powermac" and not self.app.supervisor.active_machine().osx else None,
             *touch_items])]
 
     def doc(self):
@@ -3275,7 +3278,7 @@ class DisplaySound(Screen):
         if changed and id in ("display.pixel_scale", "display.win311_size", "display.guest_size", "display.scaling", "display.rotation",
                               "display.desktop", "display.second_size",
                               "display.graphics", "display.g5_graphics", "display.g5_gl_mode",
-                              "audio.enabled", "audio.output", "input.legacy_mouse"):
+                              "audio.enabled", "audio.output", "input.legacy_mouse", "input.pen_pressure"):
             await self._refresh()  # the note on how a fixed size is drawn; Rotation Lock; 3D note
 
     async def action(self, id, values):

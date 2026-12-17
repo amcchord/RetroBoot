@@ -816,6 +816,15 @@
         "target/ppc/helper.h",
         "target/ppc/translate.c"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-hid-penpartner.patch",
+      "sha256": "8b9eb1a982870d21a5966ac0ced2926c5061f84453a2ea52b28dbfad9e4d309d",
+      "purpose": "Optional PenPartner pressure reports over the private presenter connection",
+      "files": [
+        "hw/usb/dev-wacom.c",
+        "ui/retroboot.c"
+      ]
     }
   ],
   "retroboot_assets": [

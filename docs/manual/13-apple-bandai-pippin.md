@@ -102,6 +102,8 @@ In **Chooser** mode (`pippin.boot_mode = "chooser"`), RetroBoot opens the contro
 
 ## Game Controllers, AppleJack Mapping & Trackball Modes
 
+A drawing tablet controls the pointer. The Mac OS 9 pressure setting has no effect on Pippin or AppleJack controls.
+
 RetroBoot's `rb-presenter` reads up to **8** simultaneous USB and Bluetooth `evdev` game controllers (`presenter/src/gamepad.c`) and pairs BlueZ LE/Classic controllers with `UserspaceHID=true` and `ClassicBondedOnly=false` (`image/rootfs/etc/bluetooth/input.conf`) plus `input`-group permissions (`72-retroboot-gamepad.rules`). Both standard gamepads and pads with numbered buttons (Logitech Dual Action and other DirectInput pads) are read; the controller lists show only the controllers RetroBoot reads.
 
 On the Pippin, game controllers always use **AppleJack** unless `input.gamepad_mode` is **Off** (the **Arrow keys** / **WASD** choice applies to Mac OS only; **Controller Mapping…** and Web **Display & Input** show what the Pippin uses). Physical controller inputs translate directly to the Pippin **AppleJack** 18-bit ADB gamepad and trackball protocol:

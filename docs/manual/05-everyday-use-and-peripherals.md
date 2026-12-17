@@ -84,7 +84,23 @@ For games that take over the mouse, move a mouse or trackpad to aim. A tap suppl
 
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
 
-<img src="../images/manual/panel-keyboard-mouse.png" width="540" alt="Display & Sound Keyboard & Mouse tab with Command key mapping, recovery keys, gamepad mode, Legacy mouse tracking, and Mouse DPI">
+<img src="../images/manual/panel-keyboard-mouse.png" width="540" alt="Display & Sound Keyboard & Mouse tab with Command key mapping, recovery keys, gamepad mode, Legacy mouse tracking, Mouse DPI and drawing tablet pressure">
+
+### Drawing tablet pressure in Mac OS 9
+
+Pressure support is experimental. Leave **Drawing tablet pressure** off to use the pen as a pointer. Hover moves the pointer, the tip clicks, and the side buttons act as right and middle clicks.
+
+To try pressure on a Power Mac G4 running Mac OS 9, use a pen that RetroBoot detects as a drawing tablet and a drawing program with a pressure-sensitive brush.
+
+1. Install a Wacom PenPartner driver licensed for your virtual Mac. RetroBoot does not include the driver. We tested Wacom Tablet Driver 4.5.0 with simulated pen input in Mac OS 9.2.2.
+2. Open **Keyboard & Mouse** and select **Drawing tablet pressure**. In a paired browser, use **Display & Input → Keyboard and Pointer**.
+3. Choose **Apply and Restart**. After Mac OS starts, open **Apple menu → Control Panels → Wacom Tablet**. With 4.5.0, leave **Mapping** set to **Pen Mode**, **Inset Mapping Mode**, **Entire Display** and **To Fit**. Changing the tablet area can shift the pointer.
+4. Open **Tip Feel** and draw from light to firm pressure in **Draw here**. The line should widen as you press harder. Check it before lifting the pen, which clears the test area.
+5. In the drawing program, enable pressure for brush size. Try the same stroke again.
+
+The driver controls the first barrel button in pen mode. The second still sends a middle click. A USB or Bluetooth pad maps to the whole Mac screen, excluding the borders. When a RetroBoot panel is open, the pad maps to the panel. A pen display follows its physical screen. Lift the pen before switching between the Mac and RetroBoot controls.
+
+If the driver does not select tablet mode, the pen stays a pointer. If the brush stays the same size, check the driver and brush settings. To restore ordinary pen input, turn the option off and restart Mac OS. You can reconnect the tablet without restarting after the option has taken effect. Keep the tablet connected to RetroBoot and leave **Direct USB** off for that device.
 
 ### PC-to-Mac Key Mapping & Recovery Chords
 
@@ -339,6 +355,6 @@ If the brightness keys don't work, open **Display & Input → Current Display** 
 
 Unchecking **Touch gestures** turns touch into a plain single-button mouse (press, drag, release). Use **Touchscreen orientation** (`input.touch_transform`, applies live in **Keyboard & Mouse** and Web **Display & Input**) if touches land rotated or flipped relative to the display (`Standard`, `Swap X and Y`, `Flip horizontally`, `Flip vertically`, `Flip X and Y (180°)`, and rotated variants).
 
-- **Graphics Tablets & Stylus Pens (`presenter.c`, `input.c`, `libwacom-common`):** Hovering moves the Mac OS pointer accurately, touching the surface with the pen tip acts as a left-click, and pressing the pen's **barrel button** sends a right-click (Control-click contextual menu). **Indirect USB/Bluetooth graphics tablets** (such as Wacom Intuos/Bamboo, Huion, and XP-Pen pads without a built-in screen) automatically map their full pad area onto the active Mac guest rectangle (or the full RetroBoot panel when open) with no dead letterbox margins, while **direct pen displays** map 1:1 to their physical display scanout; button-only and proximity-out events never jump the pointer.
+- **Graphics tablets and pens** map to the active screen. See [Drawing tablet pressure in Mac OS 9](#drawing-tablet-pressure-in-mac-os-9) for pen buttons, pressure and driver setup.
 
 [← Previous](04-first-start-and-mac-library.md) · [Table of Contents](README.md) · [Next →](06-display-and-3d-graphics.md)

@@ -38,6 +38,7 @@
 #include "loop.h"
 #include "png.h"
 #include "proto.h"
+#include "pen.h"
 #include "pointer.h"
 #include "sample.h"
 #include "rbui.h"
@@ -269,6 +270,9 @@ struct presenter {
     int touch_transform;        /* RB_TOUCH_* axes fix (input_config touch_transform, RB_TOUCH_TRANSFORM) */
     uint32_t touch_conn;
     struct rb_timer *touch_timer;
+    bool pen_ready;
+    struct rb_pen pen;
+    uintptr_t pen_button_owner;
     unsigned pen_buttons;       /* bit b: guest/panel button b held by the pen */
     uint64_t touch_events;
     /* EDID monitor names of the outputs (touch binding), read once per connector
@@ -2884,6 +2888,7 @@ static void release_guest_input(struct presenter *p, const char *why)
     }
     p->pippin_sent_mask = 0;
     p->pen_buttons = 0;
+    p->pen = (struct rb_pen){0};
     clear_forwarded(p);
     if (any)
         rb_log("input: released held guest keys/buttons (%s)", why);
@@ -3466,6 +3471,9 @@ static void guest_disconnected(void *data, const char *reason)
 {
     struct presenter *p = data;
     desktop_changed(p);
+    p->pen_ready = false;
+    p->pen = (struct rb_pen){0};
+    p->pen_buttons = 0;
     rel_reset(p);
     p->ptr.relative_pointer = false;
     p->ptr.relative_remainder = (struct rb_pointer_delta){0};
@@ -3678,6 +3686,11 @@ static void guest_event(void *data, const char *json, size_t len)
         return;
     }
     const cJSON *event = cJSON_GetObjectItemCaseSensitive(obj, "event");
+    if (cJSON_IsString(event) && !strcmp(event->valuestring, "pen-mode")) {
+        p->pen_ready = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(obj, "ready"));
+        if (!p->pen_ready)
+            p->pen = (struct rb_pen){0};
+    }
     const cJSON *relative = cJSON_GetObjectItemCaseSensitive(obj, "relative");
     if (cJSON_IsString(event) && !strcmp(event->valuestring, "pointer-mode") && cJSON_IsBool(relative)) {
         rb_pointer_router_mode(&p->ptr, cJSON_IsTrue(relative));
@@ -4832,15 +4845,40 @@ static void pen_button(struct presenter *p, int b, bool down)
 }
 
 static void on_tablet(void *data, const struct rb_input_dev *d, bool prox, double nx, double ny, int tip,
-                      uint32_t button, int button_down)
+                      uint32_t button, int button_down, double pressure)
 {
     struct presenter *p = data;
-    if (!p->have_out || p->diag.visible)
-        return;
     p->touch_events++;
+    /* Complete a mouse drag on its original route if the driver loads
+     * partway through. The second barrel button stays a middle click. */
+    bool active = p->have_out && !p->diag.visible;
+    bool ready = active && p->pen_ready && guest_routing(p) && p->view == VIEW_GUEST &&
+                 p->layout_ok && p->guest.px && p->guest.width > 1 && p->guest.height > 1 &&
+                 !p->desktop.pixels && !(p->pen_buttons & ((1u << 0) | (1u << 2)));
+    double x = nx, y = ny;
+    if (ready && d->direct && isfinite(nx) && isfinite(ny)) {
+        int gx, gy;
+        rb_touch_transform_apply(p->touch_transform, &x, &y);
+        touch_frame_point(touch_output_for(p, d), x, y, &x, &y);
+        rb_layout_screen_to_src(&p->layout, (int)floor(x), (int)floor(y), &gx, &gy);
+        x = (double)gx / (p->guest.width - 1);
+        y = (double)gy / (p->guest.height - 1);
+    }
+    bool routed = rb_pen_sample(&p->pen, &p->guest, ready, d->identity, prox, x, y, pressure, tip,
+                                button == BTN_STYLUS ? button_down : -1);
     if (!prox) {
-        for (int b = 0; b < 3; b++)
-            pen_button(p, b, false);
+        if (p->pen_button_owner == d->identity)
+            for (int b = 0; b < 3; b++)
+                pen_button(p, b, false);
+        return;
+    }
+    if (!active || (p->pen_buttons && p->pen_button_owner != d->identity))
+        return;
+    p->pen_button_owner = d->identity;
+    if (routed) {
+        touch_input(p);
+        if (button == BTN_STYLUS2)
+            pen_button(p, 1, button_down == 1);
         return;
     }
     if (isfinite(nx) && isfinite(ny)) {

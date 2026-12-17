@@ -6,7 +6,7 @@ Sources:
     Centered setup/installer dialogs are cropped cleanly around the Platinum window
     with 44 px checkerboard margin on all 4 sides; full desktop/panel scenes are
     copied 1:1.
-  - Group C (15 images): fresh Web Management UI screenshots against an
+  - Group C (16 images): fresh Web Management UI screenshots against an
     in-process HTTPS server wrapping web/dev/mock_server.py (Apple Platinum +
     Iconfactory Copland bundle via --platinum-bundle when present), captured with
     chromium_headless_shell (or Chrome fallback).
@@ -290,7 +290,7 @@ def build_group_a() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Group C — 15 Fresh 3.4.1 Web Management UI Screenshots
+# Group C — Web Management UI Screenshots
 # ---------------------------------------------------------------------------
 
 GROUP_C_SHOTS = [
@@ -300,6 +300,7 @@ GROUP_C_SHOTS = [
     ("web-files.png", "/#/files", (1280, 860), 1, True),
     ("web-machine.png", "/#/machine", (1280, 860), 1, True),
     ("web-display.png", "/#/display", (1280, 1080), 1, True),
+    ("web-drawing-tablet.png", "/#/display", (1120, 1376), 1, True),
     ("web-sound.png", "/#/sound", (1280, 760), 1, True),
     ("web-printers.png", "/#/printers", (1280, 920), 1, True),
     ("web-storage.png", "/#/storage", (1280, 980), 1, True),

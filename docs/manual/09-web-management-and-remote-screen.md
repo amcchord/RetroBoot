@@ -75,6 +75,10 @@ On Mac OS X, compare **Guest screen** with the physical display. **RetroBoot sca
 
 <img src="../images/manual/web-display.png" width="760" alt="Web Display and Input page showing scaling, input settings, AppleJack controls, live Screen preview, Current Display, and 3D Acceleration status">
 
+For Mac OS 9 on a Power Mac G4, **Keyboard and Pointer → Drawing tablet pressure** takes effect on restart. See [driver and brush setup](05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9). The tablet must be connected to the RetroBoot computer. Drawing on the browser's **Screen** page sends ordinary pointer input.
+
+<img src="../images/manual/web-drawing-tablet.png" width="760" alt="Display and Input with Drawing tablet pressure under Keyboard and Pointer on a Power Mac">
+
 6. **Sound (`#/sound`)** — Master volume (`0–100`), mute toggle, **Startup chime** style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), sound output device selector (supporting both hardware mixers and ALSA `softvol`), and **Test Sound**.
 
 When Windows 98 is active, **Sound** also offers **Copy Sound Update to Z:**. Follow [LEGO Island sound](14-windows-311-95-98.md#lego-island-sound) to run the installer in Windows.
