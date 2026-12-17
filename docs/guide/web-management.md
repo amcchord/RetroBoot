@@ -82,6 +82,8 @@ When RetroBoot decides Mac OS is frozen, the page says **Needs attention** and s
 
 <img src="../images/manual/web-storage.png" width="760" alt="Storage & Media lists both installed Macs and the available catalog images">
 
+For a Windows test disk prepared for Radeon, use **Mac & Hardware ROMs → Windows PC (95 and 98 SE)**. See [Windows Radeon 7000 PC video BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) for the download notice and file requirements.
+
 ## Settings, and Apply and Restart
 
 <img src="../images/manual/web-machine.png" width="760" alt="Machine & Startup: Startup machine, Memory, Processor, CPU speed limit, Startup speed, Date & Time with Time zone and Show the battery in Mac OS, Startup with Start Mac OS automatically and Show startup progress">

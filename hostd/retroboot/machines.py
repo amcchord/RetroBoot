@@ -164,6 +164,7 @@ def validate_extra_disks(meta: Any, machine_dir: Path | None = None) -> list[str
         boot_disk, "machine.json", "state.json", "nvram.img", "pram.img",
         "floppy.img", "floppy2.img", ROM_FILE, "MacROM.rom", "pmac-7500.rom",
         "pippin.rom", "kinka13.rom", "bootrom.bin", "ati-radeon-9800.rom", "ati-radeon-7000.rom",
+        "ati-radeon-7000-pc.rom",
     }
     boot_resolved = None
     if machine_dir is not None:

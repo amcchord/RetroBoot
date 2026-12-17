@@ -224,7 +224,7 @@ Select the target drive (`>= 8 GiB`). The installer's own boot stick, read-only 
 
 - Open **Browse all** and use **OS Version** to see more choices. The first different system you select replaces the untouched suggestion. Further selections add systems. Choose **Starts first** if you select more than one.
 - Connect a USB disk with a RetroBoot `.tar.gz` archive, or use **Image Servers…** for an additional catalog. If the catalog cannot load, check the connection and choose **Check Again**.
-- If the selection includes a Windows download, review the software license notice and confirm you have the right to use the selected software. **Back** returns to the list and keeps the selection.
+- If the selection includes a Windows download, review the software license notice and confirm you have the right to use the selected software. **Back** returns to the list and keeps the selection. The Windows editions in the installer use built-in VGA firmware. They need no Radeon ROM.
 - **Mac OS X 10.4 Tiger (`Power Mac G5` + `ATI Radeon 9800`):** Selecting a Mac OS X **10.4 Tiger** edition in the installer opens RetroBoot's **Power Mac Hardware & Graphics** selector (`g5_oobe.py`), recommending **Power Mac G5 (`PowerMac7,3`, 2 CPUs, 2048 MB RAM)** and **ATI Radeon 9800** 3D acceleration, followed by the guided Copyright & 128 KB Mac FCode ROM download or USB import walkthrough (or **Standard VGA** fallback). *(Mac OS X 10.3.9 Panther · Period Edition is built for and runs on **Power Mac G4**.)*
 - Choose **Install RetroBoot Only…** if you want to install the base appliance now and run RetroBoot OOBE on first boot (to set up **Classic Mac / Mac OS X**, **Apple / Bandai Pippin**, or **Windows 3.11 / 95 / 98**).
 

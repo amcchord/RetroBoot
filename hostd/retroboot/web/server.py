@@ -877,7 +877,7 @@ class WebServer:
         return web.json_response({"rom": info}, status=201 if info["added"] else 200)
 
     async def roms_download(self, request):
-        """Download a Quadra 800, G5 ATI, or Pippin ROM with copyright acceptance -> 202 Job."""
+        """Download a supported ROM after explicit copyright confirmation."""
         from .. import roms
         if self.hostd.mode != "normal":
             raise ApiError(409, "installer", "ROMs can't be downloaded while the installer is running.")
@@ -886,8 +886,7 @@ class WebServer:
         if not isinstance(kind, str) or kind not in roms.ROM_SPECS:
             raise ApiError(422, "invalid", "Choose a valid ROM to download.",
                            {"kind": ", ".join(sorted(roms.ROM_SPECS))})
-        copyright_accepted = bool(data.get("copyright_accepted"))
-        if not copyright_accepted:
+        if data.get("copyright_accepted") is not True:
             raise ApiError(422, "copyright_required",
                            "Confirm copyright and ownership acceptance before downloading this ROM.")
         return self.jobres(self.begin(

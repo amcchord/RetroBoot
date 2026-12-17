@@ -156,6 +156,19 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ---
 
+## Windows Radeon 7000 PC video BIOS
+
+Standard Windows installations use VGA and can run Glide games on the **3dfx Voodoo2**. Leave these settings in place for existing disks. Experimental Windows 95 and 98 SE disks with the ATI driver can use the **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Voodoo2 remains available for games with a 3dfx renderer.
+
+If your test image calls for the PC BIOS, use these steps in Web Management.
+
+1. Open **Storage & Media** and scroll to **Mac & Hardware ROMs**.
+2. In **Windows PC (95 and 98 SE)**, choose **Get ROM…** next to **ATI Radeon 7000 PCI for Windows (36 KB)**. The 128 KB Power Mac G5 ROM contains Mac firmware.
+3. Read the copyright notice. If you have the right to use the ROM, check the box and choose **Download ROM**. RetroBoot checks the download from mcchord.net against its expected size and SHA-256. To supply your own compatible x86 video BIOS, choose **Upload ROM File…**.
+4. Check for **Installed**. Adding firmware leaves the selected video adapter and Windows driver unchanged.
+
+<img src="../images/manual/web-radeon-pc.png" width="760" alt="Radeon 7000 PC copyright notice with Download ROM disabled until confirmation">
+
 ## 3D Acceleration on Power Mac G4 (Emulated ATI Radeon R100 / `ATY,Rage6p`)
 
 Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting it under **Graphics card** in the Web UI or per-Mac **Options…**) replaces QEMU's standard VGA card with an emulated **ATI Radeon R100** (`ati-vga,model=r100,vgamem_mb=32`, reported in Apple System Profiler as **`ATI,Rage6p`**, vendor ID `1002`, `32 MB` VRAM). Changes take effect when Mac OS restarts. RetroBoot **7.1.0** (`linux-ppc-r28` & `canonical-c18`) incorporates **ClassicMac 5.5.0** and `@jm2` upstream ATI R100 and PPC FPU improvements (PRs `#27`, `#28`, `#29`) alongside an **ARM64 NEON AltiVec/FPU fast path** inspired by `dadanobel/ptolemy` (`5072/5072` IEEE-754 hash parity on both x86-64 and ARM64):

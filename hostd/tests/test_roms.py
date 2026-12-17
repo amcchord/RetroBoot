@@ -41,6 +41,7 @@ class RomManagerTests(unittest.TestCase):
                 roms.QUADRA_KIND,
                 roms.RADEON_9800_KIND,
                 roms.RADEON_7000_KIND,
+                roms.RADEON_PC_KIND,
                 roms.PIPPIN_KIND,
                 *roms.SYSTEM_ROM_KINDS,
             },
@@ -64,6 +65,37 @@ class RomManagerTests(unittest.TestCase):
             self.assertTrue(res["added"])
             self.assertTrue(self.store.available(roms.QUADRA_KIND))
             self.assertEqual(len(self.store.list()), 1)
+
+    def test_pc_radeon_is_separate_from_mac_fcode(self):
+        kind = roms.RADEON_PC_KIND
+        data = helpers.pc_radeon_rom()
+        slot = next(item for item in self.store.catalog_status() if item["kind"] == kind)
+        self.assertTrue(slot["copyright_required"] and slot["downloadable"])
+        self.assertEqual(slot["family"], roms.WINPC)
+        self.assertEqual(roms.ROM_SPECS[kind]["size_bytes"], len(data))
+        with self.assertRaises(roms.RomError):
+            self.store.add_bytes(data, roms.RADEON_7000_KIND)
+        with self.assertRaises(roms.RomError):
+            self.store.add_bytes(_synthetic_ati_rom(), kind)
+        self.store.add_bytes(_synthetic_ati_rom(), roms.RADEON_7000_KIND)
+        self.store.add_bytes(data, kind)
+        self.assertEqual(self.store.find(kind).read_bytes(), data)
+        self.assertEqual({r["kind"] for r in self.store.list()}, {kind, roms.RADEON_7000_KIND})
+        self.store.find(kind).write_bytes(data[:-1])
+        self.assertFalse(self.store.available(kind))
+        self.assertTrue(self.store.available(roms.RADEON_7000_KIND))
+        with mock.patch.object(roms, "RADEON_PC_SHA256", hashlib.sha256(data).hexdigest()):
+            self.assertEqual(self.store.add_bytes(data)["kind"], kind)
+            self.assertEqual(self.store.import_file(self.store.find(kind))["kind"], kind)
+
+    def test_pc_radeon_requires_complete_x86_image(self):
+        for off in (0, 2, 0x18, 0x40, 0x44, 0x46, 0x4a, 0x4f, 0x50, 0x54, 0x55, -1):
+            data = bytearray(helpers.pc_radeon_rom())
+            data[off] ^= {0x4a: 8, 0x55: 0x80}.get(off, 2)
+            if off != -1:
+                data[-1] = -sum(data[:-1]) & 255
+            with self.subTest(off=off), self.assertRaises(roms.RomError):
+                self.store.add_bytes(bytes(data), roms.RADEON_PC_KIND)
 
     def test_ati_pci_validation_and_import(self):
         ati_bytes = _synthetic_ati_rom(0x1002)
@@ -211,6 +243,20 @@ class RomDownloadTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res["sha256"], sha256)
         self.assertEqual(updates[-1][0], 1.0)
 
+        with self.assertRaisesRegex(roms.RomError, "copyright"):
+            await store.download(roms.RADEON_PC_KIND, copyright_accepted=False)
+        mac_payload = payload
+        payload = helpers.pc_radeon_rom()
+        try:
+            kwargs = dict(copyright_accepted=True, urls=(f"{base}/redir",), verify_tls=False)
+            with self.assertRaisesRegex(roms.RomError, "SHA-256"):
+                await store.download(roms.RADEON_PC_KIND, **kwargs)
+            self.assertFalse(store.available(roms.RADEON_PC_KIND))
+            await store.download(roms.RADEON_PC_KIND, **kwargs,
+                                 expected_sha256=hashlib.sha256(payload).hexdigest())
+            self.assertEqual(store.find(roms.RADEON_PC_KIND).read_bytes(), payload)
+        finally:
+            payload = mac_payload
         store.remove_kind(roms.RADEON_9800_KIND)
         with self.assertRaises(roms.RomError):
             await store.download(

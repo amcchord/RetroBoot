@@ -31,6 +31,7 @@ VGABIOS_STD = "share/qemu/vgabios-stdvga.bin"
 VGABIOS_CIRRUS = "share/qemu/vgabios-cirrus.bin"
 ACPI_BATTERY_AML = "share/qemu/acpi-rb-battery.aml"
 RB_DISPLAY_FEATURE = "rb-display-1"
+RADEON_FEATURE = "win9x-radeon-1"
 PACKAGE_MANIFEST = "manifest.json"
 PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE, VGABIOS_STD, VGABIOS_CIRRUS, ACPI_BATTERY_AML)
 CRITICAL_PACKAGE_FILES = (PACKAGE_BIN, BIOS_FILE)
@@ -337,6 +338,29 @@ def in_argv(argv: list[str]) -> bool:
     return bool(argv) and os.path.basename(str(argv[0])) == "qemu-system-i386"
 
 
+def _radeon_device(machine: "Machine", paths: "Paths", features: set[str]) -> str | None:
+    """Only templates prepared with the Windows ATI driver request this adapter."""
+    template = machine.meta.get("template")
+    if (profile_of(machine) not in ("win95", "win98") or not isinstance(template, dict)
+            or template.get("win9xDisplay") != "radeon7000"):
+        return None
+    if not {RADEON_FEATURE, RB_DISPLAY_FEATURE} <= features:
+        raise MachineUnavailable("This PC needs an x86 emulator package with Radeon 7000 and desktop resize support.")
+
+    from . import quadra, roms
+
+    # rbguest cannot traverse the private ROM store. Stage just the PC BIOS.
+    source = roms.RomManager(paths.roms_dir).find(roms.RADEON_PC_KIND)
+    if source is None:
+        raise MachineUnavailable("Add the Windows Radeon 7000 PC video BIOS in Web Management under Storage.")
+    data = quadra.read_regular(source, roms.ATI_MAX_USER_BYTES)
+    roms.validate_pc_radeon_rom_bytes(data)
+    dest = machine.dir / source.name
+    quadra.write_new(machine.dir, dest, data, 0o644)
+    bios = safe_path(dest, "Radeon PC video BIOS")
+    return f"ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=0x2,romfile={bios}"
+
+
 def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict | None,
                options: "LaunchOptions") -> list[str]:
     """Build structured ``qemu-system-i386`` arguments for a Windows PC machine."""
@@ -370,6 +394,7 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
     if tb == 32 and "tcg-tb-evict" not in feats:
         tb = 64
 
+    radeon = _radeon_device(machine, paths, feats)
     acpi_opt = "on" if spec["supports_acpi"] else "off"
     mach_opt = f"pc,acpi={acpi_opt}"
     if spec["supports_usb"]:
@@ -382,13 +407,15 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         "-m", str(ram_mb),
         "-L", str(share),
         "-bios", bios,
-        "-vga", vga,
+        "-vga", "none" if radeon else vga,
     ]
     if profile == "win98":
         # Windows 98 SE hangs in 720x400 text mode on S3 resume, including
         # after idle standby. Keep ACPI shutdown and battery reporting.
         args += ["-global", "PIIX4_PM.disable_s3=1"]
-    if vga == "std":
+    if radeon:
+        args += ["-device", radeon]
+    elif vga == "std":
         args += ["-global", "VGA.vgamem_mb=32"]
 
     if vga == "std" and RB_DISPLAY_FEATURE in feats:

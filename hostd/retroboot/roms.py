@@ -1,4 +1,4 @@
-"""Unified Mac, Power Mac G5 ATI FCode, and Apple / Bandai Pippin ROM manager.
+"""Unified Mac, Radeon PC and Mac, and Apple / Bandai Pippin ROM manager.
 
 Ports ClassicMac's ``G5GraphicsROM`` and ``PippinROMDownloader`` to Python while
 preserving full backwards compatibility with ``quadra.RomStore`` (``Quadra800.rom``).
@@ -19,7 +19,7 @@ from typing import Any, Callable
 from urllib.parse import urlsplit
 
 from . import quadra
-from .machines import COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN, QUADRA800, MachineError, sha256_file
+from .machines import COMPACT_68K, OLDWORLD_PPC, POWERMAC_G5, PIPPIN, QUADRA800, WINPC, MachineError, sha256_file
 from .util import TransferMeter, format_transfer_progress
 
 log = logging.getLogger("retroboot.roms")
@@ -39,6 +39,9 @@ ATI_VENDOR_ID = 0x1002
 
 RADEON_9800_KIND = "ati-radeon-9800"
 RADEON_7000_KIND = "ati-radeon-7000"
+RADEON_PC_KIND = "ati-radeon-7000-pc"
+RADEON_PC_SHA256 = "94c4e66d1435b8f0d127054a3cb5a5bab5ad91edaf8f04f149d5cab58dfb6a75"
+RADEON_PC_URL = "https://mcchord.net/classicmac/roms/ati-radeon-7000-pc-v1.rom"
 PIPPIN_KIND = "pippin"
 QUADRA_KIND = QUADRA800
 MAC_128K_KIND = "mac-128k"
@@ -123,6 +126,18 @@ ROM_SPECS: dict[str, dict[str, Any]] = {
         "size_bytes": ATI_ROM_BYTES,
         "label": "ATI Radeon 7000 Mac Edition (2.26, 128 KB)",
         "models": "Power Mac G5 (ATI Radeon 7000)",
+        "downloadable": True,
+    },
+    RADEON_PC_KIND: {
+        "kind": RADEON_PC_KIND,
+        "family": WINPC,
+        "filename": "ati-radeon-7000-pc.rom",
+        "urls": (RADEON_PC_URL,),
+        "env_override": "RETROBOOT_PC_RADEON7000_ROM_URL",
+        "sha256": RADEON_PC_SHA256,
+        "size_bytes": 36 * 1024,
+        "label": "ATI Radeon 7000 PCI for Windows (36 KB)",
+        "models": "Windows 95 and 98 SE",
         "downloadable": True,
     },
     PIPPIN_KIND: {
@@ -240,6 +255,7 @@ KNOWN_SYSTEM_ROM_SHA256: dict[str, tuple[str, str]] = {
 SLOT_KINDS: tuple[str, ...] = (
     RADEON_9800_KIND,
     RADEON_7000_KIND,
+    RADEON_PC_KIND,
     PIPPIN_KIND,
     *SYSTEM_ROM_KINDS,
 )
@@ -274,6 +290,32 @@ def resolved_download_urls(kind: str) -> tuple[str, ...]:
     return tuple(spec["urls"])
 
 
+def _pc_radeon_header(data: bytes) -> bool:
+    if len(data) < 0x1a or data[:2] != b"\x55\xaa":
+        return False
+    p = int.from_bytes(data[0x18:0x1a], "little")
+    return (p >= 0x1a and p + 24 <= len(data) and data[p:p + 4] == b"PCIR"
+            and int.from_bytes(data[p + 4:p + 6], "little") == ATI_VENDOR_ID
+            and int.from_bytes(data[p + 6:p + 8], "little") == 0x5159
+            and data[p + 20] == 0)  # x86 option ROM, not Open Firmware
+
+
+def validate_pc_radeon_rom_bytes(data: bytes) -> str:
+    """Require one complete x86 image for the RV100 PCI device."""
+    if not _pc_radeon_header(data):
+        raise RomError("Choose an ATI Radeon 7000 PC video BIOS for PCI 1002:5159.")
+    p = int.from_bytes(data[0x18:0x1a], "little")
+    size = int.from_bytes(data[p + 16:p + 18], "little") * 512
+    pcir_length = int.from_bytes(data[p + 10:p + 12], "little")
+    if (pcir_length < 24 or p + pcir_length > len(data) or data[p + 15] != 3
+            or size != len(data) or size != data[2] * 512 or not data[p + 21] & 0x80
+            or sum(data) % 256):
+        raise RomError("Invalid Radeon PC video BIOS header, length or checksum.")
+    if hashlib.sha256(data).hexdigest() == RADEON_PC_SHA256:
+        return ROM_SPECS[RADEON_PC_KIND]["label"]
+    return f"Custom ATI Radeon 7000 PC video BIOS ({size / 1024:g} KB)"
+
+
 def validate_ati_rom_bytes(data: bytes, kind: str = RADEON_9800_KIND) -> tuple[str, str]:
     """Validate an ATI Mac FCode ROM buffer; return ``(resolved_kind, label)``."""
     if kind not in (RADEON_9800_KIND, RADEON_7000_KIND):
@@ -281,6 +323,8 @@ def validate_ati_rom_bytes(data: bytes, kind: str = RADEON_9800_KIND) -> tuple[s
     size = len(data)
     if not 1 <= size <= ATI_MAX_USER_BYTES:
         raise RomError("ATI video ROM size must be between 1 byte and 1 MB.")
+    if _pc_radeon_header(data):
+        raise RomError("Use the Windows PC ROM slot for this Radeon video BIOS.")
     digest = hashlib.sha256(data).hexdigest()
     if digest in KNOWN_ATI_SHA256:
         known_kind, label = KNOWN_ATI_SHA256[digest]
@@ -330,7 +374,7 @@ def validate_system_rom_bytes(data: bytes, kind: str) -> str:
 
 
 class RomManager(quadra.RomStore):
-    """Stores and validates Quadra 800, Power Mac G5 ATI, and Pippin ROMs under ``paths.roms_dir``."""
+    """Stores and validates Quadra 800, PC and Mac ATI, and Pippin ROMs under ``paths.roms_dir``."""
 
     def _slot_path(self, kind: str) -> Path | None:
         if kind == QUADRA_KIND:
@@ -373,6 +417,8 @@ class RomManager(quadra.RomStore):
                 resolved_kind, label = validate_ati_rom_bytes(data, kind)
                 if resolved_kind != kind and sha256 in KNOWN_ATI_SHA256:
                     return None
+            elif kind == RADEON_PC_KIND:
+                label = validate_pc_radeon_rom_bytes(data)
             elif kind in SYSTEM_ROM_KINDS:
                 label = validate_system_rom_bytes(data, kind)
             else:
@@ -460,7 +506,7 @@ class RomManager(quadra.RomStore):
         }
 
     def import_file(self, src: Path, kind: str | None = None) -> dict:
-        """Validate and import a local/USB ROM file for Quadra, G5 ATI, or Pippin."""
+        """Validate and import a local/USB ROM file for Mac, Radeon, or Pippin."""
         p = Path(src)
         if kind in (None, QUADRA_KIND):
             try:
@@ -472,6 +518,8 @@ class RomManager(quadra.RomStore):
                 if quadra.rom_info(sha) is not None:
                     res = super().add_file(p)
                     return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+                if sha == RADEON_PC_SHA256:
+                    return self.add_bytes(data, RADEON_PC_KIND)
                 if sha in KNOWN_ATI_SHA256:
                     k, lbl = KNOWN_ATI_SHA256[sha]
                     return self._store_slot_bytes(k, data, lbl)
@@ -482,7 +530,7 @@ class RomManager(quadra.RomStore):
                     lbl, _ = validate_pippin_rom_bytes(data)
                     return self._store_slot_bytes(PIPPIN_KIND, data, lbl)
                 raise RomError(
-                    "That file isn't a recognized Mac, Radeon G5, or Pippin ROM."
+                    "That file isn't a recognized Mac, Radeon, or Pippin ROM."
                 )
             res = super().add_file(p)
             return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
@@ -496,6 +544,8 @@ class RomManager(quadra.RomStore):
         if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
             resolved_kind, label = validate_ati_rom_bytes(data, kind)
             return self._store_slot_bytes(resolved_kind, data, label)
+        if kind == RADEON_PC_KIND:
+            return self._store_slot_bytes(kind, data, validate_pc_radeon_rom_bytes(data))
         if kind in SYSTEM_ROM_KINDS:
             label = validate_system_rom_bytes(data, kind)
             return self._store_slot_bytes(kind, data, label)
@@ -512,6 +562,8 @@ class RomManager(quadra.RomStore):
                 # Preserve quadra.RomStore.add_file(tmp) 1-arg call path for existing spies.
                 res = super().add_bytes(data)
                 return {**res, "kind": QUADRA_KIND, "size_bytes": len(data)}
+            if sha == RADEON_PC_SHA256:
+                return self.add_bytes(data, RADEON_PC_KIND)
             if sha in KNOWN_ATI_SHA256:
                 k, lbl = KNOWN_ATI_SHA256[sha]
                 return self._store_slot_bytes(k, data, lbl)
@@ -533,6 +585,8 @@ class RomManager(quadra.RomStore):
         if kind in (RADEON_9800_KIND, RADEON_7000_KIND):
             _, label = validate_ati_rom_bytes(data, kind)
             return self._store_slot_bytes(kind, data, label)
+        if kind == RADEON_PC_KIND:
+            return self._store_slot_bytes(kind, data, validate_pc_radeon_rom_bytes(data))
         if kind in SYSTEM_ROM_KINDS:
             label = validate_system_rom_bytes(data, kind)
             return self._store_slot_bytes(kind, data, label)
@@ -564,10 +618,10 @@ class RomManager(quadra.RomStore):
         verify_tls: bool = True,
         timeout: float = 30.0,
     ) -> dict:
-        """Download and SHA-256 verify a Quadra 800, G5 Radeon, or Pippin ROM over HTTPS."""
+        """Download and SHA-256 verify a Quadra 800, Radeon, or Pippin ROM over HTTPS."""
         if kind not in ROM_SPECS:
             raise RomError(f"Automatic download is not supported for {kind!r}.")
-        if not copyright_accepted:
+        if copyright_accepted is not True:
             raise RomError("You must accept the copyright and software license notice before downloading.")
 
         spec = ROM_SPECS[kind]

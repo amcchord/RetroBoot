@@ -99,10 +99,11 @@ RetroBoot isolates its five Macintosh, Pippin, and Windows PC architectures acro
 | **Windows PC (`winpc`)** | `/usr/lib/retroboot/qemu-x86` | `qemu-system-i386` (`pc`), `bios-256k.bin`, Cirrus/Std VGA, **3dfx Voodoo2** (`121a:0002`), ORiNOCO `11C1:AB20` Wi-Fi, `rb-battery` (APM/ACPI), SB16 / ES1370 | **Windows 3.11 for Workgroups**, **Windows 95 OSR2.5**, **Windows 98 SE** (Base & Deluxe) | `"auto"` (`16`/`64`/`128`), `16`, `32`, `64`, `128`, `256`, `512` (max `128` on Zero 2 W) | x86-64 PC, Intel Mac, Pi 4/5, Gemini PDA, VMs (**Win 3.11 & 95 on Pi Zero 2 W**; **Win 98 excluded on Zero 2 W**) |
 
 > [!IMPORTANT]
-> **External ROM requirements (`roms.py`):** RetroBoot never distributes proprietary Apple, ATI, or Bandai firmware binaries. User-supplied ROMs are verified by SHA-256 and stored in `/var/lib/retroboot/roms/`:
+> **External ROM requirements (`roms.py`):** The installer omits proprietary Apple, ATI and Bandai firmware. RetroBoot verifies downloads by SHA-256 and stores ROMs in `/var/lib/retroboot/roms/`.
 > - **Quadra 800 ROM (`1 MiB`):** Carried by 68k archives, or added via guided copyright-confirmed HTTPS download / USB import in **New Blank Disk** or **Download ROM…** / **Add ROM File…** on Web `#/storage`.
 > - **Compact 68k & Old World Power Mac System 1–9 ROMs (`64 KB–4 MiB`):** Macintosh 128K (`64 KB`), 512K (`64 KB`), Plus v3 (`128 KB`), SE FDHD (`256 KB`), Classic (`512 KB`), Power Mac 7500/8500/9500 v2 (`4 MiB`), and Power Mac G3 Beige v3 (`4 MiB`) via guided copyright-confirmed HTTPS download (`mcchord.net`) or `.rom` upload on Web `#/storage`.
 > - **ATI Radeon 9800 / 7000 Mac FCode ROM (`128 KB`):** Guided copyright-confirmed HTTPS download or USB import for Power Mac G5 3D graphics.
+> - **ATI Radeon 7000 PC video BIOS (36 KB)** is optional for experimental Windows 95 and 98 SE images prepared with the ATI driver. The [Windows ROM instructions](06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) explain the separate PC download.
 > - **Pippin Kinka 1.3 ROM (`4 MiB`):** Guided copyright-confirmed Internet Archive download or USB import for Apple Pippin.
 
 ### TCG Translation Cache (`-accel tcg,tb-size=`)

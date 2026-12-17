@@ -13,7 +13,7 @@ After **Install RetroBoot Only…**, choose a system. The current installer save
 <img src="../images/manual/oobe-choose-system.png" width="540" alt="Set Up Mac, PC or Pippin with local network and USB options">
 
 - **Classic Mac & Mac OS X** opens the download list. Pick a smaller clean edition or a Deluxe edition with apps. For a local archive, choose **USB Disk…** with Mac highlighted. If you see a source screen on an older release, choose **The Internet** or **A USB disk**.
-- [Classic Windows PC](../manual/14-windows-311-95-98.md) offers Base and Deluxe editions after the software notice. Use a blank disk only if you have your own installation media.
+- [Classic Windows PC](../manual/14-windows-311-95-98.md) offers Base and Deluxe editions after the software notice. Use a blank disk only if you have your own installation media. The [Windows Radeon BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) is for prepared test images only.
 - [Apple / Bandai Pippin](../manual/13-apple-bandai-pippin.md) guides you through the startup ROM, controls and games.
 
 If the catalog fails, use **Network…** and **Try Again**. After **Stop Download**, select the same edition and choose **Resume** when available. Wait for verification and disk preparation to finish before starting the system.

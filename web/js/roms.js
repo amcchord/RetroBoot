@@ -67,6 +67,13 @@ export const ROM_DESCRIPTIONS = {
     copyright: 'The ATI Radeon 7000 Mac FCode video ROM (128 KB) is copyrighted firmware originally distributed by Apple Inc. and ATI Technologies Inc. (AMD).',
     detail: 'RetroBoot does not bundle proprietary video ROMs. Download ROM fetches the verified 128 KB FCode ROM over HTTPS and verifies its SHA-256 checksum, or you can upload your own .rom file.',
   },
+  'ati-radeon-7000-pc': {
+    title: 'ATI Radeon 7000 PC ROM',
+    icon: 'winpc',
+    intro: 'For Windows 95 and 98 SE with the experimental Radeon 7000 PCI adapter.',
+    copyright: 'The ATI Radeon 7000 PC video BIOS (36 KB) is copyrighted firmware originally distributed by ATI Technologies Inc. (AMD).',
+    detail: 'Download ROM fetches the PC video BIOS over HTTPS and verifies its SHA-256 checksum. You can also upload a compatible PC ROM. Windows needs a separate ATI display driver.',
+  },
   pippin: {
     title: 'Apple / Bandai Pippin Kinka 1.3 ROM',
     icon: 'pippin',
@@ -124,12 +131,12 @@ export async function openRomModal({ kind = 'ati-radeon-9800', machineName = '',
   });
   const intro = machineName
     ? `“${machineName}” uses ${meta.title.replace(/ Mac ROM$/, '')}.`
-    : meta.detail;
+    : meta.intro;
   const choice = await dialog({
     title: meta.title,
     icon: meta.icon,
     wide: true,
-    message: [intro, meta.copyright, meta.detail],
+    message: [intro, meta.copyright, meta.detail].filter(Boolean),
     content: h('div', { class: 'rom-modal-extra' }, fileInput),
     acknowledge: 'I understand the copyright notice and confirm I am responsible for my right to use this ROM.',
     buttons: [
