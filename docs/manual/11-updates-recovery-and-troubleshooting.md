@@ -119,7 +119,7 @@ stateDiagram-v2
 1. **Background staging with live progress:**
    While you keep using Mac OS, `hostd` formats the inactive slot (`mkfs.ext4`), copies `root.sqfs` at idle CPU/I/O priority (`ionice -c 3 nice -n 19`, bandwidth-limited to `32768 KB/s`), verifies every file, carries over host identity/Wi-Fi/SSH keys, and updates `slots.env`. Both the local panel and web UI display live transfer speed and ETA (`TransferMeter`).
 2. **Restart to Update:**
-   When staging finishes, RetroBoot shows **Restart to Update** (or **Don't Install** to cancel). Clicking **Restart to Update** sends a clean Shut Down request to Mac OS so open apps can prompt you to save, re-syncs host state, arms a single trial boot (`rb_tries=1` in GRUB or `tryboot.txt` on Raspberry Pi), and reboots.
+   Leave **Clean Update** unchecked to keep your machines, files and settings. Choose **Restart to Update** and confirm. RetroBoot asks the running system to shut down. Save any open documents. RetroBoot waits for the machine to stop and release its disks before it schedules a single trial boot. **Don’t Install** removes the pending update.
 3. **Trial boot and health commit:**
    `retroboot-slot-guard.service` monitors the new slot with a **300-second** boot deadline. `hostd` commits the new slot (`rb_active=<new>`, `rb_next=""`, `rb_tries=0`, `rb_other_ok=1`, writes `/run/retroboot/update/healthy.json`) as soon as either:
    - Mac OS shows genuine first content (`guest_content`), or
@@ -131,11 +131,24 @@ stateDiagram-v2
 
 ---
 
+## If shutdown blocks the update
+
+1. Choose **Cancel** to leave the update ready. If the machine finishes shutting down later, open **Software Update** again to restart. Cancel cannot undo a shutdown the guest already accepted.
+2. Check the guest display or open **Screen** in the paired browser. Wait for startup or disk activity to finish. Save your work and close any dialogs. On Windows 3.11, return to Program Manager. On Mac OS X, wait for the menu bar.
+3. Choose **Try Again** if the warning is still open. Otherwise choose **Restart to Update** again.
+4. If the machine remains stuck, choose **Force Shut Down…**. Check the machine name and the update mode. **Force Shut Down** loses unsaved changes and can damage the disk. Confirm only if you accept that risk. **Cancel** is the default. A Clean Update also erases all machines and requires **Force Shut Down and Erase**.
+
+| Shutdown blocked | Force confirmation |
+| --- | --- |
+| <img src="../images/manual/panel-update-blocked.png" width="400" alt="Cancel, Try Again and Force Shut Down for Windows 3.11 Deluxe"> | <img src="../images/manual/panel-update-force.png" width="400" alt="Force confirmation names the running guest and warns about unsaved changes and disk damage"> |
+
+A changed session, update or erase choice invalidates an open confirmation. Reopen **Software Update** and review the current choice. If a machine crashes or its disk stays busy, check **Recovery** before trying again. A normal update preserves your machines and files. It cannot recover work lost during a forced shutdown.
+
 ## Clean Update (3.3.0+)
 
 **Clean Update deletes every installed machine**, including Windows, Mac and Pippin disks. It also removes checkpoints, shared files, settings and browser pairings. RetroBoot keeps saved Wi-Fi networks and returns to Setup. Older versions may refer only to Macs in this warning. Leave **Clean Update** unchecked to keep your machines and data.
 
-Back up important files to another device before erasing. In **Software Update**, select **Clean Update** before downloading or restarting. To reinstall the current version, choose **Clean Update (version)…**. Confirm with **Erase and Update** only if you want to start over.
+Back up important files to another device before erasing. In **Software Update**, select **Clean Update** before downloading or restarting. For a staged update, changing the checkbox saves that choice for the local panel and paired browsers. Check it again before confirming. To reinstall the current version, choose **Clean Update (version)…**. Confirm with **Erase and Update** only if you want to start over.
 
 | Normal restart in Windows | Clean Update in Windows |
 | --- | --- |

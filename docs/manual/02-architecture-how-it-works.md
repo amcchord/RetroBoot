@@ -164,7 +164,7 @@ flowchart TD
 
 ### Complete `RBDATA` Directory Layout (`/var/lib/retroboot/`)
 
-Every file in `RBDATA` survives A/B root updates and **Go Back to the Previous Version** rollbacks untouched:
+Ordinary A/B updates and **Go Back to the Previous Version** preserve machines and user files in `RBDATA`. **Clean Update** erases them. The update manager saves the selected mode in `update/state.json`. A blocked restart can be forced only after confirming the same guest session, staged build and mode. The manager checks the target slot, waits for the guest process to exit and checks disk locks before arming a trial boot.
 
 | Path | Owner / Mode | Purpose |
 | --- | --- | --- |

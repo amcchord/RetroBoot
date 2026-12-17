@@ -26,11 +26,13 @@ An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-
 
 ## Installing
 
-1. Start the update from one of the places above. An update file is about 575 MB. Installing it took about a minute in the lab, plus the time to copy the file. Keep using Mac OS meanwhile; the web page and the panel show the progress.
-2. When it says **RetroBoot 0.3.0 is ready to install**, choose **Restart to Update** (**Restart to Update…** on the web page, which asks you to confirm). Mac OS is asked to shut down, the same as choosing Shut Down from the Special menu, so applications can ask you to save your work.
-3. The computer restarts. Mac OS starts as usual. Once Mac OS shows its startup screen, RetroBoot keeps the new version.
+1. Start the update and wait until it is ready. You can keep using the running machine during the download.
+2. Leave **Clean Update** unchecked to keep your machines, files and settings. The panel and paired browsers share this choice once the update is staged.
+3. Choose **Restart to Update** and confirm. Save any open documents when prompted. RetroBoot waits for the machine to shut down before restarting.
 
-You don't have to restart at once. The update waits until you choose **Restart to Update**; turning the computer off and on in the meantime keeps the current version. **Don't Install** forgets it.
+If shutdown stalls, choose **Cancel** and check the guest display. The update stays ready. Choose **Try Again** after resolving the problem, or reopen **Software Update**. **Don’t Install** removes the pending update.
+
+Use **Force Shut Down…** only if the named machine remains stuck. Forcing it off loses unsaved work and may damage its disk. Review the [shutdown warning and force confirmation](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update) before proceeding.
 
 ## Clean Update (fresh start)
 

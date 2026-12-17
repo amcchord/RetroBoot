@@ -29,7 +29,7 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 
 1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.3.0` matching your installed flavor (`Product` or `Debug`).
 2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.3.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
-3. Click **Restart to Update** when staging finishes. Your Macs, Windows PCs, checkpoints, Wi-Fi profiles, and settings remain safe on `RBDATA`.
+3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
 

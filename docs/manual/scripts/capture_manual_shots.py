@@ -1352,6 +1352,10 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             upd_panel.SoftwareUpdate._auto_check = orig_auto_check  # type: ignore[method-assign]
         su.scanning = False
         su_doc = su.doc()
+        request = upd_panel.ConfirmRestartUpdate(p, "7.3.0")
+        offer = {"guest": "Windows 3.11 for Workgroups Deluxe", "token": "sample"}
+        blocked = upd_panel.UpdateBlocked(p, request, offer)
+        force = upd_panel.UpdateBlocked(p, request, offer, confirming=True)
 
         # 40. Bluetooth (simulated paired + available devices via FakeBackend.demo)
         app.bluetooth = bt_mod.Bluetooth(app, backend=bt_mod.FakeBackend.demo())
@@ -1592,6 +1596,8 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-keyboard-mouse.png", km_doc),
             ("panel-speed-limit.png", speed_doc),
             ("panel-software-update.png", su_doc),
+            ("panel-update-blocked.png", blocked.doc()),
+            ("panel-update-force.png", force.doc()),
             ("panel-bluetooth.png", bt_doc),
             ("panel-diagnostics.png", diag_doc),
             ("installer-hardware.png", hardware_doc),
