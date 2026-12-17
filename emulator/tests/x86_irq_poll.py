@@ -50,8 +50,10 @@ def trial(package, folder, enabled):
                 start = debug.stat().st_size
                 idle = usage(tid)
                 ticks = debug.read_bytes()[start:].count(b"T")
+                sent = time.monotonic()
                 qmp("send-key", keys=[{"type": "qcode", "data": "a"}])
-                wake = expect(b"W", 1)
+                expect(b"W", 1)
+                wake = time.monotonic() - sent
                 work = usage(tid)
                 qmp("quit")
                 if process.wait(timeout=5):

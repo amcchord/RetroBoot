@@ -158,7 +158,8 @@ class X86Sources(unittest.TestCase):
                      'tcg-hot-data-pages', 'x86-voodoo2-1',
                      'x86-voodoo2-egl-1', 'x86-wifi-pci-1',
                      'x86-battery-1', 'x86-seabios-quiet-apm-1',
-                     'x86-acpi-battery-1', 'rb-display-1', 'rb-wheel-1', 'x86-es1370-subword-1'):
+                     'x86-acpi-battery-1', 'rb-display-1', 'rb-wheel-1', 'x86-es1370-subword-1',
+                     'x86-irq-poll-1'):
             self.assertIn(feat, X86['features'])
 
 
