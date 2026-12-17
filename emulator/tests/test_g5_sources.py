@@ -25,10 +25,10 @@ class G5Sources(unittest.TestCase):
             LOCK['firmware']['openbios-ppc64-g5']['sha256'],
             '109c8418fc4499c60b1500d1e5e7081cc61cfca05f7303e2347cdb6e105d0e6b',
         )
-        self.assertEqual(
-            LOCK['firmware']['qemu_vga.ndrv']['sha256'],
-            '7a8a6599d8d1622a5a3e9a35472bcd5e16a1f38839251f081dd5aeeb3a468ee2',
-        )
+        vga = json.loads((ROOT / 'emulator/manifests/osx.lock.json').read_text())['ndrv_build']
+        for key in ('bytes', 'sha256'):
+            self.assertEqual(LOCK['firmware']['qemu_vga.ndrv'][key], vga[key])
+        self.assertIn('macosx-vga-edid-1', LOCK['features'])
         self.assertEqual(
             LOCK['firmware']['vgabios-stdvga.bin']['sha256'],
             'e8fc9e55790dbe3cb31f019a3deb57206ba6c54f5e581adb2ab2677a9d391472',

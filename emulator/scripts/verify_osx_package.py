@@ -30,6 +30,7 @@ assert 'dma-completion-delay-ns' not in ide
 assert re.search(r'srst-complete-on-access=<bool>.*default: on', ide)
 checks['macio-ide-srst-complete-on-access'] = True
 assert re.search(r'osx-flash=<bool>.*default: off', output('-device', 'macio-nvram,help'))
+assert re.search(r'x-tiger-monitor=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-agp=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-coherent-vram=<bool>.*default: off', output('-device', 'ati-vga,help'))
 assert re.search(r'x-i8-byte-order=<bool>.*default: off', output('-device', 'ati-vga,help'))
@@ -58,6 +59,7 @@ if (p/'manifest.json').exists():
         assert hashlib.sha256((p/name).read_bytes()).hexdigest() == expected['sha256'], name
 audio_tmp = tempfile.TemporaryDirectory(prefix='retroboot-osx-audio-check-')
 for name, script, extra in [
+    ('tiger_monitor',root/'emulator/tests/qtest_tiger_monitor.py',['--support',str(p/'share/qemu')]),
     ('macio_ide_reset',root/'emulator/tests/qtest_osx_ide_srst.py',['--support',str(p/'share/qemu')]),
     ('pmu_sleep',root/'emulator/tests/qtest_osx_sleep.py',['--support',str(p/'share/qemu')]),
     ('pmu_migration',root/'emulator/tests/qtest_osx_sleep_migration.py',['--support',str(p/'share/qemu')]),

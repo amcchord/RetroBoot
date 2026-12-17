@@ -98,7 +98,7 @@ class OSXSourceContract(unittest.TestCase):
         self.assertEqual([p['path'] for p in patches], [
             'emulator/patches/usb-host-fdset.patch',
             'emulator/osx/classicmac-texture-eviction-qemu10.patch',
-            'emulator/osx/r100-copy.patch', PREPARE.MACIO_SRST_PATCH])
+            'emulator/osx/r100-copy.patch', 'emulator/osx/r100-tiger-monitor.patch', PREPARE.MACIO_SRST_PATCH])
         for patch in patches:
             patch_path = ROOT / patch['path']
             self.assertTrue(patch_path.exists())

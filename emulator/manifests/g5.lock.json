@@ -39,10 +39,9 @@
       "binary_private_input": true
     },
     "qemu_vga.ndrv": {
-      "source_path": "ppcvid/qemu_vga.ndrv",
-      "sha256": "7a8a6599d8d1622a5a3e9a35472bcd5e16a1f38839251f081dd5aeeb3a468ee2",
-      "bytes": 24003,
-      "source": "ClassicMac v5.2.5 ppcvid/qemu_vga.ndrv",
+      "sha256": "9071b3ed97c9316aa2f70fa4b08eb69bf672aa0fc8ceb2ce2b421047bc82a409",
+      "bytes": 23929,
+      "source": "emulator/manifests/osx.lock.json ndrv_build (RetroBoot OS X VGA driver with detailed EDID timings)",
       "binary_private_input": true
     },
     "vgabios-stdvga.bin": {
@@ -152,6 +151,7 @@
     "display-retroboot",
     "display-cursor-1",
     "display-relative-pointer",
-    "display-idle-refresh"
+    "display-idle-refresh",
+    "macosx-vga-edid-1"
   ]
 }

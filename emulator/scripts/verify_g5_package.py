@@ -53,7 +53,7 @@ def main() -> None:
 
     if (p / 'manifest.json').is_file():
         m = json.loads((p / 'manifest.json').read_text())
-        for feat in ('g5-runtime-1', 'g5-qemu-11.1-1', 'g5-firmware-1',
+        for feat in ('macosx-vga-edid-1', 'g5-runtime-1', 'g5-qemu-11.1-1', 'g5-firmware-1',
                      'g5-ati-r350-egl-1', 'g5-ati-rv100-egl-1',
                      'g5-ati-r350-ptolemy-1', 'g5-ati-rv100-tex-eviction-1',
                      'display-retroboot', 'display-cursor-1'):
