@@ -1232,6 +1232,21 @@ class WinpcBackendTests(unittest.TestCase):
         self.assertIn("Windows", display.unavailable_reason(3840, 2160, 1, WINPC))
         self.assertEqual(display.guest_geometry({"mode": [3840, 2160]}, "auto", "1"), (3840, 2160))
 
+    def test_irq_poll_requires_win98_and_package_support(self):
+        td, root = helpers.scratch()
+        with td:
+            paths = Paths(root)
+            paths.ensure()
+            for profile in ("win311", "win95", "win98"):
+                machine = _make_win_machine(root, profile, profile, size_mb=16)
+                for enabled in (False, True):
+                    _make_x86_pkg(root, features=["x86-irq-poll-1"] if enabled else [])
+                    argv = build_argv(machine, schema.defaults(), paths, {"mode": [800, 600]}, LaunchOptions())
+                    cpu = argv[argv.index("-cpu") + 1]
+                    model, _ = winpc.resolve_cpu(machine)
+                    extra = ",x-rb-irq-poll=on" if enabled and profile == "win98" else ""
+                    self.assertEqual(cpu, model + extra)
+
     def test_wheel_requires_package_support_and_keeps_native_mouse(self):
         td, root = helpers.scratch()
         with td:

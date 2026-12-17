@@ -1,0 +1,117 @@
+diff --git a/target/i386/cpu.c b/target/i386/cpu.c
+index 9d12660..3af3482 100644
+--- a/target/i386/cpu.c
++++ b/target/i386/cpu.c
+@@ -10651,6 +10651,7 @@ static const Property x86_cpu_properties[] = {
+                      false),
+     DEFINE_PROP_BOOL("vmware-cpuid-freq", X86CPU, vmware_cpuid_freq, true),
+     DEFINE_PROP_BOOL("tcg-cpuid", X86CPU, expose_tcg, true),
++    DEFINE_PROP_BOOL("x-rb-irq-poll", X86CPU, rb_irq_poll, false),
+     DEFINE_PROP_BOOL("x-migrate-smi-count", X86CPU, migrate_smi_count,
+                      true),
+     DEFINE_PROP_BOOL("x-migrate-error-code", X86CPU, migrate_error_code, true),
+diff --git a/target/i386/cpu.h b/target/i386/cpu.h
+index 0b53915..d4cf141 100644
+--- a/target/i386/cpu.h
++++ b/target/i386/cpu.h
+@@ -2359,6 +2359,11 @@ struct ArchCPU {
+     bool force_features;
+     bool expose_kvm;
+     bool expose_tcg;
++    /* Host scheduling hint only. No guest or migration state. */
++    bool rb_irq_poll;
++    unsigned rb_poll_hits;
++    target_ulong rb_poll_site;
++    int64_t rb_poll_start_us;
+     bool migratable;
+     bool migrate_smi_count;
+     bool migrate_error_code;
+diff --git a/target/i386/helper.h b/target/i386/helper.h
+index 3f67098..2c057d9 100644
+--- a/target/i386/helper.h
++++ b/target/i386/helper.h
+@@ -91,6 +91,7 @@ DEF_HELPER_2(vmsave, void, env, int)
+ DEF_HELPER_1(stgi, void, env)
+ DEF_HELPER_1(clgi, void, env)
+ DEF_HELPER_FLAGS_2(flush_page, TCG_CALL_NO_RWG, void, env, tl)
++DEF_HELPER_FLAGS_2(rb_poll_irq, TCG_CALL_NO_WG, void, env, tl)
+ DEF_HELPER_FLAGS_1(hlt, TCG_CALL_NO_WG, noreturn, env)
+ DEF_HELPER_FLAGS_2(monitor, TCG_CALL_NO_WG, void, env, tl)
+ DEF_HELPER_FLAGS_2(mwait, TCG_CALL_NO_WG, noreturn, env, int)
+diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
+index 8eca66b..b3791b2 100644
+--- a/target/i386/tcg/emit.c.inc
++++ b/target/i386/tcg/emit.c.inc
+@@ -2500,7 +2500,20 @@ static void gen_MOV(DisasContext *s, X86DecodedInsn *decode)
+ {
+     /* nothing to do! */
+ }
+-#define gen_NOP gen_MOV
++
++static void gen_NOP(DisasContext *s, X86DecodedInsn *decode)
++{
++#ifndef CONFIG_USER_ONLY
++    /* An unprefixed, single-byte NOP in the interrupt shadow. No
++     * lookahead: fetching past this instruction could fault. */
++    if ((s->flags & HF_INHIBIT_IRQ_MASK) && PE(s) && CODE32(s) &&
++        !CODE64(s) && !CPL(s) && !VM86(s) && !(s->flags & HF_TF_MASK) &&
++        s->pc - s->base.pc_next == 1 &&
++        !(tb_cflags(s->base.tb) & (CF_SINGLE_STEP | CF_USE_ICOUNT))) {
++        gen_helper_rb_poll_irq(tcg_env, eip_cur_tl(s));
++    }
++#endif
++}
+
+ static void gen_MASKMOV(DisasContext *s, X86DecodedInsn *decode)
+ {
+diff --git a/target/i386/tcg/system/misc_helper.c b/target/i386/tcg/system/misc_helper.c
+index bb79d4e..5c80682 100644
+--- a/target/i386/tcg/system/misc_helper.c
++++ b/target/i386/tcg/system/misc_helper.c
+@@ -506,6 +506,46 @@ void helper_flush_page(CPUX86State *env, target_ulong addr)
+     tlb_flush_page(env_cpu(env), addr);
+ }
+
++/*
++ * A Win9x VMM waiting for an event can briefly enable interrupts in a
++ * tight loop instead of reaching its normal ACPI halt. Only back off
++ * when the same ring-zero interrupt window recurs 64 times within 1 ms.
++ * The hint is per vCPU, has no architectural state and expires
++ * across idle periods. Preserve IF, the interrupt shadow and guest time.
++ */
++void helper_rb_poll_irq(CPUX86State *env, target_ulong pc)
++{
++    X86CPU *cpu = env_archcpu(env);
++    CPUState *cs = env_cpu(env);
++
++    if (!cpu->rb_irq_poll || !(env->eflags & IF_MASK) ||
++        cs->cpu_index || CPU_NEXT(cs)) {
++        return;
++    }
++    pc += env->segs[R_CS].base;
++    if (!cpu->rb_poll_hits || pc != cpu->rb_poll_site) {
++        cpu->rb_poll_start_us = g_get_monotonic_time();
++        cpu->rb_poll_site = pc;
++        cpu->rb_poll_hits = 1;
++        return;
++    }
++    if (++cpu->rb_poll_hits < 64) {
++        return;
++    }
++    cpu->rb_poll_hits = 0;
++    if (g_get_monotonic_time() - cpu->rb_poll_start_us >= 1000 ||
++        bql_locked()) {
++        return;
++    }
++    /* An IRQ or a CPU kick wakes us. Bound the wait even if the event
++     * is memory-only, the timer is masked or no device ever interrupts. */
++    bql_lock();
++    if (!cpu_test_interrupt(cs, -1) && !qatomic_read(&cs->exit_request)) {
++        qemu_cond_timedwait_bql(cs->halt_cond, 1);
++    }
++    bql_unlock();
++}
++
+ G_NORETURN void helper_hlt(CPUX86State *env)
+ {
+     CPUState *cs = env_cpu(env);

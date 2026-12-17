@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "x86",
   "package": "linux-x86",
-  "package_revision": "r5",
+  "package_revision": "r6",
   "target_list": "i386-softmmu",
   "binary": "qemu-system-i386",
   "note": "x86 PC (i440FX/PIIX4 & Q35) emulator package for Windows 3.11/95/98 SE. Uses pinned QEMU 11.0.2 and ClassicMac pins with RetroBoot display backend, TCG hot-data/notdirty fast paths, 3dfx Voodoo 2 PCI (121a:0002, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux), rb-wifi-pci (ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873), rb-battery (0x5300 I/O + power.sock), quiet SeaBIOS (APM 1.2), and ACPI SSDT.",
@@ -181,6 +181,19 @@
         "include/hw/misc/rb_wheel.h",
         "ui/input.c"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-irq-poll.patch",
+      "sha256": "d4ca0b7dc1b254eccd6da47c736f3d8fc390e01ad1abb25c0131286bf750fb0d",
+      "shared_with_ppc": false,
+      "purpose": "Interruptible backoff for repeated Windows VMM interrupt polling under TCG",
+      "files": [
+        "target/i386/cpu.c",
+        "target/i386/cpu.h",
+        "target/i386/helper.h",
+        "target/i386/tcg/emit.c.inc",
+        "target/i386/tcg/system/misc_helper.c"
+      ]
     }
   ],
   "firmware": {
@@ -247,6 +260,7 @@
     "x86-acpi-battery-1",
     "rb-display-1",
     "x86-es1370-subword-1",
-    "rb-wheel-1"
+    "rb-wheel-1",
+    "x86-irq-poll-1"
   ]
 }
