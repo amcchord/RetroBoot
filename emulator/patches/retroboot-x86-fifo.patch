@@ -67,20 +67,29 @@ diff --git a/target/i386/tcg/translate.c b/target/i386/tcg/translate.c
 diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
 --- a/target/i386/tcg/emit.c.inc
 +++ b/target/i386/tcg/emit.c.inc
-@@ -2498,7 +2498,12 @@
+@@ -52,6 +52,7 @@
+                                   TCGv_i32 odd);
 
- static void gen_MOV(DisasContext *s, X86DecodedInsn *decode)
- {
--    /* nothing to do! */
-+    X86DecodedOp *op = &decode->op[0];
+ static void gen_JMP_m(DisasContext *s, X86DecodedInsn *decode);
++static void gen_MOV(DisasContext *s, X86DecodedInsn *decode);
+ static void gen_JMP(DisasContext *s, X86DecodedInsn *decode);
+
+ static inline TCGv_i32 tcg_constant8u_i32(uint8_t val)
+@@ -346,7 +347,13 @@
+         break;
+     case X86_OP_INT:
+         if (op->has_ea) {
+-            gen_op_st_v(s, op->ot, v, s->A0);
++            MemOp ot = op->ot;
 +
-+    /* Distinguish plain stores from multi-write instructions (e.g. PUSHA). */
-+    if (op->unit == X86_OP_INT && op->has_ea && op->ot == MO_32) {
-+        op->ot = rb_final_st32(s);
-+    }
- }
-
- static void gen_NOP(DisasContext *s, X86DecodedInsn *decode)
++            /* Plain MOV cannot replay a second store (unlike PUSHA). */
++            if (ot == MO_32 && decode->e.gen == gen_MOV) {
++                ot = rb_final_st32(s);
++            }
++            gen_op_st_v(s, ot, v, s->A0);
+         } else {
+             gen_op_mov_reg_v(s, op->ot, op->n, v);
+         }
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c

@@ -145,7 +145,7 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-fifo.patch",
-      "sha256": "33268bc942e4ca3ad0bdf5680860219dc7fd220ab5937e2c0d2db0aebb284d0e",
+      "sha256": "4edeaa7f41530309c6352a131781af69a1d8c6d13c4fec365bada285204b3c95",
       "shared_with_ppc": false,
       "purpose": "Avoid replay for aligned single-store instructions that only stage partial Voodoo2 vertex packets on x86-64",
       "files": [
