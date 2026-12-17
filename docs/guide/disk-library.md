@@ -19,7 +19,7 @@ RetroBoot automatically filters the library to editions your hardware can run an
 | **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 | **Windows 98 SE** *(Base v3 & Deluxe v6)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
 | **Windows 95 OSR2.5** *(Base v3 & Deluxe v4)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
-| **Windows 3.11 for Workgroups** *(Base v2 & Deluxe v3)* | Windows 3.11, adjustable VBE desktop, ORiNOCO Wi-Fi, SB16 audio and the `Z:` share. Deluxe v3 leaves `POWER.EXE` off for SkiFree | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
+| **Windows 3.11 for Workgroups** *(Base v2, Deluxe v3 and Mega Deluxe v3)* | Windows 3.11, adjustable VBE desktop, ORiNOCO Wi-Fi, SB16 audio and the `Z:` share. Deluxe v3 leaves `POWER.EXE` off for SkiFree | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 
 ## Featured & curated editions
 
@@ -48,6 +48,7 @@ Downloading an edition imports it as a separate machine alongside your existing 
 | Adventure, simulation and 3D | Mac OS 9.2.2 Deluxe or SuperDeluxe | Move to the bottom of the screen to reveal **Start → Games**. On SuperDeluxe, choose **Adventure → Myst** to mount the disc. Quit before switching games. |
 | Learning and creative software | Mac OS 9.2.2 Mega Deluxe | Use the Launcher tabs to find Kid Pix and Zoombinis. The 126 titles include productivity software. Review the game list before handing it to a child. |
 | Native Mac OS X games | Tiger Deluxe | Open **Games** on the desktop. Use **Game Files and Manuals** for instructions. The selection includes trials and demos. |
+| Early reading, drawing and music | [Windows 3.11 Mega Deluxe v3](../manual/14-windows-311-95-98.md#windows-311-mega-deluxe-v3) | Open **Start Here → Read Me**. Try Pictures ABC, Coloring Book or Piano. The 53 programs include demos and shareware. |
 | Windows puzzles and DOS classics | Windows 3.11 Deluxe v3 | Open the **Entertainment Pack** groups in Program Manager for JezzBall and SkiFree. Open **DOS Games** for Commander Keen 4, Civilization or Scorched Earth. |
 | Late 1990s PC strategy and action | Windows 95 Deluxe | Open **Start → Programs → Games** for Age of Empires, SimCity 2000 SE and Tomb Raider. |
 | 3dfx games and demos | Windows 98 SE Deluxe | Deluxe v6 includes the LEGO Island sound fix. Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |

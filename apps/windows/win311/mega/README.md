@@ -1,6 +1,6 @@
 # Windows for Workgroups 3.11 Mega Deluxe
 
-This builder makes a separate, private PC for an exhibit. Use only licensed inputs. Keep the prepared files, per-file hashes, installed disk, archive, proposal and screenshots outside Git. The proposal uses a deliberately unreachable URL. No catalog is updated.
+This builder prepares a separate PC for [Windows 3.11 Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-311-mega-deluxe). Use only licensed inputs. Keep the prepared files, per-file hashes, installed disk, archive, proposal and screenshots outside Git. The proposal uses a deliberately unreachable URL. No catalog is updated.
 
 ## Inputs
 
@@ -44,9 +44,11 @@ The target ID is `win-311-mega-deluxe-v3`. The first trial exposed an inherited 
 - **AUDIO-01** — Play notes on Piano, play Canyon in Media Player and the moon recording in Sound Recorder, then run the Rescue games and Lemmings. Check captured audio during input. Preserve the existing Sound Blaster and AdLib settings. Pictures ABC has a limited animal sample. Its PC speaker voice is unverified.
 - **INSTALL-01** — Import the archive with the native 3.11 display marker, 16 MB RAM and 1 GiB virtual disk. Save a note at VGA and reopen it after restarting at 1080p, 4K and VGA. Test the mouse wheel on a document longer than the screen. Check SkiFree pause and resume, wait at the desktop, then exit Windows normally. No activity requires removable media.
 
-Activity checks cover selected interactions. Full playthroughs and unrelated applications on the inherited disk require separate testing. The original Deluxe files remain accessible outside the activity groups. This edition has no parental controls. Preserve the existing WINVBE source and notices with any authorized transfer. The included evaluation copies and shareware have separate terms. In particular, the Apogee vendor documents require prior written permission for bundle distribution. Keep the edition private pending rights review.
+Activity checks cover selected interactions. Full playthroughs and unrelated applications on the inherited disk require separate testing. The original Deluxe files remain accessible outside the activity groups. This edition has no parental controls. Preserve the existing WINVBE source and notices with any authorized transfer. The included evaluation copies and shareware have separate terms. In particular, the Apogee vendor documents require prior written permission for bundle distribution. The mcchord.net listing covers this specific image. Check the terms and obtain any required permissions before distributing a copy or a modified edition.
 
 ## Integration record for v3
+
+The 7.3 disk library lists `win-311-mega-deluxe-v3` separately from Base and Deluxe. A clean HTTPS download through the installer needs 923,235,732 bytes free, including the archive and the 256 MiB reserve. The downloaded image installed with the same disk SHA-256 as the tested build.
 
 The package was built from clean directories on the Proxmox builder using the standalone script. The disks, configurations, archives and catalog proposals matched byte for byte. The archive measured 189,232,532 bytes. The host storage budget was 465,567,744 bytes plus the ordinary 256 MiB reserve. The imported FAT partition had 821,297,152 bytes free. The offline installer backend rejected a wrong checksum, then registered two separate copies with matching disk content.
 

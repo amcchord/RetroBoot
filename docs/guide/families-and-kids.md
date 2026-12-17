@@ -11,6 +11,12 @@ When setting up a PC or choosing a system in **Download a System** (`Ctrl+Alt+De
 
 If you have a **Raspberry Pi Zero 2 W**, choose **Mac OS 8.1 Mega Deluxe** (`99` curated 68k apps, games, and educational titles across an 8-tab Launcher tuned for `64 MB` RAM), **Mac OS 7.5.5 Deluxe v4**, or **Mac OS 8.1 Deluxe v3** (23 classic 68k games including After Dark Flying Toasters and ClarisWorks 5).
 
+## Windows 3.11 activities
+
+Choose [Windows 3.11 Mega Deluxe v3](../manual/14-windows-311-95-98.md#windows-311-mega-deluxe-v3) and open **Start Here → Read Me**. Try coloring the barn, finding the plank in the Freddi Fish demo or playing a tune on Piano. Select **Window → Start Here** to return to the group. All activities work offline.
+
+Other Deluxe games remain accessible. Supervise browsing and ignore the old order forms. **Studio and Lab → Notes** explains the demo and shareware limits.
+
 ## Explore Encarta
 
 Choose **Windows 95 Deluxe** for the 1997 encyclopedia or **Windows 98 SE Deluxe** for the 1998 edition. Double-click Encarta on the Windows desktop. Pick a subject in **Encyclopedia articles** and compare it to a current reference. Try the videos in **Media features** or play **MindMaze**.
