@@ -2,6 +2,8 @@
 
 Use this driver on RetroBoot Windows for Workgroups 3.11 Base and Deluxe. For installed disks, see [installation and removal](../../../docs/manual/14-windows-311-95-98.md#windows-311-cpu-use). Leave Windows 95 and Windows 98 SE images alone. Both already enter a halted state in the shipping configuration.
 
+See the [7.3.0 test results](validation.md) for idle and active CPU readings, input and game checks, and limitations.
+
 ## How it works
 
 The Win16 desktop can keep running even when no task needs CPU time. DOSIDLE alone does not fix this. Base has a resident DOS power driver, but its usual idle behavior depends on timer activity. On Deluxe the power driver was deliberately removed from CONFIG.SYS to keep SkiFree working. Leaving the wheel helper out does not fix Deluxe.
