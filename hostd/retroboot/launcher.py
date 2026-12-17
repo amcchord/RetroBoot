@@ -205,11 +205,14 @@ class Launcher:
         self.started_mono = mono()
         self.qmp: QMPClient | None = None
         self.events_connected = False
+        self.accelerator: str | None = None
 
     def write_status(self, state: str, **extra) -> None:
         st = {"session": self.session, "state": state,
               "pid": self.proc.pid if self.proc else None,
               "started_mono": round(self.started_mono, 6), "machine": self.spec.get("machine")}
+        if self.accelerator:
+            st["accelerator"] = self.accelerator
         st.update(extra)
         atomic_write_json(self.status_path, st)
 
@@ -330,6 +333,16 @@ class Launcher:
                                          reason=data.get("reason"), guest=data.get("guest"))
 
             q.event_handlers.append(on_event)
+            if self.spec.get("family") == "winpc":
+                try:
+                    kvm = await q.execute("query-kvm", timeout=1.0)
+                    self.accelerator = "kvm" if kvm["enabled"] else "tcg"
+                    self.lifecycle.event("winpc_accelerator", session=self.session,
+                                         accelerator=self.accelerator, kvm_present=kvm["present"])
+                    if self.proc.returncode is None:
+                        self.write_status("running", events=True)
+                except (QMPError, OSError, asyncio.TimeoutError, KeyError, TypeError):
+                    pass
             await q.closed.wait()
             return
 
@@ -407,8 +420,16 @@ class Launcher:
             argv = list(argv) + extra_args
             log.info("developer extra QEMU args: %s", extra_args)
             self.lifecycle.event("developer_qemu_args", session=self.session, args=extra_args)
+        kvm_gid = None
+        if self.verify and user and not extra_args and self.spec.get("family") == "winpc":
+            from .winpc_accel import select
+            argv, kvm_gid = select(self.spec)
         if "-vnc" not in argv:
             argv = list(argv) + await guest_audio_args(self.spec, env, kwargs)
+        if kvm_gid is not None:
+            # Only this QEMU child needs /dev/kvm. Audio helpers, Mac VMs
+            # and the rbguest account retain their original groups.
+            kwargs["extra_groups"] = [*kwargs["extra_groups"], kvm_gid]
         try:
             self.proc = await asyncio.create_subprocess_exec(
                 *argv, stdin=asyncio.subprocess.DEVNULL, stdout=err, stderr=err,

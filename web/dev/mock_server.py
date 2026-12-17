@@ -3291,22 +3291,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ApiError(404, "not-found", "That machine isn't installed on this RetroBoot.")
             fam = mach.get("family", "powermac")
             s = mach.setdefault("settings", {})
-            if method == "GET":
+            if method in ("GET", "PATCH"):
+                body = self._body() if method == "PATCH" else {}
                 if fam == "winpc":
-                    out_s = {"winpc_ram_mb": s.get("winpc_ram_mb", "auto"), "winpc_3d": s.get("winpc_3d", "auto")}
-                else:
-                    out_s = dict(s)
-                return self._json(200, {"machine": mid, "family": fam, "guest_os": mach.get("guest_os", "classic"), "settings": out_s, "gl_available": True})
-            if method == "PATCH":
-                body = self._body()
-                if fam == "winpc":
+                    defaults = {"winpc_ram_mb": "auto", "winpc_3d": "auto"}
+                    if mach.get("guest_os") == "win98":
+                        defaults["winpc_accel"] = "auto"
+                    if "winpc_accel" in body and (
+                        "winpc_accel" not in defaults or body["winpc_accel"] not in ("auto", "tcg", "kvm")
+                    ):
+                        raise ApiError(422, "invalid", "Choose a Windows 98 SE processor mode.")
                     if "ram_mb" in body and "winpc_ram_mb" not in body:
-                        s["winpc_ram_mb"] = body["ram_mb"]
-                    if "winpc_ram_mb" in body:
-                        s["winpc_ram_mb"] = body["winpc_ram_mb"]
-                    if "winpc_3d" in body:
-                        s["winpc_3d"] = body["winpc_3d"]
-                    out_s = {"winpc_ram_mb": s.get("winpc_ram_mb", "auto"), "winpc_3d": s.get("winpc_3d", "auto")}
+                        body["winpc_ram_mb"] = body["ram_mb"]
+                    s.update({k: body[k] for k in defaults if k in body})
+                    out_s = {k: s.get(k, v) for k, v in defaults.items()}
                 else:
                     s.update(body)
                     out_s = dict(s)

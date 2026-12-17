@@ -1924,10 +1924,22 @@ export function render() {
         ],
         cur.winpc_3d || 'auto',
       );
-      fields.push(h('p', { class: 'muted small' }, 'Windows PC (Pentium II · QEMU x86). Changes apply the next time this Windows PC starts.'));
+      const accelSel = gos === 'win98' ? mkSelect(
+        'Processor mode',
+        [
+          ['auto', 'Automatic'],
+          ['tcg', 'Compatibility'],
+          ['kvm', 'Prefer hardware virtualization'],
+        ],
+        cur.winpc_accel || 'auto',
+      ) : null;
+      if (accelSel) {
+        fields.push(h('p', { class: 'muted small' }, 'If hardware virtualization is unavailable, RetroBoot uses Compatibility.'));
+      }
       buildChanges = () => ({
         winpc_ram_mb: ramSel.value === 'auto' ? 'auto' : Number(ramSel.value),
         winpc_3d: gfxSel.value,
+        ...(accelSel ? { winpc_accel: accelSel.value } : {}),
       });
     } else if (gos.startsWith('macosx-')) {
       const choices = (gos === 'macosx-10.4' ? [256, 384, 512, 768, 896, 1024, 1536, 2048] : [128, 256, 384, 512, 768, 896, 1024, 1536, 2048]).map((v) => [v, `${v} MB`]);

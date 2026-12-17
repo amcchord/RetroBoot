@@ -113,5 +113,14 @@ test('test_dual', find_program('python3'),
 test('test_osx_display', find_program('python3'),
      args : ['-B', files('tests/test_osx_display.py'), presenter], suite : 'presenter')
 
+test('test_windows_frames', find_program('python3'),
+     args : ['-B', files('tests/test_windows_frames.py')], suite : 'presenter')
+
+test('test_windows_latency', find_program('python3'),
+     args : ['-B', files('tests/test_windows_latency.py')], suite : 'presenter')
+
+test('test_winpc_refresh', find_program('python3'),
+     args : ['-B', files('tests/test_winpc_refresh.py'), presenter], suite : 'presenter')
+
 # Lab: render the installer startup screen (4.4.2) to PNG; not installed.
 executable('isplash-render', 'tools/isplash_render.c', dependencies : app_dep, include_directories : src_inc)

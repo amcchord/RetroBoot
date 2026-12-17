@@ -4,7 +4,7 @@
 
 RetroBoot turns bare-metal PCs, Intel Macs, single-board computers, handhelds, and virtual machines into dedicated classic Macintosh, **Apple / Bandai Pippin**, and **Windows PC (3.11 / 95 / 98)** appliances. Rather than running an emulator inside a general-purpose desktop window, RetroBoot boots directly into a silent Linux appliance layer (`rb-presenter` + `hostd`) that owns the display, audio, input, and storage, then launches isolated QEMU runtimes for Motorola 68040, PowerPC Classic, PowerPC Mac OS X (Power Mac G4 / G5), Apple Pippin, or x86 Windows PC guests.
 
-Because QEMU translates CPU instructions across architectures (68040, PowerPC, and x86 TCG on ARM/x86-64 hosts), **single-core CPU speed** determines how quickly Mac OS or Windows boots and how responsive applications feel, while additional cores handle display composition, audio mixing, browser screen streaming, and Print-to-PDF without stalling the guest.
+Single-core CPU speed matters for Mac and Windows applications. QEMU translates 68040 and PowerPC instructions. For Windows it translates x86 instructions or, on supported physical x86-64 PCs, runs Windows 98 SE directly under KVM. See [Windows performance](14-windows-311-95-98.md#windows-performance) for the requirements. Other cores can handle display, audio, remote screen sharing and printing.
 
 ---
 

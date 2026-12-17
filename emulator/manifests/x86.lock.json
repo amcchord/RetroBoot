@@ -134,8 +134,51 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-x86-x87.patch",
+      "sha256": "74e5b3b994c2e9c0190a094d4692fec573c966322ce4cf08b6bebbc17936a6b7",
+      "shared_with_ppc": false,
+      "purpose": "Use exact integer significands for common x87 arithmetic and float32 conversions on x86-64. Keep SoftFloat for all other cases.",
+      "files": [
+        "target/i386/helper.h",
+        "target/i386/tcg/fpu_helper.c",
+        "target/i386/tcg/rb-x87.h",
+        "target/i386/tcg/translate.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-fifo.patch",
+      "sha256": "4edeaa7f41530309c6352a131781af69a1d8c6d13c4fec365bada285204b3c95",
+      "shared_with_ppc": false,
+      "purpose": "Avoid replay for aligned single-store instructions that only stage partial Voodoo2 vertex packets on x86-64",
+      "files": [
+        "include/exec/memop.h",
+        "include/system/memory.h",
+        "target/i386/tcg/translate.c",
+        "target/i386/tcg/emit.c.inc",
+        "accel/tcg/cputlb.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-present.patch",
+      "sha256": "f64d3c7478f325768486a671c4556d56eec1c15a82eb32306d03c6ce4129f882",
+      "shared_with_ppc": false,
+      "purpose": "Deliver complete Voodoo2 frames to the presenter without waiting for another VGA refresh",
+      "files": [
+        "ui/retroboot.c"
+      ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-tablet.patch",
+      "sha256": "82d19427487ae4e0525b1fa4afc57d829ab5a25bbba13dde76f713548c975fcf",
+      "shared_with_ppc": false,
+      "purpose": "2 ms full-speed tablet polling for Windows 98 on x86-64 hosts",
+      "files": [
+        "hw/usb/dev-hid.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-x86-voodoo2.patch",
-      "sha256": "fd2c56e1d150d5d409c705202d7e11838e0c615acb14857c61237eb5e48df8f8",
+      "sha256": "56ea2d3f9ac6de129ccb4b2d910b9f07a986a8cb6da3ae4c997e62c23d41e45d",
       "shared_with_ppc": false,
       "purpose": "3dfx Voodoo 2 (SST-2) PCI device (voodoo2, 121a:0002, gl=on|off, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux)",
       "files": [
@@ -252,6 +295,7 @@
     "tcg-code-coverage",
     "tcg-notdirty-fast",
     "tcg-hot-data-pages",
+    "x86-kvm-ordered-fifo-1",
     "x86-voodoo2-1",
     "x86-voodoo2-egl-1",
     "x86-wifi-pci-1",

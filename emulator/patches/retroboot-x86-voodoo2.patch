@@ -10,10 +10,10 @@ index e730c28..171552a 100644
 +system_ss.add(when: 'CONFIG_PC', if_true: files('voodoo2.c', 'voodoo2_gl.c'))
 diff --git a/hw/display/voodoo2.c b/hw/display/voodoo2.c
 new file mode 100644
-index 0000000..1111111
+index 0000000..9846033
 --- /dev/null
 +++ b/hw/display/voodoo2.c
-@@ -0,0 +1,2483 @@
+@@ -0,0 +1,2792 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * RetroBoot 3dfx Voodoo 2 (SST-2 / CVG) PCI device (121a:0002).
@@ -29,6 +29,7 @@ index 0000000..1111111
 +
 +#include "qemu/osdep.h"
 +#include "qapi/error.h"
++#include "hw/core/boards.h"
 +#include "hw/core/qdev-properties.h"
 +#include "hw/display/voodoo2.h"
 +#include "hw/display/voodoo2_gl.h"
@@ -36,7 +37,9 @@ index 0000000..1111111
 +#include "migration/vmstate.h"
 +#include "qemu/error-report.h"
 +#include "qemu/module.h"
++#include "qemu/main-loop.h"
 +#include "qemu/timer.h"
++#include "system/kvm.h"
 +#include "ui/console.h"
 +#include <math.h>
 +
@@ -1076,7 +1079,9 @@ index 0000000..1111111
 +    }
 +    if (gl_active && !is_init_probe) {
 +        if (voodoo2_gl_draw_tri(s->v2gl, &st, v, s->tmu)) {
-+            s->scanout_dirty = true;
++            /* Back-buffer drawing cannot affect the displayed image
++             * until swap. Avoid draining the GL queue on every refresh. */
++            s->scanout_dirty |= target == 0;
 +            return;
 +        }
 +    }
@@ -1229,7 +1234,8 @@ index 0000000..1111111
 +
 +    if (voodoo2_gl_active(s->v2gl)) {
 +        voodoo2_gl_fastfill(s->v2gl, &st);
-+        s->scanout_dirty = true;
++        s->scanout_dirty |= ((st.fbz_mode >> 14) & 3) == 0 &&
++                            (st.fbz_mode & (1u << 9));
 +        return;
 +    }
 +    if (!st.width || !st.height) {
@@ -1269,8 +1275,52 @@ index 0000000..1111111
 +    s->scanout_dirty = true;
 +}
 +
++/* Only the GL thread writes the staging buffer. The main loop publishes
++ * it under the BQL. Never hold a DisplaySurface across the transfer. */
++static void v2_present(Voodoo2State *s, DisplaySurface *surface)
++{
++    uint32_t *dst = (uint32_t *)surface_data(surface);
++    uint32_t stride = surface_stride(surface) / 4;
++
++    for (uint16_t y = 0; y < s->height; y++) {
++        memcpy(dst + (size_t)y * stride,
++               s->gl_scanout_buf + (size_t)y * s->width,
++               (size_t)s->width * 4);
++    }
++    dpy_gfx_update(s->con, 0, 0, s->width, s->height);
++}
++
++static bool v2_surface_matches(Voodoo2State *s, DisplaySurface *surface)
++{
++    return surface && surface_width(surface) == s->width &&
++           surface_height(surface) == s->height &&
++           surface_bits_per_pixel(surface) == 32;
++}
++
++/* At most one swap in flight. The worker schedules the callback before
++ * signalling completion so a synchronous drain can safely cancel it. */
++static void v2_finish_frame(void *opaque)
++{
++    Voodoo2State *s = opaque;
++    DisplaySurface *surface;
++
++    if (!s->frame_pending) {
++        return;
++    }
++    qemu_event_wait(&s->frame_done);
++    qemu_bh_cancel(s->frame_bh);
++    s->frame_pending = false;
++    surface = qemu_console_surface(s->con);
++    if (v2_surface_matches(s, surface)) {
++        v2_present(s, surface);
++    } else {
++        s->scanout_dirty = true;
++    }
++}
++
 +static void v2_swapbuffer(Voodoo2State *s)
 +{
++    v2_finish_frame(s);
 +    v2_flush_lfb_gl(s, s->back_buf);
 +    uint32_t tmp = s->front_buf;
 +    s->front_buf = s->back_buf;
@@ -1285,6 +1335,17 @@ index 0000000..1111111
 +    }
 +    s->scanout_dirty = true;
 +    if (s->passthrough_active && s->con) {
++        if (s->frame_bh && (size_t)s->width * s->height <= s->gl_scanout_cap &&
++            v2_surface_matches(s, qemu_console_surface(s->con))) {
++            qemu_event_reset(&s->frame_done);
++            s->frame_pending = voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf,
++                                                     s->width, s->height,
++                                                     s->frame_bh, &s->frame_done);
++            if (s->frame_pending) {
++                s->scanout_dirty = false;
++                return;
++            }
++        }
 +        graphic_hw_update(s->con);
 +    }
 +}
@@ -1309,9 +1370,8 @@ index 0000000..1111111
 +    }
 +
 +    surface = qemu_console_surface(con);
-+    if (!surface || surface_width(surface) != w ||
-+        surface_height(surface) != h ||
-+        surface_bits_per_pixel(surface) != 32) {
++    if (!v2_surface_matches(s, surface)) {
++        v2_finish_frame(s);
 +        surface = qemu_create_displaysurface(w, h);
 +        dpy_gfx_replace_surface(con, surface);
 +        s->scanout_dirty = true;
@@ -1319,6 +1379,7 @@ index 0000000..1111111
 +    if (!s->scanout_dirty) {
 +        return;
 +    }
++    v2_finish_frame(s);
 +    s->scanout_dirty = false;
 +    v2_flush_lfb_gl(s, s->front_buf);
 +
@@ -1331,12 +1392,9 @@ index 0000000..1111111
 +
 +    dst = (uint32_t *)surface_data(surface);
 +    if (voodoo2_gl_active(s->v2gl) &&
-+        voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf, w, h)) {
-+        uint32_t stride_px = surface_stride(surface) / 4;
-+        for (uint16_t y = 0; y < h; y++) {
-+            memcpy(dst + (size_t)y * stride_px,
-+                   s->gl_scanout_buf + (size_t)y * w, (size_t)w * 4);
-+        }
++        voodoo2_gl_read_front(s->v2gl, s->gl_scanout_buf, w, h, NULL, NULL)) {
++        v2_present(s, surface);
++        return;
 +    } else {
 +        uint32_t f_off = s->buf_offsets[s->front_buf];
 +        uint16_t *src = (uint16_t *)(s->fbi_ram + f_off);
@@ -1386,6 +1444,7 @@ index 0000000..1111111
 +            s->con = s->own_con;
 +        }
 +    }
++    v2_finish_frame(s);
 +    s->passthrough_active = active;
 +    if (s->con != s->own_con) {
 +        qemu_console_set_passthrough(s->con, active ? &voodoo2_hw_ops : NULL,
@@ -1413,6 +1472,7 @@ index 0000000..1111111
 +    }
 +
 +    if (w >= 64 && w <= 1600 && h >= 64 && h <= 1200) {
++        v2_finish_frame(s);
 +        s->width = w;
 +        s->height = h;
 +        s->row_stride = (uint32_t)w * 2;
@@ -1465,8 +1525,10 @@ index 0000000..1111111
 +                st.fbz_mode = (1u << 9) | (target_fbm << 14);
 +            }
 +            voodoo2_gl_fastfill(s->v2gl, &st);
++            s->scanout_dirty |= !target_fbm && (st.fbz_mode & (1u << 9));
++        } else {
++            s->scanout_dirty = true;
 +        }
-+        s->scanout_dirty = true;
 +    } else if (s->width && s->height) {
 +        uint32_t dx0 = dst_xy & 0xfffu;
 +        uint32_t dy0 = (dst_xy >> 16) & 0xfffu;
@@ -1489,6 +1551,80 @@ index 0000000..1111111
 +    }
 +}
 +
++/*
++ * Experimental transport for KVM. A single ordered producer stores dwords in
++ * a write-only BAR aperture, publishes complete packets before STATUS and
++ * uses the local JMP packet to wrap. Register and framebuffer accesses
++ * drain synchronously. This cannot emulate arbitrary out-of-order PCI
++ * writes, subword accesses or reads of the RAM aperture.
++ */
++#define V2_FIFO_BYTES 0x200000u
++#define V2_FIFO_EMPTY 0x7f91fdbfu  /* reserved header type 7 */
++
++static void v2_fifo_drain(Voodoo2State *s, bool publish);
++
++static void v2_fifo_disable(Voodoo2State *s)
++{
++    if (s->fifo_limit) {
++        s->fifo_limit = 0;
++        memory_region_set_enabled(&s->fifo_window, false);
++    }
++}
++
++static void v2_fifo_mode(Voodoo2State *s, uint32_t init)
++{
++    unsigned first = s->cmdfifo_base & 0x3ff;
++    unsigned last = (s->cmdfifo_base >> 16) & 0x3ff;
++    unsigned bytes;
++
++    /*
++     * Glide's direct LFB lock toggles only bit 9 while leaving the FIFO
++     * running. Keep its place across a matching unlock at an idle boundary.
++     * Suspend the mapping so any command access during the lock reaches
++     * v2_cmd_read/write and cancels the pending resume.
++     */
++    if (s->fifo_limit && (init ^ s->fbi_init7) == 0x200u &&
++        (init & 0x500u) == 0x100u && !s->fifo_draining &&
++        s->fifo_cursor < s->fifo_limit &&
++        s->cmdfifo_rdptr == s->cmdfifo_start + 4u * s->fifo_cursor &&
++        !s->cmdfifo_depth && !s->cmdfifo_holes && !s->cmdfifo_wpos &&
++        !s->cmdfifo_pkt5_rem &&
++        qatomic_read(&s->fifo_words[s->fifo_cursor]) == V2_FIFO_EMPTY) {
++        memory_region_set_enabled(&s->fifo_window, !!(init & 0x200u));
++        return;
++    }
++    if (s->fifo_limit && !(s->fbi_init7 & 0x200u)) {
++        v2_fifo_disable(s);
++        return;
++    }
++    /*
++     * Only enter on an off-to-on transition with a fresh offscreen FIFO.
++     * Bumped depth and nonstandard initial pointers retain MMIO.
++     */
++    if (!s->fifo_words || (init & 0x700u) != 0x300u) {
++        v2_fifo_disable(s);
++        return;
++    }
++    if ((s->fbi_init7 & 0x100u) || s->fifo_draining || last < first ||
++        !s->cmdfifo_base || s->cmdfifo_rdptr != s->cmdfifo_start ||
++        s->cmdfifo_start != first * 4096u || s->cmdfifo_depth ||
++        s->cmdfifo_holes || s->cmdfifo_wpos || s->cmdfifo_pkt5_rem) {
++        return;
++    }
++    bytes = (last - first + 1) * 4096u;
++    if (bytes > V2_FIFO_BYTES) {
++        return;
++    }
++    s->fifo_limit = bytes / 4;
++    s->fifo_cursor = 0;
++    for (unsigned i = 0; i < s->fifo_limit; i++) {
++        s->fifo_words[i] = V2_FIFO_EMPTY;
++    }
++    memory_region_set_size(&s->fifo_window, bytes);
++    memory_region_set_enabled(&s->fifo_window, true);
++    info_report("voodoo2: ordered FIFO enabled, %u bytes", bytes);
++}
++
 +static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
 +                         uint32_t chipmask)
 +{
@@ -1497,6 +1633,10 @@ index 0000000..1111111
 +    bool to_tmu0 = (chipmask == 0) || (chipmask & 2);
 +    bool to_tmu1 = (chipmask == 0) || (chipmask & 4);
 +
++    if (s->fifo_limit && reg >= R_CMDFIFO_BASE && reg <= R_CMDFIFO_HOLES) {
++        /* The driver is changing FIFO state. Keep MMIO until re-enabled. */
++        v2_fifo_disable(s);
++    }
 +    if (reg >= 0x300) {
 +        uint32_t tidx = (reg - 0x300) / 4;
 +        if (to_tmu0 && tidx < ARRAY_SIZE(s->tmu[0].regs)) {
@@ -1661,6 +1801,7 @@ index 0000000..1111111
 +        s->fbi_init6 = val;
 +        break;
 +    case R_FBI_INIT7:
++        v2_fifo_mode(s, val);
 +        s->fbi_init7 = val;
 +        break;
 +    case R_CMDFIFO_BASE:
@@ -1670,6 +1811,15 @@ index 0000000..1111111
 +        s->cmdfifo_bump = val;
 +        break;
 +    case R_CMDFIFO_RD_L:
++        /*
++         * Reprogramming a disabled FIFO starts a new stream. An incomplete
++         * packet left on the MMIO path must not consume its first words or
++         * prevent the ordered aperture from being armed again.
++         */
++        if (!(s->fbi_init7 & 0x100u)) {
++            s->cmdfifo_wpos = 0;
++            s->cmdfifo_pkt5_rem = 0;
++        }
 +        s->cmdfifo_rdptr = val;
 +        s->cmdfifo_start = val;
 +        break;
@@ -1853,6 +2003,8 @@ index 0000000..1111111
 +static uint64_t v2_mmio_reg_read(void *opaque, hwaddr addr, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    v2_fifo_drain(s, (addr & 0x3fc) == R_STATUS);
 +    return v2_reg_read(s, addr);
 +}
 +
@@ -1860,9 +2012,11 @@ index 0000000..1111111
 +                              unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
 +    uint32_t reg = addr & 0x3fc;
 +    uint32_t chipmask = (addr >> 10) & 0xfu;
 +
++    v2_fifo_drain(s, false);
 +    /* When CMDFIFO is enabled (fbiInit7 bit 8), direct BAR0 writes to the legacy
 +     * 3D/FIFO register window (< 0x1e0) are ignored; Glide2x writes 0x128 both
 +     * directly and via PKT1 in CMDFIFO, which otherwise double-swaps every frame. */
@@ -1888,6 +2042,12 @@ index 0000000..1111111
 +static uint64_t v2_cmd_read(void *opaque, hwaddr addr, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    /* Only addresses outside the mapped ring reach these callbacks. */
++    if (s->fifo_limit) {
++        v2_fifo_drain(s, false);
++        v2_fifo_disable(s);
++    }
 +    return v2_reg_read(s, addr);
 +}
 +
@@ -1979,9 +2139,30 @@ index 0000000..1111111
 +    }
 +}
 +
++static uint32_t v2_pkt3_words(uint32_t w0)
++{
++    uint32_t nverts = (w0 >> 6) & 0xfu;
++    uint32_t vmask = (w0 >> 10) & 0xffu;
++    uint32_t num_pad = (w0 >> 29) & 7u;
++    bool packed_col = (w0 & (1u << 28)) != 0;
++    uint32_t col_words = packed_col
++        ? ((vmask & 0x03u) ? 1u : 0u)
++        : (((vmask & 0x01u) ? 3u : 0u) + ((vmask & 0x02u) ? 1u : 0u));
++    uint32_t vwords = 2u + col_words + ctpop32(vmask & 0x1cu) +
++                      ((vmask & 0x20u) ? 2u : 0u) +
++                      ((vmask & 0x40u) ? 1u : 0u) +
++                      ((vmask & 0x80u) ? 2u : 0u);
++    return 1u + nverts * vwords + num_pad;
++}
++
 +static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    if (s->fifo_limit && !s->fifo_draining) {
++        v2_fifo_drain(s, false);
++        v2_fifo_disable(s);
++    }
 +
 +    if (!(s->fbi_init7 & 0x100u)) {
 +        v2_reg_write(s, addr, (uint32_t)val, (addr >> 10) & 0xfu);
@@ -2071,21 +2252,12 @@ index 0000000..1111111
 +    } else if (ptype == 3) {
 +        uint32_t nverts = (w0 >> 6) & 0xfu;
 +        uint32_t vmask = (w0 >> 10) & 0xffu;
-+        uint32_t num_pad = (w0 >> 29) & 7u;
-+        bool packed_col = (w0 & (1u << 28)) != 0;
-+        uint32_t col_words = packed_col
-+            ? ((vmask & 0x03u) ? 1u : 0u)
-+            : (((vmask & 0x01u) ? 3u : 0u) + ((vmask & 0x02u) ? 1u : 0u));
-+        uint32_t vwords = 2u + col_words + ctpop32(vmask & 0x1cu) +
-+                          ((vmask & 0x20u) ? 2u : 0u) +
-+                          ((vmask & 0x40u) ? 1u : 0u) +
-+                          ((vmask & 0x80u) ? 2u : 0u);
-+        uint32_t total_words = 1u + nverts * vwords + num_pad;
++        uint32_t total_words = v2_pkt3_words(w0);
 +        if (total_words > ARRAY_SIZE(s->cmdfifo_buf)) {
 +            s->cmdfifo_wpos = 0;
 +            return;
 +        }
-+        if (nverts == 0 && s->cmdfifo_wpos >= 1u + num_pad) {
++        if (nverts == 0 && s->cmdfifo_wpos >= total_words) {
 +            s->cmdfifo_wpos = 0;
 +            s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
 +        } else if (nverts > 0 && s->cmdfifo_wpos >= total_words) {
@@ -2131,7 +2303,98 @@ index 0000000..1111111
 +    }
 +}
 +
++static bool v2_stages_le32(void *opaque, hwaddr addr, uint32_t value)
++{
++    const Voodoo2State *s = opaque;
++    uint32_t header;
++
++    if (!(s->fbi_init7 & 0x100u) || s->cmdfifo_pkt5_rem) {
++        return false;
++    }
++    /* Only buffer data. Keep packet completion on the ordinary I/O path. */
++    header = s->cmdfifo_wpos ? s->cmdfifo_buf[0] : value;
++    return (header & 7u) == 3 && s->cmdfifo_wpos + 1 < v2_pkt3_words(header);
++}
++
++/*
++ * Check bounds and publication before handing a packet to the parser.
++ */
++static unsigned v2_fifo_words(Voodoo2State *s, uint32_t h)
++{
++    switch (h & 7u) {
++    case 0:
++        if (!h || ((h & 63u) == 24u && ((h >> 6) << 2) == s->cmdfifo_start)) {
++            return 1; /* NOP or JMP to base */
++        }
++        return 0;
++    case 1:
++        return (h >> 16) < ARRAY_SIZE(s->cmdfifo_buf) ? 1 + (h >> 16) : 0;
++    case 2:
++        return 1 + ctpop32(h >> 3);
++    case 3:
++        return v2_pkt3_words(h);
++    case 4:
++        return 1 + ctpop32((h >> 15) & 0x3fffu) + (h >> 29);
++    case 5:
++        return 2 + ((h >> 3) & 0x7ffffu);
++    default:
++        return 0;
++    }
++}
++
++static void v2_fifo_drain(Voodoo2State *s, bool publish)
++{
++    unsigned limit = s->fifo_limit;
++
++    if (!limit || s->fifo_draining) {
++        return;
++    }
++    s->fifo_draining = true;
++    /*
++     * The producer must not overwrite unread slots. Bound malformed
++     * streams even if another bus master writes concurrently.
++     */
++    for (unsigned budget = limit; budget && s->fifo_limit; ) {
++        unsigned i = s->fifo_cursor;
++        uint32_t h = qatomic_read(&s->fifo_words[i]);
++        unsigned n;
++        bool jump;
++
++        if (h == V2_FIFO_EMPTY) {
++            break;
++        }
++        n = v2_fifo_words(s, h);
++        jump = (h & 63u) == 24u;
++        if (!n || n > budget || n > limit - i || (!jump && n == limit - i)) {
++            warn_report("voodoo2: unsupported ordered FIFO packet at %#x, "
++                        "returning to MMIO", i * 4);
++            v2_fifo_disable(s);
++            break;
++        }
++        /*
++         * Only headers are reserved. Any payload can equal the marker.
++         * A later word or a STATUS publication resolves a matching tail.
++         * A read-pointer query alone must not commit a partial packet.
++         */
++        if (!publish && n > 1 &&
++            qatomic_read(&s->fifo_words[i + n - 1]) == V2_FIFO_EMPTY &&
++            qatomic_read(&s->fifo_words[i + n]) == V2_FIFO_EMPTY) {
++            break;
++        }
++        for (unsigned j = 0; j < n; j++) {
++            uint32_t w = j ? qatomic_read(&s->fifo_words[i + j]) : h;
++
++            qatomic_set(&s->fifo_words[i + j], V2_FIFO_EMPTY);
++            v2_cmd_write(s, (i + j) * 4, w, 4);
++        }
++        s->fifo_cursor = jump ? 0 : i + n;
++        budget -= n;
++    }
++    s->fifo_draining = false;
++}
++
 +static const MemoryRegionOps v2_cmd_ops = {
++    .stages_le32 = v2_stages_le32,
 +    .read = v2_cmd_read,
 +    .write = v2_cmd_write,
 +    .endianness = DEVICE_LITTLE_ENDIAN,
@@ -2165,6 +2428,8 @@ index 0000000..1111111
 +static uint64_t v2_lfb_read(void *opaque, hwaddr addr, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    v2_fifo_drain(s, false);
 +    uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
 +    uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 6) & 3u);
 +    uint32_t off = v2_lfb_offset(s, buf_idx, addr);
@@ -2179,6 +2444,8 @@ index 0000000..1111111
 +static void v2_lfb_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    v2_fifo_drain(s, false);
 +    uint32_t lfb_mode = s->regs[R_LFB_MODE / 4];
 +    uint32_t buf_idx = v2_lfb_phys_buf(s, (lfb_mode >> 4) & 3u);
 +    uint32_t off = v2_lfb_offset(s, buf_idx, addr);
@@ -2187,7 +2454,7 @@ index 0000000..1111111
 +        s->fbi_ram[off + i] = (val >> (i * 8)) & 0xff;
 +    }
 +    s->lfb_dirty[buf_idx] = true;
-+    s->scanout_dirty = true;
++    s->scanout_dirty |= !voodoo2_gl_active(s->v2gl) || buf_idx == s->front_buf;
 +}
 +
 +static const MemoryRegionOps v2_lfb_ops = {
@@ -2202,6 +2469,8 @@ index 0000000..1111111
 +static uint64_t v2_tex_read(void *opaque, hwaddr addr, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    v2_fifo_drain(s, false);
 +    uint32_t tmu_idx = (addr >> 21) & 3u;
 +    uint32_t off = (uint32_t)(addr & (VOODOO2_TMU_RAM_SIZE - 1));
 +    uint64_t val = 0;
@@ -2218,6 +2487,8 @@ index 0000000..1111111
 +static void v2_tex_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 +{
 +    Voodoo2State *s = opaque;
++
++    v2_fifo_drain(s, false);
 +    uint32_t tmu_idx = (addr >> 21) & 3u;
 +    uint32_t tlod, tex_mode, lod, t, s_byte, fmt, bpp, mip_off, row_bytes, off;
 +    uint16_t tw = 0, th = 0;
@@ -2335,6 +2606,7 @@ index 0000000..1111111
 +{
 +    Voodoo2State *s = VOODOO2(dev);
 +
++    v2_finish_frame(s);
 +    memset(s->regs, 0, sizeof(s->regs));
 +    s->fbi_init0 = 0x00000000; /* VGA passthrough enabled at boot (bit 0 = 0) */
 +    s->fbi_init1 = 0x00201002;
@@ -2343,6 +2615,7 @@ index 0000000..1111111
 +    s->fbi_init4 = 0x00000001;
 +    s->fbi_init5 = 0x00000000;
 +    s->fbi_init6 = 0x00000000;
++    v2_fifo_disable(s);
 +    s->fbi_init7 = 0x00000000;
 +    s->trex_init0 = 0x00000000;
 +    s->trex_init1 = 0x00020000;
@@ -2415,6 +2688,28 @@ index 0000000..1111111
 +    memory_region_add_subregion(&s->bar0, 0x200000, &s->cmd_mr);
 +    memory_region_add_subregion(&s->bar0, 0x400000, &s->lfb_mr);
 +    memory_region_add_subregion(&s->bar0, 0x800000, &s->tex_mr);
++    if (s->ordered_fifo) {
++#if defined(__x86_64__)
++        if (kvm_enabled() && current_machine->smp.max_cpus == 1) {
++            if (!memory_region_init_ram_flags_nomigrate(
++                    &s->fifo_storage, OBJECT(s), "voodoo2-fifo-ram",
++                    V2_FIFO_BYTES, 0, errp)) {
++                return;
++            }
++            s->fifo_words = memory_region_get_ram_ptr(&s->fifo_storage);
++            memory_region_init_alias(&s->fifo_window, OBJECT(s),
++                                     "voodoo2-fifo-window", &s->fifo_storage,
++                                     0, V2_FIFO_BYTES);
++            memory_region_set_enabled(&s->fifo_window, false);
++            memory_region_add_subregion_overlap(&s->bar0, 0x200000,
++                                                &s->fifo_window, 1);
++        }
++#endif
++        if (!s->fifo_words) {
++            warn_report("voodoo2: ordered FIFO requires x86-64 KVM with "
++                        "one CPU, using MMIO");
++        }
++    }
 +    pci_register_bar(dev, 0,
 +                     PCI_BASE_ADDRESS_SPACE_MEMORY |
 +                     PCI_BASE_ADDRESS_MEM_PREFETCH,
@@ -2424,12 +2719,21 @@ index 0000000..1111111
 +    s->trace_regs = getenv("VOODOO2_TRACE_REGS") != NULL;
 +    s->trace_regs_budget = s->trace_regs ? 160u : 0u;
 +    s->v2gl = voodoo2_gl_create(s);
++    if (voodoo2_gl_active(s->v2gl)) {
++        qemu_event_init(&s->frame_done, false);
++        s->frame_bh = qemu_bh_new(v2_finish_frame, s);
++    }
 +}
 +
 +static void v2_exit(PCIDevice *dev)
 +{
 +    Voodoo2State *s = VOODOO2(dev);
 +
++    if (s->fifo_words) {
++        v2_fifo_disable(s);
++        memory_region_del_subregion(&s->bar0, &s->fifo_window);
++        s->fifo_words = NULL;
++    }
 +    if (s->passthrough_active) {
 +        s->fbi_init0 &= ~1u;
 +        v2_update_passthrough(s);
@@ -2439,6 +2743,10 @@ index 0000000..1111111
 +        s->own_con = NULL;
 +    }
 +    voodoo2_gl_destroy(s->v2gl);
++    if (s->frame_bh) {
++        qemu_bh_delete(s->frame_bh);
++        qemu_event_destroy(&s->frame_done);
++    }
 +    s->v2gl = NULL;
 +    g_free(s->gl_scanout_buf);
 +    s->gl_scanout_buf = NULL;
@@ -2458,6 +2766,7 @@ index 0000000..1111111
 +static const Property voodoo2_properties[] = {
 +    DEFINE_PROP_ON_OFF_AUTO("gl", Voodoo2State, gl, ON_OFF_AUTO_OFF),
 +    DEFINE_PROP_BOOL("trace", Voodoo2State, trace, false),
++    DEFINE_PROP_BOOL("x-ordered-fifo", Voodoo2State, ordered_fifo, false),
 +    DEFINE_PROP_UINT32("vram-mb", Voodoo2State, vram_mb, 12),
 +};
 +
@@ -2499,10 +2808,10 @@ index 0000000..1111111
 +type_init(voodoo2_register_types)
 diff --git a/hw/display/voodoo2_gl.c b/hw/display/voodoo2_gl.c
 new file mode 100644
-index 0000000..9044af5
+index 0000000..1745f40
 --- /dev/null
 +++ b/hw/display/voodoo2_gl.c
-@@ -0,0 +1,1642 @@
+@@ -0,0 +1,1799 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * RetroBoot 3dfx Voodoo 2 EGL / OpenGL 3.3 Core / GLES 3.0 backend.
@@ -2517,6 +2826,7 @@ index 0000000..9044af5
 +
 +#include "qemu/osdep.h"
 +#include "qemu/thread.h"
++#include "qemu/main-loop.h"
 +#include "qemu/atomic.h"
 +#include "qemu/error-report.h"
 +#include "hw/display/voodoo2.h"
@@ -2592,6 +2902,7 @@ index 0000000..9044af5
 +#define GL_TEXTURE_2D                   0x0DE1
 +#define GL_UNSIGNED_BYTE                0x1401
 +#define GL_FLOAT                        0x1406
++#define GL_BGRA                         0x80E1
 +#define GL_RGBA                         0x1908
 +#define GL_VENDOR                       0x1F00
 +#define GL_RENDERER                     0x1F01
@@ -2651,7 +2962,6 @@ index 0000000..9044af5
 +    X(void, DrawArrays, (GLenum, GLint, GLsizei)) \
 +    X(void, Enable, (GLenum)) \
 +    X(void, EnableVertexAttribArray, (GLuint)) \
-+    X(void, Finish, (void)) \
 +    X(void, FramebufferRenderbuffer, (GLenum, GLenum, GLenum, GLuint)) \
 +    X(void, FramebufferTexture2D, (GLenum, GLenum, GLenum, GLuint, GLint)) \
 +    X(void, GenBuffers, (GLsizei, GLuint *)) \
@@ -2713,17 +3023,21 @@ index 0000000..9044af5
 +    V2CMD_QUIT,
 +};
 +
++#define V2_BATCH_TRIS 64
++
 +typedef struct V2Cmd {
 +    int kind;
 +    struct V2Cmd *next;
 +    uint16_t w, h;
 +    Voodoo2DrawState st;
-+    Voodoo2Vertex v[3];
++    unsigned nverts;
++    uint32_t generation[2];
 +    int tmu_idx;
 +    uint32_t buf_idx;
 +    uint32_t *pixels;
 +    bool *ok_out;
 +    QemuEvent *done;
++    QEMUBH *notify;
 +    struct {
 +        bool valid;
 +        bool reused;
@@ -2735,6 +3049,7 @@ index 0000000..9044af5
 +        float s_max, t_max;
 +        uint32_t *rgba;
 +    } tex_up[2];
++    Voodoo2Vertex v[];
 +} V2Cmd;
 +
 +#define V2_MAX_TEX_CACHE 256
@@ -2750,6 +3065,20 @@ index 0000000..9044af5
 +    uint64_t lru;
 +} V2CpuTexSlot;
 +
++typedef struct V2Program {
++    GLuint prog;
++    GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
++    GLint u_color0, u_color1, u_fog_color, u_chroma_key, u_za_color;
++    GLint u_tex_en, u_tex_mode0, u_tex_mode1, u_tex_scale0, u_tex_scale1;
++    GLint u_tex0, u_tex1, u_fog_table, u_fog_delta;
++} V2Program;
++
++typedef struct V2Variant {
++    uint32_t key[7];
++    unsigned uses;
++    V2Program program;
++} V2Variant;
++
 +struct Voodoo2GL {
 +    Voodoo2State *dev;
 +    QemuThread thread;
@@ -2757,6 +3086,7 @@ index 0000000..9044af5
 +    QemuCond cond;
 +    QemuEvent ready;
 +    V2Cmd *head, *tail;
++    V2Cmd *batch; /* Producer only, never touched once queued. */
 +    bool ok;
 +    bool is_gles;
 +    char info[256];
@@ -2772,21 +3102,19 @@ index 0000000..9044af5
 +    GLuint fbo[2];
 +    GLuint color_tex[2];
 +    GLuint depth_rb;
-+    GLuint vao, vbo, prog;
++    GLuint vao, vbo;
 +
-+    GLint u_fbsize, u_fbz_cp, u_fbz_mode, u_alpha_mode, u_fog_mode;
-+    GLint u_color0, u_color1, u_fog_color, u_chroma_key, u_za_color;
-+    GLint u_tex_en, u_tex_mode0, u_tex_mode1, u_tex_scale0, u_tex_scale1;
-+    GLint u_tex0, u_tex1, u_fog_table, u_fog_delta;
++    V2Program generic;
++    V2Variant variants[32];
++    unsigned used, attempts;
++    uint32_t compiled; /* GL thread writes, QMP reads */
 +
 +    V2TexEntry texs[V2_MAX_TEX_CACHE];
 +    V2CpuTexSlot cpu_texs[V2_MAX_TEX_CACHE];
 +    uint64_t cpu_tick;
 +    uint64_t tick;
-+    uint32_t *tmp_rgba;
-+    size_t tmp_rgba_cap;
 +
-+    uint64_t draws;
++    uint64_t draws, batches;
 +    uint64_t swaps;
 +    uint64_t fastfills;
 +    uint64_t tex_uploads;
@@ -3144,7 +3472,7 @@ index 0000000..9044af5
 +    "    v_oow = a_pos.w;\n"
 +    "}\n";
 +
-+static const char *v2_fs_src =
++static const char *v2_fs_inputs =
 +    "in vec4 v_col;\n"
 +    "in vec4 v_tex0;\n"
 +    "in vec4 v_tex1;\n"
@@ -3168,8 +3496,9 @@ index 0000000..9044af5
 +    "uniform sampler2D u_tex1;\n"
 +    "uniform float u_fog_table[64];\n"
 +    "uniform float u_fog_delta[64];\n"
-+    "out vec4 frag_color;\n"
-+    "\n"
++    "out vec4 frag_color;\n";
++
++static const char *v2_fs_src =
 +    "vec4 v2_tmu_combine(int mode, vec4 tlocal, vec4 tother) {\n"
 +    "    vec3 co = ((mode & (1 << 12)) != 0) ? vec3(0.0) : tother.rgb;\n"
 +    "    if ((mode & (1 << 13)) != 0) co -= tlocal.rgb;\n"
@@ -3308,10 +3637,11 @@ index 0000000..9044af5
 +    return sh;
 +}
 +
-+static bool v2_init_resources(Voodoo2GL *v)
++static bool v2_link(Voodoo2GL *v, V2Program *p, const char *defines)
 +{
++    g_autofree char *fs_src = g_strconcat(v2_fs_inputs, defines, v2_fs_src, NULL);
 +    GLuint vs = v2_compile_shader(v, GL_VERTEX_SHADER, v2_vs_src);
-+    GLuint fs = v2_compile_shader(v, GL_FRAGMENT_SHADER, v2_fs_src);
++    GLuint fs = v2_compile_shader(v, GL_FRAGMENT_SHADER, fs_src);
 +    GLint ok = 0;
 +
 +    if (!vs || !fs) {
@@ -3323,39 +3653,50 @@ index 0000000..9044af5
 +        }
 +        return false;
 +    }
-+    v->prog = v->gl.CreateProgram();
-+    v->gl.AttachShader(v->prog, vs);
-+    v->gl.AttachShader(v->prog, fs);
-+    v->gl.LinkProgram(v->prog);
++    p->prog = v->gl.CreateProgram();
++    v->gl.AttachShader(p->prog, vs);
++    v->gl.AttachShader(p->prog, fs);
++    v->gl.LinkProgram(p->prog);
 +    v->gl.DeleteShader(vs);
 +    v->gl.DeleteShader(fs);
-+    v->gl.GetProgramiv(v->prog, GL_LINK_STATUS, &ok);
++    v->gl.GetProgramiv(p->prog, GL_LINK_STATUS, &ok);
 +    if (!ok) {
 +        char log[512];
-+        v->gl.GetProgramInfoLog(v->prog, sizeof(log), NULL, log);
++        v->gl.GetProgramInfoLog(p->prog, sizeof(log), NULL, log);
 +        warn_report("voodoo2: program link failed: %s", log);
++        v->gl.DeleteProgram(p->prog);
++        p->prog = 0;
 +        return false;
 +    }
 +
-+    v->u_fbsize = v->gl.GetUniformLocation(v->prog, "u_fbsize");
-+    v->u_fbz_cp = v->gl.GetUniformLocation(v->prog, "u_fbz_cp");
-+    v->u_fbz_mode = v->gl.GetUniformLocation(v->prog, "u_fbz_mode");
-+    v->u_alpha_mode = v->gl.GetUniformLocation(v->prog, "u_alpha_mode");
-+    v->u_fog_mode = v->gl.GetUniformLocation(v->prog, "u_fog_mode");
-+    v->u_color0 = v->gl.GetUniformLocation(v->prog, "u_color0");
-+    v->u_color1 = v->gl.GetUniformLocation(v->prog, "u_color1");
-+    v->u_fog_color = v->gl.GetUniformLocation(v->prog, "u_fog_color");
-+    v->u_chroma_key = v->gl.GetUniformLocation(v->prog, "u_chroma_key");
-+    v->u_za_color = v->gl.GetUniformLocation(v->prog, "u_za_color");
-+    v->u_tex_en = v->gl.GetUniformLocation(v->prog, "u_tex_en");
-+    v->u_tex_mode0 = v->gl.GetUniformLocation(v->prog, "u_tex_mode0");
-+    v->u_tex_mode1 = v->gl.GetUniformLocation(v->prog, "u_tex_mode1");
-+    v->u_tex_scale0 = v->gl.GetUniformLocation(v->prog, "u_tex_scale0");
-+    v->u_tex_scale1 = v->gl.GetUniformLocation(v->prog, "u_tex_scale1");
-+    v->u_tex0 = v->gl.GetUniformLocation(v->prog, "u_tex0");
-+    v->u_tex1 = v->gl.GetUniformLocation(v->prog, "u_tex1");
-+    v->u_fog_table = v->gl.GetUniformLocation(v->prog, "u_fog_table");
-+    v->u_fog_delta = v->gl.GetUniformLocation(v->prog, "u_fog_delta");
++    p->u_fbsize = v->gl.GetUniformLocation(p->prog, "u_fbsize");
++    p->u_fbz_cp = v->gl.GetUniformLocation(p->prog, "u_fbz_cp");
++    p->u_fbz_mode = v->gl.GetUniformLocation(p->prog, "u_fbz_mode");
++    p->u_alpha_mode = v->gl.GetUniformLocation(p->prog, "u_alpha_mode");
++    p->u_fog_mode = v->gl.GetUniformLocation(p->prog, "u_fog_mode");
++    p->u_color0 = v->gl.GetUniformLocation(p->prog, "u_color0");
++    p->u_color1 = v->gl.GetUniformLocation(p->prog, "u_color1");
++    p->u_fog_color = v->gl.GetUniformLocation(p->prog, "u_fog_color");
++    p->u_chroma_key = v->gl.GetUniformLocation(p->prog, "u_chroma_key");
++    p->u_za_color = v->gl.GetUniformLocation(p->prog, "u_za_color");
++    p->u_tex_en = v->gl.GetUniformLocation(p->prog, "u_tex_en");
++    p->u_tex_mode0 = v->gl.GetUniformLocation(p->prog, "u_tex_mode0");
++    p->u_tex_mode1 = v->gl.GetUniformLocation(p->prog, "u_tex_mode1");
++    p->u_tex_scale0 = v->gl.GetUniformLocation(p->prog, "u_tex_scale0");
++    p->u_tex_scale1 = v->gl.GetUniformLocation(p->prog, "u_tex_scale1");
++    p->u_tex0 = v->gl.GetUniformLocation(p->prog, "u_tex0");
++    p->u_tex1 = v->gl.GetUniformLocation(p->prog, "u_tex1");
++    p->u_fog_table = v->gl.GetUniformLocation(p->prog, "u_fog_table");
++    p->u_fog_delta = v->gl.GetUniformLocation(p->prog, "u_fog_delta");
++
++    return true;
++}
++
++static bool v2_init_resources(Voodoo2GL *v)
++{
++    if (!v2_link(v, &v->generic, "")) {
++        return false;
++    }
 +
 +    v->gl.GenVertexArrays(1, &v->vao);
 +    v->gl.GenBuffers(1, &v->vbo);
@@ -3490,7 +3831,7 @@ index 0000000..9044af5
 +    v->gl.PixelStorei(GL_UNPACK_ALIGNMENT, 4);
 +    v->gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA,
 +                     GL_UNSIGNED_BYTE, rgba);
-+    v->tex_uploads++;
++    qatomic_inc(&v->tex_uploads);
 +    return slot->tex;
 +}
 +
@@ -3506,14 +3847,75 @@ index 0000000..9044af5
 +    out[3] = a / 255.0f;
 +}
 +
++/*
++ * Specialize the existing shader after a combination has proven hot.
++ * Keep the number of link operations bounded even for constant churn.
++ * GLSL names are defined after the uniforms so only uses are replaced.
++ */
++static V2Program *v2_select_program(Voodoo2GL *v, const Voodoo2DrawState *st,
++                                    int tex_en)
++{
++    /*
++     * Only include bits read by v2_fs_src. Apply the fixed-function
++     * state (e.g. blend factors) separately on every draw.
++     */
++    const uint32_t key[7] = {
++        st->fbz_color_path & 0x0fffffffu,
++        st->fbz_mode & 0x1000au,
++        (st->alpha_mode & 1) ? st->alpha_mode & 0xff00000fu : 0,
++        (st->fog_mode & 1) ? st->fog_mode & 63 : 0,
++        tex_en,
++        (tex_en & 1) ? st->tex_mode[0] & 0x3ffff001u : 0,
++        (tex_en & 2) ? st->tex_mode[1] & 0x3ffff001u : 0,
++    };
++
++#if !defined(__x86_64__)
++    /* Keep the existing single shader on ARM hosts. */
++    return &v->generic;
++#endif
++    for (unsigned i = 0; i < v->used; i++) {
++        V2Variant *variant = &v->variants[i];
++
++        if (memcmp(variant->key, key, sizeof(key))) {
++            continue;
++        }
++        if (variant->uses < 256 && ++variant->uses == 256 &&
++            v->attempts < 12) {
++            g_autofree char *src = g_strdup_printf(
++                "#define u_fbz_cp int(0x%xu)\n"
++                "#define u_fbz_mode int(0x%xu)\n"
++                "#define u_alpha_mode int(0x%xu)\n"
++                "#define u_fog_mode int(0x%xu)\n"
++                "#define u_tex_en int(0x%xu)\n"
++                "#define u_tex_mode0 int(0x%xu)\n"
++                "#define u_tex_mode1 int(0x%xu)\n",
++                key[0], key[1], key[2], key[3], key[4], key[5], key[6]);
++
++            v->attempts++;
++            if (v2_link(v, &variant->program, src)) {
++                qatomic_inc(&v->compiled);
++            }
++        }
++        return variant->program.prog ? &variant->program : &v->generic;
++    }
++    if (v->used < ARRAY_SIZE(v->variants)) {
++        V2Variant *variant = &v->variants[v->used++];
++
++        memcpy(variant->key, key, sizeof(key));
++        variant->uses = 1;
++    }
++    return &v->generic;
++}
++
 +static void v2_exec_draw(Voodoo2GL *v, V2Cmd *cmd)
 +{
 +    const Voodoo2DrawState *st = &cmd->st;
 +    uint32_t target = (st->fbz_mode >> 14) & 3;
 +    int fbo_idx = (target == 0) ? v->front_idx : v->back_idx;
-+    float vbuf[3 * 16];
++    float vbuf[V2_BATCH_TRIS * 3 * 16];
 +    float c0[4], c1[4], fc[4], ck[4], fogt[64], fogd[64];
 +    int tex_en = 0;
++    V2Program *p;
 +
 +    v2_ensure_fb(v, st->width, st->height);
 +    if (!v->fb_w || !v->fb_h) {
@@ -3567,50 +3969,59 @@ index 0000000..9044af5
 +        v->gl.Disable(GL_BLEND);
 +    }
 +
-+    v->gl.UseProgram(v->prog);
-+    v->gl.Uniform2f(v->u_fbsize, (float)v->fb_w, (float)v->fb_h);
-+    v->gl.Uniform1i(v->u_fbz_cp, (GLint)st->fbz_color_path);
-+    v->gl.Uniform1i(v->u_fbz_mode, (GLint)st->fbz_mode);
-+    v->gl.Uniform1i(v->u_alpha_mode, (GLint)st->alpha_mode);
-+    v->gl.Uniform1i(v->u_fog_mode, (GLint)st->fog_mode);
++    for (int t = 0; t < 2; t++) {
++        if ((st->fbz_color_path & (1u << 27)) && cmd->tex_up[t].valid &&
++            (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
++            tex_en |= 1 << t;
++        }
++    }
++    p = v2_select_program(v, st, tex_en);
++
++    v->gl.UseProgram(p->prog);
++    v->gl.Uniform2f(p->u_fbsize, (float)v->fb_w, (float)v->fb_h);
++    v->gl.Uniform1i(p->u_fbz_cp, (GLint)st->fbz_color_path);
++    v->gl.Uniform1i(p->u_fbz_mode, (GLint)st->fbz_mode);
++    v->gl.Uniform1i(p->u_alpha_mode, (GLint)st->alpha_mode);
++    v->gl.Uniform1i(p->u_fog_mode, (GLint)st->fog_mode);
 +
 +    v2_unpack_rgb565_color(st->color0, c0);
 +    v2_unpack_rgb565_color(st->color1, c1);
 +    v2_unpack_rgb565_color(st->fog_color, fc);
 +    v2_unpack_rgb565_color(st->chroma_key, ck);
-+    v->gl.Uniform4f(v->u_color0, c0[0], c0[1], c0[2], c0[3]);
-+    v->gl.Uniform4f(v->u_color1, c1[0], c1[1], c1[2], c1[3]);
-+    v->gl.Uniform4f(v->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
-+    v->gl.Uniform4f(v->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
-+    v->gl.Uniform1i(v->u_za_color, (GLint)st->za_color);
++    v->gl.Uniform4f(p->u_color0, c0[0], c0[1], c0[2], c0[3]);
++    v->gl.Uniform4f(p->u_color1, c1[0], c1[1], c1[2], c1[3]);
++    v->gl.Uniform4f(p->u_fog_color, fc[0], fc[1], fc[2], fc[3]);
++    v->gl.Uniform4f(p->u_chroma_key, ck[0], ck[1], ck[2], ck[3]);
++    v->gl.Uniform1i(p->u_za_color, (GLint)st->za_color);
 +    for (int i = 0; i < 64; i++) {
 +        fogt[i] = st->fog_table[i] / 255.0f;
 +        fogd[i] = st->fog_delta[i] / 255.0f;
 +    }
-+    v->gl.Uniform1fv(v->u_fog_table, 64, fogt);
-+    v->gl.Uniform1fv(v->u_fog_delta, 64, fogd);
++    v->gl.Uniform1fv(p->u_fog_table, 64, fogt);
++    v->gl.Uniform1fv(p->u_fog_delta, 64, fogd);
 +
 +    if (st->fbz_color_path & (1u << 27)) {
 +        for (int t = 0; t < 2; t++) {
-+            if (cmd->tex_up[t].valid && (cmd->tex_up[t].rgba || cmd->tex_up[t].reused)) {
++            if (tex_en & (1 << t)) {
++                /* Cache misses upload on the active unit. A second texture
++                 * must not replace the first one for the whole batch. */
++                v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
 +                GLuint tx = v2_bind_tex(v, t, cmd->tex_up[t].base,
 +                                        cmd->tex_up[t].fmt, cmd->tex_up[t].tlod,
 +                                        cmd->tex_up[t].gen, cmd->tex_up[t].w,
 +                                        cmd->tex_up[t].h, cmd->tex_up[t].rgba);
-+                v->gl.ActiveTexture(t == 0 ? GL_TEXTURE0 : GL_TEXTURE1);
 +                v->gl.BindTexture(GL_TEXTURE_2D, tx);
-+                v->gl.Uniform1i(t == 0 ? v->u_tex0 : v->u_tex1, t);
-+                tex_en |= (1 << t);
++                v->gl.Uniform1i(t == 0 ? p->u_tex0 : p->u_tex1, t);
 +            }
 +        }
 +    }
-+    v->gl.Uniform1i(v->u_tex_en, tex_en);
-+    v->gl.Uniform1i(v->u_tex_mode0, (GLint)st->tex_mode[0]);
-+    v->gl.Uniform1i(v->u_tex_mode1, (GLint)st->tex_mode[1]);
-+    v->gl.Uniform2f(v->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
-+    v->gl.Uniform2f(v->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
++    v->gl.Uniform1i(p->u_tex_en, tex_en);
++    v->gl.Uniform1i(p->u_tex_mode0, (GLint)st->tex_mode[0]);
++    v->gl.Uniform1i(p->u_tex_mode1, (GLint)st->tex_mode[1]);
++    v->gl.Uniform2f(p->u_tex_scale0, cmd->tex_up[0].s_max, cmd->tex_up[0].t_max);
++    v->gl.Uniform2f(p->u_tex_scale1, cmd->tex_up[1].s_max, cmd->tex_up[1].t_max);
 +
-+    for (int i = 0; i < 3; i++) {
++    for (unsigned i = 0; i < cmd->nverts; i++) {
 +        float *o = vbuf + i * 16;
 +        const Voodoo2Vertex *vi = &cmd->v[i];
 +        o[0] = vi->x;
@@ -3633,9 +4044,11 @@ index 0000000..9044af5
 +
 +    v->gl.BindVertexArray(v->vao);
 +    v->gl.BindBuffer(GL_ARRAY_BUFFER, v->vbo);
-+    v->gl.BufferData(GL_ARRAY_BUFFER, sizeof(vbuf), vbuf, GL_DYNAMIC_DRAW);
-+    v->gl.DrawArrays(GL_TRIANGLES, 0, 3);
-+    v->draws++;
++    v->gl.BufferData(GL_ARRAY_BUFFER, cmd->nverts * 16 * sizeof(float),
++                     vbuf, GL_DYNAMIC_DRAW);
++    v->gl.DrawArrays(GL_TRIANGLES, 0, cmd->nverts);
++    qatomic_add(&v->draws, cmd->nverts / 3);
++    qatomic_inc(&v->batches);
 +}
 +
 +static void v2_exec_fastfill(Voodoo2GL *v, const Voodoo2DrawState *st)
@@ -3682,7 +4095,7 @@ index 0000000..9044af5
 +    if (mask) {
 +        v->gl.Clear(mask);
 +    }
-+    v->fastfills++;
++    qatomic_inc(&v->fastfills);
 +}
 +
 +static void v2_exec_read_front(Voodoo2GL *v, V2Cmd *cmd)
@@ -3690,24 +4103,24 @@ index 0000000..9044af5
 +    size_t npix = (size_t)cmd->w * cmd->h;
 +
 +    v2_ensure_fb(v, cmd->w, cmd->h);
-+    if (npix > v->tmp_rgba_cap) {
-+        g_free(v->tmp_rgba);
-+        v->tmp_rgba = g_new(uint32_t, npix);
-+        v->tmp_rgba_cap = npix;
-+    }
 +    v->gl.BindFramebuffer(GL_FRAMEBUFFER, v->fbo[v->front_idx]);
-+    v->gl.Finish();
++    /* Client-memory ReadPixels completes before returning. Desktop GL
++     * supports BGRA. Keep the portable RGBA path for OpenGL ES. */
 +    v->gl.PixelStorei(GL_PACK_ALIGNMENT, 4);
-+    v->gl.ReadPixels(0, 0, cmd->w, cmd->h, GL_RGBA, GL_UNSIGNED_BYTE,
-+                     v->tmp_rgba);
-+    for (size_t i = 0; i < npix; i++) {
-+        uint32_t rgba = v->tmp_rgba[i];
-+        uint32_t r = rgba & 0xff;
-+        uint32_t g = (rgba >> 8) & 0xff;
-+        uint32_t b = (rgba >> 16) & 0xff;
-+        cmd->pixels[i] = 0xff000000u | (r << 16) | (g << 8) | b;
++    v->gl.ReadPixels(0, 0, cmd->w, cmd->h, v->is_gles ? GL_RGBA : GL_BGRA,
++                     GL_UNSIGNED_BYTE, cmd->pixels);
++    if (v->is_gles) {
++        for (size_t i = 0; i < npix; i++) {
++            uint32_t rgba = cmd->pixels[i];
++            cmd->pixels[i] = 0xff000000u | ((rgba & 255) << 16) |
++                             (rgba & 0xff00) | ((rgba >> 16) & 255);
++        }
++    } else {
++        for (size_t i = 0; i < npix; i++) {
++            cmd->pixels[i] |= 0xff000000u;
++        }
 +    }
-+    v->readbacks++;
++    qatomic_inc(&v->readbacks);
 +    if (cmd->ok_out) {
 +        *cmd->ok_out = true;
 +    }
@@ -3773,6 +4186,9 @@ index 0000000..9044af5
 +        }
 +        case V2CMD_READ_FRONT:
 +            v2_exec_read_front(v, cmd);
++            if (cmd->notify) {
++                qemu_bh_schedule(cmd->notify);
++            }
 +            break;
 +        case V2CMD_INVALIDATE_TEX:
 +            for (int i = 0; i < V2_MAX_TEX_CACHE; i++) {
@@ -3807,8 +4223,12 @@ index 0000000..9044af5
 +            v->gl.DeleteRenderbuffers(1, &v->depth_rb);
 +            v->gl.DeleteBuffers(1, &v->vbo);
 +            v->gl.DeleteVertexArrays(1, &v->vao);
-+            v->gl.DeleteProgram(v->prog);
-+            g_free(v->tmp_rgba);
++            v->gl.DeleteProgram(v->generic.prog);
++            for (unsigned i = 0; i < v->used; i++) {
++                if (v->variants[i].program.prog) {
++                    v->gl.DeleteProgram(v->variants[i].program.prog);
++                }
++            }
 +            v2_egl_close(v);
 +            if (cmd->done) {
 +                qemu_event_set(cmd->done);
@@ -3824,7 +4244,7 @@ index 0000000..9044af5
 +    }
 +}
 +
-+static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
++static void v2_push(Voodoo2GL *v, V2Cmd *cmd, bool sync)
 +{
 +    QemuEvent done;
 +
@@ -3846,6 +4266,22 @@ index 0000000..9044af5
 +        qemu_event_wait(&done);
 +        qemu_event_destroy(&done);
 +    }
++}
++
++/* All non-draw operations are ordering barriers, including a front-buffer
++ * read or an upload to the linear framebuffer. */
++static void v2_flush_batch(Voodoo2GL *v)
++{
++    if (v->batch) {
++        v2_push(v, v->batch, false);
++        v->batch = NULL;
++    }
++}
++
++static void v2_enqueue(Voodoo2GL *v, V2Cmd *cmd, bool sync)
++{
++    v2_flush_batch(v);
++    v2_push(v, cmd, sync);
 +}
 +
 +Voodoo2GL *voodoo2_gl_create(Voodoo2State *s)
@@ -3968,10 +4404,30 @@ index 0000000..9044af5
 +    if (!v || !v->ok) {
 +        return false;
 +    }
-+    cmd = g_new0(V2Cmd, 1);
++    /* Keep primitives in guest order. Any texture write since the previous
++     * triangle changes the generation, even when the registers match. */
++    cmd = v->batch;
++    if (cmd && cmd->nverts < V2_BATCH_TRIS * 3 &&
++        cmd->generation[0] == tmu[0].tex_gen &&
++        cmd->generation[1] == tmu[1].tex_gen &&
++        !memcmp(&cmd->st, st, sizeof(*st))) {
++        if (cmd->nverts == 12) {
++            cmd = g_realloc(cmd, sizeof(*cmd) +
++                            V2_BATCH_TRIS * 3 * sizeof(*verts));
++            v->batch = cmd;
++        }
++        memcpy(cmd->v + cmd->nverts, verts, 3 * sizeof(*verts));
++        cmd->nverts += 3;
++        return true;
++    }
++    v2_flush_batch(v);
++    cmd = g_malloc0(sizeof(*cmd) + 12 * sizeof(*verts));
 +    cmd->kind = V2CMD_DRAW;
 +    cmd->st = *st;
-+    memcpy(cmd->v, verts, sizeof(cmd->v));
++    cmd->generation[0] = tmu[0].tex_gen;
++    cmd->generation[1] = tmu[1].tex_gen;
++    cmd->nverts = 3;
++    memcpy(cmd->v, verts, 3 * sizeof(*verts));
 +    if (st->fbz_color_path & (1u << 27)) {
 +        bool need_tmu1 = ((st->tex_mode[0] & (1u << 12)) == 0) ||
 +                         ((st->tex_mode[0] & (1u << 21)) == 0) ||
@@ -4020,7 +4476,7 @@ index 0000000..9044af5
 +            }
 +        }
 +    }
-+    v2_enqueue(v, cmd, false);
++    v->batch = cmd;
 +    return true;
 +}
 +
@@ -4067,7 +4523,8 @@ index 0000000..9044af5
 +}
 +
 +bool voodoo2_gl_read_front(Voodoo2GL *v, uint32_t *dst_xrgb,
-+                           uint16_t w, uint16_t h)
++                           uint16_t w, uint16_t h, QEMUBH *notify,
++                           QemuEvent *done)
 +{
 +    V2Cmd *cmd;
 +    bool ok = false;
@@ -4080,6 +4537,12 @@ index 0000000..9044af5
 +    cmd->w = w;
 +    cmd->h = h;
 +    cmd->pixels = dst_xrgb;
++    if (notify) {
++        cmd->notify = notify;
++        cmd->done = done;
++        v2_enqueue(v, cmd, false);
++        return true;
++    }
 +    cmd->ok_out = &ok;
 +    v2_enqueue(v, cmd, true);
 +    return ok;
@@ -4098,19 +4561,21 @@ index 0000000..9044af5
 +char *voodoo2_gl_format_stats(Voodoo2State *s)
 +{
 +    Voodoo2GL *v = s->v2gl;
-+    uint64_t gl_draws = v ? v->draws : 0;
++    uint64_t gl_draws = v ? qatomic_read(&v->draws) : 0;
 +    uint64_t total = gl_draws + s->sw_draws;
 +    double pct = total ? (100.0 * (double)gl_draws / (double)total) : 0.0;
 +
 +    return g_strdup_printf(
 +        "gl=%s (%s) drawn=%" PRIu64 " fallback=%" PRIu64
 +        " (%.2f%% offloaded) swaps=%" PRIu64 " fastfills=%" PRIu64
-+        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64,
++        " tex_up=%" PRIu64 " readbacks=%" PRIu64 " tris=%" PRIu64 " batches=%" PRIu64
++        " variants=%u",
 +        (v && v->ok) ? "on" : "off",
 +        (v && v->info[0]) ? v->info : "none",
 +        gl_draws, s->sw_draws, pct, s->swaps,
-+        v ? v->fastfills : 0, v ? v->tex_uploads : 0,
-+        v ? v->readbacks : 0, s->triangles_out);
++        v ? qatomic_read(&v->fastfills) : 0, v ? qatomic_read(&v->tex_uploads) : 0,
++        v ? qatomic_read(&v->readbacks) : 0, s->triangles_out,
++        v ? qatomic_read(&v->batches) : 0, v ? qatomic_read(&v->compiled) : 0);
 +}
 +
 +#else /* !__linux__ */
@@ -4135,7 +4600,8 @@ index 0000000..9044af5
 +                           uint32_t buf_idx, const uint32_t *rgba_fb,
 +                           uint16_t w, uint16_t h) {}
 +bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
-+                           uint16_t w, uint16_t h) { return false; }
++                           uint16_t w, uint16_t h, QEMUBH *notify,
++                           QemuEvent *done) { return false; }
 +void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx) {}
 +
 +char *voodoo2_gl_format_stats(Voodoo2State *s)
@@ -4147,10 +4613,10 @@ index 0000000..9044af5
 +#endif
 diff --git a/hw/display/voodoo2_gl.h b/hw/display/voodoo2_gl.h
 new file mode 100644
-index 0000000..ad8a94d
+index 0000000..f774eb5
 --- /dev/null
 +++ b/hw/display/voodoo2_gl.h
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * RetroBoot 3dfx Voodoo 2 EGL / OpenGL 3.3 Core / GLES 3.0 backend interface.
@@ -4176,17 +4642,18 @@ index 0000000..ad8a94d
 +                           uint32_t buf_idx, const uint32_t *rgba_fb,
 +                           uint16_t w, uint16_t h);
 +bool voodoo2_gl_read_front(Voodoo2GL *gl, uint32_t *dst_xrgb,
-+                           uint16_t w, uint16_t h);
++                           uint16_t w, uint16_t h, QEMUBH *notify,
++                           QemuEvent *done);
 +void voodoo2_gl_invalidate_tex(Voodoo2GL *gl, int tmu_idx);
 +char *voodoo2_gl_format_stats(Voodoo2State *s);
 +
 +#endif /* HW_DISPLAY_VOODOO2_GL_H */
 diff --git a/include/hw/display/voodoo2.h b/include/hw/display/voodoo2.h
 new file mode 100644
-index 0000000..e980c37
+index 0000000..d386e97
 --- /dev/null
 +++ b/include/hw/display/voodoo2.h
-@@ -0,0 +1,184 @@
+@@ -0,0 +1,197 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * RetroBoot 3dfx Voodoo 2 (SST-2 / CVG) PCI device (121a:0002).
@@ -4199,6 +4666,7 @@ index 0000000..e980c37
 +#include "hw/pci/pci_device.h"
 +#include "qapi/qapi-types-common.h"
 +#include "ui/console.h"
++#include "qemu/thread.h"
 +#include "qom/object.h"
 +
 +#define TYPE_VOODOO2 "voodoo2"
@@ -4313,6 +4781,9 @@ index 0000000..e980c37
 +    uint32_t buf_offsets[3];
 +    bool passthrough_active; /* true = Voodoo2 3D active, false = VGA */
 +    bool scanout_dirty;
++    bool frame_pending;
++    QEMUBH *frame_bh;
++    QemuEvent frame_done;
 +    QemuConsole *con;
 +    QemuConsole *own_con;
 +    int64_t start_ns;
@@ -4359,6 +4830,15 @@ index 0000000..e980c37
 +    uint32_t *gl_scanout_buf;
 +    size_t gl_scanout_cap;
 +    bool lfb_dirty[3];
++
++    /* Experimental single-CPU, ordered KVM command aperture. */
++    bool ordered_fifo;
++    bool fifo_draining;
++    MemoryRegion fifo_storage;
++    MemoryRegion fifo_window;
++    uint32_t *fifo_words;
++    uint32_t fifo_limit;
++    uint32_t fifo_cursor;
 +} Voodoo2State;
 +
 +void voodoo2_tex_dims_for_lod(uint32_t tlod, uint32_t lod, uint16_t *w, uint16_t *h);

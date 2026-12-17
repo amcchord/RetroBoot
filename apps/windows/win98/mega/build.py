@@ -31,13 +31,14 @@ def sha(path):
     return h.hexdigest()
 
 
-def link(path, folder, *, directory=False):
+def link(path, folder, *, directory=False, arguments=""):
     """ANSI Shell Link with local LinkInfo, relative path and working directory."""
     target = "C:" + path.replace("/", "\\")
     relative = ntpath.relpath(target, "C:" + folder.replace("/", "\\"))
     attr = 16 if directory else 32
+    flags = 0x1a | (0x20 if arguments else 0)  # HasArguments
     header = struct.pack("<I16sII24xII16x", 76, bytes.fromhex(
-        "0114020000000000c000000000000046"), 0x1a, attr, 0, 1)
+        "0114020000000000c000000000000046"), flags, attr, 0, 1)
     # Volume ID of the hash-pinned factory FAT32 partition.
     volume = struct.pack("<4I", 26, 3, 0x3A6E18EC, 16) + b"RETROBOOT\0"
     base = target.encode("ascii") + b"\0"
@@ -47,7 +48,8 @@ def link(path, folder, *, directory=False):
     def string(value):
         return struct.pack("<H", len(value)) + value.encode("ascii")
     return (header + info + volume + base + b"\0" + string(relative)
-            + string(target if directory else ntpath.dirname(target)) + bytes(4))
+            + string(target if directory else ntpath.dirname(target))
+            + (string(arguments) if arguments else b"") + bytes(4))
 
 
 def members(path, expected):

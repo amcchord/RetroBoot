@@ -886,6 +886,20 @@ static bool pace_desktop(const struct presenter *p)
            rb_output_can_pace(o) && p->motion_until_ms > rb_mono_ms();
 }
 
+/* The Windows pointer is drawn into VGA memory. During input, shorten
+ * the wait for new pixels without changing the guest clock or flip rate.
+ * Keep the existing sampling budget on ARM boards. */
+static bool sample_windows_input(const struct presenter *p)
+{
+#if defined(__x86_64__)
+    return p->guest_family == RB_FAMILY_WINPC && p->scene == RB_SCENE_GUEST &&
+           p->view == VIEW_GUEST && p->guest_input && !p->diag.visible && !p->switch_hold;
+#else
+    (void)p;
+    return false;
+#endif
+}
+
 static void send_refresh_rate(struct presenter *p)
 {
     if (!rb_guest_connected(&p->guest))
@@ -894,6 +908,8 @@ static void send_refresh_rate(struct presenter *p)
     /* Sample twice per 60 Hz frame while moving. QEMU keeps its idle timer. */
     if (pace_desktop(p))
         want = 8;
+    else if (sample_windows_input(p) && p->motion_until_ms > rb_mono_ms())
+        want = 4;
     if (want != p->sent_refresh) {
         rb_guest_send_refresh(&p->guest, want);
         p->sent_refresh = want;
@@ -1861,7 +1877,7 @@ static void idle(void *data)
     send_pointer(p);
     if (p->motion_until_ms && p->motion_until_ms <= rb_mono_ms())
         p->motion_until_ms = 0;
-    if (p->motion_until_ms || p->sent_refresh == 8)
+    if (p->motion_until_ms || p->sent_refresh == 8 || p->sent_refresh == 4)
         send_refresh_rate(p);
     badge_update(p);
     compose(p);
@@ -3907,12 +3923,22 @@ static void ctl_disconnected(void *data)
 /* ------------------------------------------------------------------ */
 /* input routing                                                       */
 
-static void touch_input(struct presenter *p)
+static void record_input(struct presenter *p, bool wheel)
 {
     p->last_input_mono = rb_mono_ms();
+    /* A Windows wheel step scrolls three lines. Sampling intermediate
+     * redraws can delay the last line on real displays. Also cancel a
+     * preceding pointer boost when a Screen client positions the wheel. */
+    if (sample_windows_input(p))
+        p->motion_until_ms = wheel ? 0 : p->last_input_mono + 120;
     p->input_events++;
     if (p->diag.cfg.enabled && !p->diag_input_ms)
         p->diag_input_ms = rb_boot_ms(); /* published for rb-bootdiag (diag_publish) */
+}
+
+static void touch_input(struct presenter *p)
+{
+    record_input(p, false);
 }
 
 /* ------------------------------------------------------------------ */
@@ -4495,7 +4521,7 @@ static void on_scroll(void *data, double v120)
         p->wheel_acc = 0;
         return;
     }
-    touch_input(p);
+    record_input(p, true);
     if (p->diag.visible)
         return;
     if (p->scene == RB_SCENE_PANEL && p->ui) {
@@ -4532,7 +4558,7 @@ static void on_scroll_h(void *data, double h120)
         p->wheel_h_acc = 0;
         return;
     }
-    touch_input(p);
+    record_input(p, true);
     /* Shift + wheel is a Mac convention. A sideways trackpad gesture
      * must not press a modifier or scroll vertically on a PC. */
     if (p->guest_family == RB_FAMILY_WINPC || p->diag.visible || p->scene == RB_SCENE_PANEL ||
@@ -5108,7 +5134,7 @@ static void remote_pointer(void *data, enum rb_remote_kind kind, int x, int y)
 static void remote_button(void *data, enum rb_remote_kind kind, uint32_t b, bool down)
 {
     struct presenter *p = data;
-    touch_input(p);
+    record_input(p, b >= 3);
     if (kind == RB_REMOTE_FRAME && p->scene == RB_SCENE_PANEL) {
         if (b >= 3) {
             if (down && p->ui) {

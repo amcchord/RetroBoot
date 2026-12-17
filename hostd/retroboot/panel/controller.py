@@ -3649,6 +3649,7 @@ class MacOptions(Screen):
         self.pippin_ram_mb = str(cur.get("ram_mb") or self.app.settings.desired.get("pippin.ram_mb", 13))
         self.pippin_video = str(cur.get("video_out") or self.app.settings.desired.get("pippin.video_out", "ntsc"))
         self.winpc_ram_mb = str(cur.get("winpc_ram_mb") or self.app.settings.desired.get("machine.winpc_ram_mb", "auto"))
+        self.winpc_accel = str(cur.get("winpc_accel") or "auto")
         self.winpc_3d = str(cur.get("winpc_3d") or self.app.settings.desired.get("display.winpc_3d", "auto"))
         if m is not None and getattr(m, "compact68k", False):
             from .. import compact68k
@@ -3722,7 +3723,7 @@ class MacOptions(Screen):
                     ui.icon("winpc", 32),
                     ui.stack(
                         ui.text(f"Options for “{m.name}”", "emphasis"),
-                        ui.text("Shared with Web Settings. Changes take effect on Windows restart.", "small"),
+                        ui.text("Changes take effect the next time this Windows PC starts.", "small"),
                     ),
                 ),
                 ui.popup("winpc_ram_mb", "Memory (RAM):", ram_opts, self.winpc_ram_mb),
@@ -3730,6 +3731,11 @@ class MacOptions(Screen):
                          disabled=is_311),
                 ui.text("3dfx Voodoo2 3D requires Windows 95 or Windows 98 SE.", "small") if is_311 else None,
             ]
+            if getattr(m, "guest_os", "") == "win98":
+                modes = [("auto", "Automatic"), ("tcg", "Compatibility"),
+                         ("kvm", "Prefer hardware virtualization")]
+                items.append(ui.popup("winpc_accel", "Processor mode:", modes, self.winpc_accel))
+                items.append(ui.text("If hardware virtualization is unavailable, RetroBoot uses Compatibility.", "small"))
             if self.error:
                 items.append(ui.text(self.error, "emphasis"))
             items.append(ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)))
@@ -3883,6 +3889,8 @@ class MacOptions(Screen):
             self.winpc_ram_mb = str(value)
         elif id == "winpc_3d":
             self.winpc_3d = str(value)
+        elif id == "winpc_accel":
+            self.winpc_accel = str(value)
 
     async def action(self, id, values):
         if id == "cancel":
@@ -3925,6 +3933,8 @@ class MacOptions(Screen):
                 "winpc_ram_mb": rval,
                 "winpc_3d": str(values.get("winpc_3d", self.winpc_3d)),
             }
+            if getattr(m, "guest_os", "") == "win98":
+                changes["winpc_accel"] = values.get("winpc_accel", self.winpc_accel)
         elif getattr(m, "family", None) == "pippin":
             changes = {
                 "ram_mb": int(values.get("pippin_ram_mb", self.pippin_ram_mb)),
