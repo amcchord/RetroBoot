@@ -810,7 +810,7 @@
     },
     {
       "path": "emulator/patches/retroboot-hid-penpartner.patch",
-      "sha256": "dbeba3e8e6ae36df9059df902260c48342b25b75cd262b3b644111d9b53ac488",
+      "sha256": "ee238c2a2dc3aeac3b18a304e67ce68e4cb957ea99e5bd0d019e9520c56cd8be",
       "purpose": "Optional PenPartner pressure reports over the private presenter connection",
       "files": [
         "hw/usb/dev-wacom.c",

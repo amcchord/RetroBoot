@@ -120,20 +120,54 @@ def exercise(qemu, support):
 
         control(0, 0x0500, 1)  # SET_ADDRESS
         control(1, 0x0900, 1)  # SET_CONFIGURATION
+
+        # The Mac USB stack issues Set_Protocol before feature negotiation.
+        # Neither boot protocol nor report protocol enables tablet input.
+        def protocol(value):
+            control(1, 0x0b21, value)
+            put(BUF, 0x03a1, 1 << 16)
+            transfer(1, 0, [(0, 8), (2, 1), (1, 0)])
+            assert get(BUF + 8) & 255 == value
+
+        # Apple HID reads descriptor zero. Wacom 4.5.0 on Mac OS 9 reads
+        # descriptor one at length 102 and skips the feature write.
+        def descriptor(number, length):
+            put(BUF, 0x22000681 | number << 16, length << 16)
+            transfer(1, 0, [(0, 8), (2, length), (1, 0)])
+            assert get(BUF + 8) == 0x02090105
+
+        def feature():
+            put(BUF, 0x030201a1, 2 << 16)  # read back HID feature 2
+            transfer(1, 0, [(0, 8), (2, 2), (1, 0)])
+            return get(BUF + 8) & 0xffff
+
+        descriptor(1, 102)
+        assert feature() == 0x0102
+        protocol(0)
+        protocol(1)
+        descriptor(0, 110)
+        assert feature() == 0x0102
+        descriptor(1, 110)
+        assert feature() == 0x0102
+        descriptor(1, 102)
+        mode(True)
+        assert feature() == 0x0202
+        protocol(0)
+        mode(False)
+        assert feature() == 0x0102
+        protocol(1)
         control(1, 0x0921, 0x0302, 0x0202)
         mode(True)
-        put(BUF, 0x030201a1, 2 << 16)  # read back HID feature 2
-        transfer(1, 0, [(0, 8), (2, 2), (1, 0)])
-        assert get(BUF + 8) & 0xffff == 0x0202
+        assert feature() == 0x0202
 
         def pen(xy, state):
             rbd.send(struct.pack("<4I", 24, 8, xy, state))
 
-        def report(x, y, barrel, force):
+        def report(x, y, barrel, force, prox=True):
             transfer(1, 1, [(2, 8)])
             data = bytes.fromhex(cmd(f"read {BUF:#x} 7")[2:])
             value = struct.unpack("<BHHBb", data)
-            assert value == (2, x, y, 64 * barrel, force), value
+            assert value == (2, x, y, 128 * prox + 64 * barrel, force), value
 
         # Invalid reports must not become touches. Then hover, stationary
         # pressure ramp and button changes at known PenPartner coordinates.
@@ -148,7 +182,7 @@ def exercise(qemu, support):
         pen(0xffffffff, 0x3fe)
         report(5040, 3780, True, 127)
         pen(0, 0)
-        report(5040, 3780, False, -127)
+        report(5040, 3780, False, -127, prox=False)
 
         # Tip down and up in a single frame. A global release and a
         # disconnected presenter must also terminate an active stroke.
@@ -159,7 +193,7 @@ def exercise(qemu, support):
         pen(0xffff0000, 0x3fe)
         report(0, 3780, True, 127)
         rbd.send(struct.pack("<2I", 20, 0))
-        report(0, 3780, False, -127)
+        report(0, 3780, False, -127, prox=False)
 
         # The generic mouse retains button events alongside the pen.
         put(OHCI + 0x58, 0x10)
@@ -183,7 +217,7 @@ def exercise(qemu, support):
         pen(0xffff, 0x1fe)
         report(5040, 0, False, 127)
         rbd.close()
-        report(5040, 0, False, -127)
+        report(5040, 0, False, -127, prox=False)
         print("Mac99 OHCI pen reports, release, mode changes and USB mouse passed")
 
 
