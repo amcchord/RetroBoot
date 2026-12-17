@@ -1,6 +1,8 @@
 import json
+import os
 from pathlib import Path
 import struct
+import subprocess
 import tempfile
 import unittest
 from zipfile import ZipFile
@@ -50,6 +52,25 @@ class TestMega(unittest.TestCase):
         self.assertEqual((size, flags, volume, net, suffix), (28, 1, 28, 0, length - 1))
         self.assertEqual(link[header + base:header + suffix], b"C:\\KIDS\\TYPE\\GAME.EXE\0")
         self.assertTrue(link.endswith(b"C:\\KIDS\\TYPE" + bytes(4)))
+
+    @unittest.skipUnless(os.environ.get("RB_MEGA_DISK"), "needs an unbooted imported v2 disk")
+    def test_installed_simcity_resources(self):
+        disk = os.environ["RB_MEGA_DISK"] + "@@1048576"
+
+        def read(path):
+            return subprocess.check_output(["mtype", "-i", disk, "::" + path])
+
+        source = "/Program Files/Maxis/SimCity 2000/"
+        target = "/GAMES/SC2K/"
+        listing = subprocess.check_output(["mdir", "-b", "-s", "-i", disk, "::" + source])
+        files = {name.removeprefix("::" + source) for name in listing.decode("cp850").splitlines()
+                 if not name.endswith("/")}
+        required = {"default.sc2", "data/data_usa.dat", "scenario/chicago.scn"}
+        self.assertTrue(required.issubset({f.lower() for f in files}))
+        self.assertTrue(any(f.lower().startswith("sounds/") for f in files))
+        for name in files:
+            if "/" in name or name.lower() == "default.sc2":
+                self.assertEqual(read(target + name), read(source + name), name)
 
     def test_separate_edition_and_platforms(self):
         before = json.dumps(self.original)

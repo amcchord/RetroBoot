@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 PARENT = "win-98-deluxe-v6"
 CONFIG = "46150de3d0e6d06648796d67b7bc6f53fbcbafeff277153fa54a0dad4b6a78a0"
 DISK = "3df8885d02803623872b9acefd08bab9bebf8dcf24c708daf5e9200cb8f45257"
-EDITION = "win-98-mega-deluxe-v1"
+EDITION = "win-98-mega-deluxe-v2"
 NAME = "Windows 98 SE Mega Deluxe"
 PROGRAMS = "/WINDOWS/Start Menu/Programs"
 KIDS = PROGRAMS + "/Kids"
@@ -88,13 +88,27 @@ def build(source, media, output, faketime):
         def put(path, data):
             for folder in reversed(PurePosixPath(path).parents):
                 if folder in created or str(folder) in ("/", "/WINDOWS", "/WINDOWS/Start Menu",
-                                                        PROGRAMS, DESKTOP):
+                                                        "/GAMES", PROGRAMS, DESKTOP):
                     continue
                 fat("mmd", "::" + str(folder))
                 created.add(folder)
             fat("mcopy", "-D", "s", "-", "::" + path, data=data)
             if read(path) != data:
                 raise ValueError(f"Guest file did not verify: {path}")
+
+        # Deluxe v6 points both SIMCITY.INI and the Maxis registry keys at
+        # C:\GAMES\SC2K. Mirror its installed resources, leaving both the
+        # original installation and the Windows registry untouched.
+        sim = "/Program Files/Maxis/SimCity 2000/"
+        listing = fat("mdir", "-b", "-s", "::" + sim).decode("cp850").splitlines()
+        for path in sorted(listing):
+            relative = path.removeprefix("::" + sim)
+            if relative == path or relative.endswith("/"):
+                continue
+            if "/" in relative or relative.upper() == "DEFAULT.SC2":
+                put("/GAMES/SC2K/" + relative, read(sim + relative))
+        if not read("/GAMES/SC2K/DATA/DATA_USA.DAT"):
+            raise ValueError("Missing SimCity 2000 newspaper data")
 
         pins = json.loads((HERE / "inputs.json").read_text())
         items = json.loads((HERE / "collection.json").read_text())

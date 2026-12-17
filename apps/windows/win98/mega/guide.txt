@@ -6,6 +6,7 @@ Or choose Start, Programs, Kids and point to a folder.
 Choose a game or program. You can leave the CD drive empty.
 
 To stop, choose Exit from the File menu or press Alt+F4.
+In Klotski, click Game, then Exit.
 If the program asks whether to quit, choose Yes.
 Save your pictures and stories in My Documents.
 
@@ -14,13 +15,14 @@ Try these activities
 * Adventures - In Putt-Putt, click on Pep and look for a way
   across the river. Try clicking the scenery, too.
 * Learning - In Typing Game, choose OK. Type a falling word
-  before it reaches the bottom. Try to get five hits.
+  and press Enter before it lands. Try to get five hits.
 * Explore - Open Home Planet. Compare the daylight on Earth
   with the view of the Moon. Find Saturn in Encarta 98.
 * Make Things - Draw a postcard in Paint. Save the picture.
   Write a message about your trip in WordPad.
 * Games - In SimCity 2000, find a place to build a new road.
 
+In Europe!, click through the 640 x 480 notice.
 Some games recommend 256 colors. Choose OK to keep playing.
 Esc skips some movies. Demos show part of a larger game.
 For MIDI Keyboard, choose AudioPCI MIDI Synth for Output Port,

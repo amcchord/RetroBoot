@@ -32,7 +32,7 @@ libfaketime.so.1 path respectively. Set `WORK` to a new private directory.
 set -eu
 umask 077
 tool=apps/windows/win98/mega
-id=win-98-mega-deluxe-v1
+id=win-98-mega-deluxe-v2
 mkdir "$WORK"
 python3 "$tool/build.py" "$SOURCE" "$MEDIA" "$WORK/factory" "$FAKETIME_LIB"
 python3 guest/build/catalog_archive.py "$WORK/factory" "$WORK/$id.thin.tar.gz" \
@@ -40,7 +40,7 @@ python3 guest/build/catalog_archive.py "$WORK/factory" "$WORK/$id.thin.tar.gz" \
   --url "https://mcchord.net/retroboot-downloads/files/$id.thin.tar.gz"
 python3 "$tool/stage.py" hostd/tests/data/retroboot-public.json \
   "$WORK/facts.json" "$WORK/$id.thin.tar.gz" "$WORK/installed"
-python3 -m unittest discover -s "$tool" -v
+RB_MEGA_DISK="$WORK/installed/$id/disk.img" python3 -m unittest discover -s "$tool" -v
 ```
 
 The URL is reserved for the proposal. No network fetch occurs. The staging
@@ -54,5 +54,8 @@ When changing any shipped bytes, use a new immutable edition ID and URL.
 Programs shortcut without its extension (or an absolute guest shortcut).
 Five-field rows instead specify a folder under C:\KIDS, the executable and
 the source ZIP. Original applications and installed helpers are left intact.
+Deluxe v6 points SimCity at `C:\GAMES\SC2K`. The builder copies the installed
+resources there, including its scenarios and sounds. The optional CD movie
+is skipped when the drive is empty.
 The Kids desktop shortcut opens the same folders used by the Start menu.
 See the [Windows manual](../../../../docs/manual/14-windows-311-95-98.md).
