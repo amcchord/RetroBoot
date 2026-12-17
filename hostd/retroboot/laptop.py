@@ -14,7 +14,9 @@ keys and the lid (``host_key``, ``lid`` events) and hostd decides:
 * Lid closed blanks the internal panel (DPMS off) and opening restores it.
   Nothing is suspended (HW-02 is later work); the guest keeps running.
 * Battery state is read from ``/sys/class/power_supply`` and reported in
-  ``GET /api/v1/status`` (``power``).  While discharging, a classic caution
+  ``GET /api/v1/status`` (``power``). Turning off system.battery_shutdown
+  keeps a single warning and the raw reading, but stops all automatic power
+  requests. With protection on, while discharging, a classic caution
   alert warns once at ``battery_warn_percent``; at ``battery_critical_percent``
   RetroBoot asks Mac OS to Shut Down (the same clean path as the web's
   power-off: ADB power key, verified guest shutdown, then host poweroff).  Only
@@ -41,6 +43,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from .battery import SHUTDOWN_SETTING
 from .jobs import Busy, FAILED
 from .network import step_volume
 
@@ -344,6 +347,7 @@ class Laptop:
         self._low_count = 0
         self._task: asyncio.Task | None = None
         self._critical_task: asyncio.Task | None = None
+        self._battery_notice = None
 
     # -- lifecycle ---------------------------------------------------------------------
     async def start(self) -> None:
@@ -376,6 +380,7 @@ class Laptop:
 
     def public(self) -> dict:
         out = {"ac": self.power.get("ac"), "battery": self.power.get("battery"),
+               "battery_shutdown": self.shutdown_enabled,
                "backlight_percent": self.backlight.percent(), "lid": None if self.lid_open is None else
                ("open" if self.lid_open else "closed"), "low_battery": self.battery_state, "muted": self.muted,
                "thresholds": {"warn": self.warn_pct, "critical": self.critical_pct, "floor": self.floor_pct}}
@@ -503,6 +508,25 @@ class Laptop:
             return {}
 
     # -- battery -----------------------------------------------------------------------
+    @property
+    def shutdown_enabled(self) -> bool:
+        return self.app.settings.applied.get(SHUTDOWN_SETTING, True) is not False
+
+    async def policy_changed(self) -> None:
+        # Drop the old countdown and retry timer. Re-enabling protection must
+        # start with two fresh samples, even if the gauge is stuck at zero.
+        if self._critical_task and not self._critical_task.done():
+            self._critical_task.cancel()
+        self._critical_task = None
+        self._low_count = 0
+        self._critical_since = None
+        self.battery_state = "ok"
+        self.app.battery.send_battery(force=True)
+        panel = self.app.panel
+        notice, self._battery_notice = self._battery_notice, None
+        if notice is not None and panel.screen is notice:
+            await panel.close()
+
     def discharging(self) -> bool:
         bat = self.power.get("battery")
         if not bat or self.power.get("ac"):
@@ -557,7 +581,7 @@ class Laptop:
         # Two consecutive readings below a threshold (a single low sample at a
         # load step is not acted on).  The slope can bring the critical level
         # forward on a fast drain or a gauge that dies above 0 %.
-        if self._at_critical_level(pct):
+        if self.shutdown_enabled and self._at_critical_level(pct):
             self._low_count += 1
             if self._low_count >= 2 and self.battery_state not in ("critical", "forced"):
                 await self._critical(pct)
@@ -578,15 +602,22 @@ class Laptop:
     async def _warn(self, pct: int) -> None:
         self.battery_state = "warned"
         battery = getattr(self.app, "battery", None)
-        passthrough = bool(battery and battery.passthrough_active())
+        passthrough = bool(self.shutdown_enabled and battery and battery.passthrough_active())
         self.app.lifecycle.event("battery_low", percent=pct, mac_os_warns=passthrough)
         panel = self.app.panel
         if self.app.mode != "normal" or panel.visible or passthrough:
             # With battery passthrough Mac OS shows its own reserve-power alert (battery.py).
             return
-        await panel.message("caution", "Your battery is running low.",
-                            f"{pct}% remains. Connect the power adapter, or save your work. "
-                            "The system will shut down by itself before the battery runs out.")
+        if self.shutdown_enabled:
+            self._battery_notice = await panel.message(
+                "caution", "Your battery is running low.",
+                f"{pct}% remains. Connect the power adapter, or save your work. "
+                "The system will shut down by itself before the battery runs out.")
+        else:
+            self._battery_notice = await panel.message(
+                "caution", f"The battery gauge reads {pct}%.",
+                "Automatic shutdown is off. Save your work or connect the power adapter.",
+                auto_seconds=8)
 
     async def _critical(self, pct: int) -> None:
         self.battery_state = "critical"
@@ -604,9 +635,10 @@ class Laptop:
             async def go():
                 await panel.close()
                 self._start_shutdown()
-            await panel.message("caution", "The battery is almost empty.",
-                                "The system will shut down now and RetroBoot will turn off.", then=go,
-                                button="Shut Down", auto_seconds=8)
+            self._battery_notice = await panel.message(
+                "caution", "The battery is almost empty.",
+                "The system will shut down now and RetroBoot will turn off.", then=go,
+                button="Shut Down", auto_seconds=8)
         else:
             self._start_shutdown()
 
@@ -633,7 +665,7 @@ class Laptop:
     def _recheck_critical(self) -> int | None:
         # Power may have returned during the notice or a failed shutdown.
         pct = self._read_power()
-        if (self.app.mode == "normal" and self._low_count >= 2 and self.discharging()
+        if (self.shutdown_enabled and self.app.mode == "normal" and self._low_count >= 2 and self.discharging()
                 and pct is not None and self._at_critical_level(pct)):
             return pct
         self.battery_state = "ok"

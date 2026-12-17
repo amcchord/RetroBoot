@@ -1014,6 +1014,28 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         for banned in ("Parent PIN", "Kid Lock", "kid_lock", "parent_pin", "SafeSearch"):
             self.assertNotIn(banned, combined)
 
+    async def test_battery_pane_needs_host_battery_and_saves_only_on_request(self):
+        from retroboot.panel.controller import BatterySettings, RetroBootWindow
+
+        key = "system.battery_shutdown"
+        app = _FakeApp(self.root, machines=[_FakeMachine("m1", "Mac OS 9")])
+        app.supervisor.active = True
+        panel = Panel(app)
+        win = RetroBootWindow(panel)
+        self.assertNotIn("battery", [r["id"] for r in win.panes()])
+        app.laptop = SimpleNamespace(power={"batteries": 1, "battery": {"percent": 0}})
+        self.assertIn("battery", [r["id"] for r in win.panes()])
+        await win.open("battery")
+        self.assertIsInstance(panel.screen, BatterySettings)
+        self.assertTrue(_find_id(panel.screen.doc(), key)["value"])
+        await panel.screen.change(key, False)
+        await panel.screen.action("cancel", {key: False})
+        self.assertTrue(app.settings.applied[key])
+        await win.open("battery")
+        await panel.screen.action("save", {key: False})
+        self.assertFalse(app.settings.applied[key])
+        panel.forget()
+
     async def test_recovery_panes_keyboard_webhelper_and_force_reboot(self):
         from retroboot.panel.controller import DisplaySound, ForceRebootAlert, RetroBootWindow, WebHelper
 

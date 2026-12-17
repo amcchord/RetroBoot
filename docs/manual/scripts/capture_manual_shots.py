@@ -1595,7 +1595,9 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         ]
         pip_buttons_doc = pippin_oobe.PippinButtonsScreen(p, back=lambda: None).doc()
 
+        app.laptop.power = {"batteries": 1, "ac": True, "battery": {"percent": 0}}
         docs = [
+            ("panel-battery.png", c.BatterySettings(p).doc()),
             ("panel-network-web-access.png", net_doc),
             ("panel-startup-disk.png", sd_doc),
             ("panel-direct-usb.png", usb.doc()),
@@ -1676,7 +1678,7 @@ def build_group_d(platinum_bundle: Path | None = None) -> None:
             print(f"  [D-rbui] {png_name:34s} window={w}x{h} -> cropped {cw}x{ch_h}")
 
 
-GROUP_E_PANELS = ("dialog", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
+GROUP_E_PANELS = ("dialog", "battery", "display", "sound", "keyboard", "bundle", "setup", "editions", "restart", "erase")
 
 
 async def generate_group_e_docs(doc_dir: Path) -> None:
@@ -1686,7 +1688,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
 
     sys.path[:0] = [str(WORKTREE / "hostd"), str(WORKTREE / "hostd" / "tests")]
     from test_310_panel import _FakeApp, _FakeMachine
-    from retroboot.panel.controller import DisplaySound, Panel, Printers, RetroBootWindow
+    from retroboot.panel.controller import BatterySettings, DisplaySound, Panel, Printers, RetroBootWindow
     import helpers
     from test_310_panel import PUBLIC_CATALOG, _FakeCatalogs
     from retroboot.catalog import validate_catalog
@@ -1701,7 +1703,8 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     app.active_ui_theme = lambda: "win98"
     app.platform.model = "RetroBoot PC"
     app.bluetooth.capable = lambda: True
-    app.laptop = SimpleNamespace(can_mute=True, muted=False)
+    app.laptop = SimpleNamespace(can_mute=True, muted=False,
+                                 power={"batteries": 1, "ac": True, "battery": {"percent": 0}})
     app.settings.set_desired_and_applied({"machine.active": machine.id, "printer.enabled": True})
     sup = app.supervisor
     sup.machine, sup.family, sup.active, sup.state = machine, machine.family, True, "running"
@@ -1723,6 +1726,7 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     screens = {
         "editions": editions,
         "dialog": home,
+        "battery": BatterySettings(panel),
         "display": DisplaySound(panel),
         "sound": DisplaySound(panel, page="sound"),
         "keyboard": DisplaySound(panel, page="keyboard"),
@@ -1782,6 +1786,7 @@ def verify_all(include_windows: bool = True) -> None:
         + [name for name, *_ in GROUP_C_SHOTS]
         + [
             "panel-network-web-access.png",
+            "panel-battery.png",
             "panel-startup-disk.png",
             "panel-direct-usb.png",
             "panel-display-sound.png",

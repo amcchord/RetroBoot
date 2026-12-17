@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 83 Keys)
+## Settings Schema Reference (All 84 Keys)
 
-Both the local Platinum/Windows 98 panel and the Web UI read and validate the exact same 83 settings keys (`79` standard settings plus `4` hidden **Developer Tools** settings omitted from `schema.describe()` and normal navigation unless explicitly unlocked). Each setting has one of three apply policies:
+The local panel and the Web UI share 84 settings keys. There are `80` standard settings and `4` hidden **Developer Tools** settings. Each setting has one of three apply policies.
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -29,6 +29,7 @@ Both the local Platinum/Windows 98 panel and the Web UI read and validate the ex
 | `machine.boot_speed` | Startup speed | `"realtime"` | `"realtime"` *(hidden diagnostic option: `"accelerated"`)* | Mac OS Restart | PowerPC Classic (`powermac`, `classic`) only; Mac OS X always boots in real time. |
 | `machine.cpu_limit` | CPU speed limit | `100` | `100` (Full speed (no limit)), `75` (`75% CPU`), `50` (`50% CPU`), `25` (`25% CPU`), `10` (`10% CPU`) | Live | Requires `cpu_limit` capability (systemd cgroup v2 `cpu` controller); applies to all families (`families=None`), engaging after Mac OS starts so startup stays at full speed. |
 | `system.timezone` | Time zone | `"UTC"` | Valid IANA tzdb zone name (e.g., `America/New_York`, `Europe/Berlin`, `UTC`) | Mac OS Restart | Sets Classic/68k Mac OS RTC zone; on Mac OS X, change guest time zone in System Preferences. |
+| `system.battery_shutdown` | Shut down automatically when the battery is critically low | `true` | `true`, `false` | Live | Requires `host_battery`. Applies to all startup disks. When off, RetroBoot warns without shutting down and reports at least 20% to guests with battery support. See [Faulty battery gauges](05-everyday-use-and-peripherals.md#faulty-battery-gauges). |
 | `system.battery_passthrough` | Show the battery in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `battery` capability; PowerPC Classic (`powermac`, `classic`) only (runs Mac OS 9 as a PowerBook). |
 | `startup.autostart` | Start Mac OS automatically | `true` | `true`, `false` | Live | When `false`, opens Startup Options instead of auto-starting Mac OS at boot. |
 | `startup.progress_indicator` | Show startup progress | `true` | `true`, `false` | Live | Shows the Happy Mac progress bar for classic Macs or the BIOS splash for Windows until the first guest video. Applies at the next startup. |

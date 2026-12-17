@@ -18,6 +18,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from . import display as dpolicy, schema, winpc
+from .battery import SHUTDOWN_SETTING
 from .jobs import Job, JobFailed
 from .settings import StaleRevision
 from .util import wall
@@ -171,6 +172,9 @@ class ApplyEngine:
 
     async def apply_live_keys(self, keys: list[str]) -> dict:
         results = {}
+        if SHUTDOWN_SETTING in keys:
+            await self.app.laptop.policy_changed()
+            results["battery_shutdown"] = self.app.laptop.shutdown_enabled
         if any(k in DISPLAY_KEYS for k in keys):
             if getattr(self.app, "rotation", None) is not None:
                 await self.app.rotation.sync()      # follow the tilt sensor or not

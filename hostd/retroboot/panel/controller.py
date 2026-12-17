@@ -17,6 +17,7 @@ import shutil
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from ..guest_words import guest_name, startup_machine
+from ..battery import SHUTDOWN_SETTING, host_has_battery
 from .. import __version__, catalogs as _catalogs, hostinfo, schema
 from ..display import M68K_FAMILIES, SIZE_68K, osx_target
 from ..catalog import download_of
@@ -256,8 +257,10 @@ class Panel:
     # -- common flows ------------------------------------------------------------
     async def message(self, icon: str, message: str, detail: str | None = None,
                       then: Callable[[], Awaitable[None]] | None = None, button: str = "OK",
-                      auto_seconds: float | None = None) -> None:
-        await self.show(MessageAlert(self, icon, message, detail, then, button, auto_seconds))
+                      auto_seconds: float | None = None) -> MessageAlert:
+        alert = MessageAlert(self, icon, message, detail, then, button, auto_seconds)
+        await self.show(alert)
+        return alert
 
     async def run_job(self, job: Job, title: str, then: Callable[[Job], Awaitable[None]],
                       allow_force: bool = False, allow_cancel: bool = False) -> None:
@@ -672,6 +675,10 @@ class RetroBootWindow(Screen):
     def panes(self) -> list[dict]:
         webproxy = getattr(self.app, "webproxy", None)
         usb = ui.row("usb", "Direct USB…", "Attach or release a device", "disk")
+        battery = []
+        if host_has_battery(getattr(getattr(self.app, "laptop", None), "power", None)):
+            enabled = self.app.settings.applied.get(SHUTDOWN_SETTING, True)
+            battery.append(ui.row("battery", "Battery", "Automatic shutdown " + ("on" if enabled else "off"), "battery"))
         if self._is_pippin():
             rows = [
                 ui.row("pippin-switch", "Switch Game…", "Pippin Game Chooser", "pippin"),
@@ -684,6 +691,7 @@ class RetroBootWindow(Screen):
                 ui.row("disk", "Startup Disk", self._disk_summary(), "startup"),
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
                 ui.row("speed", "Speed Limit", self._speed_summary(), "chip"),
+                *battery,
                 ui.row("network", "Network & Web Access", self._network_summary(), "network"),
                 ui.row("update", "Software Update", self._update_summary(), "update"),
                 ui.row("timezone", "Date & Time", self._time_summary(), "clock"),
@@ -698,6 +706,7 @@ class RetroBootWindow(Screen):
                 ui.row("display", "Display & Sound", self._display_summary(), "display"),
                 ui.row("keyboard", "Keyboard & Mouse", self._keyboard_summary(), "keyboard"),
                 ui.row("speed", "Speed Limit", self._speed_summary(), "chip"),
+                *battery,
                 ui.row("network", "Network & Web Access", self._network_summary(), "network"),
                 ui.row("printers", "Printers…", self._printer_summary(), "printer")]
         if webproxy and webproxy.available():
@@ -872,6 +881,8 @@ class RetroBootWindow(Screen):
             await p.show(DisplaySound(p, page="keyboard"))
         elif pane == "speed":
             await p.show(SpeedLimit(p, back=p.show_recovery))
+        elif pane == "battery":
+            await p.show(BatterySettings(p))
         elif pane == "bluetooth":
             from .bluetooth import BluetoothDevices
             await p.show(BluetoothDevices(p))
@@ -906,7 +917,7 @@ class RetroBootWindow(Screen):
             await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
-PANES = ("disk", "cdrom", "usb", "display", "keyboard", "speed", "network", "printers", "webhelper", "bluetooth", "download", "update",
+PANES = ("disk", "cdrom", "usb", "display", "keyboard", "speed", "battery", "network", "printers", "webhelper", "bluetooth", "download", "update",
          "timezone", "diagnostics", "installer", "pippin-switch", "pippin-controls", "pippin-settings")
 
 
@@ -1489,6 +1500,41 @@ class Diagnostics(Screen):
         else:
             await self.panel.message("caution", "Evidence could not be captured.", job.message,
                                      then=lambda: self.panel.show(Diagnostics(self.panel)))
+
+
+class BatterySettings(Screen):
+    doc_id = "battery"
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        self.enabled = self.app.settings.applied.get(SHUTDOWN_SETTING, True)
+
+    def doc(self):
+        setting = schema.BY_KEY[SHUTDOWN_SETTING]
+        power = self.app.laptop.power
+        pct = (power.get("battery") or {}).get("percent")
+        reading = f"Battery gauge reads {pct}%." if pct is not None else "Battery level unavailable."
+        return ui.window(self.doc_id, "Battery", [
+            ui.text(reading),
+            ui.checkbox(SHUTDOWN_SETTING, setting.label, self.enabled),
+            ui.text(setting.help, "small"),
+            ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)),
+        ], width=490)
+
+    async def change(self, id, value):
+        if id == SHUTDOWN_SETTING and isinstance(value, bool):
+            self.enabled = value
+
+    async def action(self, id, values):
+        if id == "save":
+            await self.change(SHUTDOWN_SETTING, values.get(SHUTDOWN_SETTING))
+            try:
+                await self.app.apply_engine.change_and_apply({SHUTDOWN_SETTING: self.enabled})
+            except schema.ValidationError as exc:
+                await self.panel.message("caution", "Could not save battery settings.",
+                                         " ".join(exc.fields.values()), then=self.panel.show_recovery)
+                return
+        await self.panel.show_recovery()
 
 
 class SpeedLimit(Screen):

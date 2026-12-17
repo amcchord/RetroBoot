@@ -28,7 +28,7 @@ from . import __version__, audio, schema
 from .guestprep import UNAVAILABLE, GuestPrep, catalog_disk_defaults
 from .airport import AirPort, prep_options as airport_prep_options
 from .apply import ApplyEngine
-from .battery import Battery
+from .battery import Battery, host_has_battery
 from .bluetooth import Bluetooth, BluetoothError
 from .keys import FunctionKeys
 from .catalog import ArchiveSources, CatalogClient, ExtractLimits, ImportError_, download_of, install_machine
@@ -769,6 +769,7 @@ class Hostd:
                 "winpc_ram_max_mb": getattr(self.platform, "winpc_ram_max_mb", 512),
                 "web": True, "checkpoints": True, "airport": self.airport.capable(),
                 "ati_radeon": self.graphics.capable(),
+                "host_battery": host_has_battery(self.laptop.power),
                 "battery": self.battery.capable(),
                 "bluetooth": self.bluetooth.capable(),
                 "mac_os_keys": self.keys.capable(),
@@ -1121,7 +1122,12 @@ class Hostd:
 
     def host_job(self, action: str, force: bool = False, origin: str = "web") -> Job:
         """POST /api/v1/host/{poweroff,reboot}: clean guest shutdown first; force only when asked."""
+        def check_battery_policy():
+            if origin in ("battery", "battery-floor") and not self.laptop.shutdown_enabled:
+                raise JobFailed("Automatic battery shutdown is off.", code="cancelled")
+
         async def body(job: Job):
+            check_battery_policy()
             sup = self.supervisor
             if sup.active or sup.launch_pending:
                 if force and sup.active:
@@ -1130,6 +1136,7 @@ class Hostd:
                     await sup.job_clean(job, "shutdown", poweroff=False, purpose=f"host-{action}",
                                         resume=(lambda: self.host_job("reboot", origin=origin))
                                         if action == "reboot" else None)
+                check_battery_policy()  # The policy may have changed while the guest was saving work.
             job.update(0.95, "Powering off RetroBoot…" if action == "poweroff" else "Restarting RetroBoot…")
             self.lifecycle.event("host_power_request", action=action, force=force, origin=origin, job=job.id)
             if action == "poweroff":

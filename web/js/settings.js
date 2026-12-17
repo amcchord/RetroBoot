@@ -424,7 +424,7 @@ export function settingsPanels(page, { groups: onlyGroups, intro, extras } = {})
 
 // Settings for hardware this computer may not have at all (a touchscreen, a tilt
 // sensor) are left out rather than shown as unavailable.
-const HIDDEN_WITHOUT = new Set(['touch', 'accelerometer']);
+const HIDDEN_WITHOUT = new Set(['touch', 'accelerometer', 'host_battery']);
 function shownHere(def) {
   if (def && def.families && !def.families.includes(startupFamily())) return false;
   return !(def && def.available === false && HIDDEN_WITHOUT.has(def.capability));

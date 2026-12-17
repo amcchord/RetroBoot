@@ -31,8 +31,8 @@ def _walk_items(node):
 
 class TouchTransformSchemaTests(unittest.TestCase):
     def test_schema_count_and_touch_transform_contract(self):
-        self.assertEqual(len(schema.SETTINGS), 83)
-        self.assertEqual(len(schema.BY_KEY), 83)
+        self.assertEqual(len(schema.SETTINGS), 84)
+        self.assertEqual(len(schema.BY_KEY), 84)
         spec = schema.BY_KEY["input.touch_transform"]
         self.assertEqual(spec.type, "enum")
         self.assertEqual(spec.default, "none")

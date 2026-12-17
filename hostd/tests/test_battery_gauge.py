@@ -157,6 +157,24 @@ def test_a_fast_drain_starts_the_critical_shutdown_above_the_threshold(tmp_path,
     assert crit["percent"] > 8 and "minutes_to_floor" in crit and crit["minutes_to_floor"] < 3
 
 
+def test_faulty_gauge_disables_slope_and_timeout_shutdown(tmp_path, monkeypatch):
+    app, lp, gauge, clock = _laptop(tmp_path, monkeypatch)
+    app.settings.applied["system.battery_shutdown"] = False
+    lp.force_after_s = 1
+
+    async def go():
+        for pct in range(40, -1, -1):
+            clock.t += 15
+            _w(gauge.dir / "capacity", pct)
+            await lp.poll()
+            if pct == 12:
+                assert lp._at_critical_level(pct)
+            assert lp._critical_task is None
+
+    run(go())
+    assert not app.jobs_started and len(app.messages) == 1
+
+
 def test_failed_clean_shutdown_is_forced_by_the_slope_before_a_dying_gauge(tmp_path, monkeypatch):
     app, lp, gauge, clock = _laptop(tmp_path, monkeypatch, outcomes=(FAILED,) * 60)
     gauge.rate = lambda: 1.1

@@ -47,6 +47,24 @@ def test_guest_battery_without_mains_supply_infers_adapter():
     assert bat.guest_battery(power)["ac"] is False and bat.guest_battery(power)["percent"] == 80
 
 
+def test_faulty_gauge_limits_only_the_guest_reading():
+    for status, ac in (("Discharging", False), ("Charging", True)):
+        for level in (0, 1, 5, 19, 20, 21, 58, 100):
+            battery = {"status": status, "percent": level, "time_to_empty_min": 1, "time_to_full_min": 90}
+            power = {"ac": ac, "battery": battery}
+            raw = bat.guest_battery(power)
+            limited = bat.guest_battery(power, shutdown_enabled=False)
+            assert raw["percent"] == battery["percent"] == level
+            if level >= 20:
+                assert limited == raw
+            else:
+                assert limited == {"type": "battery", "present": True, "percent": 20,
+                                   "ac": ac, "charging": ac}
+    for battery in (None, {"percent": None}):
+        assert bat.guest_battery({"battery": battery, "ac": True}, shutdown_enabled=False) == {
+            "type": "battery", "present": False, "ac": True}
+
+
 def test_guest_battery_absent():
     assert bat.guest_battery({"ac": None, "battery": None, "batteries": 0}) == \
         {"type": "battery", "present": False, "ac": True}

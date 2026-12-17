@@ -201,6 +201,53 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(display["guest_size"], [1280, 800])
             self.assertEqual(display["target_size"], target)
 
+    async def test_host_battery_policy_applies_live_and_survives_reload(self):
+        from unittest.mock import patch
+        from test_laptop import make_battery
+
+        await self.pair()
+        key = "system.battery_shutdown"
+        path = "/api/v1/settings"
+        snap = await (await self.client.get(path, headers=self.h())).json()
+        self.assertTrue(snap["applied"][key])
+        change = {"revision": snap["revision"], "changes": {key: False}}
+        r = await self.client.patch(path, json=change, headers=self.h())
+        self.assertEqual(r.status, 422)  # No host battery.
+        make_battery(self.root, pct=0)
+        self.app.laptop.power = self.app.laptop.supplies.read()
+        with patch.object(self.app.battery, "capable", return_value=False):
+            r = await self.client.patch(path, json=change, headers=self.h())
+            self.assertEqual(r.status, 200, await r.text())
+            self.assertTrue(self.app.laptop.shutdown_enabled)
+            r = await self.client.post(path + "/apply", headers=self.h(),
+                                       json={"revision": (await r.json())["revision"], "restart": False})
+            job = await self.wait_job((await r.json())["job"]["id"])
+        self.assertEqual(job["state"], "succeeded", job)
+        self.assertEqual(job["result"]["pending_restart"], [])
+        self.app.settings.store.load()
+        self.assertFalse(self.app.laptop.shutdown_enabled)
+        self.assertTrue(self.app.settings.applied["system.battery_passthrough"])
+
+    async def test_battery_opt_out_does_not_block_manual_poweroff(self):
+        from unittest.mock import AsyncMock, Mock, patch
+
+        async def disable_during_shutdown(*args, **kwargs):
+            self.app.settings.applied["system.battery_shutdown"] = False
+
+        sup = Mock(active=True, job_clean=AsyncMock(side_effect=disable_during_shutdown),
+                   job_force=AsyncMock(), poweroff=AsyncMock())
+        with patch.object(self.app, "supervisor", sup):
+            for origin in ("battery", "battery-floor", "web"):
+                job = self.app.host_job("poweroff", force=origin == "battery-floor", origin=origin)
+                await asyncio.wait_for(job.done.wait(), 5)
+                if origin != "web":
+                    self.assertEqual(job.error["code"], "cancelled")
+                    sup.poweroff.assert_not_awaited()
+                else:
+                    self.assertEqual(job.state, "succeeded")
+                    sup.poweroff.assert_awaited_once_with("web request")
+        sup.job_force.assert_not_awaited()
+
     async def test_settings_flow(self):
         await self.pair()
         snap = await (await self.client.get("/api/v1/settings", headers=self.h())).json()

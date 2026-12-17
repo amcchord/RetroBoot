@@ -54,6 +54,8 @@ log = logging.getLogger("retroboot.battery")
 FEATURE = "pmu-battery-1"
 SOCKET_NAME = "power.sock"
 SETTING = "system.battery_passthrough"
+SHUTDOWN_SETTING = "system.battery_shutdown"
+GUEST_MIN_PERCENT = 20
 PROTOCOL_VERSION = 1
 LINE_MAX = 4096
 CONTROLLERS = ("auto", "cuda", "pmu")
@@ -82,7 +84,7 @@ def use_pmu(settings: dict, *, capable: bool, has_battery: bool, controller: str
     return has_battery and bool(settings.get(SETTING, True))
 
 
-def guest_battery(power: dict | None) -> dict:
+def guest_battery(power: dict | None, *, shutdown_enabled: bool = True) -> dict:
     """The bridge's ``battery`` message from ``PowerSupplies.read()``."""
     power = power or {}
     bat = power.get("battery")
@@ -95,11 +97,16 @@ def guest_battery(power: dict | None) -> dict:
         # No Mains supply listed: infer the adapter from the battery's status.
         ac = status in ("Charging", "Full", "Not charging")
     pct = max(0, min(100, int(round(bat["percent"]))))
+    # A faulty gauge can make Mac OS sleep or Windows power down on its own.
+    # Preserve presence and AC status. Don't pair a corrected percentage with
+    # the gauge's near-zero time estimate (used to derive guest current).
+    limited = not shutdown_enabled and pct < GUEST_MIN_PERCENT
     msg: dict[str, Any] = {"type": "battery", "present": True, "ac": bool(ac),
-                           "charging": bool(ac) and status == "Charging", "percent": pct}
-    if not ac and bat.get("time_to_empty_min"):
+                           "charging": bool(ac) and status == "Charging",
+                           "percent": GUEST_MIN_PERCENT if limited else pct}
+    if not limited and not ac and bat.get("time_to_empty_min"):
         msg["time_to_empty_min"] = int(bat["time_to_empty_min"])
-    if msg["charging"] and bat.get("time_to_full_min"):
+    if not limited and msg["charging"] and bat.get("time_to_full_min"):
         msg["time_to_full_min"] = int(bat["time_to_full_min"])
     if bat.get("voltage_v"):
         msg["voltage_mv"] = int(round(float(bat["voltage_v"]) * 1000))
@@ -240,7 +247,7 @@ class Battery:
             while True:
                 await asyncio.sleep(self.POLL_S)
                 if self.writer is not None:
-                    self._send_battery(force=False)
+                    self.send_battery(force=False)
         except asyncio.CancelledError:
             pass
 
@@ -254,14 +261,16 @@ class Battery:
             return False
         return True
 
-    def _send_battery(self, force: bool) -> None:
+    def send_battery(self, force: bool) -> None:
+        if self.writer is None:
+            return
         try:
             # the laptop's estimate: the discharge slope's time to empty when the gauge lies
             power = self.app.laptop.estimated(self.app.laptop.supplies.read())
         except Exception:
             log.exception("power supply read failed")
             return
-        msg = guest_battery(power)
+        msg = guest_battery(power, shutdown_enabled=self.app.laptop.shutdown_enabled)
         if force or msg != self.last_sent:
             if self._send(msg):
                 self.last_sent = msg
@@ -273,7 +282,7 @@ class Battery:
         self.writer = writer
         self.hello = None
         self._send({"type": "hello", "version": PROTOCOL_VERSION})
-        self._send_battery(force=True)
+        self.send_battery(force=True)
         try:
             while True:
                 try:

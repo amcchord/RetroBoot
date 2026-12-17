@@ -69,6 +69,29 @@ class BridgeAfterRestart(PMUBase):
     def extra_conf(self):
         return {}
 
+    async def test_disabling_during_notice_replaces_low_guest_reading(self):
+        await self.running()
+        await self.until_event("finder_detected")
+        await helpers.wait_for(lambda: self.app.battery.writer is not None, 5, what="bridge")
+        key = "system.battery_shutdown"
+        _w(self.bat / "capacity", 0)
+        await self.until_event("battery_critical")
+        await helpers.wait_for(lambda: self.app.panel.screen is not None, 2, what="critical notice")
+        self.assertEqual(self.app.panel.screen.button, "Shut Down")
+        await self.app.apply_engine.change_and_apply({key: False})
+        self.assertIsNone(self.app.panel.screen)
+        await self.until_event("battery_low")
+        await helpers.wait_for(lambda: not self.app.panel.visible, 3, what="warning closed")
+        self.assertEqual(self.app.battery.last_sent["percent"], 20)
+        self.assertEqual(self.app.laptop.public()["battery"]["percent"], 0)
+        self.assertFalse(self.app.laptop.public()["battery_shutdown"])
+        self.assertTrue(self.app.supervisor.active)
+        self.assertFalse(self.ev("host_power_request"))
+        await self.app.apply_engine.change_and_apply({key: True})
+        self.assertEqual(self.app.battery.last_sent["percent"], 0)
+        await self.until_event("host_power_request", timeout=30)
+        self.assertEqual(self.ev("host_power_request")[-1]["origin"], "battery")
+
     async def test_passthrough_is_active_again_after_a_hostd_restart(self):
         await self.running()
         await self.until_event("finder_detected")

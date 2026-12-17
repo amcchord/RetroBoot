@@ -197,6 +197,33 @@ def test_low_battery_warns_once_then_clean_shutdown(tmp_path):
     assert ("battery_critical", {"percent": 3}) in app.events
 
 
+def test_faulty_gauge_warns_once_and_never_requests_poweroff(tmp_path):
+    app, lp, _, go = _policy(tmp_path, [0] * 12, [FAILED])
+    app.settings.applied["system.battery_shutdown"] = False
+    lp.force_after_s = 0
+    lp.RETRY_S = 0
+    run(go())
+    assert app.jobs_started == []
+    assert app.messages == [("caution", "The battery gauge reads 0%.", "OK")]
+    assert lp.battery_state == "warned"
+    assert lp.public()["battery"]["percent"] == 0
+
+
+def test_disable_after_failed_clean_shutdown_prevents_force(tmp_path):
+    app, lp, _, go = _policy(tmp_path, [1, 1], [FAILED])
+    lp.RETRY_S = 0
+    host_job = app.host_job
+
+    def request(*args, **kwargs):
+        app.settings.applied["system.battery_shutdown"] = False
+        return host_job(*args, **kwargs)
+
+    app.host_job = request
+    run(go())
+    assert app.jobs_started == [("poweroff", False, "battery")]
+    assert lp.battery_state == "ok"
+
+
 def test_single_low_sample_is_ignored(tmp_path):
     app, lp, _, go = _policy(tmp_path, [20, 3, 20], [])
     run(go())

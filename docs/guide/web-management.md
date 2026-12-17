@@ -6,6 +6,8 @@ Use **Display & Input** to choose the main connector and the resolution of each 
 
 On supported laptops, use **Display & Input → Current Display → Built-in display brightness** to adjust the backlight without the laptop's keyboard.
 
+If the laptop reports 0% while it still has charge, open **Machine & Startup → Battery**. Read [Faulty battery gauges](../manual/05-everyday-use-and-peripherals.md#faulty-battery-gauges) before turning off automatic shutdown.
+
 For Mac OS X, **Guest screen** shows the desktop size. **RetroBoot scale** describes the local controls. [Check the startup resolution](../manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution).
 
 When **Screen** changes size, wait for the new picture before tapping. If you mute the sound, playback resumes with current audio when you turn it back on. [Remote Screen controls](../manual/09-web-management-and-remote-screen.md#94-remote-screen-kvm).

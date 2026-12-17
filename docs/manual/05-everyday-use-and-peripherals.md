@@ -268,11 +268,25 @@ Classic Macintosh games and busy applications often spin the emulated CPU contin
 
 On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`via=pmu-adb`, `via-pmu.battery=on`, `hostd/retroboot/battery.py`, `laptop.py`, `keys.py`).
 
+### Faulty battery gauges
+
+If your laptop reports 0% while it still has charge, connect the power adapter before changing this setting. Automatic shutdown is on by default.
+
+1. Press **Ctrl+Alt+Delete** and open **Battery**, or open **Machine & Startup → Battery** in a paired browser.
+2. Clear **Shut down automatically when the battery is critically low**. Choose **Save** on the laptop or **Apply → Apply Anyway** in the browser.
+3. Check **Overview** for the laptop's reported charge. The setting applies immediately, survives restarts and covers every startup disk.
+
+RetroBoot still warns you when the gauge reads low. It skips automatic shutdown and forced power-off for low charge. A system that receives battery updates sees at least **20%** and still detects the power adapter. For example, a reading of 7% appears as 20% in the guest and 7% in RetroBoot. A reading of 55% stays at 55%.
+
+**The battery can run out while the guest shows 20%.** Save often and keep the adapter connected. Check the box again to restore automatic shutdown and normal readings. A shutdown already underway inside the guest can still finish.
+
+<img src="../images/manual/panel-battery.png" width="554" alt="Battery panel with a gauge reading of 0% and automatic shutdown enabled">
+
 ### PowerBook Battery Gauge & Low-Battery Protection
 
 - Mac OS displays real battery charge in the **Control Strip Battery Monitor** and **menu bar** (with a lightning bolt while charging), updating within ~5 seconds of plugging or unplugging AC power. `guestprep` sets Energy Saver's portable **Battery** and **Power Adapter** sleep timers to **Never** so Mac OS doesn't nap unexpectedly while you read.
 - RetroBoot's `DrainEstimate` tracks actual discharge slope (`percent/min`) over a rolling window and overrides inaccurate firmware `power_now` estimates when calculating time remaining.
-- **Low-battery thresholds:**
+- **Low-battery thresholds with automatic shutdown enabled:**
   - **15%:** Mac OS shows its own *“You are now running on reserve battery power.”* alert.
   - **8%** *(or <3 minutes projected to floor)*: RetroBoot warns briefly, wakes Mac OS if asleep, triggers a **clean Mac OS Shut Down**, and powers off the laptop.
   - **5%:** If Mac OS is still running, Mac OS puts itself to sleep.

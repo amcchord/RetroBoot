@@ -666,6 +666,7 @@ GROUP_TITLES = {"machine": "Machine", "system": "Date & Time", "startup": "Start
                 "pippin": "Apple Pippin", "developer": "Developer"}
 WARNING_DEFAULT = None
 WARNINGS = {
+    "system.battery_shutdown": {"false": "Save your work often and keep the power adapter connected."},
     "management.web": {"off": "Turning web management off ends this session. Only the RetroBoot panel on the "
                               "computer itself can turn it back on."},
     "management.hostname": {"*": "After the name changes, reconnect using the new address."},
@@ -1009,6 +1010,10 @@ SETTINGS: tuple[Setting, ...] = (
     _s(key="system.timezone", type="timezone", default="UTC", apply=GUEST_RESTART, group="system",
        label="Time zone",
        help="The Mac clock shows local time in this zone. Mac OS reads the clock when it starts."),
+    _s(key="system.battery_shutdown", type="bool", default=True, apply=LIVE,
+       capability="host_battery", group="power", label="Shut down automatically when the battery is critically low",
+       help="Turn this off only for a faulty gauge. The system will show at least 20%. "
+            "If the battery runs out, you could lose unsaved work."),
     # Battery passthrough (retroboot/battery.py): needs a host battery and a capable package.
     _s(key="system.battery_passthrough", type="bool", default=True, apply=GUEST_RESTART,
        capability="battery", group="power", label="Show the battery in Mac OS", families=POWERMAC_ONLY,

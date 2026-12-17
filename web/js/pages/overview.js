@@ -131,6 +131,11 @@ function batteryText(power) {
   const b = power && power.battery;
   if (!b || b.percent == null) return null;
   const pct = `${b.percent} %`;
+  if (power.battery_shutdown === false) {
+    const source = b.status === 'Charging' ? ', charging' : power.ac ? ', on the power adapter' :
+      b.status === 'Discharging' ? ', on battery' : '';
+    return `${pct} reported${source}. Automatic shutdown is off.`;
+  }
   if (b.status === 'Charging') return `${pct}, charging${b.time_to_full_min != null ? ` (${minutes(b.time_to_full_min)} to full)` : ''}`;
   if (b.status === 'Discharging' && !power.ac) return `${pct}, on battery${b.time_to_empty_min != null ? ` (about ${minutes(b.time_to_empty_min)} left)` : ''}`;
   if (power.ac) return `${pct}, on the power adapter`;
@@ -144,7 +149,7 @@ function otherDisplays(display) {
   return outs.map((o) => `${o.mode[0]} × ${o.mode[1]}${o.scale > 1 ? ` (${o.scale}×)` : ''}${o.on === false ? ', off' : ''}`).join('; ');
 }
 
-function hostBlock(status) {
+function hostBlock(status, battery) {
   const host = (status && status.host) || {};
   const display = (status && status.display) || {};
   const addrs = (host.addresses || []).map((a) => (typeof a === 'string' ? { address: a } : a)).filter((a) => a.family !== 'ipv6' || !/^fe80/i.test(a.address));
@@ -167,7 +172,7 @@ function hostBlock(status) {
     otherDisplays(display) ? ['Other displays', otherDisplays(display)] : null,
     (display.failed_outputs || []).length ? ['Not working', `${display.failed_outputs.join(', ')} (could not be turned on at startup; Restart RetroBoot to try again)`] : null,
     [`${osName()} screen`, guestSize],
-    batteryText(status && status.power) ? ['Battery', batteryText(status && status.power)] : null,
+    battery ? ['Battery', battery] : null,
     ],
     'kv-stacked',
   );
@@ -233,7 +238,8 @@ export function render() {
     patch('state', stateEl, JSON.stringify([g.state, g.responsive, g.content, g.detail, g.since, g.evidence_id, g.machine_name, g.unresponsive_since, g.last_exit, Math.floor(Date.now() / 60000)]), () => stateBlock(s));
     patch('actions', actionsEl, JSON.stringify([g.state, g.responsive, s.next_start, lifecycleAvailability(s)]), () => quickActions(s).filter(Boolean));
     patch('tl', tlEl, JSON.stringify([s.boot, Math.floor(Date.now() / 60000)]), () => timeline(s));
-    patch('host', hostEl, JSON.stringify([s.host && { ...s.host, uptime_s: Math.floor((s.host.uptime_s || 0) / 60) }, s.display]), () => hostBlock(s));
+    const battery = batteryText(s.power);
+    patch('host', hostEl, JSON.stringify([s.host && { ...s.host, uptime_s: Math.floor((s.host.uptime_s || 0) / 60) }, s.display, battery]), () => hostBlock(s, battery));
     screen.poke();
   };
   update();
