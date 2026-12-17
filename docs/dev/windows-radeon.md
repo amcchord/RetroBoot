@@ -118,6 +118,25 @@ commands from the guest. Tests no longer seed registers through qtest.
   a 256-color palette in table 2 of `LOAD_PALETTE` (`0x2c`) followed
   by indexed host data (`0x94`). Expanding those indices fixed scrambled
   graphics in Hover! and is covered by an independent GDI test.
+* FreeCell sends 71 × 96 monochrome cards through `0x94` using source
+  selector 4. Nine bytes per row account for all 216 data words. Keep
+  the byte padding in both the transfer length and the cursor when
+  flushing bands. Selector 3 still packs successive rows together.
+  Slot outlines use `0x95` with successive Y_X vertices.
+* Draw solid lines through their penultimate pixel, including reversed
+  lines. For sloped lines, start at the original vertex and clip each
+  pixel. Round halfway coordinates toward the top of the screen, or
+  toward the left for a positive slope and the right for a negative
+  slope when rounding X. The line test covers all eight octants. This
+  path handles solid brushes and source-independent raster operations.
+  Sloped segments share a limit of 65,535 pixel steps per packet.
+  Stipple and source-dependent lines remain unsupported.
+* The observed 8 × 8 monochrome brush uses bit zero for the leftmost
+  pixel. The source bit order is independent. For disabled menus the
+  driver uses raster operation `0xb8` to paint pattern bits where the
+  source bit is zero and retain the other destination bits. The device
+  test evaluates all 256 ternary operations on eight input combinations
+  using pattern `0xf0`, source `0xcc` and destination `0xaa` per byte.
 * The ICD sends the Z mask reset before writing the depth value at
   `0x3230`. RV100 defers the clear until depth use. The observed 312
   units at 256 pixels apiece cover 208 rows at depth pitch 384 for a
@@ -179,16 +198,16 @@ reports a 32-bit FNV-1a checksum in RGB order from the top row down.
 
 | Workload | Frames | Pixels compared | Mismatches |
 | --- | ---: | ---: | ---: |
-| GDI fills, overlapping scrolls, clipped inversions, text and indexed DIB | 5 | 320,000 | 0 |
+| GDI fills, overlapping scrolls, clipped inversions, text, indexed DIB, brush patterns and edges | 7 | 448,000 | 0 |
 | DirectDraw fills, copies, zero and nonzero source keys | 4 | 256,000 | 0 |
 | OpenGL quads, depth ordering, two clear values, texture, update, DXT1 and mipmaps | 8 | 512,000 | 0 |
 | Direct3D 7 primary HAL, two flips, textured tiles and blending | 4 | 1,228,800 | 0 |
 
-Each stress run compares 2,316,800 displayed pixels across 21 frames.
+Each stress run compares 2,444,800 displayed pixels across 23 frames.
 The separate smoke probe compares two more full-screen Direct3D triangles
 (614,400 pixels including edges) using pixel centers on Radeon. Only the
 legacy Voodoo2 smoke check retains an edge tolerance. The combined
-Radeon tests compared 5,862,400 displayed pixels across both releases
+Radeon tests compared 6,118,400 displayed pixels across both releases
 with zero mismatches. All 16 OpenGL back-buffer checksums matched.
 
 Both stress programs check a visible 800 × 600 resize and return to 1024 × 768.
@@ -393,7 +412,30 @@ python3 "$t/capture_dos.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
 ```
 
 The DOS probe checks the restored desktop, Start menu, resize to
-800 × 600 and back and Windows shutdown. Use the separate
+800 × 600 and back and Windows shutdown. For a separate exit check
+add `--windowed-exit` to press Alt+Enter after the fullscreen captures.
+Inspect the windowed game, console and finished DOS window. Run
+`--timedemo` separately to keep its workload fullscreen.
+
+To isolate the mode change from the game, install this standalone test
+on a stopped private copy with READY in Startup. Use GNU binutils on x86.
+
+```sh
+as --32 -o "$PRIVATE/vgatext.o" "$t/vgatext.s"
+ld -m elf_i386 -Ttext=0x100 --oformat binary \
+  -o "$PRIVATE/VGATEXT.COM" "$PRIVATE/vgatext.o"
+mcopy -i "$ATI_DISK@@1048576" "$PRIVATE/VGATEXT.COM" ::/VGATEXT.COM
+python3 "$t/capture_vga.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
+  --disk "$ATI_DISK" --rom "$ROM" --output "$PRIVATE/vga-text"
+```
+
+Repeat with the same program on the standard VGA disk, a fresh output
+path and no `--rom`. The program waits for input at the color bands and
+again at the text prompt. The `dbg` markers G, T and E indicate graphics
+drawn, text written and exit requested. Inspect the captured desktop and
+the last marker if the transition times out.
+
+Use the separate
 [library runner](windows-radeon-games.md#repeat-the-library-checks) for
 installed shortcuts, interactive captures and per-device activity.
 
