@@ -16,6 +16,8 @@ After **Install RetroBoot Only…**, choose a system. The current installer save
 - [Classic Windows PC](../manual/14-windows-311-95-98.md) offers Base and Deluxe editions after the software notice. Use a blank disk only if you have your own installation media. The [Windows Radeon BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) is for prepared test images only.
 - [Apple / Bandai Pippin](../manual/13-apple-bandai-pippin.md) guides you through the startup ROM, controls and games.
 
+If setup lists several startup disks, highlight the one you want. Choose **Start Windows** or **Start Mac OS** to start that disk. On the installation confirmation, **More Setup…** opens the RetroBoot panel without starting the system.
+
 If the catalog fails, use **Network…** and **Try Again**. After **Stop Download**, select the same edition and choose **Resume** when available. Wait for verification and disk preparation to finish before starting the system.
 
 For Mac OS X, leave pixel size on **Automatic** to request 1× where supported. After a download or import, check the actual size in **System Preferences → Displays**. [Mac OS X startup resolution](../manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution)

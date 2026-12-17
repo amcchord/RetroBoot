@@ -188,7 +188,7 @@ async def main(out: Path) -> None:
         "startup-disk": c.StartupDisk(p, back=None), "confirm-restore": c.ConfirmRestore(p, "m", "20261011T050000Z", None),
         "setup-welcome": c.SetupWelcome(p), "setup-catalog": cat,
         "setup-catalog-downloads": cat2,
-        "setup-usb": usb, "setup-done": c.Installed(p, "Mac OS 9.2.1"), "timezone": c.TimeZone(p, back=None),
+        "setup-usb": usb, "setup-done": c.Installed(p, "mac-os-9-2-1"), "timezone": c.TimeZone(p, back=None),
         "job-progress": c.JobScreen(p, job, "Restarting Mac OS", None, True),
         "message": c.MessageAlert(p, "note", "Evidence captured.", "Evidence ID RB-20261011-054255-3944.", None),
     }

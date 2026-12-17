@@ -589,7 +589,7 @@ class Supervisor310IntegrationTests(unittest.IsolatedAsyncioTestCase):
                 show_recovery=AsyncMock(),
                 close=AsyncMock(),
             )
-            scr = Installed(panel, "Mac OS 8.1")
+            scr = Installed(panel, m.id)
             failed_job = Job("j1", "guest.start", ("guest",))
             failed_job.state = "failed"
             failed_job.message = cm.exception.message
