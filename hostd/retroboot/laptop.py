@@ -526,22 +526,29 @@ class Laptop:
             return max(5.0, self.poll_s / 3)
         return self.poll_s
 
-    async def poll(self) -> None:
+    def _read_power(self) -> int | None:
         prev_ac = self.power.get("ac")
         power = self.supplies.read()
         pbat = power.get("battery") or {}
-        if pbat.get("percent") is not None and pbat.get("status") == "Discharging" and not power.get("ac"):
-            self.drain.add(self._now(), pbat["percent"])
+        pct = pbat.get("percent")
+        if pct is not None and pbat.get("status") == "Discharging" and not power.get("ac"):
+            self.drain.add(self._now(), pct)
         else:
             self.drain.reset()
         self.power = self.estimated(power)
-        bat = self.power.get("battery")
         if prev_ac is not None and self.power.get("ac") != prev_ac:
-            self.app.lifecycle.event("ac", online=self.power.get("ac"),
-                                     battery=(bat or {}).get("percent"))
-        if not bat or bat.get("percent") is None or self.app.mode != "normal":
+            self.app.lifecycle.event("ac", online=self.power.get("ac"), battery=pct)
+        return pct
+
+    def _at_critical_level(self, pct: int) -> bool:
+        to_floor = self.drain.minutes_to(pct, self.floor_pct)
+        return pct <= self._critical_threshold() or (to_floor is not None and to_floor < self.crit_minutes)
+
+    async def poll(self) -> None:
+        pct = self._read_power()
+        if pct is None or self.app.mode != "normal":
+            self._low_count = 0
             return  # the installer reports the battery but never powers off by itself
-        pct = bat["percent"]
         if not self.discharging():
             self._low_count = 0
             if self.battery_state == "warned" and (self.power.get("ac") or pct > self.warn_pct + 3):
@@ -550,8 +557,7 @@ class Laptop:
         # Two consecutive readings below a threshold (a single low sample at a
         # load step is not acted on).  The slope can bring the critical level
         # forward on a fast drain or a gauge that dies above 0 %.
-        to_floor = self.drain.minutes_to(pct, self.floor_pct)
-        if pct <= self._critical_threshold() or (to_floor is not None and to_floor < self.crit_minutes):
+        if self._at_critical_level(pct):
             self._low_count += 1
             if self._low_count >= 2 and self.battery_state not in ("critical", "forced"):
                 await self._critical(pct)
@@ -597,20 +603,19 @@ class Laptop:
             # Down screen is what the user sees.
             async def go():
                 await panel.close()
-                self._start_shutdown(pct)
+                self._start_shutdown()
             await panel.message("caution", "The battery is almost empty.",
                                 "Mac OS will shut down now and RetroBoot will turn off.", then=go,
                                 button="Shut Down", auto_seconds=8)
         else:
-            self._start_shutdown(pct)
+            self._start_shutdown()
 
     RETRY_S = 10.0
 
-    def _force_reason(self, bat: dict) -> str | None:
+    def _force_reason(self, pct: int) -> str | None:
         """Force the guest off (a clean shutdown failed): at the floor, when the slope
         projects the floor within battery_force_minutes, or battery_force_after_s
         after the critical level (a gauge that dies above its floor)."""
-        pct = bat.get("percent") or 0
         if pct <= self.floor_pct:
             return "floor"
         to_floor = self.drain.minutes_to(pct, self.floor_pct)
@@ -620,12 +625,26 @@ class Laptop:
             return "time"
         return None
 
-    def _start_shutdown(self, pct: int) -> None:
+    def _start_shutdown(self) -> None:
         if self._critical_task and not self._critical_task.done():
             return
-        self._critical_task = asyncio.get_running_loop().create_task(self._shutdown(pct))
+        self._critical_task = asyncio.get_running_loop().create_task(self._shutdown())
 
-    async def _shutdown(self, pct: int) -> None:
+    def _recheck_critical(self) -> int | None:
+        # Power may have returned during the notice or a failed shutdown.
+        pct = self._read_power()
+        if (self.app.mode == "normal" and self._low_count >= 2 and self.discharging()
+                and pct is not None and self._at_critical_level(pct)):
+            return pct
+        self.battery_state = "ok"
+        self._critical_since = None
+        self._low_count = 0
+        return None
+
+    async def _shutdown(self) -> None:
+        pct = self._recheck_critical()
+        if pct is None:
+            return
         try:
             job = self.app.host_job("poweroff", force=False, origin="battery")
         except Busy as exc:
@@ -633,25 +652,17 @@ class Laptop:
         await job.done.wait()
         if job.state != FAILED:
             return
-        # The clean shutdown did not complete.  Keep trying cleanly while there
-        # is charge; force only at the hard floor so the host can power off.
+        # Retry only while the battery is still critically low.
         self.app.lifecycle.event("battery_shutdown_failed", job=job.id, percent=pct)
         while True:
             await asyncio.sleep(self.RETRY_S)
-            power = self.supplies.read()
-            pbat = power.get("battery") or {}
-            if pbat.get("percent") is not None and pbat.get("status") == "Discharging" and not power.get("ac"):
-                self.drain.add(self._now(), pbat["percent"])
-            self.power = self.estimated(power)
-            bat = self.power.get("battery") or {}
-            if not self.discharging():
-                self.battery_state = "ok"
-                self._critical_since = None
+            pct = self._recheck_critical()
+            if pct is None:
                 return
-            why = self._force_reason(bat)
+            why = self._force_reason(pct)
             if why:
                 self.battery_state = "forced"
-                self.app.lifecycle.event("battery_force_poweroff", percent=bat.get("percent"), why=why)
+                self.app.lifecycle.event("battery_force_poweroff", percent=pct, why=why)
                 try:
                     forced = self.app.host_job("poweroff", force=True, origin="battery-floor")
                     await forced.done.wait()

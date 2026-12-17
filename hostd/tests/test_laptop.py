@@ -7,6 +7,8 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 import helpers  # noqa: F401  (sys.path)
 from retroboot.config import Config
 from retroboot.jobs import FAILED, SUCCEEDED, Busy
@@ -206,6 +208,67 @@ def test_on_ac_never_acts(tmp_path):
     _w(b / "status", "Charging")
     run(go())
     assert app.jobs_started == [] and app.messages == []
+
+
+@pytest.mark.parametrize("change", ["ac", "recovered", "removed", "charging"])
+def test_power_changes_during_critical_notice(tmp_path, change):
+    app, lp, b, go = _policy(tmp_path, [0, 0], [])
+
+    async def show_notice(*args, then, **kwargs):
+        if change == "ac":
+            make_battery(tmp_path, pct=0, ac=True)
+        elif change == "recovered":
+            make_battery(tmp_path, pct=56)
+        elif change == "removed":
+            _w(b / "present", 0)
+        else:
+            _w(b / "status", "Charging")
+        await then()
+
+    app.panel.message = show_notice
+    run(go())
+    assert app.jobs_started == []
+    assert lp.battery_state == "ok"
+    if change == "ac":
+        assert ("ac", {"online": True, "battery": 0}) in app.events
+
+
+def test_missing_reading_breaks_critical_sequence(tmp_path):
+    app, lp, b, _ = _policy(tmp_path, [0], [])
+
+    async def sample():
+        await lp.poll()
+        _w(b / "present", 0)
+        await lp.poll()
+        _w(b / "present", 1)
+        await lp.poll()
+        assert not app.messages
+        await lp.poll()
+        await asyncio.wait_for(lp._critical_task, 5)
+
+    run(sample())
+    assert app.jobs_started == [("poweroff", False, "battery")]
+
+
+@pytest.mark.parametrize("change", ["recovered", "unreadable"])
+def test_failed_shutdown_rechecks_charge_before_retry(tmp_path, change):
+    app, lp, b, go = _policy(tmp_path, [3, 3], [FAILED])
+    lp.RETRY_S = 0
+    host_job = app.host_job
+
+    def request(*args, **kwargs):
+        job = host_job(*args, **kwargs)
+        if change == "recovered":
+            make_battery(tmp_path, pct=56)
+        else:
+            (b / "capacity").unlink(missing_ok=True)
+            (b / "energy_now").unlink(missing_ok=True)
+        return job
+
+    app.host_job = request
+    run(go())
+    assert app.jobs_started == [("poweroff", False, "battery")]
+    assert lp.battery_state == "ok"
 
 
 def test_failed_clean_shutdown_forces_only_at_floor(tmp_path, monkeypatch):
