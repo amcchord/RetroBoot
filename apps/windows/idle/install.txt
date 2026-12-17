@@ -1,0 +1,20 @@
+RetroBoot Idle for Windows for Workgroups 3.11 Base and Deluxe
+
+For a RetroBoot Windows 3.11 disk only. Windows 95 and 98 SE already idle.
+Save your work and back up the machine first. If SYSTEM.INI already loads
+RBIDLE.386 or another Windows idle driver, skip this installation.
+
+1. Attach RBIDLE.img as an extra drive while Windows is off, or use the
+   shared drive to transfer RBIDLE.386.
+2. In File Manager copy RBIDLE.386 to C:\WINDOWS\SYSTEM. Keep the file there.
+3. Use File, Run in Program Manager to run NOTEPAD C:\WINDOWS\SYSTEM.INI.
+   Add the following line just below [386Enh]. Keep all other lines.
+
+device=RBIDLE.386
+
+4. Save the file, exit Windows normally, detach the extra drive and start
+   Windows again. Leave Program Manager idle and check the CPU meter.
+   The wheel helper, DOS settings and any installed power driver stay as-is.
+
+To undo, remove only that line, save and restart. You can then delete
+C:\WINDOWS\SYSTEM\RBIDLE.386.

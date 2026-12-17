@@ -23,7 +23,7 @@ The script extracts a fresh source tree, installs the mode hook and builds both 
 
 ## Build and verify the machines
 
-The commands below build display-only images. To include scrolling as in 7.3, build the [wheel helpers](../wheel/README.md) and run the Win16 staging step on a copy of each finished disk before packaging. Use the resulting copy as `disk.img` in the corresponding package directory. Boot it, check scrolling and shut it down before creating the archive.
+The commands below build display-only images. To include scrolling as in 7.3, build the [wheel helpers](../wheel/README.md) and run the Win16 staging step on a copy of each finished disk before packaging. For new images, apply the [idle driver](../idle/README.md) to the wheel-enabled copy. Use the result as `disk.img` in the corresponding package directory. Test a disposable copy for idle CPU use, scrolling and clean shutdown before creating the archive.
 
 Supply the original Base v1 or Deluxe v2 archive. The builder pins the original hashes independently of the current catalog. The builder checks the archive SHA-256 before extraction, reads the FAT partition offset from the MBR and checks each write. Output directories must be new. Leave room for the original archives, a 1 GiB disk per edition and a temporary verification copy.
 
