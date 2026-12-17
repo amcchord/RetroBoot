@@ -1,0 +1,22 @@
+--- a/hw/display/ati.c
++++ b/hw/display/ati.c
+@@ -545,7 +545,19 @@
+         break;
+     case CRTC_H_SYNC_STRT_WID:
+         val = s->regs.crtc_h_sync_strt_wid;
++        break;
++    case CRTC_VLINE_CRNT_VLINE:
++    {
++        /* Diagnostic scanout for the isolated RV100 PC experiment. */
++        uint32_t total = (s->regs.crtc_v_total_disp & 0x7ff) + 1;
++        uint64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++        uint64_t period = NANOSECONDS_PER_SECOND /
++                          CLAMP(s->vblank_hz, 1, 1000);
++        uint32_t line = (now % period) * total / period;
++
++        val = (s->regfile[CRTC_VLINE_CRNT_VLINE / 4] & 0xffff) | (line << 16);
+         break;
++    }
+     case CRTC_V_TOTAL_DISP:
+         val = s->regs.crtc_v_total_disp;
+         break;
