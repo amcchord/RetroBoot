@@ -32,7 +32,7 @@ An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-
 
 If shutdown stalls, choose **Cancel** and check the guest display. The update stays ready. Choose **Try Again** after resolving the problem, or reopen **Software Update**. **Don’t Install** removes the pending update.
 
-Use **Force Shut Down…** only if the named machine remains stuck. Forcing it off loses unsaved work and may damage its disk. Review the [shutdown warning and force confirmation](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update) before proceeding.
+Use **Force Shut Down…** only if the named machine remains stuck. Forcing it off loses unsaved work. It may also lose recently saved changes or damage the disk. Review the [shutdown warning and force confirmation](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update) before proceeding.
 
 ## Clean Update (fresh start)
 

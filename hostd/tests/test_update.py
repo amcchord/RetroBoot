@@ -1136,6 +1136,7 @@ class RestartToUpdateFinishedLate(Base):
         self.assertFalse(self.ev("force_request"))
         doc = panel.screen.doc()
         self.assertIn(offer["guest"], json.dumps(doc))
+        self.assertIn("recently saved changes", json.dumps(doc))
         self.assertTrue(doc["items"][-1]["items"][0]["default"])
         await panel.screen.action("confirm", {})
         job = await self.job(self.app.jobs.holder("update"), 45)

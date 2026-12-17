@@ -136,7 +136,7 @@ stateDiagram-v2
 1. Choose **Cancel** to leave the update ready. If the machine finishes shutting down later, open **Software Update** again to restart. Cancel cannot undo a shutdown the guest already accepted.
 2. Check the guest display or open **Screen** in the paired browser. Wait for startup or disk activity to finish. Save your work and close any dialogs. On Windows 3.11, return to Program Manager. On Mac OS X, wait for the menu bar.
 3. Choose **Try Again** if the warning is still open. Otherwise choose **Restart to Update** again.
-4. If the machine remains stuck, choose **Force Shut Down…**. Check the machine name and the update mode. **Force Shut Down** loses unsaved changes and can damage the disk. Confirm only if you accept that risk. **Cancel** is the default. A Clean Update also erases all machines and requires **Force Shut Down and Erase**.
+4. If the machine remains stuck, choose **Force Shut Down…**. Check the machine name and the update mode. **Force Shut Down** loses unsaved work and can damage the disk. Even recently saved changes may be lost if the machine is still writing to disk. Confirm only if you accept that risk. **Cancel** is the default. A Clean Update also erases all machines and requires **Force Shut Down and Erase**.
 
 | Shutdown blocked | Force confirmation |
 | --- | --- |

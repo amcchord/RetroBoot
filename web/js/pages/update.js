@@ -111,7 +111,10 @@ async function powerJob(path, heading, text, body = {}) {
       if (choice === 'retry') return powerJob(path, heading, text, body);
       if (choice === 'force' && await confirm({
         title: `Force ${offer.guest} to shut down?`, danger: true,
-        message: ['Unsaved work will be lost. The disk may be damaged. RetroBoot will restart to finish the update.', effect],
+        message: [
+          'Unsaved work will be lost. Even recently saved changes can be lost. The disk may be damaged.',
+          body.clean ? 'RetroBoot will restart. ' + cleanWarning : 'RetroBoot will restart to update without erasing your machines.',
+        ],
         acknowledge: body.clean ? 'I understand this erases all machines.' : undefined,
         confirmLabel: body.clean ? 'Force Shut Down and Erase' : 'Force Shut Down',
       })) {

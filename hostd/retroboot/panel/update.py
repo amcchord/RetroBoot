@@ -316,9 +316,11 @@ class UpdateBlocked(Screen):
         cancel = ui.btn("cancel", "Cancel", default=True)
         if self.confirming:
             label = "Force Shut Down and Erase" if self.request.clean else "Force Shut Down"
+            restart = ("RetroBoot will restart. " + _ERASE_WARNING if self.request.clean else
+                       "RetroBoot will restart to update without erasing your machines.")
             return ui.alert(self.doc_id, "caution", f"Force {name} to shut down?",
-                            f"Unsaved work will be lost. The disk may be damaged. RetroBoot will restart "
-                            f"to finish the update. {effect}", ui.buttons(cancel, ui.btn("confirm", label)), width=500)
+                            "Unsaved work will be lost. Even recently saved changes can be lost. "
+                            f"The disk may be damaged. {restart}", ui.buttons(cancel, ui.btn("confirm", label)), width=500)
         return ui.alert(self.doc_id, "caution", f"{name} hasn’t shut down.",
                         "Check for messages or unsaved files. Cancel leaves the update ready for later. "
                         f"{effect}", ui.buttons(cancel, ui.btn("retry", "Try Again"),
