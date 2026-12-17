@@ -1689,6 +1689,11 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
         # keeps the absolute position (pointer.py).
         from .pointer import device_arg
         args += ["-device", device_arg(options.usb_wheel_per_report)]
+    # Classic Mac99 only. Leave both pointer paths intact. The virtual
+    # tablet stays idle until the Mac driver selects PenPartner mode.
+    if (settings.get("input.pen_pressure") and not boot_cd and options.display_backend == "retroboot"
+            and "penpartner-1" in graphics.package_features(paths.qemu_package)):
+        args += ["-device", "usb-wacom-tablet,id=rb-pen,retroboot=on"]
     if sharing:
         share = safe_path(paths.share, "share path", "dir")
         args += ["-device", f"virtio-9p-pci,addr=0x14,fsdev=share0,mount_tag={tag}",

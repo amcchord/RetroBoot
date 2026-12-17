@@ -427,6 +427,10 @@ export function settingsPanels(page, { groups: onlyGroups, intro, extras } = {})
 const HIDDEN_WITHOUT = new Set(['touch', 'accelerometer']);
 function shownHere(def) {
   if (def && def.families && !def.families.includes(startupFamily())) return false;
+  if (def?.key === 'input.pen_pressure') {
+    const startup = store.settings?.defs.get('machine.active')?.choices?.find((c) => c.value === currentValue('machine.active'));
+    if (startup?.guest_os?.startsWith('macosx-')) return false;
+  }
   return !(def && def.available === false && HIDDEN_WITHOUT.has(def.capability));
 }
 

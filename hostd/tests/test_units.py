@@ -141,6 +141,25 @@ class ArgvTests(unittest.TestCase):
                        LaunchOptions(usb_mouse=True, usb_wheel_per_report=1, boot_cd=cd))
         self.assertFalse([v for v in a if v.startswith("usb-")])
 
+    def test_pen_pressure_requires_opt_in_and_compatible_package(self):
+        key = "input.pen_pressure"
+        device = "usb-wacom-tablet,id=rb-pen,retroboot=on"
+        self.assertEqual(schema.BY_KEY[key].apply, schema.GUEST_RESTART)
+        self.assertFalse(self.settings[key])
+        enabled = {**self.settings, key: True}
+        self.assertNotIn(device, build_argv(self.m, enabled, self.paths, self.display))
+        manifest = self.pkg / "manifest.json"
+        manifest.write_text(json.dumps({**json.loads(manifest.read_text()), "features": ["penpartner-1"]}))
+        self.assertNotIn(device, build_argv(self.m, self.settings, self.paths, self.display))
+        argv = build_argv(self.m, enabled, self.paths, self.display, LaunchOptions(usb_mouse=True))
+        self.assertEqual(argv.count(device), 1)
+        self.assertIn("virtio-tablet-pci", argv)
+        self.assertIn("usb-mouse", argv)
+        cd = self.root / "cd.iso"
+        cd.write_bytes(bytes(2048))
+        for options in (LaunchOptions(boot_cd=cd), LaunchOptions(display_backend="vnc")):
+            self.assertNotIn(device, build_argv(self.m, enabled, self.paths, self.display, options))
+
     def test_pointer_policy(self):
         from retroboot import pointer
         self.assertTrue(pointer.wanted("auto", True))
