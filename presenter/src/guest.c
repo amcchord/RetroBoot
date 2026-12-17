@@ -609,6 +609,7 @@ void rb_guest_send_button(struct rb_guest *g, uint32_t b, bool down) { enqueue(g
 void rb_guest_send_resize(struct rb_guest *g, uint32_t w, uint32_t h) { enqueue(g, RBD_RESIZE, w, h, 2); }
 void rb_guest_send_release_all(struct rb_guest *g) { enqueue(g, RBD_RELEASE_ALL, 0, 0, 0); }
 void rb_guest_send_refresh(struct rb_guest *g, uint32_t ms) { enqueue(g, RBD_REFRESH_RATE, ms, 0, 1); }
+void rb_guest_send_pen(struct rb_guest *g, uint32_t xy, uint32_t state) { enqueue(g, RBD_PEN, xy, state, 2); }
 void rb_guest_send_gamepad(struct rb_guest *g, uint32_t mask) { enqueue(g, RBD_GAMEPAD, mask & 0x3FF07u, 0, 1); }
 
 static inline uint32_t blend_argb_over_xrgb(uint32_t src, uint32_t dst)

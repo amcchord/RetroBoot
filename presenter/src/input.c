@@ -206,6 +206,7 @@ static void add_touch_device(struct rb_input *in, struct libinput_device *dev)
     memset(i, 0, sizeof *i);
     in->tdev[in->ntdev].dev = dev;
     snprintf(i->name, sizeof i->name, "%s", libinput_device_get_name(dev));
+    i->identity = (uintptr_t)dev;
     i->touch = touch;
     i->tablet = tablet;
     /* touchscreens are direct; tablets are when they map onto a display
@@ -232,6 +233,10 @@ static void remove_touch_device(struct rb_input *in, struct libinput_device *dev
 {
     for (int k = 0; k < in->ntdev; k++)
         if (in->tdev[k].dev == dev) {
+            /* Unplug can arrive without proximity-out. Release before
+             * removing the device, while its identity is still valid. */
+            if (in->tdev[k].info.tablet && in->cb.tablet)
+                in->cb.tablet(in->data, &in->tdev[k].info, false, NAN, NAN, -1, 0, -1, NAN);
             in->tdev[k] = in->tdev[--in->ntdev];
             if (in->cb.devices_changed)
                 in->cb.devices_changed(in->data);
@@ -608,12 +613,18 @@ static void handle_event(struct rb_input *in, struct libinput_event *ev)
             button = libinput_event_tablet_tool_get_button(t);
             bdown = libinput_event_tablet_tool_get_button_state(t) == LIBINPUT_BUTTON_STATE_PRESSED;
         }
-        bool has_xy = prox && (libinput_event_tablet_tool_x_has_changed(t) ||
+        struct libinput_tablet_tool *tool = libinput_event_tablet_tool_get_tool(t);
+        double pressure = prox && libinput_tablet_tool_has_pressure(tool)
+                              ? libinput_event_tablet_tool_get_pressure(t) : NAN;
+        /* A stationary pen may start a stroke just after the driver
+         * has changed mode, before we have sent it any coordinates. */
+        bool has_xy = prox && (type == LIBINPUT_EVENT_TABLET_TOOL_PROXIMITY || tip == 1 ||
+                               libinput_event_tablet_tool_x_has_changed(t) ||
                                libinput_event_tablet_tool_y_has_changed(t));
         double nx = has_xy ? libinput_event_tablet_tool_get_x_transformed(t, 1) : NAN;
         double ny = has_xy ? libinput_event_tablet_tool_get_y_transformed(t, 1) : NAN;
         if (in->cb.tablet)
-            in->cb.tablet(in->data, d, prox, nx, ny, tip, button, bdown);
+            in->cb.tablet(in->data, d, prox, nx, ny, tip, button, bdown, pressure);
         else if (in->cb.abs_norm && prox && has_xy)
             in->cb.abs_norm(in->data, nx, ny, d->direct);
         break;

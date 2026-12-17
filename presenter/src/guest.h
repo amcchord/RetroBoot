@@ -25,6 +25,7 @@ enum {
     RBD_REFRESH_RATE = 21,
     RBD_POINTER_REL = 22,
     RBD_GAMEPAD = 23,
+    RBD_PEN = 24,
 };
 
 #define RBD_VERSION 1
@@ -136,6 +137,7 @@ void rb_guest_send_button(struct rb_guest *g, uint32_t button, bool down);
 void rb_guest_send_resize(struct rb_guest *g, uint32_t w, uint32_t h);
 void rb_guest_send_release_all(struct rb_guest *g);
 void rb_guest_send_refresh(struct rb_guest *g, uint32_t interval_ms);
+void rb_guest_send_pen(struct rb_guest *g, uint32_t xy, uint32_t state);
 void rb_guest_send_gamepad(struct rb_guest *g, uint32_t mask);
 
 /* Hardware cursor guest-space bounding box and alpha-blended compositing onto
