@@ -41,6 +41,11 @@ def capture(args):
             frames.append(hashlib.sha256(frame.tobytes()).hexdigest())
             time.sleep(0.35)
         (session.out / "frames.json").write_text(json.dumps(frames, indent=2) + "\n")
+        if args.windowed_exit:
+            # Isolate task switching from the fullscreen VGA-to-text path.
+            # Keep the game and timedemo measurements fullscreen by default.
+            session.key("alt", "ret")
+            session.wait_desktop("windowed", (1024, 768))
         session.key("grave_accent")
         session.shot("console")
         if args.timedemo:
@@ -72,6 +77,11 @@ def capture(args):
 if __name__ == "__main__":
     parser = arguments(__doc__)
     parser.add_argument("--shortcut", default="rbtest.pif")
+    parser.add_argument("--windowed-exit", action="store_true",
+                        help="use Alt+Enter after fullscreen play, before console commands")
     parser.add_argument("--timedemo", action="store_true",
                         help="also run timedemo demo1 and capture the result")
-    capture(parser.parse_args())
+    options = parser.parse_args()
+    if options.windowed_exit and options.timedemo:
+        parser.error("Measure timedemo in fullscreen separately from the windowed exit test")
+    capture(options)

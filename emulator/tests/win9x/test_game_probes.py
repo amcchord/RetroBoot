@@ -10,6 +10,7 @@ from PIL import Image
 
 import capture_dos
 import capture_modes
+import capture_vga
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
@@ -120,6 +121,32 @@ class ModeTests(unittest.TestCase):
             session.q.qmp.side_effect = None
             session.shot.side_effect = [good, good]
             self.assertFalse(capture_modes.measure(session, "800x600")["passed"])
+
+
+class VGATests(unittest.TestCase):
+    def test_scanout_doubles_the_half_line_palette_boundaries(self):
+        frame = capture_vga.bars()
+        self.assertEqual(frame.size, (640, 400))
+        self.assertEqual([n for n, _ in frame.getcolors()], [16000] * 16)
+        self.assertEqual(frame.getpixel((319, 25)), (0, 0, 168))
+        self.assertEqual(frame.getpixel((320, 24)), (0, 168, 0))
+        self.assertEqual(frame.getpixel((639, 49)), (0, 168, 0))
+        self.assertEqual(frame.getpixel((0, 50)), (0, 168, 168))
+
+    @patch("capture_vga.time.sleep")
+    def test_text_requires_ordered_dos_markers_after_ready(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = Mock(out=Path(tmp))
+            log = session.out / "dbg"
+            for data in (b"GT", b"begin ready\nend\nG", b"begin ready\nend\nT"):
+                log.write_bytes(data)
+                with self.assertRaises(TimeoutError):
+                    capture_vga.marker(session, b"GT")
+                session.shot.assert_called_with("timeout-GT")
+            session.shot.reset_mock()
+            log.write_bytes(b"begin ready\nend\nGT")
+            capture_vga.marker(session, b"GT")
+            session.shot.assert_not_called()
 
 
 class DesktopTests(unittest.TestCase):
