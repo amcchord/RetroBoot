@@ -38,10 +38,13 @@ def guest(args, trace=True):
             q.cmd += ["-trace", "ati_cp_packet3", "-trace", "ati_3d_draw"]
     else:
         q.cmd += ["-vga", "std", "-global", "VGA.vgamem_mb=32"]
+    cdrom = "if=ide,index=2,media=cdrom,id=cd0,readonly=on"
+    if getattr(args, "cd", None):
+        cdrom += f",format=raw,file={filename(args.cd)}"
     q.cmd += ["-device", "rb-display,id=rbdisp,width=1024,height=768,trace=on",
               "-device", "voodoo2,id=v2,gl=off,addr=3",
               "-drive", f"file={filename(args.disk)},snapshot=on,format=raw,if=ide,index=0",
-              "-drive", "if=ide,index=2,media=cdrom,id=cd0,readonly=on",
+              "-drive", cdrom,
               "-boot", "order=cd", "-audiodev", "none,id=snd0"]
     if win98:
         q.cmd += ["-global", "PIIX4_PM.disable_s3=1", "-device", "ES1370,audiodev=snd0,addr=4",

@@ -4,6 +4,7 @@
 Copy the original game shortcut to C:\\RBTEST.PIF on the disposable disk.
 Use a prepared desktop with the READY helper, like capture_game.py. Inspect
 the gameplay, timedemo console output and returned desktop separately.
+Verify both directions of the desktop resize and a clean Windows shutdown.
 """
 import hashlib
 import json
@@ -14,6 +15,20 @@ from PIL import ImageChops
 
 from capture_graphics import arguments
 from game_session import GameSession
+
+
+def check_desktop(image, size):
+    if image.size != size or not image.getbbox():
+        raise ValueError(f"Empty desktop or unexpected mode, wanted {size}")
+
+
+def resize(session, size):
+    mode = f"{size[0]}x{size[1]}"
+    session.q.qmp("qom-set", {"path": "/machine/peripheral/rbdisp",
+                               "property": "host-resize-request", "value": mode})
+    session.wait_mode(mode, size)
+    time.sleep(2)
+    check_desktop(session.shot("stable-" + mode), size)
 
 
 def capture(args):
@@ -32,6 +47,7 @@ def capture(args):
                 raise ValueError(f"Unexpected VGA mode at frame {i}")
             frames.append(hashlib.sha256(frame.tobytes()).hexdigest())
             time.sleep(0.35)
+        (session.out / "frames.json").write_text(json.dumps(frames, indent=2) + "\n")
         session.key("grave_accent")
         session.shot("console")
         if args.timedemo:
@@ -49,15 +65,15 @@ def capture(args):
         session.wait_mode("return", (1024, 768))
         time.sleep(2)
         desktop = session.shot("restored")
-        if desktop.size != (1024, 768) or not desktop.getbbox():
-            raise ValueError("Empty desktop or unexpected mode after DOS exit")
+        check_desktop(desktop, (1024, 768))
         session.key("ctrl", "esc")
         menu = session.shot("menu")
         if menu.size != desktop.size or not ImageChops.difference(
                 desktop, menu).crop((0, 400, 220, 740)).getbbox():
             raise ValueError("Start menu did not respond after DOS exit")
         session.key("esc")
-    (session.out / "frames.json").write_text(json.dumps(frames, indent=2) + "\n")
+        resize(session, (800, 600))
+        resize(session, (1024, 768))
     if len(set(frames)) < 6:
         raise ValueError("Insufficient distinct frames")
     print("DOS Quake", len(set(frames)), "distinct captures")

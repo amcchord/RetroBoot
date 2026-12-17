@@ -1,0 +1,99 @@
+"""Fixture-free checks for the private Win9x capture runners."""
+import argparse
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+
+from PIL import Image
+
+import capture_dos
+import capture_library as library
+from capture_graphics import guest as graphics_guest
+from game_session import GameSession
+
+
+class LibraryTests(unittest.TestCase):
+    def test_inventory_keeps_duplicate_titles_and_subfolders(self):
+        names = ["Games/Main.lnk", "Accessories/Games/Main.lnk", "Games/DOS/Test.PIF",
+                 "Games/README.txt", "Programs/Game/Setup.lnk", "Games/Uninstall.exe"]
+        paths = [library.PROGRAMS + name for name in names]
+        self.assertEqual(library.shortcuts(paths + ["::/other/games/hidden.lnk"]),
+                         sorted(paths[:3]))
+        self.assertEqual(library.alias(1, paths[2]), "rbg00001.pif")
+
+    def test_iso_is_read_only_and_both_cards_stay_installed(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            args = argparse.Namespace(windows="95", disk=root / "disk.img", output=root,
+                                      qemu=root / "qemu", support=root, rom=root / "pc.rom",
+                                      cd=root / "disc,one.iso")
+            cmd = graphics_guest(args, trace=False).cmd
+            self.assertIn("if=ide,index=2,media=cdrom,id=cd0,readonly=on,"
+                          f"format=raw,file={root}/disc,,one.iso", cmd)
+            self.assertTrue(any("snapshot=on" in arg for arg in cmd))
+            for card in ("ati-vga,", "voodoo2,"):
+                self.assertTrue(any(arg.startswith(card) for arg in cmd))
+
+    def test_key_and_delay_are_distinct(self):
+        self.assertEqual(library.step("1"), "1")
+        self.assertEqual(library.step("ctrl-esc"), "ctrl-esc")
+        self.assertEqual(library.step("wait=0.25"), 0.25)
+        for value in ("", "wait=-1", "wait=301", "wait=nan", "ctrl--x"):
+            with self.assertRaises(argparse.ArgumentTypeError):
+                library.step(value)
+
+    @patch("capture_library.subprocess")
+    def test_shortcut_bytes_reach_only_the_private_folder(self, sp):
+        path = library.PROGRAMS + "Games/Test Game.lnk"
+        sp.check_output.return_value = b"sample\x00\x1a\r\n"
+        library.prepare(Path("temporary.img"), [(2, path)])
+        drive = "temporary.img@@1048576"
+        sp.run.assert_any_call(["mmd", "-i", drive, "::/rbgames"], check=True)
+        sp.check_output.assert_called_once_with(["mtype", "-i", drive, path])
+        sp.run.assert_called_with(["mcopy", "-i", drive, "-", "::/rbgames/rbg00002.lnk"],
+                                  input=sp.check_output.return_value, check=True)
+
+    @patch("capture_library.time.sleep")
+    @patch("game_session.guest")
+    def test_a_static_dialog_is_recorded_without_claiming_gameplay(self, guest, sleep):
+        with TemporaryDirectory() as tmp:
+            out = Path(tmp) / "001"
+            q = guest.return_value
+            q.qmp.side_effect = ['swaps=0', 'swaps=1']
+
+            def ready(args, trace):
+                (args.output / "dbg").write_text("begin ready\nend\n")
+                return q
+
+            guest.side_effect = ready
+            options = argparse.Namespace(output=Path(tmp), keys=["ret", 0.1], delay=0, cd=None, rom=None)
+            image = Image.new("RGB", (1024, 768), "gray")
+            with patch.object(GameSession, "shot", return_value=image):
+                count = library.capture(options, 1, "Test.lnk")
+            self.assertEqual(count, 1)
+            q.send_text.assert_called_once_with("c:\\rbgames\\rbg00001.lnk\n", 0.075)
+            self.assertEqual(len(json.loads((out / "frames.json").read_text())), 8)
+            self.assertEqual((out / "before-v2").read_text().strip(), "swaps=0")
+            self.assertEqual((out / "after-v2").read_text().strip(), "swaps=1")
+            self.assertFalse((out / "after-rv").exists())
+            q.__exit__.assert_called_once()
+            q.wait_exit.assert_not_called()
+
+
+class DosTests(unittest.TestCase):
+    @patch("capture_dos.time.sleep")
+    def test_late_black_or_reverted_desktop_fails(self, sleep):
+        session = Mock()
+        for size, color in [((800, 600), "black"), ((1024, 768), "white")]:
+            session.shot.return_value = Image.new("RGB", size, color)
+            with self.assertRaises(ValueError):
+                capture_dos.resize(session, (800, 600))
+        session.shot.return_value = Image.new("RGB", (800, 600), "gray")
+        capture_dos.resize(session, (800, 600))
+        session.wait_mode.assert_called_with("800x600", (800, 600))
+
+
+if __name__ == "__main__":
+    unittest.main()

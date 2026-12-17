@@ -12,6 +12,19 @@ class GameSession:
         self.out = args.output
         self.out.mkdir(mode=0o700, exist_ok=False)
         self.q = guest(args, trace=False)
+        self.displays = {"v2": "gl-stats"}
+        if args.rom:
+            self.displays["rv"] = "x-accel-stats"
+
+    def device_stats(self, name):
+        """Record raw emulated device counters, independent of screen captures."""
+        stats = {}
+        for dev, prop in self.displays.items():
+            raw = self.q.qmp("qom-get", {"path": f"/machine/peripheral/{dev}",
+                                         "property": prop})
+            (self.out / f"{name}-{dev}").write_text(raw + "\n")
+            stats[dev] = raw
+        return stats
 
     def shot(self, name):
         path = self.out / f"{name}.png"
@@ -37,7 +50,8 @@ class GameSession:
         self.q.send_text(command + "\n", 0.075)
 
     @contextmanager
-    def windows(self):
+    def desktop(self):
+        """Start a disposable snapshot. Some game probes end inside the game."""
         with self.q:
             deadline = time.monotonic() + 120
             while time.monotonic() < deadline:
@@ -54,6 +68,11 @@ class GameSession:
                 raise TimeoutError("Startup probe did not finish")
             time.sleep(4)
             self.wait_mode("desktop", (1024, 768))
+            yield
+
+    @contextmanager
+    def windows(self):
+        with self.desktop():
             yield
             self.key("ctrl", "esc")
             self.key("u")

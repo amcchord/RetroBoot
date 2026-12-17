@@ -23,11 +23,8 @@ def capture(args):
 
     def counters(name):
         values = {}
-        for dev, prop, field in [("rv", "x-accel-stats", "draws3d"), ("v2", "gl-stats", "swaps")]:
-            if dev == "rv" and not args.rom:
-                continue
-            data = q.qmp("qom-get", {"path": f"/machine/peripheral/{dev}", "property": prop})
-            (session.out / f"{name}-{dev}").write_text(data + "\n")
+        for dev, data in session.device_stats(name).items():
+            field = "draws3d" if dev == "rv" else "swaps"
             match = re.search(rf"\b{field}=(\d+)", data)
             if not match:
                 raise ValueError(f"Missing {field} counter")
