@@ -59,3 +59,5 @@ resources there, including its scenarios and sounds. The optional CD movie
 is skipped when the drive is empty.
 The Kids desktop shortcut opens the same folders used by the Start menu.
 See the [Windows manual](../../../../docs/manual/14-windows-311-95-98.md).
+
+See [Proxmox validation](validation.md) for the v2 play checks and limits.
