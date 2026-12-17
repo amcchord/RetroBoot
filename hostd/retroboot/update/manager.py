@@ -775,18 +775,30 @@ class UpdateManager:
             stop = await self._stop_for_update(job, origin, clean, force) if sup.active else {}
             if sup.active or sup.handle or sup.launch_pending or sup.relaunching:
                 raise JobFailed("The machine is still in use. Try again.", code="guest_busy")
-            async with sup.launch_lock:
-                if sup.active or sup.handle or sup.relaunching or self.staged() is not st:
-                    raise JobFailed("The machine or update changed. Try again.", code="guest_busy")
-                try:
-                    await asyncio.wait_for(asyncio.to_thread(check_disk_release, machine), 10)
-                except (OSError, ValueError, asyncio.TimeoutError) as exc:
-                    self.app.lifecycle.event("update_disks_busy", session=sup.session, error=type(exc).__name__)
-                    raise JobFailed("The machine’s disks are still in use. Try again.", code="disk-busy") from exc
-                self.app.lifecycle.event("update_guest_stopped", session=sup.session, forced=force,
-                                         exit=stop.get("exit"), evidence=stop.get("evidence"))
-                await asyncio.to_thread(self._verify_target, st)
-                return await self._arm(job, st, origin, clean, stop)
+            try:
+                async with sup.launch_lock:
+                    # launch_pending includes the lock we just acquired.
+                    if sup.active or sup.handle or sup.relaunching or self.staged() is not st:
+                        raise JobFailed("The machine or update changed. Try again.", code="guest_busy")
+                    try:
+                        await asyncio.wait_for(asyncio.to_thread(check_disk_release, machine), 10)
+                    except (OSError, ValueError, asyncio.TimeoutError) as exc:
+                        self.app.lifecycle.event("update_disks_busy", session=sup.session, error=type(exc).__name__)
+                        raise JobFailed("The machine’s disks are still in use. Try again.", code="disk-busy") from exc
+                    self.app.lifecycle.event("update_guest_stopped", session=sup.session, forced=force,
+                                             exit=stop.get("exit"), evidence=stop.get("evidence"))
+                    await asyncio.to_thread(self._verify_target, st)
+                    return await self._arm(job, st, origin, clean, stop)
+            except Exception:
+                # A host shutdown fades to black. The panel job has its own
+                # failure alert, but a remote job must restore the local controls.
+                if (origin == "web" and not sup.active and not sup.launch_pending and not sup.relaunching
+                        and not getattr(self.app, "stopping", False)):
+                    try:
+                        await self.app.panel.show_recovery()
+                    except Exception:
+                        log.exception("Could not restore the local recovery panel")
+                raise
         return self.app.jobs.start("update.restart", body, resources=("guest", "host", "update"), dedupe=False)
 
     async def _arm(self, job, st, origin, do_clean, stop):

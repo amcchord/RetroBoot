@@ -1104,6 +1104,19 @@ class RestartToUpdateFinishedLate(Base):
         self.assertFalse(self.ev("force_request"))
         self.assertFalse(self.ev("update_armed"))
 
+    async def test_remote_reboot_failure_restores_local_controls(self):
+        offer = await self.blocked()
+        async def failed_reboot(why, arg=None):
+            await self.app.show_scene("black")
+            return False
+
+        with patch.object(self.app.supervisor, "reboot_host", failed_reboot):
+            j = await self.job(self.app.updates.restart_job(origin="web", confirm_force=offer["token"]))
+        self.assertEqual(j.error["code"], "reboot-failed")
+        self.assertTrue(self.app.panel.visible)
+        self.assertIn("Software Update", json.dumps(self.app.panel.screen.doc()))
+        self.assertTrue(self.app.supervisor.machine.disk.exists())
+
     async def test_disks_still_locked_after_exit(self):
         offer = await self.blocked()
         with patch.object(manager_mod, "check_disk_release", side_effect=BlockingIOError()):
