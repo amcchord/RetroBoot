@@ -145,6 +145,137 @@ class FakeQmp:
         self.calls.append(("tap_key", qcode))
 
 
+class SetupStartTests(unittest.IsolatedAsyncioTestCase):
+    """Exercise the real import, settings and lifecycle jobs up to the emulator boundary."""
+
+    async def asyncSetUp(self):
+        td, self.root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        helpers.make_package(self.root)
+        _make_x86_pkg(self.root)
+        self.app = app = Hostd(helpers.make_config(self.root))
+        app.paths.ensure()
+        app.store.load()
+        app.loop = asyncio.get_running_loop()
+        app.presenter.try_request = mock.AsyncMock(return_value={})
+        self.panel = app.panel
+        self.addCleanup(self.panel.forget)
+        self.started = []
+
+        async def start(job):
+            self.started.append(app.supervisor.active_machine().id)
+            raise JobFailed("Test startup failure.")
+
+        app.supervisor.job_start = start
+
+    def assert_start(self, label, theme):
+        doc = self.panel.last_doc
+        self.assertEqual(doc["theme"], theme)
+        self.assertEqual([b for b in _buttons(doc) if b.get("default")],
+                         [{"id": "start", "label": label, "default": True}])
+
+    async def activate(self, expected_id, noun, **values):
+        await self.panel.on_event({"event": "ui_action", "doc": self.panel.last_doc["id"],
+                                   "id": "start", "values": values})
+        await helpers.wait_for(lambda: self.panel.last_doc["id"] == "message", what="launch result")
+        self.assertEqual(self.started, [expected_id])
+        self.assertIn(f"{noun} could not start.", json.dumps(self.panel.last_doc))
+        progress = [c.kwargs["doc"] for c in self.app.presenter.try_request.await_args_list
+                    if c.args[0] == "ui_show" and c.kwargs["doc"]["id"] == "job-progress"]
+        self.assertIn(f"Starting {noun}", json.dumps(progress[-1]))
+
+    def windows_archive(self):
+        from test_units import make_archive
+        archives = self.app.paths.installer_dir / "embedded"
+        archives.mkdir(parents=True)
+        config = json.dumps({"machineFamily": "windowsPC", "guestOS": "win98", "name": "Office"}).encode()
+        make_archive(archives / "Office.tar.gz", [("config.json", config, "file"), ("disk.img", 1024**2, "file")])
+
+    async def test_windows_wizard_still_starts_edition_directly(self):
+        self.windows_archive()
+        self.app.catalogs.fetch_all = mock.AsyncMock(return_value=([], {}))
+        await self.panel.show(ChooseSystemScreen(self.panel))
+        await self.panel.screen.action("continue", {"system": "winpc"})
+        await self.panel.screen.action("continue", {"copyright_accepted": True})
+        picker = self.panel.screen
+        await helpers.wait_for(lambda: not picker.loading)
+        await picker.action("install", {"edition": picker.selected})
+        self.assertIsInstance(self.panel.screen, WinInstallProgressScreen)
+        await helpers.wait_for(lambda: self.panel.last_doc["id"] == "message", what="direct launch")
+        pc = self.app.machines.list()[0]
+        self.assertTrue(pc.winpc)
+        self.assertEqual(self.started, [pc.id])
+        self.assertIn("Windows could not start.", json.dumps(self.panel.last_doc))
+
+    async def test_windows_archive_starts_imported_copy_over_prior_mac(self):
+        helpers.make_machine(self.root)
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-9"})
+        self.windows_archive()
+        await self.panel.show(ChooseSystemScreen(self.panel))
+        await self.panel.screen.action("usb", {})
+        await helpers.wait_for(lambda: self.panel.screen.selected, what="archive list")
+        await self.panel.screen.action("install", {})
+        await helpers.wait_for(lambda: self.panel.last_doc["id"] == "setup-done", 10, what="installed")
+        pc = next(m for m in self.app.machines.list() if m.winpc)
+        self.assertEqual(self.app.supervisor.active_machine().id, "mac-os-9")
+        self.assert_start("Start Windows", "win98")
+        self.assertNotIn("Mac OS", json.dumps(self.panel.last_doc))
+        await self.activate(pc.id, "Windows")
+
+    async def test_changed_startup_row_overrides_download_and_theme(self):
+        from retroboot.panel.controller import RpiOobeStartupMac
+        helpers.make_machine(self.root, "mac", "Windows tools")
+        pc = _make_win_machine(self.root)
+        self.app.settings.set_desired_and_applied({"machine.active": pc.id})
+        picker = RpiOobeStartupMac(self.panel, back=None)
+        await self.panel.show(picker)
+        self.assert_start("Start Windows", "win98")
+        await picker.change("machine", "mac")
+        self.assert_start("Start Mac OS", "platinum")
+        self.assertNotIn("reset", self.panel.last_doc)
+        await self.activate("mac", "Mac OS", machine="mac")
+
+    async def test_new_download_then_change_to_a_different_pc(self):
+        from retroboot.jobs import SUCCEEDED
+        from retroboot.panel.controller import RpiOobeStartupMac
+        helpers.make_machine(self.root)
+        first = _make_win_machine(self.root, "first", "win311")
+        second = _make_win_machine(self.root, "second", "win95")
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-9"})
+        picker = RpiOobeStartupMac(self.panel, back=None)
+        await picker._after_download(self.panel, SimpleNamespace(
+            state=SUCCEEDED, result={"machine": first.id}, error=None), None)
+        self.assert_start("Start Windows", "win98")
+        self.assertEqual(self.panel.screen.selected, first.id)
+        await self.activate(second.id, "Windows", machine=second.id)
+
+    async def test_selection_failure_keeps_previous_machine_stopped(self):
+        from retroboot.panel.controller import Installed
+        helpers.make_machine(self.root)
+        pc = _make_win_machine(self.root)
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-9"})
+        await self.panel.show(Installed(self.panel, pc.id))
+        with mock.patch.object(self.app.settings, "patch", side_effect=JobFailed("Disk unavailable.")):
+            await self.panel.screen.action("start", {})
+            await helpers.wait_for(lambda: self.panel.last_doc["id"] == "message")
+        self.assertIn("Disk unavailable.", json.dumps(self.panel.last_doc))
+        self.assertEqual(self.app.supervisor.active_machine().id, "mac-os-9")
+        self.assertFalse(self.started)
+
+    async def test_empty_or_removed_selection_cannot_launch_another_disk(self):
+        from retroboot.panel.controller import Installed, RpiOobeStartupMac
+        picker = RpiOobeStartupMac(self.panel, back=None)
+        await self.panel.show(picker)
+        self.assertTrue(next(b for b in _buttons(self.panel.last_doc) if b["id"] == "start")["disabled"])
+        await picker.action("start", {})
+        helpers.make_machine(self.root)
+        self.app.settings.set_desired_and_applied({"machine.active": "mac-os-9"})
+        await self.panel.show(Installed(self.panel, "gone"))
+        await self.panel.screen.action("start", {})
+        self.assertEqual([b["id"] for b in _buttons(self.panel.last_doc)], ["setup"])
+        self.assertFalse(self.started)
+
+
 class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         app = SimpleNamespace(
@@ -167,6 +298,13 @@ class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
     async def finish_shutdown(self, *args):
         self.sup._on_qmp_event("pc1", {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}})
         await self.sup._on_exit({"reason": "guest-shutdown", "code": 0})
+
+    async def test_start_outcome_uses_launched_machine(self):
+        from retroboot.jobs import JobManager
+        self.sup.active_machine = mock.Mock(return_value=self.sup.machine)
+        job = JobManager().start("guest.start", self.sup.job_start)
+        await job.done.wait()
+        self.assertEqual(job.message, "Windows is running.")
 
     async def test_restart_routes_shutdown_event_and_exit_to_one_new_session(self):
         sup = self.sup

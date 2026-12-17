@@ -898,6 +898,8 @@ class FirstTimeSetup(Base):
         await helpers.wait_for(lambda: "macos9.tar.gz" in json.dumps(self.fp.doc), 5, what="archive list")
         self.fp.click("install")
         await self.until_doc("setup-done", 20)
+        self.assertEqual(self.fp.doc["theme"], "platinum")
+        self.assertEqual(find_item(self.fp.doc, "start"), {"id": "start", "label": "Start Mac OS", "default": True})
         self.assertEqual(self.app.settings.applied["system.timezone"], "America/New_York")
         mid = self.app.settings.applied["machine.active"]
         self.assertTrue(mid)

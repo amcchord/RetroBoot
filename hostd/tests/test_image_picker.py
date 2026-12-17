@@ -696,6 +696,32 @@ class PickerUnitTests(unittest.TestCase):
 
 
 class SeedTests(unittest.IsolatedAsyncioTestCase):
+    async def test_installer_restart_matches_installed_startup_choice(self):
+        from retroboot.panel.installer import Done, InstallerPanel, finalize_seed
+        td, data = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        (data / "config").mkdir()
+        panel = InstallerPanel(Hostd(helpers.make_config(data)))
+        st = panel.st
+        st.plan = [{"key": "mac", "name": "Mac OS 9", "startup": False},
+                   {"key": "pc", "name": "Windows 95", "startup": True}]
+        st.results = {"mac": {"state": "installed", "id": "mac-copy"},
+                      "pc": {"state": "installed", "id": "pc-copy"}}
+        for startup, skipped, expected, name in (
+            ("pc", None, "pc-copy", "Windows 95"),
+            ("mac", None, "mac-copy", "Mac OS 9"),
+            ("mac", "mac", "pc-copy", "Windows 95"),
+        ):
+            for item in st.plan:
+                item["startup"] = item["key"] == startup
+                st.results[item["key"]]["state"] = "skipped" if item["key"] == skipped else "installed"
+            finalize_seed(data, st)
+            seed = json.loads((data / "config/install-seed.json").read_text())
+            self.assertEqual(seed["settings"]["machine.active"], expected)
+            doc = Done(panel).doc()
+            self.assertIn(f"After restart, {name} starts automatically.", json.dumps(doc))
+            self.assertEqual(doc["items"][-1]["items"][0]["label"], "Restart")
+
     async def test_global_seed_and_missing_startup_mac(self):
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)

@@ -2293,9 +2293,12 @@ class Supervisor:
                 f = self.failure or {}
                 raise JobFailed(f.get("message") or f"{noun} could not start.", {"evidence": f.get("evidence")},
                                 "start_failed")
-        noun = self._guest_noun(target)
+        # Pending startup disk changes take effect inside start_guest.
+        noun = self._guest_noun()
         job.update(0.2, f"Starting {noun}…")
-        return await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
+        result = await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
+        job.outcome = f"{noun} is running."
+        return result
 
     async def send_cad(self) -> dict:
         """Send Ctrl+Alt+Del to a running Windows PC guest via QMP."""

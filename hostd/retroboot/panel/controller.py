@@ -5360,26 +5360,26 @@ async def after_import(panel: Panel, job: Job, back, on_installed=None):
     if callable(getattr(app, "complete_oobe", None)):
         app.complete_oobe()
     mid = job.result["machine"]
-    m = app.machines.get(mid)
-    await panel.show(Installed(panel, m.name if m else mid))
+    if app.supervisor.active:
+        await panel.show(StartUpWithNew(panel, mid, back))
+    else:
+        await panel.show(Installed(panel, mid))
 
 
 async def after_download(panel: Panel, job: Job, back) -> None:
-    """After Download a Mac (or a USB disk's archive) on a computer that already has Macs:
-    offer to start up with the new one now."""
+    """Offer to switch to a system added from Startup Disk."""
     if stopped_by_user(job):
         await back()
         return
     if job.state != SUCCEEDED:
-        await panel.message("stop", "The Mac could not be downloaded.", job.message, then=back)
+        await panel.message("stop", "The system could not be downloaded.", job.message, then=back)
         return
     mid = job.result["machine"]
     await panel.show(StartUpWithNew(panel, mid, back))
 
 
 class StartUpWithNew(Screen):
-    """“Mac OS 8.1” is on this computer: start up with it now (Mac OS restarts into it, or
-    starts) or later (it waits in Startup Disk)."""
+    """Offer to switch now or leave the new system in Startup Disk for later."""
     doc_id = "downloaded"
 
     def __init__(self, panel, machine_id: str, back):
@@ -5391,15 +5391,15 @@ class StartUpWithNew(Screen):
         name = m.name if m else self.machine_id
         sup = self.app.supervisor
         if sup.active:
-            running = sup.machine.name if sup.machine is not None else "Mac OS"
-            detail = (f"Start up with it now? “{running}” restarts, so save your work in Mac OS first. "
+            running = f"“{sup.machine.name}”" if sup.machine is not None else "The current system"
+            detail = (f"Start up with it now? {running} restarts, so save your work first. "
                       "You can also choose it later in Startup Disk.")
             go = "Restart"
         else:
             detail = "Start up with it now? You can also choose it later in Startup Disk."
-            go = "Start Up"
+            go = f"Start {_guest_noun(self.app, m)}" if m else "Start"
         return ui.alert(self.doc_id, "note", f"“{name}” is on this computer.", detail,
-                        ui.buttons(ui.btn("cancel", "Not Now"), ui.btn("go", go, default=True)))
+                        ui.buttons(ui.btn("cancel", "Not Now"), ui.btn("go", go, default=True, disabled=m is None)))
 
     async def action(self, id, values):
         p = self.panel
@@ -5407,17 +5407,20 @@ class StartUpWithNew(Screen):
             await self.back()
         elif id == "go":
             await p.start_job(lambda: self.app.select_machine_job(self.machine_id, origin="panel"),
-                              "Changing the startup Mac", self._after_select)
+                              "Changing the startup disk", self._after_select)
 
     async def _after_select(self, job: Job):
         p = self.panel
-        if job.state != SUCCEEDED:
-            await p.message("caution", "The startup Mac was not changed.", job.message, then=self.back)
-        elif self.app.supervisor.active:
-            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), "Restarting Mac OS",
+        m = self.app.machines.get(self.machine_id)
+        if job.state != SUCCEEDED or not m or self.app.settings.desired.get("machine.active") != self.machine_id:
+            await p.message("caution", "The startup disk was not changed.", job.message, then=self.back)
+            return
+        noun = _guest_noun(self.app, m)
+        if self.app.supervisor.active:
+            await p.start_job(lambda: self.app.lifecycle_job("restart", origin="panel"), f"Restarting into {noun}",
                               self._after_start, allow_force=True)
         else:
-            await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
+            await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), f"Starting {noun}",
                               self._after_start)
 
     async def _after_start(self, job: Job):
@@ -5425,37 +5428,97 @@ class StartUpWithNew(Screen):
             if self.panel.screen is None or isinstance(self.panel.screen, JobScreen):
                 await self.panel.close()
             return
-        await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
+        noun = _guest_noun(self.app, self.app.machines.get(self.machine_id))
+        await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
 
 
-class Installed(Screen):
-    doc_id = "setup-done"
+class _SetupStart(Screen):
+    """Start the displayed selection. Import only sets machine.active for the first disk."""
 
-    def __init__(self, panel, name):
+    def __init__(self, panel, selected: str | None):
         super().__init__(panel)
-        self.name = name
+        self.selected = selected
 
-    def doc(self):
-        return ui.alert(self.doc_id, "note", f"{self.name} is installed.",
-                        "Click Start Mac OS to start it. From now on, it starts automatically when you turn "
-                        "this computer on.",
-                        ui.buttons(ui.btn("setup", "More Setup…"), ui.btn("start", "Start Mac OS", default=True)))
+    @property
+    def ui_theme(self) -> str:
+        machine = self.app.machines.get(self.selected)
+        return "win98" if getattr(machine, "winpc", False) else "platinum"
 
-    async def action(self, id, values):
+    def _noun(self, machine) -> str | None:
+        if getattr(machine, "pippin", False):
+            return "Pippin"
+        return _guest_noun(self.app, machine) if machine else None
+
+    @staticmethod
+    def _start_button(noun: str | None):
+        return ui.btn("start", f"Start {noun}" if noun else "Start", default=True, disabled=not noun)
+
+    def _is_startup_disk(self) -> bool:
+        settings = self.app.settings
+        return self.selected == settings.desired.get("machine.active") == settings.applied.get("machine.active")
+
+    async def _start(self):
         p = self.panel
-        if callable(getattr(self.app, "complete_oobe", None)):
-            self.app.complete_oobe()
-        if id == "setup":
-            await p.show_recovery()
-        elif id == "start":
-            await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"), "Starting Mac OS",
-                              self._after)
+        if not self.app.machines.get(self.selected):
+            await p.refresh()
+            return
+        if self.app.supervisor.active:
+            await p.show(StartUpWithNew(p, self.selected, p.show_recovery))
+            return
+        if not self._is_startup_disk():
+            await p.start_job(lambda: self.app.select_machine_job(self.selected, origin="panel"),
+                              "Changing the startup disk", self._after_select)
+        else:
+            await self._launch()
+
+    async def _after_select(self, job):
+        if job.state != SUCCEEDED:
+            await self.panel.message("caution", "The startup disk was not changed.", job.message,
+                                     then=lambda: self.panel.show(self))
+            return
+        await self._launch()
+
+    async def _launch(self):
+        noun = self._noun(self.app.machines.get(self.selected))
+        if not noun or not self._is_startup_disk():
+            await self.panel.show(self)
+            return
+        self.app.complete_oobe()
+        await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
+                                   f"Starting {noun}", self._after)
 
     async def _after(self, job):
         if job.state == SUCCEEDED:
             await self.panel.close()
         else:
-            await self.panel.message("stop", "Mac OS could not start.", job.message, then=self.panel.show_recovery)
+            noun = self._noun(self.app.machines.get(self.selected)) or "The system"
+            await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
+
+
+class Installed(_SetupStart):
+    doc_id = "setup-done"
+
+    def doc(self):
+        machine = self.app.machines.get(self.selected)
+        if not machine:
+            return ui.alert(self.doc_id, "caution", "The installed system is unavailable.",
+                            "Choose another system in Startup Disk.",
+                            ui.buttons(ui.btn("setup", "More Setup…", default=True)))
+        noun = self._noun(machine)
+        if not self._is_startup_disk():
+            detail = "Starting this system makes it your startup disk."
+        elif self.app.settings.desired.get("startup.autostart", True):
+            detail = f"{noun} starts automatically when you turn on this computer."
+        else:
+            detail = "Automatic startup is off. You can change it in Startup Disk."
+        return ui.alert(self.doc_id, "note", f"{machine.name} is installed.", detail,
+                        ui.buttons(ui.btn("setup", "More Setup…"), self._start_button(noun)))
+
+    async def action(self, id, values):
+        if id == "setup":
+            await self.panel.show_recovery()
+        elif id == "start":
+            await self._start()
 
 
 # --- time zone ---------------------------------------------------------------------------
@@ -5661,15 +5724,14 @@ class TimeZone(Screen):
 from .oobe import OobeWelcome as RpiOobeWelcome  # noqa: E402,F401
 
 
-class RpiOobeStartupMac(Screen):
-    """Choose which preloaded (or newly downloaded) Mac to start after Raspberry Pi OOBE."""
+class RpiOobeStartupMac(_SetupStart):
+    """Choose which preloaded or newly downloaded system to start after setup."""
     doc_id = "oobe-startup-mac"
     guest_background_ok = False
 
     def __init__(self, panel, back, selected: str | None = None):
-        super().__init__(panel)
+        super().__init__(panel, selected or panel.app.settings.desired.get("machine.active"))
         self.back = back
-        self.selected = selected or self.app.settings.desired.get("machine.active")
 
     def doc(self):
         machines = self.app.machines.list()
@@ -5677,30 +5739,30 @@ class RpiOobeStartupMac(Screen):
         desired = self.app.settings.desired.get("machine.active")
         if self.selected not in ids:
             self.selected = desired if desired in ids else (machines[0].id if machines else None)
+        selected = next((m for m in machines if m.id == self.selected), None)
         rows = []
         for m in machines:
-            from ..catalogs import os_label
-            parts = [os_label(m.meta.get("os_version")) or "Mac OS"]
-            if m.quadra:
-                parts.append(FAMILY_LABELS[QUADRA800])
-            icon_name = "pippin" if getattr(m, "family", None) == "pippin" else (
-                "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "mac"
-            )
-            rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=(m.id == self.selected)))
+            if getattr(m, "pippin", False):
+                detail, icon_name = "Apple Pippin", "pippin"
+            else:
+                detail = _catalogs.os_label(m.meta.get("os_version")) or _guest_noun(self.app, m)
+                if m.quadra:
+                    detail += f" · {FAMILY_LABELS[QUADRA800]}"
+                icon_name = "winpc" if getattr(m, "winpc", False) else (
+                    "powermac_g5" if getattr(m, "family", None) == "powermac-g5" else "mac")
+            rows.append(ui.row(m.id, m.name, detail, icon_name, checked=(m.id == self.selected)))
         items = [
-            ui.text("Choose your startup Mac", "emphasis"),
-            ui.text("Choose which Mac starts when you turn this computer on. You can switch any time "
-                    "in Startup Disk (Control-Alt-Delete).", "small"),
+            ui.text("Choose your startup system", "emphasis"),
+            ui.text("You can switch systems later in Startup Disk (Control-Alt-Delete).", "small"),
             ui.lst("machine", rows, self.selected, rows=4),
-            ui.buttons(ui.btn("download", "Download Another Mac…", align="left"),
+            ui.buttons(ui.btn("download", "Download a System…", align="left"),
                        ui.btn("setup-system", "Set Up a System…", align="left"),
-                       ui.btn("cancel", "Back"),
-                       ui.btn("start", "Start Mac OS", default=True, disabled=not self.selected)),
+                       ui.btn("cancel", "Back"), self._start_button(self._noun(selected))),
         ]
         return ui.window(self.doc_id, "RetroBoot Setup", items, width=540)
 
     async def change(self, id, value):
-        if id == "machine" and isinstance(value, str):
+        if id == "machine" and isinstance(value, str) and self.app.machines.get(value):
             self.selected = value
             await self.panel.refresh()
 
@@ -5708,52 +5770,23 @@ class RpiOobeStartupMac(Screen):
         p = self.panel
         if id == "cancel":
             await self.back()
-            return
-        if id == "setup-system":
+        elif id == "setup-system":
             from .oobe import ChooseSystemScreen
             await p.show(ChooseSystemScreen(p, back=lambda: p.show(self)))
-            return
-        if id == "download":
+        elif id == "download":
             await p.show(CatalogList(p, back=lambda: p.show(self), then=self._after_download))
-            return
-        if id == "start":
+        elif id == "start":
             mid = values.get("machine") or self.selected
-            if not mid:
-                return
-            self.selected = mid
-            desired = self.app.settings.desired.get("machine.active")
-            if mid != desired:
-                await p.start_job(lambda: self.app.select_machine_job(mid, origin="panel"),
-                                  "Changing the startup Mac", self._after_select)
-            else:
-                if callable(getattr(self.app, "complete_oobe", None)):
-                    self.app.complete_oobe()
-                await p.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
-                                  "Starting Mac OS", self._after_start)
-
-    async def _after_select(self, job: Job):
-        if job.state != SUCCEEDED:
-            await self.panel.message("caution", "The startup Mac was not changed.", job.message,
-                                     then=lambda: self.panel.show(self))
-            return
-        if callable(getattr(self.app, "complete_oobe", None)):
-            self.app.complete_oobe()
-        await self.panel.start_job(lambda: self.app.lifecycle_job("start", origin="panel"),
-                                   "Starting Mac OS", self._after_start)
-
-    async def _after_start(self, job: Job):
-        if job.state == SUCCEEDED:
-            await self.panel.close()
-        else:
-            noun = _guest_noun(self.app)
-            await self.panel.message("stop", f"{noun} could not start.", job.message, then=self.panel.show_recovery)
+            if isinstance(mid, str):
+                self.selected = mid
+                await self._start()
 
     async def _after_download(self, panel: Panel, job: Job, back) -> None:
         if stopped_by_user(job):
             await back()
             return
         if job.state != SUCCEEDED:
-            await panel.message("stop", "The Mac could not be downloaded.", job.message, then=back)
+            await panel.message("stop", "The system could not be downloaded.", job.message, then=back)
             return
         mid = job.result["machine"]
         await panel.show(RpiOobeStartupMac(panel, self.back, selected=mid))
