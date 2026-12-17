@@ -11,7 +11,7 @@ import { ScreenStream, WebAudioSink } from '../kvm/stream.js';
 import { InputController } from '../kvm/input.js';
 import { hw } from '../words.js';
 import { lifecycle, sendCtrlAltDelete } from '../actions.js';
-import { isWinTheme, osName } from '../theme.js';
+import { isWindows, isMac, osName, startName } from '../theme.js';
 
 export const meta = { title: 'Screen', icon: 'screen' };
 
@@ -94,7 +94,7 @@ export function render() {
   let gameBarOpen = pref(GAMEBAR_KEY, touchDevice() ? 'true' : 'false') === 'true';
 
   const os = osName();
-  const isWin = isWinTheme();
+  const isWin = isWindows();
   const title = h('h1', { tabindex: '-1', class: 'page-title' }, 'Screen');
   const canvas = h('canvas', { class: 'kvm-canvas', width: 640, height: 480, tabindex: '0', role: 'img', 'aria-label': `${os} screen. Click it to use your keyboard and mouse with ${os}.` });
   const sink = h('textarea', { class: 'kvm-sink', 'aria-label': `Keyboard for ${os}`, autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false' });
@@ -223,7 +223,7 @@ export function render() {
     touchDevice() ? kbdBtn : null,
     gameBtn,
     touchDevice() ? trackpad : null,
-    ['mac', 'ios'].includes(stream.platform) || isWin ? null : altCmd,
+    ['mac', 'ios'].includes(stream.platform) || !isMac() ? null : altCmd,
     fsAvailable ? fsBtn : null,
   );
 
@@ -233,8 +233,8 @@ export function render() {
     canvas.focus({ preventScroll: true });
   };
   const latchBtns = new Map();
-  const activeKeys = isWin ? WIN_KEYS : KEYS;
-  const activeLatches = isWin ? WIN_LATCHES : LATCHES;
+  const activeKeys = isMac() ? KEYS : WIN_KEYS;
+  const activeLatches = isWin ? WIN_LATCHES : isMac() ? LATCHES : LATCHES.slice(0, 2);
   const keybar = h(
     'div',
     { class: 'screen-keybar', role: 'toolbar', 'aria-label': 'Keys the browser keeps for itself' },
@@ -252,7 +252,7 @@ export function render() {
       })
       : null,
     h('span', { class: 'tb-gap' }),
-    isWin
+    !isMac()
       ? null
       : button('Shut Down…', { className: 'btn-small key-btn', title: 'The Mac’s Power key: Mac OS asks whether to shut down', onClick: () => combo('power') }),
     button('Recovery…', { className: 'btn-small key-btn', title: `Opens the RetroBoot window on ${hw().the} (${os} keeps running)`, onClick: () => combo('recovery') }),
@@ -470,7 +470,7 @@ export function render() {
       } else if (displayDown) {
         ov = { title: 'Reconnecting to the display…', text: 'The picture comes back by itself.', actions: [], soft: true };
       } else if (s && s.view === 'black' && g.state === 'stopped') {
-        ov = { title: `${os} is shut down`, text: 'Start it to use it from here.', actions: mode === 'control' ? [button(`Start ${os}`, { className: 'btn-small', variant: 'default', onClick: () => lifecycle('start') })] : [], soft: true };
+        ov = { title: `${os} is shut down`, text: `Start ${startName()} to use it from here.`, actions: mode === 'control' ? [button(`Start ${startName()}`, { className: 'btn-small', variant: 'default', onClick: () => lifecycle('start') })] : [], soft: true };
       } else if (s && s.view === 'stopped') {
         ov = { title: `${os} isn’t running`, text: g.state === 'starting' ? `${os} is starting.` : 'Choose “What the screen shows” to see RetroBoot’s own screen.', actions: [], soft: true };
       } else if (s && s.view === 'hold') {

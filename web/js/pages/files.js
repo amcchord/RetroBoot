@@ -9,7 +9,7 @@ import { subscribe, guestRunning } from '../store.js';
 import { fileIcon } from '../fileicons.js';
 import { copyToMac, readPicked, onShareChanged, noteShareState, setSetting, shareState, DEFAULT_VOLUME } from '../filecopy.js';
 import { lifecycle } from '../actions.js';
-import { isWinTheme, osName } from '../theme.js';
+import { shortName, isMac, osName } from '../theme.js';
 
 export const meta = { title: 'Files', icon: 'storage' };
 
@@ -107,7 +107,7 @@ export function render() {
   const folderSupported = 'webkitdirectory' in pickFolder;
 
   const btns = {
-    copy: button(`Copy to ${isWinTheme() ? 'Windows' : 'Mac'}…`, { icon: 'plus', className: 'btn-small', onClick: () => pickFiles.click(), title: `Choose files on this device to copy to ${osName()}` }),
+    copy: button(`Copy to ${shortName()}…`, { icon: 'plus', className: 'btn-small', onClick: () => pickFiles.click(), title: `Choose files on this device to copy to ${osName()}` }),
     folder: folderSupported ? button('Copy Folder…', { className: 'btn-small', onClick: () => pickFolder.click(), title: `Choose a folder on this device to copy to ${osName()}` }) : null,
     mkdir: button('New Folder', { className: 'btn-small', onClick: () => newFolder() }),
     preview: button('Preview', { className: 'btn-small', onClick: () => previewItem(selectedItem()), title: 'Preview the selected image, PDF, or text file' }),
@@ -122,7 +122,7 @@ export function render() {
     'p',
     { class: 'files-hint small' },
     `Drag files or folders here to copy them to ${osName()}, or drop them on the ${osName()} screen on the Overview. `,
-    isWinTheme() ? '' : 'Mac files in MacBinary (.bin), BinHex (.hqx) or AppleSingle keep their resource forks; StuffIt archives can be expanded. ',
+    !isMac() ? '' : 'Mac files in MacBinary (.bin), BinHex (.hqx) or AppleSingle keep their resource forks; StuffIt archives can be expanded. ',
     `If this folder’s window is already open in ${osName()}, close it and open it again to see new items.`,
   );
 
@@ -259,7 +259,7 @@ export function render() {
     const head = h('div', { class: 'fl-head', role: 'row' }, ...COLUMNS.map((c) => h('button', { type: 'button', role: 'columnheader', class: ['fl-col', `fl-${c.key}`, sort.key === c.key && 'is-sorted'], 'aria-sort': sort.key === c.key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none', onclick: () => setSort(c.key) }, c.label)), h('button', { type: 'button', class: 'fl-dir', 'aria-label': sort.dir > 0 ? 'Sort descending' : 'Sort ascending', onclick: () => setSort(sort.key, -sort.dir) }));
     const body = rows.length
       ? h('div', { class: 'fl-body', role: 'rowgroup' }, ...rows)
-      : h('div', { class: 'fl-empty' }, h('p', null, path ? 'This folder is empty.' : `${q(vol)} is empty.`), h('p', { class: 'small' }, 'Drag files here, or use Copy to Mac.'));
+      : h('div', { class: 'fl-empty' }, h('p', null, path ? 'This folder is empty.' : `${q(vol)} is empty.`), h('p', { class: 'small' }, `Drag files here, or use Copy to ${shortName()}.`));
     const list = h('div', { class: ['finder-list', sort.key && `sorted-${sort.key}`], role: 'grid', 'aria-label': `Contents of ${folderLabel()}`, 'aria-rowcount': String(rows.length + 1), tabindex: rows.length ? null : '0', onkeydown: onKey }, head, body);
     const hadFocus = listEl.contains(document.activeElement);
     listEl.replaceChildren(list);
@@ -766,7 +766,7 @@ export function render() {
           return false;
         }
         if (name.includes(':')) {
-          f.show(`Names can't contain a colon (:) in ${osName()}.`);
+          f.show(`Names in the shared folder can't contain a colon (:).`);
           return false;
         }
         // The server checks the exact rules (Mac OS Roman, 31 bytes); run it, then close.
@@ -813,7 +813,7 @@ export function render() {
       title: `Delete ${q(it.mac_name)}?`,
       message: [
         folder ? `${q(it.mac_name)} and everything in it are removed from ${q(volume())} right away.` : `${q(it.mac_name)} is removed from ${q(volume())} right away.`,
-        "This can't be undone; it doesn't go to the Trash.",
+        "This permanently deletes the item.",
         unknownOpen ? `If ${osName()} is using it, close it there first.` : null,
       ].filter(Boolean),
       confirmLabel: 'Delete',

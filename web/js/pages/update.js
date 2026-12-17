@@ -21,7 +21,7 @@ const cleanLabel = 'Clean Update (erase all machines and settings, keep saved Wi
 const cleanWarning = 'A Clean Update erases all machines, disk images, shared files, checkpoints, pairings and settings. Saved Wi-Fi networks are kept.';
 
 function shutdownNotice() {
-  return `${osName()} shuts down first. If an application asks you to save a document, respond on ${hw().the}.`;
+  return `Any running system shuts down first. If an application asks you to save a document, respond on ${hw().the}.`;
 }
 
 async function followInstall(job) {
@@ -44,14 +44,14 @@ async function restartToUpdate(st) {
       acknowledge: 'I understand this erases all machines and keeps saved Wi-Fi networks.',
       message: [
         cleanWarning,
-        `Back up any files you want to keep on another device before continuing. ${osName()} shuts down first.`,
+        `Back up any files you want to keep on another device before continuing. Any running system shuts down first.`,
         `Then ${hw().the} restarts with RetroBoot ${st.version}. You’ll need to set it up and pair this browser again.`,
       ],
       confirmLabel: 'Erase and Update',
     });
     if (!ok) return;
     await powerJob('/api/v1/update/restart', `Clean Update to RetroBoot ${st.version}`, [
-      `${osName()} has shut down and ${hw().the} is restarting into a fresh RetroBoot ${st.version}.`,
+      `${hw().The} is restarting into a fresh RetroBoot ${st.version}.`,
       'Your saved Wi-Fi networks are kept. Once RetroBoot starts up, pair this browser again from the RetroBoot Setup screen.',
     ], { clean: true, erase: true, restart_id: st.restart_id });
     return;
@@ -63,7 +63,7 @@ async function restartToUpdate(st) {
     confirmLabel: 'Restart to Update',
   });
   if (!ok) return;
-  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false, restart_id: st.restart_id });
+  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`${hw().The} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false, restart_id: st.restart_id });
 }
 
 async function goBack() {
@@ -74,7 +74,7 @@ async function goBack() {
   if (prev.update_capable === false) message.push(`RetroBoot ${prev.version} can’t install updates itself. To update again later, use the RetroBoot installer USB disk.`);
   const ok = await confirm({ title: `${word} RetroBoot ${prev.version}?`, icon: 'caution', message, confirmLabel: `${word} ${prev.version}` });
   if (!ok) return;
-  await powerJob('/api/v1/update/rollback', `Switching to RetroBoot ${prev.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${prev.version}.`, 'This page reconnects by itself when RetroBoot is back.']);
+  await powerJob('/api/v1/update/rollback', `Switching to RetroBoot ${prev.version}`, [`${hw().The} is restarting with RetroBoot ${prev.version}.`, 'This page reconnects by itself when RetroBoot is back.']);
 }
 
 async function powerJob(path, heading, text, body = {}) {
@@ -173,7 +173,7 @@ function stagedBlock(info, savingMode, onToggleClean) {
   const st = info.staged;
   const job = updateJob();
   if (job && job.kind === 'update.install') {
-    return [h('p', { class: 'state-line' }, h('strong', null, job.message || 'Installing…')), progressBar(job.progress, 'Installing the update'), h('p', { class: 'muted small' }, `${osName()} keeps running while the update is written. RetroBoot asks you to restart when it’s ready.`)];
+    return [h('p', { class: 'state-line' }, h('strong', null, job.message || 'Installing…')), progressBar(job.progress, 'Installing the update'), h('p', { class: 'muted small' }, `RetroBoot asks you to restart when it’s ready.`)];
   }
   if (!st) return null;
   if (st.status === 'writing') return [h('p', null, `RetroBoot ${st.label} is being written…`)];
@@ -184,7 +184,7 @@ function stagedBlock(info, savingMode, onToggleClean) {
     st.notes ? h('p', { class: 'muted' }, st.notes) : null,
     isClean
       ? notice({ level: 'warning', title: 'Clean Update selected', message: cleanWarning })
-      : h('p', { class: 'muted small' }, `${osName()} shuts down before the restart. All machines, files and settings are kept.`),
+      : h('p', { class: 'muted small' }, `Any running system shuts down before the restart. All machines, files and settings are kept.`),
     h(
       'label',
       { class: 'check' },
@@ -299,7 +299,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('update', 'Software Update', `Install an update or return to a previous version. ${osName()} keeps running while RetroBoot prepares the update. Restart when you’re ready.`),
+    pageHeader('update', 'Software Update', `Install an update or return to a previous version. Restart when you’re ready.`),
     h(
       'div',
       { class: 'two-col' },

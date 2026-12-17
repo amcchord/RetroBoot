@@ -9,7 +9,7 @@ import { track, doneMessage } from '../jobs.js';
 import { formatValue } from '../schema.js';
 import { hw } from '../words.js';
 import { enableDeveloperAccess } from './developer.js';
-import { isWinTheme, osName, osMenuPhrase, osRestartMenuPhrase } from '../theme.js';
+import { isWindows, osName, startName, restartTarget, osMenuPhrase, restartDescription } from '../theme.js';
 
 export const meta = { title: 'Recovery', icon: 'recovery' };
 
@@ -23,24 +23,25 @@ function cleanBlock(status) {
   const g = (status && status.guest) || {};
   const os = osName();
   const menuPhrase = osMenuPhrase();
-  const isWin = isWinTheme() || g.family === 'winpc';
+  const isWin = isWindows();
   const healthy = g.state === 'running' && g.responsive !== false;
   const secondary = healthy ? g.machine_name || g.system : info.detail;
   const rows = [h('p', { class: 'state-line' }, led(info.tone), h('strong', null, info.word), healthy && secondary ? h('span', { class: 'muted' }, `· ${secondary}`) : null)];
   if (!healthy && secondary) rows.push(h('p', { class: 'muted state-sub' }, secondary));
   if (a.busy) rows.push(h('p', { class: 'busy-line', role: 'status' }, h('span', { class: 'spinner spinner-small', 'aria-hidden': 'true' }), `${a.busyLabel || info.word}…`));
   if (g.state === 'stopped' || g.state === 'failed') {
-    rows.push(actionRow(`Start ${os}`, `Starts ${os} on ${hw().the}, the same as at power on.`, button(`Start ${os}`, { variant: 'default', icon: 'power', disabled: !a.canStart, focusKey: 'rc-start', onClick: () => lifecycle('start') })));
+    const os = startName();
+    rows.push(actionRow(`Start ${os}`, `Starts ${restartTarget() || os} on ${hw().the}.`, button(`Start ${os}`, { variant: 'default', icon: 'power', disabled: !a.canStart, focusKey: 'rc-start', onClick: () => lifecycle('start') })));
   }
   rows.push(
-    actionRow('Restart', `Asks ${os} to restart, as if you chose ${osRestartMenuPhrase()}. Applications can ask to save documents first.`, button(`Restart ${os}`, { icon: 'restart', disabled: !a.canRestart, focusKey: 'rc-restart', onClick: () => lifecycle('restart') })),
+    actionRow('Restart', `${restartDescription()} Applications can ask to save documents first.`, button(`Restart ${os}`, { icon: 'restart', disabled: !a.canRestart, focusKey: 'rc-restart', onClick: () => lifecycle('restart') })),
     actionRow('Shut Down', `Asks ${os} to shut down, as if you chose ${menuPhrase}. RetroBoot stays on unless you also choose to turn it off.`, button(`Shut Down ${os}…`, { icon: 'power', disabled: !a.canShutdown, focusKey: 'rc-shutdown', onClick: () => lifecycle('shutdown') })),
   );
   if (isWin) {
     rows.push(
       actionRow(
         'Send Ctrl+Alt+Delete',
-        'Sends Ctrl+Alt+Delete directly to Windows to open security options, Task Manager, or log in.',
+        'Sends the keys directly to Windows. This can close a program or restart the PC.',
         button('Send Ctrl+Alt+Delete to Windows', { icon: 'recovery', disabled: !a.on || a.busy, focusKey: 'rc-send-cad', onClick: () => sendCtrlAltDelete() }),
       ),
     );
@@ -60,7 +61,7 @@ function forceBlock(status) {
       h('span', { html: pixelIcon('stop', 32) }),
       h('p', null, h('strong', null, 'Unsaved work is lost. '), `These stop ${os} immediately, like pulling the power cord. Use them only when ${os} is frozen and a clean restart or shut down hasn’t worked. `, hung ? h('strong', null, `${os} is not responding right now.`) : null),
     ),
-    actionRow('Force Restart', `Stops ${os} at once and starts it again. The disk may be checked at startup.`, button('Force Restart…', { variant: 'danger', disabled: !a.canForce, focusKey: 'rc-force-restart', onClick: () => lifecycle('force-restart') })),
+    actionRow('Force Restart', `Stops ${os} at once and starts ${restartTarget() || 'the selected system'}. The disk may be checked at startup.`, button('Force Restart…', { variant: 'danger', disabled: !a.canForce, focusKey: 'rc-force-restart', onClick: () => lifecycle('force-restart') })),
     actionRow('Force Shut Down', `Stops ${os} at once. RetroBoot stays on.`, button('Force Shut Down…', { variant: 'danger', disabled: !a.canForce || g.state === 'stopped', focusKey: 'rc-force-stop', onClick: () => lifecycle('force-stop') })),
     a.busy && a.canForce ? h('p', { class: 'muted small' }, `A request is still waiting for ${os}. If ${os} is frozen, you can force it now instead of waiting.`) : null,
   ];
@@ -82,11 +83,10 @@ function settingsBlock() {
   const m = store.settings;
   if (!m) return loading();
   const kg = m.knownGood;
-  const os = osName();
-  if (!kg || !kg.values) return h('p', { class: 'muted' }, `RetroBoot hasn’t recorded a known working configuration yet. It records one after ${os} starts successfully.`);
+  if (!kg || !kg.values) return h('p', { class: 'muted' }, 'RetroBoot records a known working configuration after a successful startup.');
   const diff = Object.keys(kg.values).filter((k) => m.defs.has(k) && !sameValue(kg.values[k], m.desired[k]));
   return [
-    h('p', null, `The last configuration that started ${os} successfully is revision ${kg.revision}${kg.at ? `, recorded ${fmtDateTime(kg.at)}` : ''}.`),
+    h('p', null, `The last known working configuration is revision ${kg.revision}${kg.at ? `, recorded ${fmtDateTime(kg.at)}` : ''}.`),
     diff.length
       ? h('ul', { class: 'change-list' }, ...diff.map((k) => h('li', null, h('strong', null, m.defs.get(k).label), `: now ${formatValue(m.defs.get(k), m.desired[k])}, known working ${formatValue(m.defs.get(k), kg.values[k])}`)))
       : h('p', { class: 'muted' }, 'Current settings match it.'),
@@ -193,7 +193,7 @@ export function render() {
       danger: true,
       message: [
         `${m.name}’s ${m.guest_os?.startsWith('macosx-') ? 'disk and startup memory go' : 'disk goes'} back to how it was right after it was installed.`,
-        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${osName()}. Files in the shared volume are not affected.`,
+        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${osName(m)}. Files in the shared volume are not affected.`,
       ],
       acknowledge: 'I understand that changes since Fresh Install will be lost.',
       confirmLabel: 'Reset to Fresh Install',
@@ -226,7 +226,7 @@ export function render() {
     const disabled = running || !!freshBlocked;
     return [
       h('p', null, `Restore ${activeMachine.name} to its original Fresh Install state (${fmtDateTime(freshCp.created_at)}). Files in RetroBoot Share are kept.`),
-      disabled ? h('p', { class: 'muted small' }, freshBlocked || `Shut down ${osName()} first before resetting to Fresh Install.`) : null,
+      disabled ? h('p', { class: 'muted small' }, freshBlocked || `Shut down ${osName()} before resetting to Fresh Install.`) : null,
       h(
         'div',
         { class: 'row-actions' },
@@ -237,7 +237,7 @@ export function render() {
   }
 
   const os = osName();
-  const winIcon = isWinTheme() ? 'winpc' : 'mac';
+  const winIcon = isWindows() ? 'winpc' : 'mac';
   const el = h(
     'div',
     { class: 'page' },
@@ -272,8 +272,8 @@ export function render() {
       lastGuestState = g.state;
       loadFresh();
     }
-    patch('clean', cleanEl, JSON.stringify([g.state, g.responsive, g.detail, a]), () => cleanBlock(s));
-    patch('force', forceEl, JSON.stringify([g.state, g.responsive, a]), () => forceBlock(s));
+    patch('clean', cleanEl, JSON.stringify([g.state, g.responsive, g.detail, s.next_start, a]), () => cleanBlock(s));
+    patch('force', forceEl, JSON.stringify([g.state, g.responsive, s.next_start, a]), () => forceBlock(s));
     patch('power', powerEl, JSON.stringify([a.on, a.canPower]), () => powerBlock(s).filter(Boolean));
     const m = store.settings;
     patch('settings', settingsEl, JSON.stringify(m ? [m.knownGood, m.desired] : null), settingsBlock);

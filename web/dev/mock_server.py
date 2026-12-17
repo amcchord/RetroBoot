@@ -50,17 +50,17 @@ MOCK_STARTUP_MACHINE = "os921"
 ACCEPTED_BOOT_EVENTS = [
     ("host", "RetroBoot started", 0),
     ("display", "Display ready", 1850),
-    ("guest-launch", "Mac OS launched", 2400),
-    ("guest-content", "Mac OS startup screen", 4300),
-    ("finder", "Finder ready", 17600),
+    ("guest-launch", "Mac OS emulator launched", 2400),
+    ("guest-content", "First Mac OS video detected", 4300),
+    ("finder-detected", "Finder detected", 17600),
 ]
 
 WIN_BOOT_EVENTS = [
     ("host", "RetroBoot started", 0),
     ("display", "Display ready", 1850),
-    ("guest-launch", "Windows launched", 2400),
-    ("guest-content", "Windows startup screen", 4300),
-    ("finder", "Desktop ready", 17600),
+    ("guest-launch", "Windows 98 SE emulator launched", 2400),
+    ("guest-content", "First Windows 98 SE video detected", 4300),
+    ("guest-idle", "Idle detected", 17600),
 ]
 
 
@@ -1077,28 +1077,33 @@ class Mock:
         base = self.started
         def stamp(dt):
             return datetime.fromtimestamp(base + dt).strftime("%Y-%m-%dT%H:%M:%S")
+        pc = self.ui_theme() == "win98"
+        machine = self.applied.get("machine.active")
         hostd = [
             f"{stamp(0.4)} INFO  hostd 0.2.0-dev starting (schema 1)",
             f"{stamp(0.5)} INFO  settings: loaded revision 12 (applied 12, known good 12)",
             f"{stamp(0.6)} INFO  web: listening on 127.0.0.1:80 and 192.168.1.40:443 (management interfaces: eth0)",
             f"{stamp(0.7)} INFO  web: TLS certificate fingerprint SHA-256 4F:1C:…:9A:E2",
             f"{stamp(1.9)} INFO  presenter: display ready card0 Virtual-1 1366x768@60 scale 1",
-            f"{stamp(2.0)} INFO  lifecycle: starting guest machine=os921 ram=512 cpu=7400 boot=realtime",
-            f"{stamp(2.4)} INFO  launcher: package manifest verified (qemu 9.2.0-rb3, 41 files)",
+            f"{stamp(2.0)} INFO  lifecycle: starting guest machine={machine}",
+            f"{stamp(2.4)} INFO  launcher: package manifest verified",
             f"{stamp(4.3)} INFO  presenter: guest_content t_ms=4300; revealed",
-            f"{stamp(17.6)} INFO  lifecycle: finder handoff observed; boot clock now real-time",
+            f"{stamp(17.6)} INFO  lifecycle: {'guest idle' if pc else 'Finder detected'}",
             f"{stamp(47.6)} INFO  settings: known good advanced to revision 12",
             f"{stamp(812.0)} WARN  network: dhcp lease renewal slow on eth0 (2.8 s)",
             f"{stamp(1904.2)} INFO  web: paired device 'Studio MacBook Air' signed in",
         ]
         guest = [
+            f"{stamp(2.5)} INFO  SeaBIOS",
+            f"{stamp(2.6)} INFO  Booting from Hard Disk...",
+        ] if pc else [
             f"{stamp(2.5)} INFO  >> OpenBIOS 1.1 [classic-retroboot]",
             f"{stamp(2.6)} INFO  >> Memory: 512M",
             f"{stamp(2.7)} INFO  >> CPUs: 1 (PowerPC 7400)",
             f"{stamp(2.9)} INFO  >> switching to new context: entry point 0x3000 stack 0x01fb4f00",
             f"{stamp(3.8)} INFO  ndrv: classic display driver loaded",
             f"{stamp(15.9)} INFO  classicvirtio: share 'RetroBoot Share' mounted (9p)",
-            f"{stamp(17.6)} INFO  guest: finder handoff",
+            f"{stamp(17.6)} INFO  guest: boot handoff",
             f"{stamp(1200.0)} INFO  screamer: audio stream opened 44100 Hz stereo",
         ]
         presenter = [
@@ -1668,28 +1673,28 @@ class Mock:
 
     def _start_steps(self, prefix: str = "") -> list:
         os_label = "Windows" if self.ui_theme() == "win98" else "Mac OS"
-        ready_label = "Desktop ready" if self.ui_theme() == "win98" else "Finder ready"
-        wait_label = "Waiting for the Windows desktop" if self.ui_theme() == "win98" else "Waiting for the Finder"
+        ready_label = "Idle detected" if self.ui_theme() == "win98" else "Finder detected"
+        wait_label = "Waiting for Windows to become idle" if self.ui_theme() == "win98" else "Waiting for the Finder"
 
         def launching(job):
             self._set_guest("starting", content=False, since=now(), session=str(uuid.uuid4()), detail=None, evidence_id=None, hung=False, hung_since=None)
             self.boot_started = now()
-            self.boot_events = [{"id": "guest-launch", "label": f"{os_label} launched", "t_ms": 0}]
+            self.boot_events = [{"id": "guest-launch", "label": f"{os_label} emulator launched", "t_ms": 0}]
             self.log("presenter", "INFO", "display socket: qemu connected; scene splash until first content")
 
         def content(job):
             self.guest["content"] = True
-            self.boot_events.append({"id": "guest-content", "label": f"{os_label} startup screen", "t_ms": int((now() - self.boot_started) * 1000)})
+            self.boot_events.append({"id": "guest-content", "label": f"First {os_label} video detected", "t_ms": int((now() - self.boot_started) * 1000)})
             self.log("presenter", "INFO", "guest_content; scene guest (revealed)")
             self.frame_cache.clear()
 
         def finder(job):
-            self.boot_events.append({"id": "finder", "label": ready_label, "t_ms": int((now() - self.boot_started) * 1000)})
+            self.boot_events.append({"id": "guest-idle" if os_label == "Windows" else "finder-detected", "label": ready_label, "t_ms": int((now() - self.boot_started) * 1000)})
             self._set_guest("running", since=now())
 
         return [
             (1.2, prefix + f"Starting {os_label}", launching),
-            (1.6, f"Waiting for the {os_label} startup screen", content),
+            (1.6, f"Waiting for {os_label} video", content),
             (3.0, wait_label, None),
             (0.2, f"{os_label} is running", finder),
         ]
@@ -1705,9 +1710,9 @@ class Mock:
                 extra_on_stopped(job)
 
         return [
-            (1.4, "Asking Mac OS to restart", ask),
-            (1.6, "Waiting for Mac OS to close applications", None),
-            (0.3, "Mac OS restarted cleanly", stopped),
+            (1.4, "Asking the system to restart", ask),
+            (1.6, "Waiting for the system to close applications", None),
+            (0.3, "The system restarted cleanly", stopped),
         ] + self._start_steps()
 
     def lifecycle(self, action: str, power_off: bool = False) -> tuple[Job, bool]:
@@ -1721,27 +1726,27 @@ class Mock:
         kind = f"guest.{action}"
         if action == "start":
             if state in ("running", "starting"):
-                steps = [(0.2, "Mac OS is already running", None)]
+                steps = [(0.2, "The system is already running", None)]
             else:
                 steps = self._start_steps()
 
                 def finish(job):
-                    job.succeed("Mac OS is running.")
+                    job.succeed("The system is running.")
         elif action in ("restart", "shutdown"):
             if state in ("stopped", "failed"):
-                raise ApiError(409, "guest-not-running", "Mac OS isn't running.")
+                raise ApiError(409, "guest-not-running", "The system isn't running.")
             if g["hung"]:
                 verb = "restart" if action == "restart" else "shut down"
-                steps = [(8.0, f"Asking Mac OS to {verb}", lambda job: self.log("hostd", "INFO", f"lifecycle: power key sent ({action})"))]
+                steps = [(8.0, f"Asking the system to {verb}", lambda job: self.log("hostd", "INFO", f"lifecycle: power key sent ({action})"))]
 
                 def finish(job, verb=verb, action=action):
                     self.log("hostd", "WARN", f"lifecycle: no guest-{'reset' if action == 'restart' else 'shutdown'} within timeout; force available")
-                    job.fail("guest-unresponsive", f"Mac OS didn't respond to the request to {verb}. It may be frozen. You can wait and try again, or use Force {'Restart' if action == 'restart' else 'Shut Down'} (unsaved work will be lost).", {"force_available": True})
+                    job.fail("guest-unresponsive", f"The system didn't respond to the request to {verb}. It may be frozen. You can wait and try again, or use Force {'Restart' if action == 'restart' else 'Shut Down'} (unsaved work will be lost).", {"force_available": True})
             elif action == "restart":
                 steps = self._restart_steps()
 
                 def finish(job):
-                    job.succeed("Mac OS restarted.")
+                    job.succeed("The system restarted.")
             else:
                 def ask(job):
                     self._set_guest("stopping", detail="shutdown")
@@ -1750,32 +1755,32 @@ class Mock:
                     self._set_guest("stopped", content=False, since=now(), last_exit={"reason": "guest-shutdown", "at": iso(now())})
 
                 steps = [
-                    (1.4, "Asking Mac OS to shut down", ask),
-                    (2.0, "Waiting for Mac OS to close applications", None),
-                    (0.2, "Mac OS shut down cleanly", done),
+                    (1.4, "Asking the system to shut down", ask),
+                    (2.0, "Waiting for the system to close applications", None),
+                    (0.2, "The system shut down cleanly", done),
                 ]
 
                 def finish(job, power_off=power_off):
                     if power_off:
-                        job.succeed("Mac OS shut down cleanly. RetroBoot is turning off.", {"powered_off": True})
+                        job.succeed("The system shut down cleanly. RetroBoot is turning off.", {"powered_off": True})
                         self.power_down("poweroff")
                     else:
-                        job.succeed("Mac OS shut down cleanly. RetroBoot is still on.")
+                        job.succeed("The system shut down cleanly. RetroBoot is still on.")
         elif action in ("force-stop", "force-restart"):
             if state == "stopped" and action == "force-stop":
-                raise ApiError(409, "guest-not-running", "Mac OS isn't running.")
+                raise ApiError(409, "guest-not-running", "The system isn't running.")
             evidence = "ev-" + datetime.now().strftime("%Y%m%d-%H%M%S")
 
             def kill(job):
                 self.log("hostd", "WARN", f"lifecycle: FORCE STOP requested from web (evidence {evidence})")
                 self._set_guest("stopped", content=False, hung=False, hung_since=None, since=now(), last_exit={"reason": "host-qmp-quit", "at": iso(now()), "forced": True, "evidence_id": evidence})
 
-            steps = [(1.0, "Stopping Mac OS immediately", kill)]
+            steps = [(1.0, "Stopping the system immediately", kill)]
             if action == "force-restart":
                 steps += self._start_steps()
 
             def finish(job):
-                job.succeed("Mac OS was force-restarted." if action == "force-restart" else "Mac OS was stopped.", {"evidence_id": evidence})
+                job.succeed("The system was force-restarted." if action == "force-restart" else "The system was stopped.", {"evidence_id": evidence})
         else:
             raise ApiError(404, "not-found", "Unknown lifecycle action.")
         job = Job(kind, steps, finish, determinate=False)
@@ -1797,7 +1802,7 @@ class Mock:
             self.power_on(delay=12)
 
     def power_on(self, delay: float = 0.0):
-        """A new boot: new boot id, Mac OS starts again (autostart)."""
+        """A new boot: new boot id, the system starts again (autostart)."""
         self.powered_off = False
         self.offline_until = now() + delay
         self.boot_id = str(uuid.uuid4())
@@ -1805,7 +1810,7 @@ class Mock:
         self.lifecycle_job = None
         self._set_guest("running", content=True, hung=False, hung_since=None, since=now() + delay + 6, detail=None, session=str(uuid.uuid4()))
         self.boot_started = now() + delay
-        self.boot_events = [{"id": i, "label": l, "t_ms": t} for i, l, t in ACCEPTED_BOOT_EVENTS]
+        self.boot_events = [{"id": i, "label": l, "t_ms": t} for i, l, t in (WIN_BOOT_EVENTS if self.ui_theme() == "win98" else ACCEPTED_BOOT_EVENTS)]
 
     def host_power(self, action: str, body: dict) -> tuple[Job, bool]:
         existing = self._lifecycle_busy()
@@ -1820,17 +1825,17 @@ class Mock:
             if force:
                 def kill(job):
                     self._set_guest("stopped", content=False, hung=False, hung_since=None, since=now(), last_exit={"reason": "host-qmp-quit", "at": iso(now()), "forced": True})
-                steps.append((1.0, "Stopping Mac OS immediately", kill))
+                steps.append((1.0, "Stopping the system immediately", kill))
             elif g["hung"]:
-                steps.append((8.0, "Asking Mac OS to shut down", None))
+                steps.append((8.0, "Asking the system to shut down", None))
 
                 def finish(job):
-                    job.fail("guest-unresponsive", "Mac OS didn't respond to the request to shut down. It may be frozen. You can wait and try again, or force it (unsaved work will be lost).", {"force_available": True})
+                    job.fail("guest-unresponsive", "The system didn't respond to the request to shut down. It may be frozen. You can wait and try again, or force it (unsaved work will be lost).", {"force_available": True})
             else:
                 steps += [
-                    (1.4, "Asking Mac OS to shut down", lambda job: self._set_guest("stopping", detail="shutdown")),
-                    (2.0, "Waiting for Mac OS to close applications", None),
-                    (0.2, "Mac OS shut down cleanly", lambda job: self._set_guest("stopped", content=False, since=now(), last_exit={"reason": "guest-shutdown", "at": iso(now())})),
+                    (1.4, "Asking the system to shut down", lambda job: self._set_guest("stopping", detail="shutdown")),
+                    (2.0, "Waiting for the system to close applications", None),
+                    (0.2, "The system shut down cleanly", lambda job: self._set_guest("stopped", content=False, since=now(), last_exit={"reason": "guest-shutdown", "at": iso(now())})),
                 ]
         if finish is None:
             steps.append((0.8, f"{verb}…", None))
@@ -1855,6 +1860,7 @@ class Mock:
             "content": g["content"],
             "machine": self.applied["machine.active"],
             "machine_name": m.get("name"),
+            "guest_os": m.get("guest_os", "classic"),
             "system": m.get("system"),
             "cpu": m.get("cpu_label"),
             "family": m.get("family", "powermac"),
@@ -1937,8 +1943,7 @@ class Mock:
                 "RetroBoot": "0.2.0-dev (mock)",
                 "hostd": "0.2.0-dev",
                 "rb-presenter": "0.2.0-dev",
-                "Emulator": "QEMU 9.2.0 + ClassicMac patches (rb3)",
-                "Linux kernel": "6.12.48-amd64",
+                "Emulator": "QEMU 11.0.2" if m.get("family") == "winpc" else "QEMU 9.2.0 + ClassicMac patches (rb3)",
                 "Image": "retroboot-0.2.0-dev-private (2026-10-11)",
                 "Package manifest": "sha256:7d1e9c0b4a…31f0",
                 "Settings schema": str(self.schema_version),
@@ -1994,7 +1999,7 @@ class Mock:
         if what == "guest":
             frame = guest_frame()
             if frame is None:
-                raise ApiError(409, "guest-not-running", "Mac OS isn't running, so there is no Mac OS screen to capture.")
+                raise ApiError(409, "guest-not-running", "No system is running. There is no screen to capture.")
             data = frame.png()
         else:
             w, h, _ = self.host_mode()
@@ -2467,13 +2472,12 @@ class Mock:
         """hostd's Hostd.remove_blocked: (code, reason) or None."""
         running = self.guest["state"] not in ("stopped", "failed")
         if running and mid == self.applied["machine.active"]:
-            return ("guest-running", "Mac OS is running from this Mac. Shut down Mac OS and choose another "
-                                     "startup Mac before you remove it.")
+            return ("guest-running", "Shut down this machine and choose another startup disk before removing it.")
         if mid == self.applied["machine.active"]:
-            return ("machine-active", "This is the startup Mac. Choose another startup Mac in Machine & Startup "
+            return ("machine-active", "This is the startup machine. Choose another machine in Machine & Startup "
                                       "before you remove it.")
         if mid == self.desired["machine.active"]:
-            return ("machine-active", "This Mac is chosen to start next. Choose another startup Mac before you "
+            return ("machine-active", "This machine is chosen to start next. Choose another machine before you "
                                       "remove it.")
         if len(self.machines) <= 1:
             return ("last-machine", "This is the only Mac on this RetroBoot. Install another before you remove it.")
@@ -2518,9 +2522,9 @@ class Mock:
 
     def _checkpoint_blocked(self, mid: str) -> str | None:
         if mid == self.applied["machine.active"] and self.guest["state"] not in ("stopped", "failed"):
-            return "Mac OS is running from this machine. Checkpoints are taken only after a clean shut down, so the disk is consistent."
+            return "This machine is running. Shut it down cleanly before saving or restoring a checkpoint."
         if mid == self.applied["machine.active"] and self.guest["state"] == "failed":
-            return "Mac OS didn't shut down cleanly last time. Start it and shut it down from Mac OS (or here) first."
+            return "This machine didn't shut down cleanly last time. Start it and shut it down normally first."
         busy = [j for j in self.jobs.values() if j.kind.startswith("checkpoint.") and j.state == "running"]
         if busy:
             return "Another checkpoint job is running."
@@ -2593,7 +2597,7 @@ class Mock:
             "host": {"state": "connected", "primary": "eth0", "hostname": hostname, "mdns": f"{hostname}.local", "internet": True},
             "interfaces": ifaces,
             "wifi": wifi,
-            "guest": {"mode": self.applied["network.guest"], "state": "up" if self.applied["network.guest"] == "nat" and self.guest["state"] == "running" else "down", "address": "10.0.2.15" if self.applied["network.guest"] == "nat" else None, "adapter": "Ethernet (Sungem)", "port_forwards": list(self.applied.get("network.port_forwards") or [])},
+            "guest": {"mode": self.applied["network.guest"], "state": "up" if self.applied["network.guest"] == "nat" and self.guest["state"] == "running" else "down", "address": "10.0.2.15" if self.applied["network.guest"] == "nat" else None, "adapter": "AMD PCnet" if self.ui_theme() == "win98" else "Ethernet (Sungem)", "port_forwards": list(self.applied.get("network.port_forwards") or [])},
             "management": {"urls": [f"https://{hostname}.local/", "https://192.168.1.40/"], "interfaces": ["eth0"] + (["wlan0"] if self.caps["wifi"] else [])},
             "web_proxy": self.web_proxy_json(),
         }
@@ -3366,8 +3370,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json(202, m.reset_fresh(mo.group(1)).to_json())
         if path == "/api/v1/usb/devices" and method == "GET":
             active = m.applied.get("machine.active")
+            from types import SimpleNamespace
+            from retroboot.usbguest import profile
+            info = m.machines.get(active, {})
+            family = info.get("family", "powermac")
+            pc = SimpleNamespace(family=family, guest_os=info.get("guest_os"), pippin=family == "pippin",
+                                 winpc=family == "winpc", quadra=family == "quadra800", compact68k=False,
+                                 oldworld=False, g5=family == "powermac-g5", osx=False)
             return self._json(200, {"machine": active, "name": m.machines.get(active, {}).get("name", ""),
-                                    "note": "This Mac needs the USB extensions and a compatible USB 1.1 device driver (OHCI).",
+                                    "note": profile(pc)[1],
                                     "devices": m.direct_usb, "reason": ""})
         if path in ("/api/v1/usb/attach", "/api/v1/usb/release") and method == "POST":
             body = self._body()
@@ -3508,7 +3519,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             g["hung"] = False
             g["hung_since"] = None
         elif action == "crash":
-            g.update({"state": "failed", "content": False, "hung": False, "hung_since": None, "since": now(), "detail": "Mac OS stopped unexpectedly and didn't start again after one retry.", "evidence_id": "ev-" + datetime.now().strftime("%Y%m%d-%H%M%S"), "last_exit": {"reason": "crash", "at": iso(now())}})
+            g.update({"state": "failed", "content": False, "hung": False, "hung_since": None, "since": now(), "detail": "The system stopped unexpectedly and didn't start again after one retry.", "evidence_id": "ev-" + datetime.now().strftime("%Y%m%d-%H%M%S"), "last_exit": {"reason": "crash", "at": iso(now())}})
             m.log("hostd", "ERROR", f"lifecycle: emulator exited (crash); retry failed; evidence {g['evidence_id']}")
         elif action == "stop":
             g.update({"state": "stopped", "content": False, "hung": False, "since": now()})

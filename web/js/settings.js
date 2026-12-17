@@ -11,7 +11,7 @@ import { pixelIcon, lineIcon } from './icons.js';
 import { track, jobOutcome, doneMessage } from './jobs.js';
 import { offerForce } from './actions.js';
 import { hw } from './words.js';
-import { isWinTheme, osName, osRestartMenuPhrase } from './theme.js';
+import { osName } from './theme.js';
 
 // ---- Draft state ---------------------------------------------------------
 
@@ -396,7 +396,7 @@ export function settingsPanels(page, { groups: onlyGroups, intro, extras } = {})
         }
         const extra = extras && extras[g] ? extras[g]() : null;
         if (extra) extraParts.push(extra);
-        wins.push(win({ title: g === 'Mac OS Networking' && isWinTheme() ? 'Windows Networking' : g, icon: iconForGroup(page) }, intro && wins.length === 0 ? h('p', { class: 'win-intro' }, intro) : null, extra && extra.top ? extra.top : null, list, extra ? extra.el : null));
+        wins.push(win({ title: g === 'Guest Networking' ? `${osName()} Networking` : g, icon: iconForGroup(page) }, intro && wins.length === 0 ? h('p', { class: 'win-intro' }, intro) : null, extra && extra.top ? extra.top : null, list, extra ? extra.el : null));
       }
       container.replaceChildren(...(wins.length ? wins : [notice({ level: 'info', title: 'No settings here yet', message: 'This RetroBoot does not offer settings in this section.' })]));
       focusPending();
@@ -544,7 +544,7 @@ export async function applyChanges({ restart = false } = {}) {
         if (final.result && final.result.force_available) await offerForce('restart', jobOutcome(final));
         else await dialog({ title: "Settings Weren't Fully Applied", icon: 'stop', message: jobOutcome(final), buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
       } else if (!(store.settings && store.settings.pendingConfirm)) {
-        toast(doneMessage(final, restart && final.result && final.result.restarting ? `Settings applied and ${os} restarted.` : 'Settings applied.'), { level: 'ok' });
+        toast(doneMessage(final, restart && final.result && final.result.restarting ? 'Settings applied. Restart completed.' : 'Settings applied.'), { level: 'ok' });
       }
     }
   } catch (err) {
@@ -637,7 +637,7 @@ export async function restoreKnownGood() {
   const ok = await confirm({
     title: 'Restore Known Working Settings?',
     icon: 'caution',
-    message: [`${plural(keys.length, 'setting')} will return to the last configuration that started ${os} successfully (revision ${m.knownGood.revision}).`, needsRestart ? `${os} will be asked to restart cleanly to finish.` : ''].filter(Boolean),
+    message: [`${plural(keys.length, 'setting')} will return to the last known working configuration (revision ${m.knownGood.revision}).`, needsRestart ? `${os} will be asked to restart cleanly to finish.` : ''].filter(Boolean),
     content: h('ul', { class: 'change-list' }, ...keys.map((k) => h('li', null, h('strong', null, m.defs.get(k).label), `: ${formatValue(m.defs.get(k), m.desired[k])} → ${formatValue(m.defs.get(k), values[k])}`))),
     confirmLabel: needsRestart ? 'Restore and Restart' : 'Restore',
   });
@@ -686,9 +686,9 @@ export function mountChangesBar(el) {
       title = `${plural(s.draftKeys.length, 'unsaved change')}`;
       lines.push(keyChips(s.draftKeys, s.m));
       if (restartNeeded) {
-        lines.push(h('p', { class: 'bar-note' }, `${s.restartKeys.length === s.draftKeys.length + s.pendingKeys.length ? 'These take' : `${plural(s.restartKeys.length, 'change')} ${s.restartKeys.length === 1 ? 'takes' : 'take'}`} effect only after ${os} restarts. Apply and Restart asks ${os} to restart cleanly, as if you chose ${osRestartMenuPhrase()}, so save open documents first.`));
+        lines.push(h('p', { class: 'bar-note' }, `${s.restartKeys.length === s.draftKeys.length + s.pendingKeys.length ? 'These take' : `${plural(s.restartKeys.length, 'change')} ${s.restartKeys.length === 1 ? 'takes' : 'take'}`} effect at the next startup. Save your work in ${os} before choosing Apply and Restart.`));
       } else if (s.restartKeys.length && !running) {
-        lines.push(h('p', { class: 'bar-note' }, `${os} is shut down, so every change takes effect the next time it starts.`));
+        lines.push(h('p', { class: 'bar-note' }, 'These changes take effect at the next startup.'));
       }
       buttons.push(button('Discard', { onClick: () => discardDraft(), disabled: busy, focusKey: 'bar-discard' }));
       if (restartNeeded) {
@@ -699,7 +699,7 @@ export function mountChangesBar(el) {
       }
     } else if (s.pendingKeys.length) {
       const waitingRestart = s.pendingKeys.filter((k) => s.m.defs.get(k).apply === 'guest_restart');
-      title = waitingRestart.length === s.pendingKeys.length ? `${plural(s.pendingKeys.length, 'change')} waiting for ${os} to restart` : `${plural(s.pendingKeys.length, 'saved change')} not applied yet`;
+      title = waitingRestart.length === s.pendingKeys.length ? `${plural(s.pendingKeys.length, 'change')} waiting for the next startup` : `${plural(s.pendingKeys.length, 'saved change')} not applied yet`;
       lines.push(keyChips(s.pendingKeys, s.m));
       if (restartNeeded) lines.push(h('p', { class: 'bar-note' }, `Restart ${os} to use ${s.pendingKeys.length === 1 ? 'it' : 'them'}. Apply and Restart asks ${os} to restart cleanly; save open documents first.`));
       if (s.rebootKeys.length) lines.push(h('p', { class: 'bar-note' }, `${plural(s.rebootKeys.length, 'change')} take${s.rebootKeys.length === 1 ? 's' : ''} effect the next time RetroBoot itself restarts.`));

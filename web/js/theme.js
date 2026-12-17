@@ -6,7 +6,6 @@ export const THEME_WIN98 = 'win98';
 
 const root = document.documentElement;
 let current = root.classList.contains('win98') ? THEME_WIN98 : THEME_PLATINUM;
-let guestOS = '';
 const listeners = new Set();
 
 export function getTheme() {
@@ -17,14 +16,14 @@ export function isWinTheme() {
   return current === THEME_WIN98;
 }
 
-/** Subscribe to theme changes ('win98' | 'platinum'). Returns unsubscribe function. */
+/** Subscribe to theme or guest changes ('win98' | 'platinum'). Returns unsubscribe function. */
 export function onThemeChange(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);
 }
 
 /** Apply 'win98' or 'platinum' onto <html> and update <meta name="theme-color">. */
-export function applyTheme(next) {
+export function applyTheme(next, guestChanged = false) {
   const normalized = next === THEME_WIN98 ? THEME_WIN98 : THEME_PLATINUM;
   const changed = normalized !== current;
   current = normalized;
@@ -39,7 +38,7 @@ export function applyTheme(next) {
   root.dataset.uiTheme = normalized;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', normalized === THEME_WIN98 ? '#008080' : '#ececec');
-  if (changed) {
+  if (changed || guestChanged) {
     for (const fn of [...listeners]) {
       try {
         fn(normalized);
@@ -60,37 +59,55 @@ export function syncThemeFromSession(session) {
   return false;
 }
 
-/** Update theme from GET /api/v1/status payload (updates live when switching Startup Disk). */
+// Status owns the guest identity. A theme can follow the disk being selected,
+// and the stopped session still owns its timeline, failure and exit reason.
+let guest = {};
+let next = null;
+
 export function syncThemeFromStatus(status) {
-  if (!status || typeof status !== 'object') return false;
-  guestOS = status.guest?.guest_os || '';
-  if (status.ui_theme === THEME_WIN98 || status.ui_theme === THEME_PLATINUM) {
-    return applyTheme(status.ui_theme);
-  }
-  if (status.startup_style === 'winpc' || (status.guest && status.guest.family === 'winpc')) {
-    return applyTheme(THEME_WIN98);
-  }
-  if (status.startup_style) {
-    return applyTheme(THEME_PLATINUM);
-  }
-  return false;
+  const previous = guest;
+  guest = status?.guest || {};
+  next = status && 'next_start' in status ? status.next_start : guest;
+  const theme = status?.ui_theme || (status?.startup_style === 'winpc' ? THEME_WIN98
+    : status?.startup_style ? THEME_PLATINUM : current);
+  // Fixed page headings, keyboard controls and menus also need a refresh
+  // when two machines use the same theme (e.g. Windows 3.11 and 95).
+  const changed = previous.machine !== guest.machine || previous.family !== guest.family ||
+    previous.guest_os !== guest.guest_os;
+  return applyTheme(theme, changed);
 }
 
-/** Dynamic OS copy helper for Windows vs Mac OS. */
-export function osName() {
-  return isWinTheme() ? 'Windows' : 'Mac OS';
+export function osName(machine = guest) {
+  if (isWinFamily(machine?.family) || isWinFamily(machine?.guest_os)) return 'Windows';
+  if (machine?.family === 'pippin') return 'Pippin';
+  if (['powermac', 'powermac-g5', 'compact68k', 'quadra800', 'oldworld-ppc'].includes(machine?.family) ||
+      machine?.guest_os === 'classic' || machine?.guest_os?.startsWith('macosx-')) return 'Mac OS';
+  return 'System';
 }
+
+export const isWindows = () => osName() === 'Windows';
+export const isMac = () => osName() === 'Mac OS';
+export const shortName = () => isMac() ? 'Mac' : osName();
+export const startName = () => osName(next);
+export const restartTarget = () => next?.machine && next.machine !== guest.machine
+  ? next.machine_name || startName() : '';
 
 export function osMenuPhrase() {
-  if (guestOS === 'win311') return 'File → Exit Windows in Program Manager';
-  if (guestOS.startsWith('macosx-')) return 'Shut Down from the Apple menu';
-  return isWinTheme() ? 'Shut Down from the Start menu' : 'Shut Down from the Special menu';
+  if (guest.guest_os === 'win311') return 'File → Exit Windows in Program Manager';
+  if (['win95', 'win98'].includes(guest.guest_os)) return 'Start → Shut Down';
+  if (guest.guest_os?.startsWith('macosx-')) return 'Shut Down from the Apple menu';
+  if (isMac()) return 'Shut Down from the Special menu';
+  return 'a normal shutdown';
 }
 
-export function osRestartMenuPhrase() {
-  if (guestOS === 'win311') return 'File → Exit Windows in Program Manager';
-  if (guestOS.startsWith('macosx-')) return 'Restart from the Apple menu';
-  return isWinTheme() ? 'Restart from the Start menu' : 'Restart from the Special menu';
+export function restartDescription() {
+  const target = restartTarget() || 'the selected system';
+  if (guest.guest_os === 'win311') return `RetroBoot asks Program Manager to exit Windows (File → Exit Windows), then starts ${target}.`;
+  if (guest.guest_os === 'win95') return `RetroBoot requests Start → Shut Down, then starts ${target}.`;
+  if (guest.guest_os === 'win98') return `RetroBoot sends Windows a power request, then starts ${target}.`;
+  if (guest.guest_os?.startsWith('macosx-')) return `RetroBoot requests Shut Down from the Apple menu, then starts ${target}.`;
+  if (isMac()) return `RetroBoot requests a restart from the Special menu, then starts ${target}.`;
+  return `RetroBoot requests a clean restart using ${target}.`;
 }
 
 export function isWinFamily(family) {

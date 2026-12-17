@@ -9,7 +9,7 @@ import { menubar, win98Taskbar } from './menubar.js';
 import { loadPlatinum, pixelPref, setPixelPref, autoScale, scaleExact } from './platinum.js';
 import { hw, formFactor } from './words.js';
 import { lifecycle, lifecycleAvailability, hostPower, collectEvidence, sendCtrlAltDelete } from './actions.js';
-import { syncThemeFromSession, onThemeChange, onWin98Bundle, isWinTheme, osName } from './theme.js';
+import { syncThemeFromSession, onThemeChange, onWin98Bundle, isWinTheme, isWindows, osName, startName, syncThemeFromStatus } from './theme.js';
 import { mountTray } from './jobs.js';
 import { mountChangesBar, mountConfirmBanner, discardDraft } from './settings.js';
 import * as pair from './pages/pair.js';
@@ -72,6 +72,7 @@ function signedOut(message) {
   if (shell) shell.destroy();
   shell = null;
   store.status = null;
+  syncThemeFromStatus(null);
   store.settings = null;
   store.session = null;
   for (const d of document.querySelectorAll('dialog[open]')) d.close();
@@ -147,7 +148,7 @@ function aboutRetroBoot() {
 function viewSizeItems() {
   const pref = pixelPref();
   const auto = autoScale();
-  const pxUnit = isWinTheme() ? 'Windows' : 'Mac';
+  const pxUnit = 'interface';
   return [
     { label: `Browser Pixel Size: Automatic (${auto}×)`, checked: pref === 'auto' || !scaleExact(Number(pref)), onSelect: () => setPixelPref('auto') },
     'separator',
@@ -160,7 +161,7 @@ function guestMenuItems() {
   const a = lifecycleAvailability(store.status);
   const os = osName();
   const items = [
-    { label: `Start ${os}`, onSelect: () => lifecycle('start'), disabled: !a.canStart },
+    { label: `Start ${startName()}`, onSelect: () => lifecycle('start'), disabled: !a.canStart },
     { label: isWinTheme() ? `Restart ${os}` : 'Restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
     { label: isWinTheme() ? `Shut Down ${os}…` : 'Shut Down…', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
     'separator',
@@ -268,16 +269,16 @@ function buildShell() {
       getGuestItems: () => {
         const a = lifecycleAvailability(store.status);
         return [
-          { label: 'Start Windows', icon: 'start', onSelect: () => lifecycle('start'), disabled: !a.canStart },
-          { label: 'Restart Windows', icon: 'restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
-          { label: 'Shut Down Windows…', icon: 'power', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
+          { label: `Start ${startName()}`, icon: 'start', onSelect: () => lifecycle('start'), disabled: !a.canStart },
+          { label: `Restart ${osName()}`, icon: 'restart', onSelect: () => lifecycle('restart'), disabled: !a.canRestart },
+          { label: `Shut Down ${osName()}…`, icon: 'power', onSelect: () => lifecycle('shutdown'), disabled: !a.canShutdown },
           'separator',
           { label: 'Recovery & Force Actions…', icon: 'recovery', href: '#/recovery' },
         ];
       },
       getHostItems: hostPowerMenuItems,
       onAbout: aboutRetroBoot,
-      onSendCad: () => sendCtrlAltDelete(),
+      onSendCad: isWindows() ? sendCtrlAltDelete : null,
       canSendCad: () => lifecycleAvailability(store.status).on,
       onCollectEvidence: () => collectEvidence(),
     })
@@ -314,13 +315,26 @@ function buildShell() {
         s && s.host && s.host.version ? h('span', { class: 'muted' }, `RetroBoot ${s.host.version}`) : null,
       ].filter(Boolean),
     );
-    if (taskbar) taskbar.setStatus({ word: info.word, tone: info.tone, reachable: isReachable() });
+    if (taskbar) taskbar.setStatus({ os: osName(), word: info.word, tone: info.tone, reachable: isReachable() });
     if (activeWin && activeWin.setStatus) {
       const mLabel = (s && s.guest && (s.guest.machine_label || s.guest.label)) || '';
       const side = [hn ? `${hn}.local` : '', mLabel].filter(Boolean).join(' · ');
       activeWin.setStatus(`${osName()}: ${info.word}`, side);
     }
   };
+  let seenForm = formFactor();
+  let seenPrint = printKey(store.status);
+  cleanups.push(subscribe('status', (s) => {
+    if (formFactor() !== seenForm) {
+      seenForm = formFactor();
+      rerender();
+    }
+    const pk = printKey(s);
+    if (pk && pk !== seenPrint) {
+      seenPrint = pk;
+      notifyPrintedPdf(s.printed_pdf);
+    }
+  }));
   cleanups.push(subscribe('status', updateHeader));
   cleanups.push(subscribe('settings', syncDeveloperNav));
   updateHeader();
@@ -454,22 +468,7 @@ async function startApp() {
   // Pages say "the laptop" or "the computer" (words.js): wait briefly for the first status.
   await Promise.race([refreshStatus().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   if (!shell) return;   // signed out meanwhile
-  let seenForm = formFactor();
-  let seenPrint = printKey(store.status);
   route();
-  const offForm = subscribe('status', (s) => {
-    if (formFactor() !== seenForm) {
-      seenForm = formFactor();
-      rerender();
-    }
-    const pk = printKey(s);
-    if (pk && pk !== seenPrint) {
-      seenPrint = pk;
-      notifyPrintedPdf(s.printed_pdf);
-    }
-  });
-  const destroy = shell.destroy;
-  shell.destroy = () => (offForm(), destroy());
   refreshSettings().catch(() => {});
   startPolling();
 }
@@ -504,7 +503,7 @@ function showPowerScreen({ action, bootId, heading, text: customText }) {
   const statusLine = h('p', { class: 'muted small', 'aria-live': 'polite' }, off ? 'You can close this page.' : 'Waiting for RetroBoot to come back…');
   const os = osName();
   const text = customText || (off
-    ? [`${os} has shut down and ${hw().the} is turning off.`, `To use it again, press ${hw().its} power button. ${os} starts by itself, and this page works again once RetroBoot is on.`]
+    ? [`${os} has shut down and ${hw().the} is turning off.`, `To use it again, press ${hw().its} power button. This page works again once RetroBoot is on.`]
     : [`${os} has shut down and ${hw().the} is restarting.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.']);
   const el = h(
     'div',

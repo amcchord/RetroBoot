@@ -7,7 +7,7 @@ import { confirm, dialog, toast } from './ui.js';
 import { track, lifecycleJob, forceOrPowerJob, activeJobs, labelFor, jobOutcome, doneMessage } from './jobs.js';
 import { refreshStatus, refreshSettings, pollFast, store, emit } from './store.js';
 import { hw } from './words.js';
-import { osName, osMenuPhrase, osRestartMenuPhrase } from './theme.js';
+import { osName, osMenuPhrase, restartDescription, restartTarget, startName } from './theme.js';
 
 const saveNote = () => `Applications can ask to save open documents; answer those questions on ${hw().the}.`;
 
@@ -15,7 +15,7 @@ const COPY = {
   restart: {
     get title() { return `Restart ${osName()}?`; },
     get message() {
-      return [`${osName()} is asked to restart, the same as choosing ${osRestartMenuPhrase()}. ${saveNote()}`];
+      return [`${restartDescription()} ${saveNote()}`];
     },
     confirmLabel: 'Restart',
     icon: 'caution',
@@ -33,8 +33,8 @@ const COPY = {
     get message() {
       const os = osName();
       return [
-        `This stops ${os} immediately, like pulling the power cord, and then starts it again.`,
-        `Unsaved work in every application is lost. The startup disk may be checked for errors when ${os} starts.`,
+        `This stops ${os} immediately, like pulling the power cord, and then starts ${restartTarget() || 'the selected system'}.`,
+        `Unsaved work in every application is lost. The startup disk may be checked for errors at startup.`,
         `Use this only when ${os} is frozen and a normal restart has not worked.`,
       ];
     },
@@ -64,14 +64,14 @@ function doneText(action) {
   const os = osName();
   return {
     start: `${os} is running.`,
-    restart: `${os} restarted.`,
+    restart: 'Restart completed.',
     shutdown: `${os} shut down cleanly. RetroBoot is still on.`,
-    'force-restart': `${os} was force-restarted.`,
+    'force-restart': 'Force restart completed.',
     'force-stop': `${os} was stopped. RetroBoot is still on.`,
   }[action] || 'Done.';
 }
 
-const staysOn = () => `RetroBoot stays on, so you can start ${osName()} again from this page or ${hw().the}.`;
+const staysOn = () => `RetroBoot stays on, so you can start ${startName()} from this page or ${hw().the}.`;
 const turnsOff = () => `When ${osName()} has shut down, ${hw().the} turns off. To use it again, press its power button; this page can’t turn it back on.`;
 
 const ON_STATES = ['running', 'starting', 'stopping', 'restarting'];
@@ -138,6 +138,8 @@ export async function lifecycle(action, { skipConfirm = false } = {}) {
     return null;
   }
   let body = {};
+  const session = store.status?.guest?.session;
+  const target = store.status?.next_start?.machine;
   if (!skipConfirm && action !== 'start') {
     if (action === 'shutdown') {
       const choice = await shutdownDialog();
@@ -147,6 +149,10 @@ export async function lifecycle(action, { skipConfirm = false } = {}) {
       const c = COPY[action];
       const ok = await confirm({ title: c.title, message: c.message, confirmLabel: c.confirmLabel, icon: c.icon, danger: !!c.danger, acknowledge: c.acknowledge });
       if (!ok) return null;
+    }
+    if (session !== store.status?.guest?.session || target !== store.status?.next_start?.machine) {
+      toast('The session or startup disk changed. Check Overview and try again.', { level: 'info' });
+      return null;
     }
   }
   const bootId = store.status && store.status.host && store.status.host.boot_id;

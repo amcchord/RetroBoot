@@ -5,10 +5,14 @@ import { api, friendlyMessage } from './api.js';
 import { h, fmtTime, stamp, downloadBlob } from './util.js';
 import { button, dialog } from './ui.js';
 import { lineIcon } from './icons.js';
+import { osName, isWindows } from './theme.js';
 import { hw } from './words.js';
 
 const WHAT_TEXT = {
-  guest: { name: 'Mac OS screen', alt: 'Mac OS screen' },
+  get guest() {
+    const name = `${osName()} screen`;
+    return { name, alt: name };
+  },
   get composed() {
     return { name: hw().screenLower, alt: `What the ${hw().display} shows` };
   },
@@ -102,7 +106,7 @@ export function liveScreen({ what = 'guest', interval = 2000, placeholder = () =
         if (prev) setTimeout(() => URL.revokeObjectURL(prev), 1000);
       } catch (err) {
         lastError = err;
-        if (!url || err.code === 'guest-not-running') showPlaceholder(err.code === 'guest-not-running' ? "Mac OS isn't running, so there's no Mac OS screen to show." : `Couldn't capture the screen. ${friendlyMessage(err)}`);
+        if (!url || err.code === 'guest-not-running') showPlaceholder(err.code === 'guest-not-running' ? `${osName()} isn't running. There is no screen to show.` : `Couldn't capture the screen. ${friendlyMessage(err)}`);
       } finally {
         inflight = null;
         updateStatus();
@@ -145,7 +149,7 @@ export function liveScreen({ what = 'guest', interval = 2000, placeholder = () =
     big.addEventListener('load', () => wholeHeight(big));
     dialog({
       title: WHAT_TEXT[what].name,
-      icon: what === 'guest' ? 'mac' : 'display',
+      icon: what === 'guest' ? (isWindows() ? 'winpc' : 'machine') : 'display',
       content: h('div', { class: 'screen-large-wrap' }, big),
       wide: true,
       buttons: [
@@ -158,7 +162,7 @@ export function liveScreen({ what = 'guest', interval = 2000, placeholder = () =
   });
 
   function download() {
-    if (blob) downloadBlob(blob, `retroboot-${what === 'guest' ? 'macos' : 'display'}-screen-${stamp(capturedAt || new Date())}.png`);
+    if (blob) downloadBlob(blob, `retroboot-${what === 'guest' ? osName().replace(' ', '').toLowerCase() : 'display'}-screen-${stamp(capturedAt || new Date())}.png`);
   }
 
   // First capture straight away (even when paused / manual).

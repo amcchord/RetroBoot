@@ -5,21 +5,21 @@ import { h } from './util.js';
 import { button, progressBar } from './ui.js';
 import { pixelIcon } from './icons.js';
 import { emit, subscribe } from './store.js';
-import { osName, isWinTheme } from './theme.js';
+import { osName, startName } from './theme.js';
 
 export const KIND_LABELS = {
-  'guest.start': 'Starting Mac OS',
-  'guest.restart': 'Restarting Mac OS',
-  'guest.shutdown': 'Shutting down Mac OS',
-  'guest.force-stop': 'Force shutting down Mac OS',
-  'guest.force-restart': 'Force restarting Mac OS',
+  'guest.start': 'Starting system',
+  'guest.restart': 'Restarting system',
+  'guest.shutdown': 'Shutting down system',
+  'guest.force-stop': 'Force shutting down system',
+  'guest.force-restart': 'Force restarting system',
   'host.poweroff': 'Turning off RetroBoot',
   'host.reboot': 'Restarting RetroBoot',
   'settings.apply': 'Applying settings',
   'machines.select': 'Choosing the startup machine',
   'guest.cd-start': 'Starting up from a CD',
   'machines.import': 'Importing a machine',
-  'machines.remove': 'Removing a Mac',
+  'machines.remove': 'Removing a machine',
   'checkpoint.create': 'Creating a checkpoint',
   'checkpoint.restore': 'Restoring a checkpoint',
   'graphics.install': 'Installing ATI graphics software',
@@ -27,7 +27,7 @@ export const KIND_LABELS = {
   'wifi.scan': 'Scanning for Wi-Fi networks',
   'wifi.connect': 'Joining a Wi-Fi network',
   'installer.install': 'Installing RetroBoot',
-  'installer.downloads': 'Installing Macs',
+  'installer.downloads': 'Installing systems',
   'installer.signin': 'Signing in to RetroBoot downloads',
   'update.install': 'Installing an update',
   'update.check': 'Checking for updates',
@@ -47,12 +47,11 @@ export function labelFor(job) {
   if (!job) return 'Working';
   const os = osName();
   const dynamic = {
-    'guest.start': `Starting ${os}`,
+    'guest.start': `Starting ${startName()}`,
     'guest.restart': `Restarting ${os}`,
     'guest.shutdown': `Shutting down ${os}`,
     'guest.force-stop': `Force shutting down ${os}`,
     'guest.force-restart': `Force restarting ${os}`,
-    'machines.remove': isWinTheme() ? 'Removing a Windows PC' : 'Removing a Mac',
   };
   return dynamic[job.kind] || KIND_LABELS[job.kind] || job.label || 'Working';
 }
@@ -88,7 +87,7 @@ export function activeJobs(prefix) {
   return [...entries.values()].filter((e) => isActive(e.job) && (!prefix || String(e.job.kind || '').startsWith(prefix))).map((e) => e.job);
 }
 
-/** The running job that owns Mac OS's lifecycle, if any (guest.* or a host power request). */
+/** The running job that owns system's lifecycle, if any (guest.* or a host power request). */
 export function lifecycleJob() {
   return activeJobs('guest.')[0] || activeJobs('host.')[0] || null;
 }

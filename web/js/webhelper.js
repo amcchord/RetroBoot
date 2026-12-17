@@ -36,11 +36,10 @@ function statusLine(wp) {
     if (c.downloads) parts.push(plural(c.downloads, 'download', 'downloads'));
     if (c.bypassed) parts.push(plural(c.bypassed, 'whitelisted site passed through', 'whitelisted sites passed through'));
     const os = osName();
-    const poss = os === 'Windows' ? "Windows'" : "Mac OS's";
     text = parts.length
-      ? `${poss} browsers open today's web through RetroBoot: ${parts.join(', ')} so far.`
-      : `${poss} browsers open today's web, including secure sites, through RetroBoot.`;
-    if (wp.intercepting === false) text = `Running, but ${poss.toLowerCase().replace(/^mac os/, 'Mac OS').replace(/^windows/, 'Windows')} web traffic is not reaching it. Turn it off and on again.`;
+      ? `Browsers in ${os} open today's web through RetroBoot: ${parts.join(', ')} so far.`
+      : `Browsers in ${os} open today's web, including secure sites, through RetroBoot.`;
+    if (wp.intercepting === false) text = `Running, but web traffic from ${os} is not reaching it. Turn it off and on again.`;
   } else if (wp.state === 'off') {
     text = `${osName()} connects to web sites directly. Most of today’s sites won’t open in its browsers.`;
   } else if (wp.state === 'failed') {
@@ -90,7 +89,7 @@ async function editEntry(entry) {
   const choice = await dialog({
     title: entry ? 'Change Redirect' : 'Add Redirect',
     icon: 'note',
-    message: ['When Mac OS’s browser opens the old site, the Modern Web Helper sends it to the new address instead.'],
+    message: ['When the browser opens the old site, the Modern Web Helper sends it to the new address instead.'],
     content,
     buttons: [
       { label: 'Cancel', value: 'cancel' },
@@ -168,7 +167,7 @@ export function webHelperExtras() {
     { class: 'disclosure rd-details' },
     h('summary', null, 'Home page redirects ', countEl),
     h('div', { class: 'subsection' },
-      h('p', { class: 'muted small' }, 'Old start and search pages built into Mac OS, Internet Explorer and Netscape, and where they open now. Changes apply when you click Apply.'),
+      h('p', { class: 'muted small' }, 'Old start and search pages built into older browsers, and where they open now. Changes apply when you click Apply.'),
       listEl,
       h('div', { class: 'tag-row' },
         button('Add…', { className: 'btn-small', onClick: () => add() }),

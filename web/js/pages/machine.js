@@ -7,7 +7,7 @@ import { settingsPanels, startupFamily, currentValue } from '../settings.js';
 import { formatValue, machineFamily, FAMILY_TEXT } from '../schema.js';
 import { isG5CompatibleOsx, openRomModal } from '../roms.js';
 import { lifecycleAvailability, sendCtrlAltDelete } from '../actions.js';
-import { isWinTheme, isWinFamily } from '../theme.js';
+import { isWindows, isWinFamily, osName } from '../theme.js';
 
 export const meta = { title: 'Machine & Startup', icon: 'machine' };
 
@@ -20,8 +20,13 @@ function summary(machineSettingsCache) {
     return def ? [label || def.label, formatValue(def, m.applied[key])] : null;
   };
   const g = (s && s.guest) || {};
-  const fam = g.family || machineFamily(m.defs, m.applied['machine.active']);
-  const appliedId = m.applied['machine.active'];
+  if (!g.state) return loading();
+  if (['stopped', 'failed'].includes(g.state)) {
+    return kv([['Running now', 'None'], ['Next startup', s.next_start?.machine_name]]);
+  }
+  const fam = g.family;
+  const appliedId = g.machine || m.applied['machine.active'];
+  if (!fam) return kv([['Machine', g.machine_name || 'Unknown']]);
   const appliedMachine = m.defs.get('machine.active')?.choices?.find((c) => c.value === appliedId);
   const cachedSettings = (appliedId && machineSettingsCache.get(appliedId)) || appliedMachine?.settings || {};
   const osx = (appliedMachine?.guest_os || '').startsWith('macosx-');
@@ -81,11 +86,12 @@ function summary(machineSettingsCache) {
   rows = rows.filter(Boolean);
   return [
     kv([
-      ['Running now', g.machine_name || g.system || formatValue(m.defs.get('machine.active'), m.applied['machine.active'])],
+      [g.state === 'starting' ? 'Starting' : 'Running now', g.machine_name || g.system || 'Unknown'],
+      s.next_start?.machine && s.next_start.machine !== appliedId ? ['Next startup', s.next_start.machine_name] : null,
       g.system && g.system !== g.machine_name ? ['System', g.system] : null,
       ...rows,
     ]),
-    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. ', isWinTheme() ? 'Disks, extra drives, CDs, and Windows installers are on ' : 'Disks, extra drives, CDs, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
+    h('p', { class: 'muted small' }, 'These are the values in use now. Changes to the machine take effect on restart. ', isWindows() ? 'Disks, extra drives, CDs, and Windows installers are on ' : 'Disks, extra drives, CDs, Pippin games, and ROMs are on ', h('a', { href: '#/storage' }, 'Storage & Media'), '.'),
   ];
 }
 
@@ -116,7 +122,7 @@ export function render() {
       const res = await patch(`/api/v1/machines/${encodeURIComponent(machineId)}/settings`, changes);
       if (res && res.settings) machineSettingsCache.set(machineId, res.settings);
       const fam = machineFamily(store.settings?.defs, machineId);
-      const kindWord = isWinFamily(fam) || isWinTheme() ? 'Windows PC' : 'Mac';
+      const kindWord = isWinFamily(fam) ? 'Windows PC' : osName({ family: fam }) === 'Mac OS' ? 'Mac' : 'machine';
       toast(`${label} saved. Changes take effect the next time this ${kindWord} starts.`, { level: 'ok', timeout: 7000 });
       await Promise.all([refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
@@ -159,13 +165,13 @@ export function render() {
                 el,
                 h('p', { class: 'muted small' }, `Hardware: ${FAMILY_TEXT.winpc.machine} (${FAMILY_TEXT.winpc.cpu}). Automatic memory picks the safest RAM size for this Windows version and host hardware.`),
                 h('div', { class: 'row-actions' },
-                  button('Send Ctrl+Alt+Delete to Windows', {
+                  isWindows() && avail.on ? button('Send Ctrl+Alt+Delete to Windows', {
                     icon: 'recovery',
                     className: 'btn-small',
                     focusKey: 'machine-send-cad',
-                    disabled: !avail.on || avail.busy,
+                    disabled: avail.busy,
                     onClick: () => sendCtrlAltDelete(),
-                  }),
+                  }) : null,
                   h('a', { class: 'btn btn-small', href: '#/display' }, '3dfx Voodoo2 Graphics…'),
                 ),
               );
@@ -321,16 +327,14 @@ export function render() {
     pageHeader(
       'machine',
       'Machine & Startup',
-      isWinTheme()
-        ? 'The emulated Windows PC, Mac, or Apple Pippin that runs at startup, and what happens when RetroBoot powers on.'
-        : 'The emulated Mac or Apple Pippin console that runs at startup, and what happens when RetroBoot powers on.',
+      'Choose which machine starts when RetroBoot turns on.',
     ),
-    h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: isWinTheme() ? 'winpc' : 'mac' }, sumEl))),
+    h('div', { class: 'two-col' }, h('div', { class: 'col' }, panels.el), h('div', { class: 'col' }, win({ title: 'In Use Now', icon: isWindows() ? 'winpc' : 'mac' }, sumEl))),
   );
   refreshSummary = () => {
     const m = store.settings;
     const s = store.status;
-    const appliedId = m?.applied?.['machine.active'];
+    const appliedId = s?.guest?.machine || m?.applied?.['machine.active'];
     const fam = s?.guest?.family || (m ? machineFamily(m.defs, appliedId) : null);
     if (appliedId && (fam === 'oldworld-ppc' || fam === 'compact68k')) {
       ensureMachineSettings(appliedId, () => refreshSummary());

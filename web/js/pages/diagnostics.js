@@ -14,7 +14,7 @@ export const meta = { title: 'Diagnostics', icon: 'diagnostics' };
 const SOURCES = [
   { id: 'hostd', label: 'RetroBoot service' },
   { id: 'lifecycle', label: 'Startup and shutdown events' },
-  { id: 'guest', label: `${osName()} serial console` },
+  { id: 'guest', get label() { return `${osName()} serial console`; } },
   { id: 'launcher', label: 'Emulator' },
   { id: 'presenter', label: 'Display' },
   { id: 'kernel', label: 'Host kernel' },

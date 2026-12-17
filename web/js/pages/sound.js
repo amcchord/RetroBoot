@@ -4,7 +4,7 @@ import { pageHeader, notice, button, toast } from '../ui.js';
 import { store, subscribe } from '../store.js';
 import { settingsPanels, currentValue } from '../settings.js';
 import { hw } from '../words.js';
-import { osName, isWinTheme } from '../theme.js';
+import { osName, isWindows } from '../theme.js';
 
 export const meta = { title: 'Sound', icon: 'sound' };
 
@@ -73,7 +73,7 @@ export function render() {
       extras: {
         Sound: () => {
           testBtn = button('Test Sound', { icon: 'play', className: 'btn-small', focusKey: 'sound-test', onClick: testSound });
-          const row = h('div', { class: 'row-actions' }, testBtn, h('span', { class: 'muted small' }, `Plays ${isWinTheme() ? "a test tone" : "the selected startup chime"} through ${hw().sound}.`));
+          const row = h('div', { class: 'row-actions' }, testBtn, h('span', { class: 'muted small' }, `Plays ${isWindows() ? "a test tone" : "the selected startup chime"} through ${hw().sound}.`));
           syncTestBtn();
           return { el: row, update: syncTestBtn };
         },
@@ -93,8 +93,7 @@ export function render() {
     const m = store.settings;
     const cap = m && (m.capabilities.get('audio_output') || m.capabilities.get('audio'));
     game.replaceChildren();
-    const active = m?.defs.get('machine.active')?.choices?.find((c) => c.value === m.applied['machine.active']);
-    if (active?.guest_os === 'win98') {
+    if (m && store.status?.guest?.guest_os === 'win98') {
       const sharing = m.applied['share.enabled'] !== false;
       game.append(notice({
         title: 'LEGO Island sound',

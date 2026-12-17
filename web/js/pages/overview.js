@@ -5,7 +5,7 @@ import { store, subscribe } from '../store.js';
 import { liveScreen } from '../screen.js';
 import { lifecycle, lifecycleAvailability, collectEvidence, evidenceNote, hostPower } from '../actions.js';
 import { hw } from '../words.js';
-import { isWinTheme, osName, osMenuPhrase } from '../theme.js';
+import { isWinTheme, isWindows, osName, osMenuPhrase, startName, restartTarget } from '../theme.js';
 
 export const meta = { title: 'Overview', icon: 'mac' };
 
@@ -53,7 +53,7 @@ function stateBlock(status) {
     : g.since
       ? `Since ${fmtShortTime(g.since)} (${dur(g.since)})`
       : null;
-  const heroIcon = (g.family === 'winpc' || isWinTheme()) ? 'winpc' : g.family === 'pippin' ? 'pippin' : g.family === 'powermac-g5' ? 'powermac_g5' : 'mac';
+  const heroIcon = isWindows() ? 'winpc' : g.family === 'pippin' ? 'pippin' : g.family === 'powermac-g5' ? 'powermac_g5' : 'mac';
   const os = osName();
   const parts = [
     h(
@@ -94,6 +94,7 @@ function quickActions(status) {
   const busyLine = a.busy ? h('p', { class: 'busy-line', role: 'status' }, h('span', { class: 'spinner spinner-small', 'aria-hidden': 'true' }), `${a.busyLabel || guestStateInfo(status).word}…`) : null;
   const evidence = button('Collect Evidence', { icon: 'box', onClick: () => collectEvidence(), focusKey: 'qa-evidence' });
   if (g.state === 'stopped' || g.state === 'failed') {
+    const os = startName();
     // Guest OS is shut down and RetroBoot is still on: starting it again is the main thing to offer.
     return [
       busyLine,
@@ -101,7 +102,7 @@ function quickActions(status) {
         'div',
         { class: 'start-cta' },
         button(`Start ${os}`, { variant: 'default', icon: 'power', className: 'btn-large', onClick: () => lifecycle('start'), disabled: !a.canStart, focusKey: 'qa-start' }),
-        h('p', { class: 'muted small' }, g.state === 'failed' ? `RetroBoot tries to start ${os} again on ${hw().the}.` : `${os} starts on ${hw().the}, the same as when RetroBoot powers on.`),
+        h('p', { class: 'muted small' }, `${restartTarget() || os} will start on ${hw().the}.`),
       ),
       h('div', { class: 'button-stack' }, button('Turn Off RetroBoot…', { icon: 'power', onClick: () => hostPower('poweroff'), disabled: !a.canPower, focusKey: 'qa-poweroff' }), evidence),
       h('p', { class: 'muted small' }, `Turn Off RetroBoot turns off ${hw().the}; press its power button to turn it on again. `, h('a', { href: '#/recovery' }, 'Restart RetroBoot and other options'), '.'),
@@ -116,7 +117,7 @@ function quickActions(status) {
       button(`Shut Down ${os}…`, { icon: 'power', onClick: () => lifecycle('shutdown'), disabled: !a.canShutdown, focusKey: 'qa-shutdown' }),
       evidence,
     ),
-    h('p', { class: 'muted small' }, `Restart and Shut Down ask ${os} to finish cleanly, like ${osMenuPhrase()}. `, h('a', { href: '#/recovery' }, 'Force options, Turn Off RetroBoot and recovery'), '.'),
+    h('p', { class: 'muted small' }, `${os === 'System' ? 'Save your work before shutting down.' : `To shut down in ${os}, choose ${osMenuPhrase()}.`}${restartTarget() ? ` The next startup uses ${restartTarget()}.` : ''} `, h('a', { href: '#/recovery' }, 'Force options, Turn Off RetroBoot and recovery'), '.'),
   ];
 }
 
@@ -188,9 +189,9 @@ export function render() {
         if (!s) return 'Waiting for RetroBoot…';
         const g = s.guest || {};
         const os = osName();
-        if (g.state === 'stopped') return `${os} is shut down. Start it to see its screen here.`;
+        if (g.state === 'stopped') return `${os} is shut down. Start ${startName()} to see its screen here.`;
         if (g.state === 'failed') return `${os} isn't running.`;
-        if (g.state === 'starting' && !g.content) return `${os} is starting. Its screen appears once it draws the startup screen.`;
+        if (g.state === 'starting' && !g.content) return `${os} is starting. Waiting for video.`;
         return null;
       },
       stale: () => {
@@ -201,7 +202,7 @@ export function render() {
   );
 
   const os = osName();
-  const winIcon = isWinTheme() ? 'winpc' : 'mac';
+  const winIcon = isWindows() ? 'winpc' : 'mac';
   const el = h(
     'div',
     { class: 'page page-overview' },
@@ -226,11 +227,11 @@ export function render() {
     const s = store.status;
     if (!s) return;
     const g = s.guest || {};
-    // The Mac OS window already explains an unresponsive guest; skip hostd's duplicate notice.
+    // The status window already explains an unresponsive guest; skip hostd's duplicate notice.
     const notices = (s.notices || []).filter((n) => !(n.id === 'guest-unresponsive' && g.state === 'running' && g.responsive === false));
     patch('notices', noticesEl, JSON.stringify(notices), () => notices.map((n) => notice({ level: n.level || 'info', message: n.message })));
     patch('state', stateEl, JSON.stringify([g.state, g.responsive, g.content, g.detail, g.since, g.evidence_id, g.machine_name, g.unresponsive_since, g.last_exit, Math.floor(Date.now() / 60000)]), () => stateBlock(s));
-    patch('actions', actionsEl, JSON.stringify([g.state, g.responsive, lifecycleAvailability(s)]), () => quickActions(s).filter(Boolean));
+    patch('actions', actionsEl, JSON.stringify([g.state, g.responsive, s.next_start, lifecycleAvailability(s)]), () => quickActions(s).filter(Boolean));
     patch('tl', tlEl, JSON.stringify([s.boot, Math.floor(Date.now() / 60000)]), () => timeline(s));
     patch('host', hostEl, JSON.stringify([s.host && { ...s.host, uptime_s: Math.floor((s.host.uptime_s || 0) / 60) }, s.display]), () => hostBlock(s));
     screen.poke();

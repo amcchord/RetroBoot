@@ -227,7 +227,7 @@ export function win98Taskbar({
   const statusText = h('span', {}, '…');
   const trayStatus = h(
     'a',
-    { class: 'win98-tray-status', href: '#/overview', title: 'Windows status' },
+    { class: 'win98-tray-status', href: '#/overview', title: 'System status' },
     statusLed,
     statusText,
   );
@@ -495,12 +495,13 @@ export function win98Taskbar({
     traySound.innerHTML = pixelIcon('sound', 16);
   };
 
-  bar.setStatus = ({ word, tone, reachable }) => {
+  bar.setStatus = ({ os, word, tone, reachable }) => {
     const nextLed = led(tone || 'off');
     statusLed.replaceWith(nextLed);
     statusLed = nextLed;
     statusText.textContent = word || '…';
-    trayStatus.setAttribute('aria-label', reachable ? `Windows: ${word}` : 'Not connected to RetroBoot');
+    trayStatus.title = `${os} status`;
+    trayStatus.setAttribute('aria-label', reachable ? `${os}: ${word}` : 'Not connected to RetroBoot');
   };
 
   bar.refreshIcons = () => {

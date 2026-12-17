@@ -30,8 +30,8 @@ const FRIENDLY = {
   'origin-not-allowed': "RetroBoot refused a request that didn't come from its own page.",
   'stale-revision': 'Settings were changed elsewhere since this page loaded them.',
   'capability-missing': "This RetroBoot doesn't have the hardware for that.",
-  'guest-not-running': "Mac OS isn't running.",
-  'guest-unresponsive': "Mac OS isn't responding.",
+  'guest-not-running': "No system is running.",
+  'guest-unresponsive': "The system isn't responding.",
   'too-many-attempts': 'Too many attempts. Wait a little, then try again.',
 };
 

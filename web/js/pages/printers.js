@@ -4,18 +4,18 @@ import { win, kv, button, badge, pageHeader, notice, loading, errorState, emptyS
 import { pixelIcon } from '../icons.js';
 import { store, subscribe, refreshSettings, refreshStatus } from '../store.js';
 import { currentValue, setDraft, onDraftChange } from '../settings.js';
-import { isWinTheme, osName } from '../theme.js';
+import { isWindows, isMac, shortName, osName } from '../theme.js';
 
 export const meta = { title: 'Printers', icon: 'printer' };
 
 const DEFAULT_PORTS = { ipp: '631', ipps: '631', socket: '9100', lpd: '515' };
 const DEFAULT_PATHS = { ipp: '/ipp/print', ipps: '/ipp/print', lpd: 'auto', socket: '' };
 const SOURCE_LABELS = {
-  lpd: 'Mac OS LPD',
-  ipp: 'Mac OS IPP',
-  raw: 'Mac OS JetDirect',
-  socket: 'Mac OS JetDirect',
-  jetdirect: 'Mac OS JetDirect',
+  lpd: 'LPD',
+  ipp: 'IPP',
+  raw: 'JetDirect',
+  socket: 'JetDirect',
+  jetdirect: 'JetDirect',
   test: 'Test Page',
 };
 
@@ -68,8 +68,8 @@ export function render() {
       h(
         'div',
         { class: 'col' },
-        win({ title: `${isWinTheme() ? 'Windows' : 'Mac'} Printer Output`, icon: 'printer' }, outputEl),
-        win({ title: 'Configured Linux Printers', icon: 'printer' }, configuredEl),
+        win({ title: `${shortName()} Printer Output`, icon: 'printer' }, outputEl),
+        win({ title: 'Configured Printers', icon: 'printer' }, configuredEl),
       ),
       h(
         'div',
@@ -215,7 +215,7 @@ export function render() {
       h(
         'div',
         { class: 'row-actions' },
-        button(testingTarget === testQueue ? 'Printing Test…' : `Test ${isWinTheme() ? 'Windows' : 'Mac'} Printer`, {
+        button(testingTarget === testQueue ? 'Printing Test…' : `Test ${shortName()} Printer`, {
           icon: 'printer',
           className: 'btn-small',
           busy: testingTarget === testQueue,
@@ -228,7 +228,7 @@ export function render() {
         'div',
         { class: 'printer-toggles' },
         settingToggle('printer.keep_pdf', 'Also save a PDF copy in RetroBoot Share', v.keep_pdf),
-        !isWinTheme()
+        isMac()
           ? settingToggle(
               'printer.mac_auto_setup',
               'Auto-configure Mac OS 9 Desktop Printer',
@@ -242,16 +242,18 @@ export function render() {
         { class: 'subsection' },
         h('h4', { class: 'sub-title' }, `How to print from ${osName()}`),
         h('p', { class: 'muted small' }, enabled
-          ? (isWinTheme()
-            ? `Windows 98 SE comes pre-configured with “RetroBoot Print to PDF” (${guestIp}:${rawPort}, port RBTCP:) as the default printer — just choose File → Print. Windows 95 and 3.11 users can add a PostScript / AppSocket printer at ${guestIp}:${rawPort}.`
+          ? (!isMac() && !isWindows() ? 'Use the printer settings in your system.' : isWindows()
+            ? (store.status?.guest?.guest_os === 'win98'
+              ? 'Choose File → Print. On prepared Windows 98 SE disks, select “RetroBoot Print to PDF”.'
+              : 'Check the printer list in Windows. If no printer is configured, use the manual settings below.')
             : 'Mac OS 9 starts with “RetroBoot Printer” (Color LaserWriter 12/600 PS) already selected — just choose File → Print. AppleTalk stays off so startup stays fast.')
           : `Turn on “Enable printing” above to print from ${osName()} to PDF or a configured printer.`),
-        enabled && !isWinTheme() ? h('p', { class: 'muted small' }, `Mac OS X: Printer Setup Utility → Add → IP Printer → HP JetDirect - Socket (or IPP) at ${guestIp}, model Apple Color LaserWriter 12/600 PS.`) : null,
+        enabled && isMac() ? h('p', { class: 'muted small' }, `Mac OS X: Printer Setup Utility → Add → IP Printer → HP JetDirect - Socket (or IPP) at ${guestIp}, model Apple Color LaserWriter 12/600 PS.`) : null,
       ),
       h(
         'details',
         { class: 'disclosure' },
-        h('summary', null, isWinTheme() ? 'Manual setup addresses (AppSocket, LPD, IPP)' : 'Manual setup addresses & Desktop Printer Utility'),
+        h('summary', null, !isMac() ? 'Manual setup addresses (AppSocket, LPD, IPP)' : 'Manual setup addresses & Desktop Printer Utility'),
         h(
           'div',
           { class: 'disclosure-body' },
@@ -265,8 +267,8 @@ export function render() {
             ],
             'kv-compact',
           ),
-          h('p', { class: 'muted small' }, isWinTheme()
-            ? `If setting up manually in Windows 95 or 3.11: add a Local PostScript printer (for example Apple Color LaserWriter 12/600 PS) targeting AppSocket ${guestIp}:${rawPort} or LPD ${guestIp} (queue ${queue}).`
+          h('p', { class: 'muted small' }, !isMac() && !isWindows() ? 'Use the listed addresses for manual setup.' : isWindows()
+            ? `For manual setup, use a PostScript printer driver with AppSocket ${guestIp}:${rawPort} or LPD ${guestIp} (queue ${queue}).`
             : `If setting up manually in Mac OS 9: open Desktop Printer Utility → Printer (LPR), click Change under PostScript Printer Description (PPD) and pick LaserWriter Color 12/600 PS, then click Change under Internet Printer and enter ${guestIp} with queue ${queue}.`),
         ),
       ),
@@ -323,7 +325,7 @@ export function render() {
                     'div',
                     { class: 'row-actions' },
                     !isTarget
-                      ? button(`Use for ${isWinTheme() ? 'Windows' : 'Mac'}`, {
+                      ? button(`Use for ${shortName()}`, {
                           className: 'btn-small',
                           disabled: busy,
                           focusKey: `use-printer-${p.name}`,
@@ -350,7 +352,7 @@ export function render() {
               );
             }),
           )
-        : emptyState('No Linux printers configured yet. Find a nearby printer or add one by address.', 'printer'),
+        : emptyState('No printers configured yet. Find a nearby printer or add one by address.', 'printer'),
     );
   }
 
@@ -465,7 +467,7 @@ export function render() {
             ...jobs.map((j) => {
               const s = String(j.status || j.state || '').toLowerCase();
               const canCancel = ['active', 'pending', 'printing', 'processing', 'queued'].includes(s) && (j.id || j.job_id);
-              const src = SOURCE_LABELS[String(j.source || '').toLowerCase()] || j.source || osName();
+              const src = SOURCE_LABELS[String(j.source || '').toLowerCase()] || j.source || 'Unknown';
               const metaParts = [
                 j.timestamp ? relTime(j.timestamp) : j.date || null,
                 src,
@@ -520,7 +522,7 @@ export function render() {
     renderConfigured();
     try {
       await post('/api/v1/printers/enabled', { enabled: !!enabled });
-      toast(enabled ? `${isWinTheme() ? 'Windows' : 'Mac'} printing enabled.` : `${isWinTheme() ? 'Windows' : 'Mac'} printing turned off.`, { level: 'ok' });
+      toast(enabled ? `${shortName()} printing enabled.` : `${shortName()} printing turned off.`, { level: 'ok' });
       await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error' });

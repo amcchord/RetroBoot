@@ -8,7 +8,7 @@ import { FAMILY_TEXT } from '../schema.js';
 import { track, activeJobs, doneMessage } from '../jobs.js';
 import { lifecycle } from '../actions.js';
 import { openRomModal, openG5ImportModal, isG5CompatibleOsx, isX86Host } from '../roms.js';
-import { isWinTheme, isWinFamily, osName } from '../theme.js';
+import { isWindows, isWinFamily, osName } from '../theme.js';
 
 export const meta = { title: 'Storage & Media', icon: 'storage' };
 
@@ -221,9 +221,7 @@ export function render() {
     pageHeader(
       'storage',
       'Storage & Media',
-      isWinTheme()
-        ? 'Windows PCs, Mac OS machines, Apple Pippin consoles, checkpoints, and the shared volume.'
-        : 'Mac OS machines, Apple Pippin consoles and games, checkpoints, and the shared volume.',
+      'Windows PCs, Macs, Apple Pippin consoles, checkpoints and the shared volume.',
     ),
     h(
       'div',
@@ -749,7 +747,7 @@ export function render() {
       if (!mSet) throw new Error('Settings are not available yet.');
       const res = await patch('/api/v1/settings', { revision: mSet.revision, changes: { 'machine.active': m.id } });
       await post('/api/v1/settings/apply', { revision: res.revision, restart: false });
-      toast(`${m.name || 'Apple Pippin'} selected at startup. Restart Mac OS or Pippin to switch now.`, { level: 'ok', timeout: 8000 });
+      toast(`${m.name || 'Apple Pippin'} selected at startup. Restart to switch now.`, { level: 'ok', timeout: 8000 });
       await Promise.all([load(), refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
     } catch (err) {
       toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
@@ -976,7 +974,7 @@ export function render() {
           )
         : null;
 
-    const edOs = winMachine(m) ? 'Windows' : osName();
+    const edOs = osName(m);
     const info = extraDisks && extraDisks.machine === m.id ? extraDisks : null;
     const supported = info ? !!info.supported : supportsExtraDisks(m);
     const maxDisks = (info && info.max_disks) || m.max_extra_disks || 4;
@@ -1313,7 +1311,7 @@ export function render() {
         button('New Blank Disk…', { icon: 'plus', className: 'btn-small', focusKey: 'new-blank', onClick: () => newBlankDisk() }),
         hasWinBlank ? button('New Blank Windows PC Disk…', { icon: 'winpc', className: 'btn-small', focusKey: 'new-blank-winpc', onClick: () => newBlankDisk('winpc') }) : null,
       ),
-      h('p', { class: 'muted small' }, 'The startup machine is chosen in ', h('a', { href: '#/machine', onclick: (e) => (e.preventDefault(), goToSetting('machine.active')) }, 'Machine & Startup'), `. Changing it takes effect when ${osName()} restarts.`),
+      h('p', { class: 'muted small' }, 'The startup machine is chosen in ', h('a', { href: '#/machine', onclick: (e) => (e.preventDefault(), goToSetting('machine.active')) }, 'Machine & Startup'), `. Changes take effect at the next startup.`),
     );
   }
 
@@ -1463,7 +1461,7 @@ export function render() {
           existing ? badge(isActive ? 'Active' : 'Installed', 'ok') : null,
         ),
       ),
-      h('p', null, 'Turn RetroBoot into an Apple / Bandai Pippin game console with Archive.org or USB games. Switch between Mac OS and Pippin anytime.'),
+      h('p', null, 'Turn RetroBoot into an Apple / Bandai Pippin game console with Archive.org or USB games. Switch systems in Machine & Startup.'),
       h('p', { class: 'muted small' }, '4 MB Kinka 1.3 ROM + Archive.org / USB games · 640×480'),
       h('div', { class: 'row-actions' }, ...actions),
     );
@@ -1512,7 +1510,7 @@ export function render() {
     }
 
     if (!defaultGroupInitialized && groups.length) {
-      const preferred = isWinTheme() ? 'win98' : 'os9';
+      const preferred = isWindows() ? 'win98' : 'os9';
       if (groups.some((g) => g.id === preferred)) {
         openGroups.clear();
         openGroups.add(preferred);
@@ -1549,7 +1547,7 @@ export function render() {
     const pillBar = groups.length > 1
       ? h(
           'div',
-          { class: 'catalog-eras', role: 'group', 'aria-label': isWinTheme() ? 'Filter systems by OS version' : 'Filter Macs by OS version' },
+          { class: 'catalog-eras', role: 'group', 'aria-label': 'Filter systems by OS version' },
           makeOsPill('all', `All (${totalCount})`),
           ...groups.map((g) => makeOsPill(g.id, `${g.pill} (${g.count})`)),
         )
@@ -1619,7 +1617,7 @@ export function render() {
       const errBlock = notice({ level: 'warning', title: 'The catalog couldn’t be loaded', message: friendlyMessage(err), actions: [button('Try Again', { icon: 'refresh', className: 'btn-small', focusKey: 'catalog-retry', onClick: () => (renderCatalogLoading(), waitForCatalog()) })] });
       body = pippinOk ? h('div', null, errBlock, ...visibleGroups.map(renderGroupSection)) : errBlock;
     } else if (fetching) {
-      body = loading(isWinTheme() ? 'Loading the machine library…' : 'Loading the Mac library…');
+      body = loading('Loading the machine library…');
     } else if (visibleGroups.length) {
       body = h('div', { class: 'catalog-os-groups' }, ...visibleGroups.map(renderGroupSection));
     } else {
@@ -1631,13 +1629,7 @@ export function render() {
       h(
         'p',
         { class: 'win-intro' },
-        catalogs.some((k) => k.id === 'lab')
-          ? (isWinTheme()
-            ? 'Download a ready-made Windows PC or Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current machine keeps running while it downloads.'
-            : 'Download a ready-made Mac from RetroBoot downloads or the internet catalog. Pick an OS group below to browse editions; your current Mac keeps running while it downloads.')
-          : (isWinTheme()
-            ? 'Download a ready-made Windows PC or Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current machine keeps running meanwhile.'
-            : 'Download a ready-made Mac. Pick an OS group below to browse editions; imports need an internet connection, and your current Mac keeps running meanwhile.'),
+        'Choose a system to see the available editions. Downloads require an internet connection.',
       ),
       pillBar,
       body,
@@ -1669,7 +1661,7 @@ export function render() {
     }
     swap(
       fileEl,
-      h('p', { class: 'win-intro' }, `Add a ${osName()} machine from a machine archive (a .tar.gz file with config.json and disk.img, as in the catalog). RetroBoot checks the archive and adds a new machine; your current machine isn’t changed.${isWinTheme() ? '' : ' OS X archives may include startup memory and require RetroBoot with OS X support.'}`),
+      h('p', { class: 'win-intro' }, `Add a machine from an archive (a .tar.gz file with config.json and disk.img, as in the catalog). RetroBoot checks the archive and adds a new machine; your current machine isn’t changed. OS X archives may include startup memory and require OS X support.`),
       ...body,
     );
   }
@@ -1683,7 +1675,7 @@ export function render() {
     const ok = await confirm({
       title: `Import ${file.name}?`,
       icon: 'note',
-      message: [`RetroBoot uploads ${formatBytes(file.size)}, checks the archive, and adds it as a new machine. Your current machine isn't changed. ${osName()} keeps running meanwhile.`],
+      message: [`RetroBoot uploads ${formatBytes(file.size)}, checks the archive, and adds it as a new machine. Your current machine isn't changed.`],
       confirmLabel: 'Import',
     });
     if (!ok) return;
@@ -1795,7 +1787,7 @@ export function render() {
             h('div', { class: 'select-wrap' }, h('select', { id: pickId, 'data-focus-key': 'cp-machine', onchange: (e) => ((selected = e.target.value), loadCheckpoints(), loadExtraDisks()) }, ...machines.map((x) => h('option', { value: x.id, selected: x.id === m.id }, x.name)))),
           )
         : null;
-    const cpOs = winMachine(m) ? 'Windows' : osName();
+    const cpOs = osName(m);
     const explain = h('p', { class: 'win-intro' }, m.guest_os?.startsWith('macosx-')
       ? 'A checkpoint keeps this Mac’s disk and startup memory together. Restoring brings both back. Mac OS X must shut down cleanly first.'
       : `A checkpoint is a copy of a machine’s disk that you can go back to later. RetroBoot takes and restores checkpoints only while ${cpOs} is shut down cleanly, so the disk is never copied halfway through a write.`);
@@ -2037,7 +2029,7 @@ export function render() {
     const supportedKinds = rawKinds.filter((k) => k.supported !== false);
     const kinds = supportedKinds.length ? supportedKinds : rawKinds;
     let kind = (preferredFamily && kinds.find((k) => k.family === preferredFamily && k.available !== false))
-      || (isWinTheme() && !preferredFamily && kinds.find((k) => k.family === 'winpc' && k.available !== false))
+      || (isWindows() && !preferredFamily && kinds.find((k) => k.family === 'winpc' && k.available !== false))
       || kinds.find((k) => k.available !== false)
       || kinds[0];
     let lastAutoName = defaultNameFor(kind.family);
@@ -2050,7 +2042,7 @@ export function render() {
     const introP = h('p', { class: 'dialog-msg' });
     const fillOsHelp = () => {
       if (kind.family === 'winpc') {
-        how.textContent = 'Install Windows from a Windows 98 / 95 / 3.11 install CD in a connected drive, or an .iso CD image in Files.';
+        how.textContent = 'Install Windows from a Windows 98 SE, 95 or 3.11 install CD in a connected drive, or an .iso CD image in Files.';
         introP.textContent = 'Makes an empty disk for a new Windows PC. The disk takes space on the RetroBoot computer only as Windows fills it.';
         return;
       }
@@ -2201,7 +2193,7 @@ export function render() {
       icon: winPc ? 'winpc' : 'note',
       message: [
         blank ? `${m.name} has no ${system} yet. The installer on the ${disc} can install ${system} on its empty disk.` : `${m.name} starts up from the ${disc} once; its own disk stays available.`,
-        running ? `${system} restarts. Unsaved work in ${system} is lost unless you save it first.` : `${m.name} becomes the startup machine.`,
+        running ? `Save your work in ${osName()} before restarting into ${m.name}.` : `${m.name} becomes the startup machine.`,
       ],
       content: h('div', { class: 'field' }, h('label', { for: pickId }, osx ? 'Disc' : 'CD'), h('div', { class: 'select-wrap' }, select)),
       buttons: [
@@ -2229,7 +2221,7 @@ export function render() {
     const choice = await dialog({
       title: 'Create a Checkpoint',
       icon: 'note',
-      message: [`Saves a copy of ${m.name}’s disk as it is now. ${winMachine(m) ? 'Windows' : osName()} stays shut down while the copy is made.`],
+      message: [`Saves a copy of ${m.name}’s disk as it is now. ${osName(m)} stays shut down while the copy is made.`],
       content: h('div', { class: 'field' }, h('label', { for: inputId }, 'Name (optional)'), input),
       buttons: [
         { label: 'Cancel', value: 'cancel' },
@@ -2257,7 +2249,7 @@ export function render() {
       danger: true,
       message: [
         `${m.name}’s ${m.guest_os?.startsWith('macosx-') ? 'disk and startup memory go' : 'disk goes'} back to how it was right after it was installed.`,
-        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${winMachine(m) ? 'Windows' : osName()}. Files in the shared volume are not affected.`,
+        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${osName(m)}. Files in the shared volume are not affected.`,
       ],
       acknowledge: 'I understand that changes since Fresh Install will be lost.',
       confirmLabel: 'Reset to Fresh Install',
@@ -2284,7 +2276,7 @@ export function render() {
       danger: true,
       message: [
         `${m.name}’s ${m.guest_os?.startsWith('macosx-') ? 'disk and startup memory go' : 'disk goes'} back to how ${m.guest_os?.startsWith('macosx-') ? 'they were' : 'it was'} on ${fmtDateTime(cp.created_at)}.`,
-        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${winMachine(m) ? 'Windows' : osName()}. Files in the shared volume are not affected.`,
+        `Everything saved on that disk since then is lost, including documents, installed applications and settings made in ${osName(m)}. Files in the shared volume are not affected.`,
       ],
       acknowledge: 'I understand that changes since this checkpoint will be lost.',
       confirmLabel: 'Restore',

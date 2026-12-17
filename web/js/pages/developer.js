@@ -205,8 +205,8 @@ export function render() {
       title: 'Enable Developer Tools?',
       icon: 'caution',
       message: [
-        'Developer Tools unlock key-only Linux SSH access and custom QEMU launch arguments for debugging and development.',
-        'Normal Mac OS use does not require these options.',
+        'Developer Tools unlock key-only SSH access and custom QEMU launch arguments for debugging and development.',
+        'These options are for troubleshooting.',
       ],
       acknowledge: 'I understand these tools are for debugging and development.',
       confirmLabel: 'Enable Developer Tools',
@@ -275,10 +275,10 @@ export function render() {
       await refreshStatus().catch(() => {});
       syncDrafts(dev, true);
       if (andRestart) {
-        toast('Custom QEMU arguments saved. Restarting Mac OS…', { level: 'ok' });
+        toast('Custom QEMU arguments saved. Restarting…', { level: 'ok' });
         await lifecycle('restart');
       } else {
-        toast(dev.qemu?.pending_restart ? 'Custom QEMU arguments saved. They take effect when Mac OS restarts.' : 'Custom QEMU arguments saved.', { level: 'ok' });
+        toast(dev.qemu?.pending_restart ? 'Custom QEMU arguments saved. They take effect at the next startup.' : 'Custom QEMU arguments saved.', { level: 'ok' });
       }
     } catch (err) {
       const fields = err && err.fields;
@@ -323,7 +323,7 @@ export function render() {
   function renderDisabled() {
     return win(
       { title: 'Developer Tools Are Off', icon: 'diagnostics' },
-      h('p', null, 'Developer Tools are hidden from normal RetroBoot menus and turned off by default so the Classic Mac experience stays clean.'),
+      h('p', null, 'Developer Tools are hidden from normal RetroBoot menus and turned off by default.'),
       h('p', { class: 'muted' }, 'Turn them on to configure key-only SSH access or custom QEMU arguments for debugging and development.'),
       h('div', { class: 'row-actions' }, button('Enable Developer Tools…', { variant: 'default', icon: 'power', disabled: busy, focusKey: 'dev-enable', onClick: onEnableClick })),
     );
@@ -415,11 +415,11 @@ export function render() {
     ].filter(Boolean);
 
     const qemuBody = [
-      h('p', { class: 'win-intro' }, 'Extra command-line arguments appended to QEMU when Mac OS launches. Leave blank for standard launch arguments.'),
+      h('p', { class: 'win-intro' }, 'Extra command-line arguments appended to QEMU when a machine starts. Leave blank for standard launch arguments.'),
       h(
         'div',
         { class: 'setting' },
-        h('div', { class: 'setting-head' }, h('label', { class: 'setting-label', for: qemuInputId }, 'Extra QEMU arguments'), qemuInfo.pending_restart ? badge('Pending Mac OS restart', 'pending') : null),
+        h('div', { class: 'setting-head' }, h('label', { class: 'setting-label', for: qemuInputId }, 'Extra QEMU arguments'), qemuInfo.pending_restart ? badge('Pending restart', 'pending') : null),
         h(
           'div',
           { class: 'text-wrap' },
@@ -451,7 +451,7 @@ export function render() {
         { class: 'row-actions' },
         button('Save QEMU Arguments', { variant: 'default', icon: 'ok', disabled: busy, busy, focusKey: 'dev-save-qemu', onClick: () => saveQemu(false) }),
         g.state && g.state !== 'stopped' && g.state !== 'failed'
-          ? button('Save & Restart Mac OS', { icon: 'restart', disabled: busy || !a.canRestart, focusKey: 'dev-save-restart', onClick: () => saveQemu(true) })
+          ? button('Save & Restart', { icon: 'restart', disabled: busy || !a.canRestart, focusKey: 'dev-save-restart', onClick: () => saveQemu(true) })
           : null,
       ),
     ].filter(Boolean);
@@ -499,7 +499,7 @@ export function render() {
   const el = h(
     'div',
     { class: 'page' },
-    pageHeader('diagnostics', 'Developer Tools', 'Key-only Linux SSH access and custom QEMU launch arguments for debugging and development.'),
+    pageHeader('diagnostics', 'Developer Tools', 'Key-only SSH access and custom QEMU launch arguments for debugging and development.'),
     rootEl,
   );
   paint();

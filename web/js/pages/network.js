@@ -8,7 +8,7 @@ import { settingsPanels, currentValue, setDraft } from '../settings.js';
 import { webHelperExtras } from '../webhelper.js';
 import { bluetoothExtras } from '../bluetooth.js';
 import { track, activeJobs, jobOutcome } from '../jobs.js';
-import { isWinTheme, osName } from '../theme.js';
+import { isWindows, osName } from '../theme.js';
 
 export const meta = { title: 'Network', icon: 'network' };
 
@@ -217,8 +217,8 @@ export function render() {
     extras: { Bluetooth: bluetoothExtras },
   }));
   const otherPanels = scope.add(settingsPanels('network', {
-    groups: ['Mac OS Networking', 'Web Management', 'Remote Screen'],
-    extras: { 'Mac OS Networking': portForwardExtras },
+    groups: ['Guest Networking', 'Web Management', 'Remote Screen'],
+    extras: { 'Guest Networking': portForwardExtras },
   }));
 
   const jumpTo = (id) => {
@@ -251,7 +251,7 @@ export function render() {
       ),
       h('div', { class: 'col' },
         h('div', { id: 'net-webhelper' }, helperPanels.el),
-        h('div', { id: 'net-guest' }, win({ title: `${osName()} Network Status`, icon: isWinTheme() ? 'winpc' : 'mac' }, guestEl)),
+        h('div', { id: 'net-guest' }, win({ title: `${osName()} Network Status`, icon: isWindows() ? 'winpc' : 'mac' }, guestEl)),
         h('div', { id: 'net-mgmt' }, otherPanels.el),
       ),
     ),
@@ -350,7 +350,7 @@ export function render() {
             ]
           : null,
       ]),
-      h('p', { class: 'muted small' }, isWinTheme() ? `${os} reaches the network through RetroBoot (NAT).${forwards.length ? ' Active port forwarding rules route incoming ports into Windows.' : ' Other computers can’t connect into Windows directly.'}` : `Mac OS reaches the network through RetroBoot.${forwards.length ? ' Active port forwarding rules route incoming ports into Mac OS.' : ' Other computers can’t connect into Mac OS directly, and AppleTalk discovery isn’t forwarded.'}`),
+      h('p', { class: 'muted small' }, `${os} connects through RetroBoot.${forwards.length ? ' Port forwarding allows incoming connections on the listed ports.' : ' Other devices cannot connect directly.'}${os === 'Mac OS' ? ' AppleTalk discovery isn’t forwarded.' : ''}`),
     );
   }
 

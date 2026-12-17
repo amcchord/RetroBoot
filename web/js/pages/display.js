@@ -9,7 +9,7 @@ import { hw } from '../words.js';
 import { hostPower } from '../actions.js';
 import { openRomModal, isG5CompatibleOsx } from '../roms.js';
 import { formatValue } from '../schema.js';
-import { isWinTheme } from '../theme.js';
+import { isWindows, isMac, osName } from '../theme.js';
 
 export const meta = { title: 'Display & Input', icon: 'display' };
 
@@ -150,8 +150,9 @@ const size = (a) => (a ? `${a[0]} × ${a[1]}` : null);
 function graphicsInfo(onInstall) {
   const g = (store.status || {}).graphics;
   if (!g) return loading();
-  const fam = startupFamily();
-  if (g.family === 'winpc' || fam === 'winpc') {
+  const fam = store.status.guest?.family;
+  if (!guestRunning()) return h('p', { class: 'muted' }, 'No machine is running.');
+  if (isWindows()) {
     const modeVal = currentValue('display.winpc_3d') || g.mode || 'auto';
     const video = { cirrus: 'Cirrus GD5446', std: 'Standard VGA', voodoo2: '3dfx Voodoo2' };
     const is3d = g.running === 'voodoo2';
@@ -170,10 +171,10 @@ function graphicsInfo(onInstall) {
       enabled ? h('p', { class: 'muted small' }, 'Windows 95 and 98 games can use Glide or Direct3D. Changes to 3D Acceleration take effect when Windows restarts.') : null,
     );
   }
-  if (g.family === 'quadra800' || fam === 'quadra800') {
-    return h('p', { class: 'muted small' }, '3D acceleration needs a PowerPC Mac. The startup Mac is a 68k Mac (Quadra 800), which uses its own graphics card.');
+  if (fam === 'quadra800') {
+    return h('p', { class: 'muted small' }, '3D acceleration needs a PowerPC Mac. This is a 68k Mac (Quadra 800), which uses its own graphics card.');
   }
-  if (g.family === 'pippin' || fam === 'pippin') {
+  if (fam === 'pippin') {
     const vout = currentValue('pippin.video_out') || 'ntsc';
     return h('div', null,
       kv([
@@ -184,10 +185,11 @@ function graphicsInfo(onInstall) {
     );
   }
   const m = store.settings;
-  const activeId = currentValue('machine.active');
+  if (!isMac()) return h('p', { class: 'muted' }, 'Graphics information unavailable.');
+  const activeId = store.status.guest?.machine;
   const activeChoice = m?.defs.get('machine.active')?.choices?.find((c) => c.value === activeId);
   const g5 = g.g5 || null;
-  const isG5 = g.family === 'powermac-g5' || fam === 'powermac-g5' || (g5 && activeChoice && isG5CompatibleOsx({ id: activeChoice.value, name: activeChoice.label, guest_os: activeChoice.guest_os }));
+  const isG5 = fam === 'powermac-g5' || (g5 && activeChoice && isG5CompatibleOsx({ id: activeChoice.value, name: activeChoice.label, guest_os: activeChoice.guest_os }));
   if (isG5 && g5) {
     const card = currentValue('display.g5_graphics') || g5.default_graphics || 'ati-radeon9800';
     const glMode = currentValue('display.g5_gl_mode') || g5.default_gl_mode || 'on';
@@ -315,15 +317,15 @@ function current() {
   const mode = d.mode ? `${d.mode[0]} × ${d.mode[1]}${d.mode[2] ? `, ${d.mode[2]} Hz` : ''}` : '—';
   return kv([
     [hw().Display, mode],
-    [isWinTheme() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : guestRunning() ? 'Waiting for video' : 'Not running'],
+    [isWindows() ? 'Windows screen' : 'Guest screen', d.guest_size ? `${d.guest_size[0]} × ${d.guest_size[1]}` : guestRunning() ? 'Waiting for video' : 'Not running'],
     d.target_size && (!d.guest_size || d.target_size.some((n, i) => n !== d.guest_size[i]))
-      ? [isWinTheme() ? 'Requested size' : 'OS X startup request', d.target_size.join(' × ')] : null,
+      ? [s.guest?.guest_os?.startsWith('macosx-') ? 'OS X startup request' : 'Requested size', d.target_size.join(' × ')] : null,
     d.combined ? ['Desktop', 'Both screens on one display'] : null,
     ...(d.outputs || []).filter((o) => o.role !== 'primary').map((o) => [
       o.connector, o.on === false ? 'Off' : [d.combined ? 'Combined' : o.role === 'extended' ? 'Extended' : 'Mirrored',
         o.mode?.slice(0, 2).join(' × '), o.guest_size && ('Guest ' + o.guest_size.join(' × '))].filter(Boolean).join(' · '),
     ]),
-    [!isWinTheme() && d.target_size ? 'RetroBoot scale' : 'Pixel scale', d.scale ? `${d.scale}×` : null],
+    [!isWindows() && d.target_size ? 'RetroBoot scale' : 'Pixel scale', d.scale ? `${d.scale}×` : null],
     rotationText(s) ? ['Rotation', rotationText(s)] : null,
     touchText(s) ? ['Touch', touchText(s)] : null,
     d.connector || d.driver ? ['Output', [d.connector, d.driver].filter(Boolean).join(' · ')] : null,
@@ -368,9 +370,9 @@ export function render() {
     pageHeader(
       'display',
       'Display & Input',
-      isWinTheme()
+      isWindows()
         ? `Adjust the Windows picture, mouse and keyboard.`
-        : `How Mac OS or Pippin appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`,
+        : `How ${osName()} appears on the ${hw().screen}, 3D acceleration, and how controllers and pointers behave.`,
     ),
     h(
       'div',

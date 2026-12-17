@@ -13,7 +13,7 @@ import { h, formatBytes, plural, uid } from './util.js';
 import { button, dialog, toast, progressBar, docWindow } from './ui.js';
 import { store, refreshSettings, refreshStatus, guestRunning, pollFast } from './store.js';
 import { track } from './jobs.js';
-import { osName } from './theme.js';
+import { osName, isMac } from './theme.js';
 import { fileIcon, iconForName } from './fileicons.js';
 
 (function stylesheet() {
@@ -209,7 +209,7 @@ export async function setSetting(key, value, { restart = false, label } = {}) {
   }
   const job = asJob(await post('/api/v1/settings/apply', { revision: res.revision, restart }));
   if (restart) pollFast(30000);
-  const final = job ? await track(job, { label: label || (restart ? 'Restarting Mac OS' : 'Applying settings') }) : null;
+  const final = job ? await track(job, { label: label || (restart ? 'Restarting' : 'Applying settings') }) : null;
   await Promise.all([refreshSettings().catch(() => {}), refreshStatus().catch(() => {})]);
   return final;
 }
@@ -226,7 +226,7 @@ async function optionsSheet({ dest, tops, conflicts, share }) {
   const files = tops.filter((t) => t.kind === 'file').map((t) => t.file);
   const cds = files.filter((f) => isCd(f.name));
   const sits = [...files, ...tops.filter((t) => t.kind === 'folder').flatMap((t) => t.files.map((x) => x.file))].filter((f) => isStuffit(f.name));
-  const texts = [...files, ...tops.filter((t) => t.kind === 'folder').flatMap((t) => t.files.map((x) => x.file))].filter((f) => isText(f.name));
+  const texts = !isMac() ? [] : [...files, ...tops.filter((t) => t.kind === 'folder').flatMap((t) => t.files.map((x) => x.file))].filter((f) => isText(f.name));
   if (!cds.length && !sits.length && !texts.length && !conflicts.length) return { expand: false, text: false, replace: false, cd: new Set() };
 
   const sections = [];
@@ -276,7 +276,7 @@ async function optionsSheet({ dest, tops, conflicts, share }) {
     const title = conflicts.length === 1 ? `An item named ${q(first.mac_name)} already exists in this location.` : `${conflicts.length} items with these names already exist in this location.`;
     const keep = radio(name, `Keep both (the new ${conflicts.length === 1 ? 'one is' : 'ones are'} named “… copy”)`, true);
     const unknownOpen = conflicts.some((c) => c.open == null && c.existing_kind === 'file');
-    const rep = radio(name, 'Replace the existing items', false, false, openOnes.length ? `${q(openOnes[0].mac_name)} is open in Mac OS and can't be replaced.` : unknownOpen ? 'If Mac OS has one of them open, close it there first.' : null);
+    const rep = radio(name, 'Replace the existing items', false, false, openOnes.length ? `${q(openOnes[0].mac_name)} is open and can't be replaced.` : unknownOpen ? 'Close any open files first.' : null);
     replaceYes = rep.input;
     sections.push(h('div', { class: 'dlg-section' }, h('h3', null, title), h('div', { class: 'radio-row', role: 'radiogroup' }, keep.el, rep.el)));
   }
@@ -502,7 +502,7 @@ class Batch {
     it.state = 'copying';
     const made = await post('/api/v1/share/mkdir', { path: this.dest.path, name: t.name, conflict: 'rename', sanitize: true });
     const top = made.item.path;
-    if (made.item.mac_name !== t.name) it.notes = [`Named ${q(made.item.mac_name)} in Mac OS.`];
+    if (made.item.mac_name !== t.name) it.notes = [`Named ${q(made.item.mac_name)} in the shared folder.`];
     it.sentBefore = 0;
     // "._Name" AppleDouble files after the files they describe
     const files = [...t.files].sort((a, b) => (a.file.name.startsWith('._') ? 1 : 0) - (b.file.name.startsWith('._') ? 1 : 0));
@@ -598,7 +598,7 @@ export async function copyToMac(tops, dest = { path: '', label: shareState.volum
     }
     const tooBig = tops.filter((t) => t.kind === 'file' && share && t.file.size > share.max_file_bytes && !isCd(t.file.name));
     if (tooBig.length) {
-      await dialog({ title: `${q(tooBig[0].file.name)} is too large`, icon: 'caution', message: `Mac OS 9 can use files up to 2 GB, and ${q(tooBig[0].file.name)} is ${formatBytes(tooBig[0].file.size)}. Disc images that large can go in the CD-ROM drive instead.`, buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
+      await dialog({ title: `${q(tooBig[0].file.name)} is too large`, icon: 'caution', message: `The shared folder accepts files up to 2 GB, and ${q(tooBig[0].file.name)} is ${formatBytes(tooBig[0].file.size)}. Disc images that large can go in the CD-ROM drive instead.`, buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
       tops = tops.filter((t) => !tooBig.includes(t));
       if (!tops.length) return null;
     }

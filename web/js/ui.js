@@ -330,7 +330,7 @@ export function errorDialog(title, err) {
 /** Wording and tone for the guest state (Starting/Running/Shutting Down/Stopped/Needs attention). */
 export function guestStateInfo(status) {
   const g = (status && status.guest) || {};
-  const os = osName();
+  const os = osName(g);
   const name = g.machine_name || g.system || os;
   switch (g.state) {
     case 'running':
@@ -342,10 +342,10 @@ export function guestStateInfo(status) {
       return { word: 'Starting', tone: 'busy', detail: g.content ? `${os} is starting up.` : `RetroBoot is launching ${os}.` };
     case 'stopping':
       return g.detail === 'restart'
-        ? { word: 'Restarting', tone: 'busy', detail: `${os} is closing applications and will start again.` }
+        ? { word: 'Restarting', tone: 'busy', detail: `${os} is shutting down for a restart.` }
         : { word: 'Shutting Down', tone: 'busy', detail: `${os} is closing applications and shutting down.` };
     case 'restarting':
-      return { word: 'Restarting', tone: 'busy', detail: `${os} will start again shortly.` };
+      return { word: 'Restarting', tone: 'busy', detail: `The selected system will start shortly.` };
     case 'stopped':
       return { word: 'Stopped', tone: 'off', detail: `${os} is shut down. RetroBoot is still on.` };
     case 'failed':
