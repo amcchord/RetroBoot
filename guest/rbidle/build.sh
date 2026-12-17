@@ -21,3 +21,7 @@ cp "$build/cmake/RetroBootIdle.bin" "$build/RetroBootIdle.bin"
 cp "$build/cmake/RetroBootIdle.flt" "$build/RetroBootIdle.flt"
 rm -rf "$out"
 python3 "$here/../rbdisplay/init/make_init_tree.py" --out "$out" "$build/RetroBootIdle.bin=$name"
+# The standard layout doubles as an artifact for image/scripts/fetch-components.sh.
+if [ "$out" = "$build/tree" ] && [ "$name" = 'RetroBoot Idle' ]; then
+    python3 "$here/manifest.py" "$build"
+fi

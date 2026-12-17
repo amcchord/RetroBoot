@@ -437,18 +437,22 @@ print(json.dumps({'name': 'rbdisplay', 'kind': 'artifact', 'path': sys.argv[2], 
 PY
 fi
 # RetroBoot Idle (guest/rbidle, D044): the 68k startup extension that stops the 68040 when
-# Mac OS idles; rbguestprep.prep68k installs it into every 68k Mac.  The newest rbidle-<N>/
+# Mac OS idles; rbguestprep.prep68k installs it into each Quadra.  The newest rbidle-<N>/
 # (manifest.json + tree/) unless RB_RBIDLE.  Required with the 68k emulator: without it a
-# 68k Mac keeps a host core busy the whole time.
+# Quadra keeps a host core busy the whole time.
 ridir=${RB_RBIDLE:-$(cd "$artifacts" 2>/dev/null && ls -d rbidle-[0-9]* 2>/dev/null | sort -V | tail -n1 || true)}
 if [ -n "$ridir" ]; then
   case "$ridir" in /*) ;; *) ridir=$artifacts/$ridir ;; esac
 fi
 if [ -n "$ridir" ] && [ -f "$ridir/tree/manifest.json" ] && [ -f "$ridir/manifest.json" ]; then
-  python3 - "$ridir" <<'PY' || die "rbidle artifact does not match its manifest"
+  python3 - "$ridir" "$out/qemu-m68k" <<'PY' || die "incompatible or damaged rbidle artifact"
 import hashlib, json, os, sys
 d = sys.argv[1]
 m = json.load(open(os.path.join(d, 'manifest.json')))
+# PREP_VERSION 4 upgrades existing Quadras once. Don't mark them upgraded
+# with an older INIT that still skips System 7.1.
+if os.path.isdir(sys.argv[2]) and m.get("init_version", 0) < 0x0120:
+    sys.exit("RetroBoot Idle 1.2 or newer required. Run guest/rbidle/build.sh and set RB_RBIDLE to its build directory.")
 for rel, digest in m['files_sha256'].items():
     if hashlib.sha256(open(os.path.join(d, rel), 'rb').read()).hexdigest() != digest:
         sys.exit(f'{rel}: hash mismatch')

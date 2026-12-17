@@ -1,4 +1,4 @@
-"""68k Macs: Mac OS 7.5.5 to 8.1 on an emulated Quadra 800 (D044, LEGACY-01/02).
+"""68k Macs: System 7.1 to Mac OS 8.1 on an emulated Quadra 800 (D044, LEGACY-01/02).
 
 A Mac whose ``machine.json`` says ``"family": "quadra800"`` runs on QEMU's ``q800``
 (Motorola 68040) from the 68k emulator package ``linux-m68k-rN``, installed beside the

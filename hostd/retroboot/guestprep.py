@@ -17,8 +17,8 @@ calls it while it holds the guest (before a launch, or in an import job).
 * ``repair`` runs ``fsck(repair=True)`` in place before launching a machine
   whose previous session did not end in a verified guest-shutdown/guest-reset.
 
-68k Macs (machine.json ``family: quadra800``, D044) have HFS (standard) disks and Mac OS
-7.5.5 to 8.1, so they get the library's 68k module instead (``MODULE_68K``, the guest
+68k Macs (machine.json ``family: quadra800``, D044) have HFS (standard) disks and System
+7.1 to Mac OS 8.1, so they get the library's 68k module instead (``MODULE_68K``, the guest
 workstream's ``rbguestprep`` for 68k disks)::
 
     prep68k.apply(image) -> report dict   # check/repair the HFS volume, install RetroBoot Idle

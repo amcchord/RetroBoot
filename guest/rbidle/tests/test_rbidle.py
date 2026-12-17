@@ -9,6 +9,8 @@ synthetic RAM images only.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import struct
@@ -150,6 +152,17 @@ class HandlerCode(unittest.TestCase):
 
 @unittest.skipUnless((BUILD / "tree" / "manifest.json").exists(), "needs build.sh's tree")
 class InitTree(unittest.TestCase):
+    def test_upgrade_contains_system_71_extension(self):
+        from rbapps.resfork import parse_resource_fork
+        m = json.loads((BUILD / "manifest.json").read_text())
+        self.assertEqual(m["init_version"], 0x0120)
+        self.assertIn("tree/rsrc/RetroBoot Idle", m["files_sha256"])
+        for path, digest in m["files_sha256"].items():
+            self.assertEqual(hashlib.sha256((BUILD / path).read_bytes()).hexdigest(), digest)
+        fork = (BUILD / "tree" / "rsrc" / "RetroBoot Idle").read_bytes()
+        vers = next(data for k, n, _, _, data in parse_resource_fork(fork) if (k, n) == ("vers", 1))
+        self.assertEqual(vers[:2], m["init_version"].to_bytes(2, "big"))
+
     def test_tree_is_one_init_file(self):
         from rbapps import tree
         t = tree.Tree(BUILD / "tree")
