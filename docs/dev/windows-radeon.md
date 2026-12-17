@@ -1,7 +1,7 @@
 # Windows 95 and 98 SE graphics experiments
 
-The experimental Radeon 7000 PCI primary passes the Windows 98 SE pixel
-workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
+The experimental Radeon 7000 PCI primary passes the Windows 95 and 98 SE
+pixel workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
 the standard VGA configuration for existing guests. This is an opt-in
 developer build against the public 7.4.0 tree (`db49318`). Production PC,
 PowerPC and ARM packages, launcher defaults, templates and firmware downloads
@@ -50,6 +50,8 @@ pinned digests. Each has a single Open Firmware image (PCI code type 1).
 Two PC option ROMs tested privately on the emulated
 64 MiB Radeon 7000 PCI (`1002:5159`)
 had x86 code type 0 and valid image checksums. Both booted through SeaBIOS.
+The driver and game runs used a 36 KiB VGA-only [PC board BIOS](https://adrianwnuk.pl/tech/r100).
+Supply it privately. The launcher has no PC Radeon firmware provisioning.
 The PC build ordinarily packages standard and Cirrus VGA firmware.
 For the initial stock QEMU check we supplied its separate `vgabios-ati.bin`.
 Windows fell back to 640 × 480 at 16 colors after driver installation.
@@ -58,8 +60,16 @@ Windows fell back to 640 × 480 at 16 colors after driver installation.
 contains a generic `PCI\VEN_1002&DEV_5159` match in `C5_30314.INF` under
 `RV100_ENU`. The driver version was 4.15.1.9165. The package includes
 `ATI2DRAG.DRV`, `ATI2VXAG.VXD`, Direct3D components and `ATIO9XXX.DLL`.
-The running DirectDraw driver identified itself as `ati3duag.dll`. Windows
-95 needs separate driver qualification.
+The running DirectDraw driver identified itself as `ati3duag.dll`. Its event utility
+imports `ChangeDisplaySettingsExA`, missing on the tested Windows 95 disk.
+That combination stayed in fallback VGA.
+
+For 95 OSR2.5 use the older 4.13.01.9031 driver. The April 2002 package
+listed by [Phil's Computer Lab](https://www.philscomputerlab.com/radeon-9x-drivers.html)
+has an explicit Radeon 7000 / VE match for the same PCI ID in
+`Atidrive/atii9xag.inf`. DirectDraw reported `ati3d1ag.dll`.
+The tests used the extracted display driver only.
+The results below apply to these specific guest configurations.
 
 ## Initial failures before the PC patch
 
@@ -77,7 +87,8 @@ applies after the Mac patches. The following changes operate on device
 commands from the guest. Tests no longer seed registers through qtest.
 
 * The driver polls the video DMA status at `0x7b0`. Idle GUI and video
-  queues report eight free entries. Descriptor DMA execution is unimplemented.
+  queues report two and eight free entries respectively. The older driver
+  checks both. Descriptor DMA execution is unimplemented.
 * [Current scanline](https://github.com/torvalds/linux/blob/master/drivers/gpu/drm/radeon/radeon_reg.h)
   follows virtual time, the configured refresh rate and the programmed
   vertical total. Scanout and flips continue with the interrupt masked.
@@ -87,17 +98,38 @@ commands from the guest. Tests no longer seed registers through qtest.
   and separate source and destination keys in `0x9c`. The mask comes from
   the compare mask register. Color copies can use a PCI GART surface on
   one side, with bounds checks and translation across physical pages.
+* When Windows draws an 8-bit DIB into a 32-bit desktop, it can send
+  a 256-color palette in table 2 of `LOAD_PALETTE` (`0x2c`) followed
+  by indexed host data (`0x94`). Expanding those indices fixed scrambled
+  graphics in Hover! and is covered by an independent GDI test.
 * The ICD sends the Z mask reset before writing the depth value at
   `0x3230`. RV100 defers the clear until depth use. The observed 312
   units at 256 pixels apiece cover 208 rows at depth pitch 384 for a
   320 × 200 target. See also the [Linux Radeon clear paths](https://android.googlesource.com/kernel/omap/+/efffbeee5bc4168059683714b300d307f5193d69/drivers/char/drm/radeon_state.c).
   Partial Z clears are still approximated as whole rows. The model does
   not implement general compressed depth storage or arbitrary tile masks.
+* The older OpenGL driver posts `WAIT_FOR_IDLE` through the ring before
+  reading the back buffer directly. Arm the existing readback traps at that
+  fence. RV100 CPU reads and writes of the tested macro-tiled render target
+  use 256-byte × 8-row tiles when no linearizing surface descriptor covers
+  it. The emulator keeps the 2D, GL and scanout copies linear. The raw view
+  requires complete tiles and the default lazy readback setting.
+* For [S3TC](https://wikis.khronos.org/opengl/S3_Texture_Compression) maps
+  the renderer decodes 4 × 4 blocks at upload. Quake II Test selected DXT1
+  for some wall and floor textures. Previously those surfaces were black.
+  Device tests also cover explicit and interpolated alpha in DXT3 and DXT5.
+* With the [X2 microtile flag](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/radeon/server/radeon_reg.h)
+  set, narrow uncompressed mip levels in the linear CPU view use 16-byte
+  row alignment. Each level still begins on a [32-byte boundary](https://sources.debian.org/src/mesa/7.7.1-6/src/mesa/drivers/dri/radeon/radeon_mipmap_tree.c).
+  A striped floor in Quake II Test on 95 exposed the issue. A new test
+  samples all seven levels from 64 × 64 down to 1 × 1. It caught 15,744
+  wrong pixels on 95 and 15,488 on 98 SE before the pitch fix.
 
-## Windows 98 SE stress results
+## Windows 95 and 98 SE stress results
 
-The renderer reported `RADEON 7000 DDR x86` and DirectDraw identified
-`1002:5159`. Captures use QMP on the unscaled display. The Python checker
+The renderer reported `Radeon 7000 SDR x86` on 95 and
+`RADEON 7000 DDR x86` on 98 SE. DirectDraw identified `1002:5159` on
+both. The counts below are per OS. Captures use QMP on the unscaled display. The Python checker
 replays the cases with independent drawing code and checks every RGB byte
 inside the specified rectangles, including edges and untouched pixels.
 The text case uses the same Windows font on the standard VGA disk as its
@@ -106,16 +138,51 @@ reports a 32-bit FNV-1a checksum in RGB order from the top row down.
 
 | Workload | Frames | Pixels compared | Mismatches |
 | --- | ---: | ---: | ---: |
-| GDI fills, overlapping scrolls, clipped inversions and text | 4 | 256,000 | 0 |
+| GDI fills, overlapping scrolls, clipped inversions, text and indexed DIB | 5 | 320,000 | 0 |
 | DirectDraw fills, copies, zero and nonzero source keys | 4 | 256,000 | 0 |
-| OpenGL quads, depth ordering, two clear values, texture and update | 6 | 384,000 | 0 |
+| OpenGL quads, depth ordering, two clear values, texture, update, DXT1 and mipmaps | 8 | 512,000 | 0 |
 | Direct3D 7 primary HAL, two full-screen flips and textured tiles | 3 | 921,600 | 0 |
 
-Both tests also check a visible 800 × 600 resize and return to 1024 × 768.
+Each stress run compares 2,009,600 displayed pixels across 20 frames.
+The separate smoke probe compares two more full-screen Direct3D triangles
+(614,400 pixels including edges) using pixel centers on Radeon. Only the
+legacy Voodoo2 smoke check retains an edge tolerance. The combined
+Radeon tests compared 5,248,000 displayed pixels across both releases
+with zero mismatches. All 16 OpenGL back-buffer checksums matched.
+
+Both stress programs check a visible 800 × 600 resize and return to 1024 × 768.
 The comparisons cover those scenes only. In particular the 2D and GL
 areas are 320 × 200 windows, and the Direct3D targets are 640 × 480 × 16
 using colors exactly representable in RGB565. Game frames need separate
 validation.
+
+## Game coverage
+
+On each OS, Hover! matched a standard VGA reference at all 196,608
+pixels of its 512 × 384 title image. The startup helper moves the mouse
+outside the game to avoid including the software pointer. No pixels are
+masked. The checker verifies the control's VGA configuration and the
+163 colors in the reference rectangle before comparing it. The runner
+starts the game with F2 and samples 16 frames each
+during forward motion and steering. Those frames check motion only.
+
+Each Quake II Test run used a separate snapshot of the installed game.
+The system OpenGL and bundled MiniGL routes produced 16 distinct 640 × 480
+gameplay captures apiece on each OS with Radeon as the primary. On 95 the
+system route needed an explicit `+set vid_fullscreen 1`. A resize requested
+during gameplay took effect after quitting. Windows returned at 800 × 600,
+resized to 1024 × 768 and shut down from the Start menu. Device counters
+distinguish Radeon draws from Voodoo2 swaps. The two game paths have
+different rasterizers and the samples capture different moments. Review
+the menu and gameplay images for corruption. Frame uniqueness alone does
+not establish correctness or frame rate.
+
+Earlier exploratory checks on 98 SE showed SkiFree animating, pausing
+on F3 and resuming. GTA2 reached an 800 × 600 street scene on Voodoo2.
+Some frames had dark wedges near the edges, also visible in the
+[earlier game capture](../images/manual/win98-deluxe-gta2.png).
+Their cause is unresolved.
+Neither game is included in the pixel counts.
 
 ## Earlier control runs and diagnostic timings
 
@@ -181,7 +248,8 @@ Use a stopped **disposable copy** of a Deluxe disk with DirectX 7 or later.
 Set `DISK` to that copy and `PRIVATE` to a private working directory.
 The FAT offset and Startup folder below are specific to these copies.
 The probe writes to QEMU debugcon port `0xe9` and requires an emulated guest.
-Build all four probes. Use one Startup executable at a time on each copy.
+Build the four graphics probes and the game startup helper. Use one
+Startup executable at a time on each copy.
 
 ```sh
 OUT="$PRIVATE" "$t/build-probes.sh"
@@ -202,8 +270,15 @@ For the experimental guest, stage the extracted `C5_30314.INF` and its
 `B_30408` files on another private 98 SE copy. Install the Radeon 7000 driver
 using Have Disk, restart and finish hardware detection before adding the
 probe. Use `-vga none` and `-device ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=2,romfile=...`.
-Keep Voodoo2 in slot 3. Set `ROM` to the private x86 option ROM. Set `ATI_DISK`
-to that stopped copy. The following commands run the original smoke probe,
+Keep Voodoo2 in slot 3. Set `ROM` to the private x86 option ROM.
+For 95 instead, copy the 9031 Atidrive directory to `C:\ATI`. In Update
+Device Driver Wizard select Other Locations, specify that directory and
+use it again for the file copy. Confirm the 1024 × 768 True Color mode
+and restart as requested. Dismiss the ATI help window and uncheck its
+startup option. Verify a cold boot before placing the test in Startup.
+Set `ATI_DISK` to the stopped copy with the installed ATI driver. Keep
+`DISK` pointed to the same OS and revision with standard VGA for text.
+The following commands run the original smoke probe,
 a standard VGA text reference and the two stress programs. `ATIQA.EXE` uses
 the primary HAL and runs system OpenGL after Direct3D.
 
@@ -228,8 +303,33 @@ python3 "$t/check_stress.py" --radeon "$PRIVATE/rv3d"
 
 Inspect `dbg`, the captures, `rv`, `v2` and `qemu.log`.
 
-For the separate game check launch
-`C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set s_volume 0.5`
+For 95, repeat with `--windows 95` and separate inputs and output names.
+For the game runs put `READY.EXE` in Startup on each stopped copy.
+Run Hover! once on standard VGA, then compare the title on Radeon.
+The origin of the 512 × 384 image on the tested 98 SE disk was (62, 74).
+On the 95 disk use `--windows 95 --origin 142 134`. Check the complete
+title captures when using a different disk revision. Run Quake II Test
+through the system OpenGL driver and the bundled MiniGL separately.
+
+```sh
+for disk in "$DISK" "$ATI_DISK"
+do
+  mcopy -o -i "$disk@@1048576" "$PRIVATE/READY.EXE" "$probe"
+done
+python3 "$t/capture_hover.py" --windows 98 --origin 62 74 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$DISK" --output "$PRIVATE/hover-vga"
+python3 "$t/capture_hover.py" --windows 98 --origin 62 74 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" \
+  --control "$PRIVATE/hover-vga" --output "$PRIVATE/hover-rv"
+for driver in opengl32 3dfxgl
+do
+  python3 "$t/capture_game.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
+    --disk "$ATI_DISK" --rom "$ROM" --driver "$driver" --output "$PRIVATE/q2-$driver"
+done
+```
+
+For a manual game check launch
+`C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set vid_fullscreen 1 +set s_volume 0.5`
 from Run. After gameplay begins, capture 16 QMP screendumps about 450 ms
 apart. Before the fifth, set `host-resize-request` on
 `/machine/peripheral/rbdisp` to `800x600`. Check the game menu, quit through
