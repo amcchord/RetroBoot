@@ -14,14 +14,14 @@ class PCRadeon(RadeonCard):
     BAR0 = 0x80000000
     BAR2 = 0x90000000
 
-    def __init__(self, qemu, support, directory, model):
+    def __init__(self, qemu, support, directory, model, accel="tcg"):
         endpoint = str(directory / 'qtest')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(endpoint)
             listener.listen(1)
             listener.settimeout(10)
             self.qmp = QMP([
-                str(qemu), '-M', 'pc', '-accel', 'tcg', '-S', '-nodefaults',
+                str(qemu), '-M', 'pc', '-accel', accel, '-S', '-nodefaults',
                 '-L', str(support), '-display', 'none', '-vga', 'none',
                 '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb=32,addr=2',
                 '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
@@ -54,6 +54,48 @@ class PCRadeon(RadeonCard):
         self.stream.close()
         self.sock.close()
         return self.qmp.close()
+
+
+def check_pll(qemu, support):
+    """Advance virtual time explicitly through a PC BIOS-style delay."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100', accel='qtest')
+        try:
+            card.init_card()
+            card.reg(8, 0x93)  # PLL_TEST_CNTL with writes enabled
+            card.reg(12, 0x123456)
+            assert card.rreg(12) == 0x123456
+            card.command('clock_step 1000')
+            assert card.rreg(12) == (27 << 24) | 0x123456
+            card.command(f'writeb {card.BAR2 + 15:#x} 0')
+            assert card.rreg(12) == 0x123456
+            card.command('clock_step 5000')
+            assert card.command(f'readb {card.BAR2 + 15:#x}') == 135
+            card.command('clock_step 1000000')
+            assert card.rreg(12) == 0xff123456
+            card.reg(8, 0x13)
+            card.reg(12, 0)
+            assert card.rreg(12) == 0xff123456
+        finally:
+            card.close()
+
+
+def check_draw_batches(card):
+    # Alternate textures across many small draws, crossing the batch and
+    # shader specialization thresholds. Order must survive the transitions.
+    before = card.stats()['draws3d']
+    for n in range(10):
+        commands = []
+        for i in range(33):
+            index = (n + i) & 1
+            commands += card.pkt0(0x1c5c, [card.tex_mc(index)])
+            commands += card.pkt3_draw_immd(1 << 7, 4 + i % 3, card.TRI_1TEX)
+        card.exec_ib(commands)
+        assert card.sync_and_sample() == (0xff22cc55, 0xffcc4422)[n & 1]
+    assert card.stats()['draws3d'] == before + 330
+    card.draw_one(1, sync=False)
+    card.set_tex_argb(1, 0xff34789a)
+    assert card.draw_one(1) == 0xff34789a
 
 
 def check_2d(card):
@@ -273,6 +315,7 @@ def exercise(qemu, support, model):
             commands[0] = (commands[0] & ~0xff00) | 0x2500
             card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
             assert card.sync_and_sample() == 0xffcc4422
+            check_draw_batches(card)
             if model == 'rv100':
                 check_raw_tiles(card)
             print(model, card.stats_raw())
@@ -285,5 +328,6 @@ if __name__ == '__main__':
     parser.add_argument('--qemu', required=True, type=Path)
     parser.add_argument('--support', required=True, type=Path)
     args = parser.parse_args()
+    check_pll(args.qemu, args.support)
     for variant in ('rv100', 'r100'):
         exercise(args.qemu, args.support, variant)

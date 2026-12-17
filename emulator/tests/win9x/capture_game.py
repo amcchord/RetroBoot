@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise Quake II Test with system OpenGL or the installed 3dfx MiniGL.
+"""Exercise Quake II Test or Quake III Arena Demo with ATI or 3dfx OpenGL.
 
 Use the same snapshot setup as capture_graphics with the READY startup
 probe. Review the captures for visual correctness separately.
@@ -36,13 +36,20 @@ def capture(args):
 
     with session.windows():
         before = counters("before")
-        session.run(r"c:\games\quake2\q2test.exe +set vid_ref gl +set gl_driver "
-                    + args.driver + " +set vid_fullscreen 1 +set s_volume 0.5")
+        if args.game == "quake3":
+            session.run(r"c:\q3ademo\quake3.exe +set r_glDriver " + args.driver
+                        + " +set r_mode 3 +set com_introplayed 1 +set s_volume 0.5 +demo demo001")
+        else:
+            session.run(r"c:\games\quake2\q2test.exe +set vid_ref gl +set gl_driver "
+                        + args.driver + " +set vid_fullscreen 1 +set s_volume 0.5")
         session.wait_mode("loading", (640, 480))
-        device = "v2" if args.driver == "3dfxgl" else "rv"
-        for _ in range(60):
+        device = "rv" if args.driver == "opengl32" else "v2"
+        # The Quake III loading screen already exercises both draws and swaps.
+        threshold = (90 if device == "v2" else 38000) if args.game == "quake3" else (
+            10 if device == "v2" else 5000)
+        for _ in range(120):
             time.sleep(1)
-            if counters("start")[device] - before[device] >= (10 if device == "v2" else 5000):
+            if counters("start")[device] - before[device] >= threshold:
                 break
         else:
             session.shot("failed")
@@ -61,7 +68,8 @@ def capture(args):
         session.key("esc")
         time.sleep(2)
         session.shot("menu")
-        session.key("esc")
+        if args.game == "quake2":
+            session.key("esc")
         session.key("grave_accent")
         q.send_text("quit\n", 0.13)
         session.wait_mode("return", (800, 600))
@@ -75,8 +83,13 @@ def capture(args):
 
 if __name__ == "__main__":
     parser = arguments(__doc__)
-    parser.add_argument("--driver", choices=["opengl32", "3dfxgl"], required=True)
+    parser.add_argument("--game", choices=["quake2", "quake3"], default="quake2")
+    parser.add_argument("--driver", choices=["opengl32", "3dfxgl", "3dfxvgl"], required=True)
     args = parser.parse_args()
     if args.driver == "opengl32" and not args.rom:
         parser.error("Use --rom for the Radeon OpenGL test")
+    if args.game == "quake3" and args.windows != "98":
+        parser.error("The Quake III Arena Demo test requires the prepared Windows 98 SE image")
+    if args.driver != "opengl32" and args.driver != {"quake2": "3dfxgl", "quake3": "3dfxvgl"}[args.game]:
+        parser.error("Use 3dfxgl for Quake II or 3dfxvgl for Quake III")
     capture(args)
