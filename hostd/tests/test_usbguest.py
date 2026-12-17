@@ -36,7 +36,7 @@ def test_entire_catalog():
         else:
             with pytest.raises(ValueError):
                 validate_machine_settings(m, {"usb_controller": False})
-    assert seen == {None: 20, "direct-usb.0": 4, "usb-bus.0": 7, "osx-usb.0": 4}
+    assert seen == {None: 21, "direct-usb.0": 5, "usb-bus.0": 7, "osx-usb.0": 4}
     assert profile(Machine("p", Path("."), {"family": "pippin"}))[0] is None
     for osx in ("macosx-10.4", "macosx-10.5"):
         assert profile(Machine("g", Path("."), {"family": "powermac-g5", "guest_os": osx}))[0] == "usb-bus.2"

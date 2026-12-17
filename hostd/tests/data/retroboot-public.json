@@ -972,6 +972,41 @@
       }
     },
     {
+      "id": "win-98-mega-deluxe-v2",
+      "name": "Windows 98 SE Mega Deluxe",
+      "summary": "Open Kids on the desktop for offline games, school activities and creative tools. Includes demos and shareware. Other Deluxe games remain available. Use with permission. Microsoft Encarta 98 Encyclopedia \u00a9 1993\u20131997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "osVersion": "98 SE",
+      "guestOS": "win98",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.3.0",
+      "tags": [
+        "windows",
+        "win98",
+        "games",
+        "mega-deluxe",
+        "kids"
+      ],
+      "highlights": [
+        "LEGO Island with the sound fix and SimCity 2000",
+        "Putt-Putt and Freddi Fish demos",
+        "Encarta 98, Home Planet and Europe!",
+        "Paint, WordPad, MIDI Keyboard and typing practice",
+        "Mouse wheel support and live desktop resizing"
+      ],
+      "archiveBytes": 2109878662,
+      "sha256": "706cf39397f3dd59ea2a539b7230eb5979d7f62c897ee68bf7d1456598c84fab",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-mega-deluxe-v2.thin.tar.gz",
+      "installedBytes": 4294967518,
+      "diskCapacityBytes": 4294967296,
+      "requiredStorageBytes": 2971664384,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-98-mega-deluxe-v2.thin.tar.gz",
+        "archiveBytes": 2109878662,
+        "sha256": "706cf39397f3dd59ea2a539b7230eb5979d7f62c897ee68bf7d1456598c84fab"
+      }
+    },
+    {
       "id": "win-98-base-v3",
       "name": "Windows 98 SE",
       "summary": "Clean Windows 98 Second Edition desktop preconfigured with dynamic display resizing, zero-prompt logon, DirectX 8.1b, 3dfx Voodoo2 3D, ORiNOCO PCI Wi-Fi bridging, Ensoniq ES1370 audio, ACPI battery gauge, SMB1 Z: share, IE5 Modern Web Helper, and RetroBoot PDF printing.",
@@ -1102,6 +1137,41 @@
         "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v3.thin.tar.gz",
         "archiveBytes": 189997676,
         "sha256": "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188"
+      }
+    },
+    {
+      "id": "win-311-mega-deluxe-v3",
+      "name": "Windows 3.11 for Workgroups Mega Deluxe",
+      "summary": "Start Here opens games and school activities in Program Manager. Try the Freddi Fish demo, Apogee Word Rescue and Math Rescue shareware, Piano and Home Planet. All 53 programs work offline. The other Deluxe programs remain accessible.",
+      "osVersion": "3.11",
+      "guestOS": "win311",
+      "machineFamily": "windowsPC",
+      "minimumAppVersion": "7.3.0",
+      "tags": [
+        "windows",
+        "win311",
+        "mega-deluxe",
+        "kids",
+        "games",
+        "education"
+      ],
+      "highlights": [
+        "Freddi Fish demo and Apogee Word Rescue and Math Rescue shareware",
+        "Home Planet, Europe!, Piano and Windows Paintbrush",
+        "Four Microsoft Entertainment Packs including IdleWild",
+        "Open Read Me in Start Here for six activities and DOS exit keys"
+      ],
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-mega-deluxe-v3.thin.tar.gz",
+      "archiveBytes": 189232532,
+      "sha256": "94b734c86746b4d47edfef8a28a50de86431a9bb15004cd4d8403b4a5dca8d54",
+      "installedBytes": 1073742017,
+      "diskCapacityBytes": 1073741824,
+      "requiredStorageBytes": 465567744,
+      "thinArchive": {
+        "format": "retroboot-thin-1",
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-mega-deluxe-v3.thin.tar.gz",
+        "archiveBytes": 189232532,
+        "sha256": "94b734c86746b4d47edfef8a28a50de86431a9bb15004cd4d8403b4a5dca8d54"
       }
     },
     {
