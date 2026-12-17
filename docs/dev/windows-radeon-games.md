@@ -122,14 +122,65 @@ was 16.7 ms on both, with maximum gaps of 216 and 200 ms. Both physical
 sessions returned to the desktop, responded to the Start menu and resized
 to 800 × 600. The timedemo number is game throughput.
 
-The Windows 98 SE return from DOS is unreliable. A longer physical test
-on the X1 left a black screen. The Linux VM reproduced intermittent black
-screens and a Windows VxD exception 0E on leaving the game. Standard VGA
-returned and resized in two control runs. Changing the retrace setting
-alone did not resolve the fault. Running the executable directly also produced
-one successful return and one black screen. The Windows 95 capture
-returned and shut down normally. Keep the exit check in the regression suite. A reported
-1024 × 768 mode alone can conceal a black screen.
+### Windows 98 SE DOS exit
+
+A longer X1 run left a black screen. We reproduced the failure in the
+Linux lab with TCG. Use a fresh snapshot for every attempt. Launch the
+installed Quake PIF, wait six seconds after reaching 640 × 400, open the
+console, enter `quit` and check both the 1024 × 768 desktop and Start
+menu. Then request 800 × 600 and inspect the result. These are small
+diagnostic batches. Boot timing, run order and lab load varied.
+
+| Primary display and driver | Restored and resized | Black | Exception |
+| --- | ---: | ---: | ---: |
+| Radeon 64 MiB, 9165 | 1/7 | 4 | 2 |
+| Radeon 32 MiB, 9165 | 6/7 | 1 | 0 |
+| Radeon 64 MiB, 9031 | 2/3 | 1 | 0 |
+| Radeon 32 MiB, 9031 | 2/3 | 0 | 1 |
+| Standard VGA 32 MiB, VBE Miniport | 5/5 | 0 | 0 |
+
+Both Radeon sizes used the same 128 MiB PCI memory window. Shrinking
+that window to 64 MiB with 32 MiB of VRAM still failed twice in three
+attempts. The 9031 comparison used a separate installation on the same
+edition of Windows. The guest reported the older driver version and the
+installed VxD matched the 95 copy. Its graphics performance on 98 SE is
+unqualified.
+
+Windows sometimes reported 1024 × 768 while the entire image was black.
+In one traced failure the guest used a null base with offset 0x44,
+read a BIOS interrupt vector as a pointer and faulted. Other runs
+displayed exception 0E at 0028:C0031CA8. The trace does not establish
+the cause of the null pointer. The 64 MiB 9165 guest failed in three
+of four attempts without Voodoo2 and in five of eight with a DOS prompt
+open before launch. A second PC option ROM reached the desktop and
+returned from DOS in three of five attempts after dismissing monitor
+detection. One additional attempt stopped at hardware detection.
+Changing the retrace setting or forcing fullscreen also failed to resolve it.
+
+The DOS and OpenGL probes save the first image at each requested
+desktop size and wait for two consecutive samples with more than
+two colors. This rejects a blank frame and simple two-color transitions. Check the content of the saved
+images and the shutdown result as well.
+
+The repeated TCG checks of Quake II and III on Radeon and Quake II on
+3dfx each had 16 distinct gameplay captures. All three showed a black
+first frame at 800 × 600 followed by a visible desktop at 800 × 600,
+then a visible 1024 × 768 desktop and a clean shutdown. The Radeon
+runs recorded 495,155 and 458,306 draws respectively with zero Voodoo2
+swaps. The 3dfx control recorded 77 swaps and zero Radeon draws. The
+counts include startup and depend on the sampling window.
+
+All four nested KVM trials with both devices and the 64 MiB 9165 guest
+ended with a black desktop. These ran in the Linux VM, separate from
+the two physical PCs.
+
+The [DOS capture](../../emulator/tests/win9x/capture_dos.py)
+now saves the frame hashes before quitting, checks Start, resizes to
+800 × 600 and back and requires a clean Windows shutdown. The initial
+run on each OS passed with 12 distinct frames. With the stricter
+repaint check, Windows 95 passed again. Windows 98 SE showed 12 distinct
+game frames, then stayed black at 1024 × 768 until the probe timed out.
+Keep checking repeated exits before considering any default change.
 
 ## Hardware pixel checks
 
@@ -146,8 +197,8 @@ shortcuts to short paths on private test disks. There are 47 entries on 95
 and 61 on 98 SE. They include duplicates, a benchmark and a guide. We
 captured all 108 launches across development builds, including retries
 on new snapshots. The checks range from seeing a launch dialog to playing a
-level. They do not establish 108 unique working games. Only the independent
-pixel tests and the Hover! reference have exact pass criteria.
+level. They do not establish 108 unique working games. Use the independent
+pixel tests and the Hover! reference for repeatable exact comparisons.
 
 | Titles | Observation |
 | --- | --- |
@@ -157,13 +208,61 @@ pixel tests and the Hover! reference have exact pass criteria.
 | Golf 1998 Lite | The 800 × 600 menu was black except for an animation and a few controls. Handling packet 0x19 restored the background. Three paired images each differed from VGA by 106 pixels within the cursor rectangle. The course prompt requested a disc. |
 | Need for Speed II SE and GTA2 | Both reached gameplay on Voodoo2. GTA2 still shows dark wedges near screen edges in some frames. |
 | Doom, Doom II, Doom 95, Wolfenstein 3D, Commander Keen 4, Prince of Persia | DOS or Windows game views appeared. Wolfenstein had polled retrace indefinitely before precise VGA retrace was enabled. Doom 95 reached a level on each PC guest OS. |
-| Duke Nukem 3D | An IRQ error blocked startup. Temporary test copies rendered the game with sound and music disabled. The shipping setup was left intact. |
-| Tomb Raider | The installed launcher could not assign D: while the CD device occupied it. With the existing data mounted on a disposable virtual CD the opening movie filled the frame after the bank fix. The original launcher remains unresolved. |
-| Scorched Earth and Age of Empires | Scorched Earth requested a restart into DOS and reached its menu in a separate DOS check. Age of Empires rendered its menu and requested the game CD for single-player. |
-| Civilization, SimCity Classic, SimCity 2000, SimFarm, SimTower, StarCraft Demo, LEGO Island | Menu, map, skyline or introduction checks. SimCity 2000 has more than one shortcut. |
+| Duke Nukem 3D | The game expected IRQ 7. On 95, changing BlasterInterrupt to 5 on a test copy matched the Sound Blaster setting. We reached the rooftop, moved, fired, returned to Windows and recorded nonzero PCM with audio enabled. On 98 SE, IRQ 5 still failed. A separate copy reached the game with sound and music disabled. |
+| Tomb Raider | The installed launcher could not assign D: while the CD device occupied it. With the installed data mounted on a read-only virtual CD, the opening movie and the first level rendered. One 640 × 400 gameplay pair matched VGA across all 256,000 pixels. In a second pair the differences were confined to the character. Both cards then showed a DOS exception during the input sequence in both trials. |
+| Scorched Earth and Age of Empires | Scorched Earth requested a restart into DOS and reached a two-player match in a separate 95 DOS boot. A shot changed the terrain. Age of Empires rendered its menu and requested the game CD for both single-player and Scenario Builder. |
+| StarCraft Demo | The Windows 98 SE Boot Camp briefing, map, units, interface and scrolling rendered. All eight samples after scrolling were distinct. Neither 3D counter advanced. |
+| Civilization, SimCity Classic, SimCity 2000, SimFarm, SimTower, LEGO Island | Menu, map, skyline or introduction checks. SimCity 2000 has more than one shortcut. |
 | The Oregon Trail, Amazon Trail, Yukon Trail, Odell Down Under, Storybook Weaver and the Munchers titles | Title, introduction or initial workspace checks. |
 | Space Cadet, SkiFree, Chip's Challenge, Castle of the Winds, WinTrek, Indiana Jones, Yoda Stories, Lose Your Marbles and the Windows puzzle, board and card collections | Launch and initial board, dialog or scene checks. SkiFree also paused and resumed. |
 
 The firmware and driver preparation steps, desktop resize checks and
 reproducible probes are in the [Radeon developer guide](windows-radeon.md).
 Retain the standard VGA path for existing disks and the current ARM builds.
+
+## Repeat the library checks
+
+Use the [graphics test setup](windows-radeon.md), a stopped raw Deluxe
+test disk and the READY startup probe. Keep the results outside Git.
+The following example uses the Windows 98 SE shortcuts. It requires
+GNU cp, mtools, Python, Pillow and enough space for one temporary copy.
+Choose short output paths to fit the QMP socket name.
+
+```sh
+t=emulator/tests/win9x
+python3 -B -m unittest discover -s "$t" -p test_game_probes.py
+python3 "$t/capture_library.py" --windows 98 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" \
+  --match 'Golf 1998 Lite' --keys esc wait=1 ret --output "$PRIVATE/golf98"
+```
+
+The runner enumerates `.lnk` and `.pif` entries under the installed Games
+folders. It uses the Deluxe FAT offset of 1 MiB and creates short aliases
+in a new directory on a temporary copy. Each launch starts with a fresh
+snapshot and ends by closing that snapshot. Use a separate, prepared
+standard VGA disk without `--rom` for the control. Omit both `--match`
+and `--keys` to capture every launch without further input. A complete
+pass boots once per shortcut. A selected run can use `--cd` with a
+read-only test ISO. The key sequence and CD options require a single match.
+
+Review the inventory and plan, then the launch, key and final eight frames
+in each numbered directory. Compare the before and after device counters.
+A rise in `draws3d` indicates Radeon drawing and a rise in `swaps` indicates
+3dfx swaps. Window updates can also increase `ops2d`. Distinct image hashes
+can come from menus, videos or a blinking caret. Capture success alone
+does not establish gameplay, a clean Windows exit or physical refresh rate.
+
+For a Windows 95 Duke Nukem 3D trial, first check `SET BLASTER` in
+`AUTOEXEC.BAT`. On the test copy with IRQ 5, change only
+`BlasterInterrupt = 7` to `BlasterInterrupt = 5` in
+`C:\GAMES\DUKE3D\DUKE3D.CFG`. Leave sound and music enabled.
+
+```sh
+python3 "$t/capture_library.py" --windows 95 --qemu "$qemu" \
+  --support "$SUPPORT" --disk "$DUKE_COPY" --rom "$ROM" \
+  --match 'Duke Nukem 3D' --delay 13 --output "$PRIVATE/duke95" \
+  --keys ret wait=3 ret wait=2 ret wait=2 ret wait=3 ret wait=4 up up ctrl left ctrl
+```
+
+The library tests use a silent host audio backend. The separate PCM check used
+a WAV backend. Neither verifies the speaker path.

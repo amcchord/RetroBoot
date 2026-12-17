@@ -389,6 +389,11 @@ python3 "$t/capture_dos.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
   --disk "$ATI_DISK" --rom "$ROM" --output "$PRIVATE/dos-quake"
 ```
 
+The DOS probe checks the restored desktop, Start menu, resize to
+800 × 600 and back and Windows shutdown. Use the separate
+[library runner](windows-radeon-games.md#repeat-the-library-checks) for
+installed shortcuts, interactive captures and per-device activity.
+
 The probes default to TCG. For a prepared Windows 98 SE copy on a
 KVM-capable x86 host add `--kvm`. This selects the single Pentium II
 with the Intel vendor ID and retains snapshot mode. The headless probe
