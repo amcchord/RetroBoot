@@ -4,8 +4,9 @@ The experimental Radeon 7000 PCI primary passes the Windows 95 and 98 SE
 pixel workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
 the standard VGA configuration for existing guests. This is an opt-in
 developer build against the public 7.4.0 tree (`db49318`). Production PC,
-PowerPC and ARM packages, launcher defaults, templates and firmware downloads
-are unchanged. These results cover a software-rendered VM.
+PowerPC and ARM packages, launcher defaults and templates are unchanged.
+The tests below separate software GL in a Linux VM from KVM and host GPU
+results on two PCs. No ARM hardware was tested.
 
 ## What the guest actually uses
 
@@ -51,7 +52,19 @@ Two PC option ROMs tested privately on the emulated
 64 MiB Radeon 7000 PCI (`1002:5159`)
 had x86 code type 0 and valid image checksums. Both booted through SeaBIOS.
 The driver and game runs used a 36 KiB VGA-only [PC board BIOS](https://adrianwnuk.pl/tech/r100).
-Supply it privately. The launcher has no PC Radeon firmware provisioning.
+The [Storage page](../manual/06-display-and-3d-graphics.md) offers a separate
+Windows entry through the same copyright acknowledgment, download, digest
+check and local upload process as the Mac entries. The PC firmware has its
+own URL on mcchord.net. The notice is enforced in the application. The
+static file server does not enforce it. There is no firmware or driver in Git.
+
+Only a prepared Windows 95 or 98 SE machine with
+`template.win9xDisplay = "radeon7000"` selects the PC ROM. The launcher
+checks for both `win9x-radeon-1` and `rb-display-1`, validates the ROM and
+stages it in the machine directory. An unavailable package or missing BIOS
+stops that launch with a diagnostic. The 3dfx setting remains independent.
+No released emulator advertises the experimental feature in this tree.
+
 The PC build ordinarily packages standard and Cirrus VGA firmware.
 For the initial stock QEMU check we supplied its separate `vgabios-ati.bin`.
 Windows fell back to 640 × 480 at 16 colors after driver installation.
@@ -124,6 +137,31 @@ commands from the guest. Tests no longer seed registers through qtest.
   A striped floor in Quake II Test on 95 exposed the issue. A new test
   samples all seven levels from 64 × 64 down to 1 × 1. It caught 15,744
   wrong pixels on 95 and 15,488 on 98 SE before the pitch fix.
+* Under KVM, the x86 video BIOS loop at C000:6508 needs a moving PLL test
+  counter. Model an 8-bit saturating counter from virtual time at 27 MHz.
+  The register is a firmware compatibility approximation.
+* For DOS mode changes, a VGA clock write during sequencer reset with the
+  six-bit DAC selected releases the extended display. RV100 handles the
+  observed matching read and write bank selectors at 0x38 and 0x3c. The two
+  halves must describe a contiguous 64 KiB window. Other bank arrangements
+  remain unverified. The launcher uses precise VGA retrace only for Radeon.
+* The driver can initialize host data with 0x94 and issue 0x19 scanline
+  transfers using that state. In Golf 1998 Lite a full 800-pixel RGB565
+  row is 402 words including coordinates and dimensions. Validate the
+  payload before forwarding it to the regular clipped host-data path.
+* The Windows HAL encodes [blend factors](https://learn.microsoft.com/en-us/windows/win32/direct3d9/d3dblend)
+  such as source alpha / inverse source alpha as 5 / 6. The GL driver uses
+  38 / 39. Handling both fixed the white sky and gauges in the first
+  3DMark 99 MAX race. Tests exercise transparent, opaque and multiply cases.
+* Keep the order of small draws while batching them for the GL thread.
+  Cache common shader variants and bound the queued draw data. A repeated
+  scanout offset with an unchanged pending generation needs no new fence.
+* The Win9x guest uses one vCPU. Synchronize KVM writes on the first
+  texture lookup of a submission and retire imported VRAM bits in KVM.
+  QEMU retains its own dirty bits for display and texture consumers.
+  A profile on the X1 showed repeated imports of the same dirty pages
+  consuming most of the sampled emulator time on the KVM thread. The
+  optimization assumes a single submitter. SMP and migration are untested.
 
 ## Windows 95 and 98 SE stress results
 
@@ -141,13 +179,13 @@ reports a 32-bit FNV-1a checksum in RGB order from the top row down.
 | GDI fills, overlapping scrolls, clipped inversions, text and indexed DIB | 5 | 320,000 | 0 |
 | DirectDraw fills, copies, zero and nonzero source keys | 4 | 256,000 | 0 |
 | OpenGL quads, depth ordering, two clear values, texture, update, DXT1 and mipmaps | 8 | 512,000 | 0 |
-| Direct3D 7 primary HAL, two full-screen flips and textured tiles | 3 | 921,600 | 0 |
+| Direct3D 7 primary HAL, two flips, textured tiles and blending | 4 | 1,228,800 | 0 |
 
-Each stress run compares 2,009,600 displayed pixels across 20 frames.
+Each stress run compares 2,316,800 displayed pixels across 21 frames.
 The separate smoke probe compares two more full-screen Direct3D triangles
 (614,400 pixels including edges) using pixel centers on Radeon. Only the
 legacy Voodoo2 smoke check retains an edge tolerance. The combined
-Radeon tests compared 5,248,000 displayed pixels across both releases
+Radeon tests compared 5,862,400 displayed pixels across both releases
 with zero mismatches. All 16 OpenGL back-buffer checksums matched.
 
 Both stress programs check a visible 800 × 600 resize and return to 1024 × 768.
@@ -176,6 +214,12 @@ distinguish Radeon draws from Voodoo2 swaps. The two game paths have
 different rasterizers and the samples capture different moments. Review
 the menu and gameplay images for corruption. Frame uniqueness alone does
 not establish correctness or frame rate.
+
+Quake III Arena Demo on 98 SE reached gameplay through both the system
+ATI driver and the Voodoo2 driver. The functional runs checked 16 distinct
+captures per driver, deferred resize to 800 × 600, return to 1024 × 768 and
+shutdown. See the [physical runs and library checks](windows-radeon-games.md)
+for the separate display measurements and outstanding game issues.
 
 Earlier exploratory checks on 98 SE showed SkiFree animating, pausing
 on F3 and resuming. GTA2 reached an 800 × 600 street scene on Voodoo2.
@@ -269,7 +313,7 @@ after capture. Test Windows shutdown separately.
 For the experimental guest, stage the extracted `C5_30314.INF` and its
 `B_30408` files on another private 98 SE copy. Install the Radeon 7000 driver
 using Have Disk, restart and finish hardware detection before adding the
-probe. Use `-vga none` and `-device ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=2,romfile=...`.
+probe. Use `-vga none,retrace=precise` and `-device ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=2,romfile=...`.
 Keep Voodoo2 in slot 3. Set `ROM` to the private x86 option ROM.
 For 95 instead, copy the 9031 Atidrive directory to `C:\ATI`. In Update
 Device Driver Wizard select Other Locations, specify that directory and
@@ -326,7 +370,30 @@ do
   python3 "$t/capture_game.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
     --disk "$ATI_DISK" --rom "$ROM" --driver "$driver" --output "$PRIVATE/q2-$driver"
 done
+for driver in opengl32 3dfxvgl
+do
+  python3 "$t/capture_game.py" --windows 98 --game quake3 --qemu "$qemu" \
+    --support "$SUPPORT" --disk "$ATI_DISK" --rom "$ROM" --driver "$driver" \
+    --output "$PRIVATE/q3-$driver"
+done
 ```
+
+Use a disk with the Quake III demo installed. For the 125 fps run add
+`--maxfps125`. For DOS Quake, copy the installed Quake shortcut to
+`C:\RBTEST.PIF` on the stopped disposable disk and run the following.
+Add `--timedemo` for the longer console test. Read the game result from
+the console capture. Timing the screenshots does not measure frame rate.
+
+```sh
+python3 "$t/capture_dos.py" --windows 98 --qemu "$qemu" --support "$SUPPORT" \
+  --disk "$ATI_DISK" --rom "$ROM" --output "$PRIVATE/dos-quake"
+```
+
+The probes default to TCG. For a prepared Windows 98 SE copy on a
+KVM-capable x86 host add `--kvm`. This selects the single Pentium II
+with the Intel vendor ID and retains snapshot mode. The headless probe
+measures image content and transitions. Physical timing also needs a
+presenter and a monitored display.
 
 For a manual game check launch
 `C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set vid_fullscreen 1 +set s_volume 0.5`
@@ -337,14 +404,12 @@ the console, verify the deferred mode, request `1024x768` and shut down.
 
 ## Integration priorities
 
-1. Profile the existing primary blit and presentation paths on both Windows
-   versions. Start with Windows 95 video-memory copies and separate guest
-   CPU time, emulator work and visible frame delivery. Retain Voodoo2 for
-   Glide games and applications that explicitly select its Direct3D HAL.
-2. Test additional formats, cursor composition, arbitrary clipping,
-   partial depth clears and full-screen transitions across games.
-3. Require separate driver and mode coverage on each OS, live resize and
-   fullscreen restoration, a recoverable driver migration, representative
-   games, and physical timing and sound checks. Preserve ARM software paths.
-   If PC firmware is distributed later, use a separate PC identity, digest,
-   upload and copyright confirmation. Keep the Mac ROM entries unchanged.
+1. Keep VGA for existing guests. A new dual-card image needs a driver
+   installation for its OS, recoverable migration and the gated x86
+   package. Keep the PowerPC and ARM build manifests independent.
+2. Combine with the Windows performance work for hardware qualification.
+   Recheck the actual launcher, package features, firmware staging,
+   KVM fallback, desktop resize, sound and restoration after game exit.
+3. Investigate the intermittent Win98 DOS exit fault and game-specific
+   issues before changing defaults. Extend coverage to partial depth clears,
+   additional cursor modes and untested texture and banking layouts.
