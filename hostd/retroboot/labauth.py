@@ -101,10 +101,10 @@ def headers_for(auth: LabAuth | None, url: str) -> dict:
 
 
 def catalog_url(base_url: str) -> str:
-    """Keep the original Windows 3.11 disks available to older display drivers."""
+    """Use Windows disks that match the installed drivers and emulated hardware."""
     base = base_url.rstrip("/")
     if base in ("https://mcchord.net/retroboot-downloads", "https://mcchord.net/retroboot-lab"):
-        return base + "/catalog-7.3.json"
+        return base + "/catalog-7.5.json"
     return base + "/catalog.json"
 
 
