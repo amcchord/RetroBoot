@@ -41,7 +41,7 @@ static void check(CPUX86State *cpu, floatx80 a, floatx80 b, uint32_t single)
     unsigned int op;
 
     cpu->fpuc = word;
-    for (op = 0; op < 11; op++) {
+    for (op = 0; op < 14; op++) {
         unsigned int expected_st = old_st;
         unsigned int dest = (op < 4) ? old_st : source;
         unsigned int expected_status = status;
@@ -103,10 +103,31 @@ static void check(CPUX86State *cpu, floatx80 a, floatx80 b, uint32_t single)
             helper_flds_ST0(cpu, single);
             ok = cpu->fptags[dest] == 0;
             break;
-        default:
+        case 10:
             expected = a;
             dest = old_st;
             ok = helper_fsts_ST0(cpu) == floatx80_to_float32(a, &ref);
+            break;
+        case 11:
+        case 12: {
+            floatx80 rhs = float32_to_floatx80(single, &ref);
+            dest = old_st;
+            if (op == 11) {
+                expected = floatx80_add(a, rhs, &ref);
+                helper_rb_fadds(cpu, single);
+            } else {
+                expected = floatx80_mul(a, rhs, &ref);
+                helper_rb_fmuls(cpu, single);
+            }
+            ok = same(cpu->ft0, rhs);
+            break;
+        }
+        default:
+            cpu->fptags[old_st] = 0;
+            expected = floatx80_add(index ? b : a, a, &ref);
+            expected_st = (old_st + 1) & 7;
+            helper_rb_faddp(cpu, index);
+            ok = cpu->fptags[old_st] == 1;
             break;
         }
         got = op == 8 ? cpu->ft0 : cpu->fpregs[dest].d;
@@ -201,6 +222,6 @@ int main(void)
         }
     }
     printf("Matched %u x87 helper results, stack indices and flags\n",
-           count * 11);
+           count * 14);
     return 0;
 }

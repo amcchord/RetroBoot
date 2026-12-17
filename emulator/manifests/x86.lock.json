@@ -135,12 +135,14 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-x87.patch",
-      "sha256": "dac7993a66ccf3933c7c265b1aa4b77a1366ab0cdf4520543b1f302f45f23934",
+      "sha256": "74e5b3b994c2e9c0190a094d4692fec573c966322ce4cf08b6bebbc17936a6b7",
       "shared_with_ppc": false,
       "purpose": "Use exact integer significands for common x87 arithmetic and float32 conversions on x86-64. Keep SoftFloat for all other cases.",
       "files": [
+        "target/i386/helper.h",
         "target/i386/tcg/fpu_helper.c",
-        "target/i386/tcg/rb-x87.h"
+        "target/i386/tcg/rb-x87.h",
+        "target/i386/tcg/translate.c"
       ]
     },
     {

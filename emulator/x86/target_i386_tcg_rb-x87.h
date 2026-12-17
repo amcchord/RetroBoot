@@ -147,6 +147,27 @@ static inline bool rb_binary(CPUX86State *env, floatx80 *dst, floatx80 a,
         sig <<= shift;
         exp = exp + 1 - shift;
     }
+    /*
+     * Common 53-bit nearest-even case. Bias by half an ulp minus one
+     * unless there is a sticky bit or the retained low bit is odd.
+     */
+    if (env->fp_status.floatx80_rounding_precision == floatx80_precision_d &&
+        env->fp_status.float_rounding_mode == float_round_nearest_even) {
+        uint64_t hi = sig >> 64;
+        uint64_t lo = sig;
+        bool inexact = ((hi & 2047) | lo) != 0;
+        uint64_t bias = 1023 + (((hi >> 11) & 1) | (lo != 0));
+        uint64_t mant = (hi + bias) & ~UINT64_C(2047);
+
+        if (unlikely(!mant)) {
+            mant = UINT64_C(1) << 63;
+            exp++;
+        }
+        float_raise(inexact ? float_flag_inexact : 0, &env->fp_status);
+        fpu_set_exception(env, inexact ? FPUS_PE : 0);
+        *dst = make_floatx80(sign | exp, mant);
+        return true;
+    }
     switch (env->fp_status.floatx80_rounding_precision) {
     case floatx80_precision_x:
         drop = 0;

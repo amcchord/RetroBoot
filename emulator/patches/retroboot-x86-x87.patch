@@ -1,5 +1,86 @@
+diff --git a/target/i386/helper.h b/target/i386/helper.h
+index 3f67098..bb0ef49 100644
+--- a/target/i386/helper.h
++++ b/target/i386/helper.h
+@@ -102,14 +102,29 @@ DEF_HELPER_FLAGS_3(write_crN, TCG_CALL_NO_RWG, void, env, int, tl)
+
+ /* x86 FPU */
+
+-DEF_HELPER_2(flds_FT0, void, env, i32)
++/*
++ * The marked helpers only access fpregs, fpstt, fptags, ft0, fpuc, fpus
++ * and fp_status, none of which are TCG globals in this target. They keep
++ * FPU exceptions in fpus. Do not extend this to helpers touching integer
++ * flags or guest memory, or to any helper able to exit translated code.
++ */
++#if defined(__x86_64__) && defined(__SIZEOF_INT128__)
++#define RB_X87_FLAGS TCG_CALL_NO_RWG
++DEF_HELPER_FLAGS_2(rb_fadds, RB_X87_FLAGS, void, env, i32)
++DEF_HELPER_FLAGS_2(rb_fmuls, RB_X87_FLAGS, void, env, i32)
++DEF_HELPER_FLAGS_2(rb_faddp, RB_X87_FLAGS, void, env, int)
++#else
++#define RB_X87_FLAGS 0
++#endif
++
++DEF_HELPER_FLAGS_2(flds_FT0, RB_X87_FLAGS, void, env, i32)
+ DEF_HELPER_2(fldl_FT0, void, env, i64)
+ DEF_HELPER_2(fildl_FT0, void, env, s32)
+-DEF_HELPER_2(flds_ST0, void, env, i32)
++DEF_HELPER_FLAGS_2(flds_ST0, RB_X87_FLAGS, void, env, i32)
+ DEF_HELPER_2(fldl_ST0, void, env, i64)
+ DEF_HELPER_2(fildl_ST0, void, env, s32)
+ DEF_HELPER_2(fildll_ST0, void, env, s64)
+-DEF_HELPER_1(fsts_ST0, i32, env)
++DEF_HELPER_FLAGS_1(fsts_ST0, RB_X87_FLAGS, i32, env)
+ DEF_HELPER_1(fstl_ST0, i64, env)
+ DEF_HELPER_1(fist_ST0, s32, env)
+ DEF_HELPER_1(fistl_ST0, s32, env)
+@@ -120,31 +135,32 @@ DEF_HELPER_1(fisttll_ST0, s64, env)
+ DEF_HELPER_2(fldt_ST0, void, env, tl)
+ DEF_HELPER_2(fstt_ST0, void, env, tl)
+ DEF_HELPER_1(fpush, void, env)
+-DEF_HELPER_1(fpop, void, env)
++DEF_HELPER_FLAGS_1(fpop, RB_X87_FLAGS, void, env)
+ DEF_HELPER_1(fdecstp, void, env)
+ DEF_HELPER_1(fincstp, void, env)
+ DEF_HELPER_2(ffree_STN, void, env, int)
+ DEF_HELPER_1(fmov_ST0_FT0, void, env)
+-DEF_HELPER_2(fmov_FT0_STN, void, env, int)
++DEF_HELPER_FLAGS_2(fmov_FT0_STN, RB_X87_FLAGS, void, env, int)
+ DEF_HELPER_2(fmov_ST0_STN, void, env, int)
+ DEF_HELPER_2(fmov_STN_ST0, void, env, int)
+-DEF_HELPER_2(fxchg_ST0_STN, void, env, int)
++DEF_HELPER_FLAGS_2(fxchg_ST0_STN, RB_X87_FLAGS, void, env, int)
+ DEF_HELPER_1(fcom_ST0_FT0, void, env)
+ DEF_HELPER_1(fucom_ST0_FT0, void, env)
+ DEF_HELPER_1(fcomi_ST0_FT0, void, env)
+ DEF_HELPER_1(fucomi_ST0_FT0, void, env)
+-DEF_HELPER_1(fadd_ST0_FT0, void, env)
+-DEF_HELPER_1(fmul_ST0_FT0, void, env)
+-DEF_HELPER_1(fsub_ST0_FT0, void, env)
+-DEF_HELPER_1(fsubr_ST0_FT0, void, env)
++DEF_HELPER_FLAGS_1(fadd_ST0_FT0, RB_X87_FLAGS, void, env)
++DEF_HELPER_FLAGS_1(fmul_ST0_FT0, RB_X87_FLAGS, void, env)
++DEF_HELPER_FLAGS_1(fsub_ST0_FT0, RB_X87_FLAGS, void, env)
++DEF_HELPER_FLAGS_1(fsubr_ST0_FT0, RB_X87_FLAGS, void, env)
+ DEF_HELPER_1(fdiv_ST0_FT0, void, env)
+ DEF_HELPER_1(fdivr_ST0_FT0, void, env)
+-DEF_HELPER_2(fadd_STN_ST0, void, env, int)
+-DEF_HELPER_2(fmul_STN_ST0, void, env, int)
+-DEF_HELPER_2(fsub_STN_ST0, void, env, int)
+-DEF_HELPER_2(fsubr_STN_ST0, void, env, int)
++DEF_HELPER_FLAGS_2(fadd_STN_ST0, RB_X87_FLAGS, void, env, int)
++DEF_HELPER_FLAGS_2(fmul_STN_ST0, RB_X87_FLAGS, void, env, int)
++DEF_HELPER_FLAGS_2(fsub_STN_ST0, RB_X87_FLAGS, void, env, int)
++DEF_HELPER_FLAGS_2(fsubr_STN_ST0, RB_X87_FLAGS, void, env, int)
+ DEF_HELPER_2(fdiv_STN_ST0, void, env, int)
+ DEF_HELPER_2(fdivr_STN_ST0, void, env, int)
++#undef RB_X87_FLAGS
+ DEF_HELPER_1(fchs_ST0, void, env)
+ DEF_HELPER_1(fabs_ST0, void, env)
+ DEF_HELPER_1(fxam_ST0, void, env)
 diff --git a/target/i386/tcg/fpu_helper.c b/target/i386/tcg/fpu_helper.c
-index 37c83de..b1de4f0 100644
+index 37c83de..cef3f4f 100644
 --- a/target/i386/tcg/fpu_helper.c
 +++ b/target/i386/tcg/fpu_helper.c
 @@ -135,6 +135,8 @@ static void fpu_set_exception(CPUX86State *env, int mask)
@@ -174,12 +255,56 @@ index 37c83de..b1de4f0 100644
      ST(st_index) = floatx80_sub(ST0, ST(st_index), &env->fp_status);
      merge_exception_flags(env, old_flags);
  }
+@@ -657,6 +712,43 @@ void helper_fdivr_STN_ST0(CPUX86State *env, int st_index)
+     *p = helper_fdiv(env, ST0, *p);
+ }
+
++#if defined(__x86_64__) && defined(__SIZEOF_INT128__)
++
++/*
++ * These operations each correspond to one instruction. Keep the load,
++ * promotion, arithmetic and flag ordering unchanged. The regular pair
++ * remains the fallback for exceptional values or out-of-range operands.
++ */
++void helper_rb_fadds(CPUX86State *env, uint32_t val)
++{
++    if (!rb_flds(env, &FT0, val)) {
++        helper_flds_FT0(env, val);
++    }
++    if (!rb_binary(env, &ST0, ST0, FT0, RB_FADD)) {
++        helper_fadd_ST0_FT0(env);
++    }
++}
++
++void helper_rb_fmuls(CPUX86State *env, uint32_t val)
++{
++    if (!rb_flds(env, &FT0, val)) {
++        helper_flds_FT0(env, val);
++    }
++    if (!rb_binary(env, &ST0, ST0, FT0, RB_FMUL)) {
++        helper_fmul_ST0_FT0(env);
++    }
++}
++
++void helper_rb_faddp(CPUX86State *env, int index)
++{
++    if (!rb_binary(env, &ST(index), ST(index), ST0, RB_FADD)) {
++        helper_fadd_STN_ST0(env, index);
++    }
++    fpop(env);
++}
++
++#endif
++
+ /* misc FPU operations */
+ void helper_fchs_ST0(CPUX86State *env)
+ {
 diff --git a/target/i386/tcg/rb-x87.h b/target/i386/tcg/rb-x87.h
 new file mode 100644
-index 0000000..4892fe4
+index 0000000..489b719
 --- /dev/null
 +++ b/target/i386/tcg/rb-x87.h
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,194 @@
 +/* SPDX-License-Identifier: LGPL-2.1-or-later */
 +/*
 + * Short paths for ordinary x87 operands. Keep an exact integer significand
@@ -329,6 +454,27 @@ index 0000000..4892fe4
 +        sig <<= shift;
 +        exp = exp + 1 - shift;
 +    }
++    /*
++     * Common 53-bit nearest-even case. Bias by half an ulp minus one
++     * unless there is a sticky bit or the retained low bit is odd.
++     */
++    if (env->fp_status.floatx80_rounding_precision == floatx80_precision_d &&
++        env->fp_status.float_rounding_mode == float_round_nearest_even) {
++        uint64_t hi = sig >> 64;
++        uint64_t lo = sig;
++        bool inexact = ((hi & 2047) | lo) != 0;
++        uint64_t bias = 1023 + (((hi >> 11) & 1) | (lo != 0));
++        uint64_t mant = (hi + bias) & ~UINT64_C(2047);
++
++        if (unlikely(!mant)) {
++            mant = UINT64_C(1) << 63;
++            exp++;
++        }
++        float_raise(inexact ? float_flag_inexact : 0, &env->fp_status);
++        fpu_set_exception(env, inexact ? FPUS_PE : 0);
++        *dst = make_floatx80(sign | exp, mant);
++        return true;
++    }
 +    switch (env->fp_status.floatx80_rounding_precision) {
 +    case floatx80_precision_x:
 +        drop = 0;
@@ -353,3 +499,38 @@ index 0000000..4892fe4
 +
 +#endif
 +#endif
+diff --git a/target/i386/tcg/translate.c b/target/i386/tcg/translate.c
+index 14210d5..03ba52f 100644
+--- a/target/i386/tcg/translate.c
++++ b/target/i386/tcg/translate.c
+@@ -2182,6 +2182,17 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
+             t32 = tcg_temp_new_i32();
+             tcg_gen_qemu_ld_i32(t32, s->A0,
+                                 s->mem_index, MO_LEUL);
++#if defined(__x86_64__) && defined(__SIZEOF_INT128__)
++            /* Keep the guest load and its fault point separate. */
++            if (op == 0) {
++                gen_helper_rb_fadds(tcg_env, t32);
++                break;
++            }
++            if (op == 1) {
++                gen_helper_rb_fmuls(tcg_env, t32);
++                break;
++            }
++#endif
+             gen_helper_flds_FT0(tcg_env, t32);
+             gen_helper_fp_arith_ST0_FT0(op & 7);
+             break;
+@@ -2533,6 +2544,12 @@ static void gen_x87(DisasContext *s, X86DecodedInsn *decode)
+
+         case 0x20: case 0x21: case 0x24 ... 0x27: /* fxxx sti, st */
+         case 0x30: case 0x31: case 0x34 ... 0x37: /* fxxxp sti, st */
++#if defined(__x86_64__) && defined(__SIZEOF_INT128__)
++            if (op == 0x30) {
++                gen_helper_rb_faddp(tcg_env, tcg_constant_i32(opreg));
++                break;
++            }
++#endif
+             gen_helper_fp_arith_STN_ST0(op & 7, opreg);
+             if (op >= 0x30) {
+                 gen_helper_fpop(tcg_env);
