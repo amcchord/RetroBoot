@@ -141,6 +141,15 @@ def exercise(qemu, support):
             transfer(1, 0, [(0, 8), (2, 2), (1, 0)])
             return get(BUF + 8) & 0xffff
 
+        def pen(xy, state):
+            rbd.send(struct.pack("<4I", 24, 8, xy, state))
+
+        def report(x, y, barrel, force, prox=True):
+            transfer(1, 1, [(2, 8)])
+            data = bytes.fromhex(cmd(f"read {BUF:#x} 7")[2:])
+            value = struct.unpack("<BHHBb", data)
+            assert value == (2, x, y, 128 * prox + 64 * barrel, force), value
+
         descriptor(1, 102)
         assert feature() == 0x0102
         protocol(0)
@@ -152,6 +161,20 @@ def exercise(qemu, support):
         descriptor(1, 102)
         mode(True)
         assert feature() == 0x0202
+        # Mac OS 9's default Inset Mapping Mode clips the outer 200 counts.
+        for xy, x, y in [(0, 200, 200), (0xffff, 4839, 200),
+                         (0xffff0000, 200, 3579), (0xffffffff, 4839, 3579),
+                         (0x80008000, 2520, 1890)]:
+            pen(xy, 0x100)
+            report(x, y, False, -127)
+        pen(0x80008000, 0x197)
+        report(2520, 1890, False, 24)
+        put(BUF, 0x010201a1, 7 << 16)  # HID GET_REPORT, input 2
+        transfer(1, 0, [(0, 8), (2, 7), (1, 0)])
+        data = bytes.fromhex(cmd(f"read {BUF + 8:#x} 7")[2:])
+        assert struct.unpack("<BHHBb", data) == (2, 2520, 1890, 128, 24)
+        pen(0, 0)
+        report(2520, 1890, False, -127, prox=False)
         protocol(0)
         mode(False)
         assert feature() == 0x0102
@@ -159,15 +182,6 @@ def exercise(qemu, support):
         control(1, 0x0921, 0x0302, 0x0202)
         mode(True)
         assert feature() == 0x0202
-
-        def pen(xy, state):
-            rbd.send(struct.pack("<4I", 24, 8, xy, state))
-
-        def report(x, y, barrel, force, prox=True):
-            transfer(1, 1, [(2, 8)])
-            data = bytes.fromhex(cmd(f"read {BUF:#x} 7")[2:])
-            value = struct.unpack("<BHHBb", data)
-            assert value == (2, x, y, 128 * prox + 64 * barrel, force), value
 
         # Invalid reports must not become touches. Then hover, stationary
         # pressure ramp and button changes at known PenPartner coordinates.

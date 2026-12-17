@@ -13,7 +13,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
  #include "ui/console.h"
  #include "hw/usb/usb.h"
  #include "hw/usb/hid.h"
-@@ -52,6 +54,14 @@
+@@ -52,6 +54,15 @@
      } mode;
      uint8_t idle;
      int changed;
@@ -22,13 +22,14 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
 +    bool retroboot;
 +    bool boot_protocol;
 +    bool report_selected;
++    bool inset_mapping;
 +    uint64_t samples[16];
 +    unsigned pending;
 +    uint64_t last;
  };
 
  #define TYPE_USB_WACOM "usb-wacom-tablet"
-@@ -300,6 +310,92 @@
+@@ -300,6 +311,101 @@
      return 7;
  }
 
@@ -105,8 +106,17 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
 +    }
 +    /* Preserve the last position on proximity out. */
 +    if (sample & PEN_PROX) {
-+        s->x = ((sample & 65535) * 5040 + 32767) / 65535;
-+        s->y = (((sample >> 16) & 65535) * 3780 + 32767) / 65535;
++        /*
++         * Mac OS 9 Wacom 4.5.0 defaults to Inset Mapping Mode. The
++         * inclusive active rectangle is (200,200)..(4839,3579).
++         * Explicit HID mode clients use the full PenPartner axes.
++         */
++        unsigned origin = s->inset_mapping ? 200 : 0;
++        unsigned xmax = s->inset_mapping ? 4839 : 5040;
++        unsigned ymax = s->inset_mapping ? 3579 : 3780;
++
++        s->x = origin + ((sample & 65535) * (xmax - origin) + 32767) / 65535;
++        s->y = origin + (((sample >> 16) & 65535) * (ymax - origin) + 32767) / 65535;
 +    }
 +    buf[0] = 2;
 +    stw_le_p(buf + 1, s->x);
@@ -121,19 +131,20 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
  static void usb_wacom_handle_reset(USBDevice *dev)
  {
      USBWacomState *s = (USBWacomState *) dev;
-@@ -311,6 +407,11 @@
+@@ -311,6 +417,12 @@
      s->y = 0;
      s->buttons_state = 0;
      s->mode = WACOM_MODE_HID;
 +    if (s->retroboot) {
 +        s->boot_protocol = false;
 +        s->report_selected = false;
++        s->inset_mapping = false;
 +        s->pending = s->last = s->idle = s->changed = 0;
 +    }
  }
 
  static void usb_wacom_handle_control(USBDevice *dev, USBPacket *p,
-@@ -328,6 +429,17 @@
+@@ -328,6 +440,18 @@
      case InterfaceRequest | USB_REQ_GET_DESCRIPTOR:
          switch (value >> 8) {
          case 0x22:
@@ -145,13 +156,14 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
 +                if (s->retroboot && s->report_selected && value == 0x2201 &&
 +                    index == 0 && length == 102) {
 +                    s->report_selected = false;
++                    s->inset_mapping = true;
 +                    s->mode = WACOM_MODE_WACOM;
 +                    s->idle = 0;
 +                }
                  memcpy(data, qemu_wacom_hid_report_descriptor,
                         sizeof(qemu_wacom_hid_report_descriptor));
                  p->actual_length = sizeof(qemu_wacom_hid_report_descriptor);
-@@ -336,7 +448,46 @@
+@@ -336,7 +460,49 @@
              return;
          }
          break;
@@ -173,6 +185,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
 +        s->report_selected = value == 1;
 +        s->boot_protocol = !value;
 +        if (s->boot_protocol) {
++            s->inset_mapping = false;
 +            s->mode = WACOM_MODE_HID;
 +            s->pending = s->last = s->changed = 0;
 +        }
@@ -186,6 +199,8 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
 +            }
 +            /* HID feature 2 carries [report ID, mode]. Also accept the
 +             * older single-byte selection used by the original device. */
++            s->inset_mapping = false;
++            s->report_selected = false;
 +            s->mode = length >= 2 && data[0] == 2 && data[1] == 1 ?
 +                      WACOM_MODE_HID : data[0];
 +            if (s->mode == WACOM_MODE_WACOM) {
@@ -198,7 +213,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
          if (s->mouse_grabbed) {
              qemu_remove_mouse_event_handler(s->eh_entry);
              s->mouse_grabbed = 0;
-@@ -350,6 +501,16 @@
+@@ -350,6 +516,16 @@
          break;
      /* USB HID requests */
      case HID_GET_REPORT:
@@ -215,7 +230,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
          if (s->mode == WACOM_MODE_HID)
              p->actual_length = usb_mouse_poll(s, data, length);
          else if (s->mode == WACOM_MODE_WACOM)
-@@ -382,7 +543,13 @@
+@@ -382,7 +558,13 @@
                  return;
              }
              s->changed = 0;
@@ -230,7 +245,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
                  len = usb_mouse_poll(s, buf, p->iov.size);
              else if (s->mode == WACOM_MODE_WACOM)
                  len = usb_wacom_poll(s, buf, p->iov.size);
-@@ -409,6 +576,11 @@
+@@ -409,6 +591,11 @@
  static void usb_wacom_realize(USBDevice *dev, Error **errp)
  {
      USBWacomState *s = USB_WACOM(dev);
@@ -242,7 +257,7 @@ Only the separate retroboot=on path receives pressure. See docs/dev/drawing-tabl
      usb_desc_create_serial(dev);
      usb_desc_init(dev);
      s->intr = usb_ep_get(dev, USB_TOKEN_IN, 1);
-@@ -425,6 +597,11 @@
+@@ -425,6 +612,11 @@
      DeviceClass *dc = DEVICE_CLASS(klass);
      USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
 
