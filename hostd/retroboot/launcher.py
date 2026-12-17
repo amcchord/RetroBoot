@@ -27,7 +27,7 @@ from pathlib import Path
 
 from .config import Config
 from .lifecycle import LifecycleLog
-from .machines import MachineError, sha256_file, verify_package
+from .machines import OSX_PROFILES, POWERMAC_G5, MachineError, sha256_file, verify_package
 from .qmp import QMPClient, QMPError
 from .util import atomic_write_json, mono, read_json
 
@@ -385,8 +385,10 @@ class Launcher:
         argv = self.spec["argv"]
         place_tiger = (node is not None and self.spec.get("osx_fast_cores") is True and
                        (self.spec.get("guest_os"), self.spec.get("os_build")) == ("macosx-10.4", "8S165"))
-        if place_tiger:
-            # The OS X QEMU build leaves its workers unnamed unless explicitly requested.
+        if self.spec.get("guest_os") in OSX_PROFILES and self.spec.get("family") != POWERMAC_G5:
+            # G4 QEMU leaves its workers unnamed by default. GuestLoad needs
+            # the TCG name to exclude display, disk and audio worker time.
+            # G5 already names its threads. CPU placement stays opt-in.
             argv = argv.copy()
             if "-name" in argv:
                 index = argv.index("-name") + 1
