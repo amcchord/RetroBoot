@@ -84,6 +84,22 @@ class Profiles(unittest.TestCase):
         osx.prepare(m, self.pkg)
         return m
 
+    def test_new_g4_vga_firmware_and_monitor_agree(self):
+        manifest = self.pkg / "manifest.json"
+        info = json.loads(manifest.read_text())
+        info["features"].append("macosx-vga-edid-1")
+        manifest.write_text(json.dumps(info))
+        for profile in OSX_PROFILES:
+            m = self.mac(profile)
+            for mode, expected in ((None, (1024, 768)), ([1920, 1200, 60], (1920, 1200)),
+                                   ([3840, 2160, 60], (1920, 1080))):
+                with self.subTest(profile=profile, mode=mode):
+                    args = build_argv(m, schema.defaults(), self.paths, {"mode": mode})
+                    w, h = expected
+                    self.assertIn(f"{w}x{h}x32", args)
+                    self.assertIn(f"VGA.xres={w}", args)
+                    self.assertIn(f"VGA.yres={h}", args)
+
     def test_checkpoint_records_the_selected_osx_runtime(self):
         from retroboot.hostd import Hostd
         from unittest.mock import Mock
@@ -205,6 +221,8 @@ class Profiles(unittest.TestCase):
         self.assertTrue(m.osx)
         self.assertEqual(m.meta["schema_version"], 3)
         self.assertEqual(m.meta["template"]["osxDisplaySetup"], "firmware-desktop-1")
+        args = build_argv(m, schema.defaults(), self.paths, {"mode": [1920, 1080, 60]})
+        self.assertIn("1920x1080x32", args)
         self.assertEqual(m.nvram.read_bytes(), nvram_seed())
 
     def test_catalog_rejects_osx_identity_before_download(self):
@@ -1025,9 +1043,29 @@ class Profiles(unittest.TestCase):
                               LaunchOptions())
         self.assertEqual(args[args.index("-m") + 1], "2048")
         self.assertTrue(any(a.startswith("ati-vga,") for a in args))
-        # #18: on 1920x1080 auto (which would give classic 960x540), OS X ATI picks 1024x768.
-        self.assertIn("1024x768x32", args)
-        self.assertTrue(any("xres=1024,yres=768" in a for a in args))
+        # Tiger takes the scanout timing even when the panel uses a 2x grid.
+        self.assertIn("1920x1080x32", args)
+        self.assertTrue(any("xres=1920,yres=1080" in a for a in args))
+
+        self.assertNotIn("x-tiger-monitor", " ".join(args))
+        manifest["features"].append(osx_graphics.TIGER_MONITOR_FEATURE)
+        path.write_text(json.dumps(manifest))
+        with mock.patch.object(osx_graphics, "_host_gl", gl):
+            for size, enabled in (("auto", True), ("1024x768", False)):
+                settings = {**schema.defaults(), "display.guest_size": size}
+                direct = build_argv(m, settings, self.paths, {"mode": [1920, 1080, 60]})
+                self.assertEqual("x-tiger-monitor=on" in " ".join(direct), enabled)
+
+        # A paired Deluxe image uses separate firmware and game timings.
+        manifest["features"] += [osx_graphics.RAM_SOURCE_FEATURE, osx_graphics.TEXTURE_PAGE_FEATURE,
+                                 osx_graphics.SELECTIVE_2D_FEATURE, osx_graphics.DEPTH_MEMORY_FEATURE]
+        path.write_text(json.dumps(manifest))
+        m.meta["template"]["osxDisplaySetup"] = "firmware-desktop-1"
+        with mock.patch.object(osx_graphics, "_host_gl", gl):
+            paired = build_argv(m, schema.defaults(), self.paths, {"mode": [1920, 1080, 60]})
+        self.assertIn("1920x1080x32", paired)
+        self.assertTrue(any("xres=1280,yres=800,refresh_rate=60000" in a for a in paired))
+        self.assertNotIn("x-tiger-monitor", " ".join(paired))
 
         # machine.json["settings"] explicitly overrides template & global defaults.
         m.meta["template"]["ramMB"] = 1024

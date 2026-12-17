@@ -229,6 +229,14 @@ int rb_parse_display_config(const cJSON *req, struct rb_display_req *out, char *
         }
         out->win311_boot = cJSON_IsTrue(boot);
     }
+    const cJSON *osx = cJSON_GetObjectItemCaseSensitive(req, "osx_auto");
+    if (osx) {
+        if (!cJSON_IsBool(osx) || !out->has_guest_size || (cJSON_IsTrue(osx) && (!out->guest_w || out->win311_boot))) {
+            snprintf(err, errlen, "osx_auto needs an OS X guest_size");
+            return -1;
+        }
+        out->osx_auto = cJSON_IsTrue(osx);
+    }
     const cJSON *enf = cJSON_GetObjectItemCaseSensitive(req, "enforce_guest_size");
     if (enf) {
         if (!cJSON_IsBool(enf)) {

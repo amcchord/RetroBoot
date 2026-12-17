@@ -100,6 +100,10 @@ All inter-process communication stays on local Unix domain sockets with strict p
 
 ---
 
+### Mac OS X display handoff
+
+With both size settings on automatic, the launcher uses the main output’s active pixel dimensions to choose a startup timing. It sends this size to the emulator and presenter independently of the panel scale. On the G5 Radeon 9800 the presenter’s initial resize supplies the preferred timing in the virtual monitor’s EDID. WindowServer then selects the desktop using the guest driver and saved settings. The guest screen in **Display & Input** reports the resulting framebuffer size.
+
 ## Power-On to Finder Boot Sequence & Checkerboard Handoff
 
 RetroBoot coordinates GRUB, the Linux kernel, `rb-splash`, `rb-presenter`, and QEMU so the transition from firmware to the Mac OS Finder has no terminal flicker or half-drawn startup screen:

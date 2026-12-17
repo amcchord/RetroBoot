@@ -45,7 +45,7 @@ from .machines import (COMPACT_68K, EXTRA_DISK_EXTENSIONS, EXTRA_DISK_NAME_RE, F
                        MachineRegistry, PackageCache, blank_sizes_gb, default_machine_settings, disk_format,
                        validate_extra_disks, validate_machine_settings)
 from . import compact68k, g5, g5_graphics, oldworld, pippin, pippin_catalog, pointer, quadra, roms, winpc
-from .display import M68K_FAMILIES, secondary_output, supports_extension
+from .display import secondary_output, supports_extension
 from .media import MediaError, MediaLibrary
 from .network import AudioMixer, NetworkAdapter, NetworkError
 from .optical import OpticalDrives
@@ -478,11 +478,12 @@ class Hostd:
         shown = display.get("user_rotation_pending", display.get("user_rotation"))
         if display.get("device") and shown is not None and int(shown) != self.rotation.target():
             await self.apply_engine.push_display()
-        elif display.get("device") and self.apply_engine.display_family() in M68K_FAMILIES and \
+        elif display.get("device") and self.apply_engine.display_depends_on_mode() and \
                 self.apply_engine.pushed_display is not None and \
                 any(self.apply_engine.display_config().get(k) != self.apply_engine.pushed_display.get(k)
                     for k in ("pixel_scale", "guest_size")):
-            # a new display mode changes what a 68k Mac's pixel size gives the presenter
+            # Recompute dependent targets (68k pixel sizes, OS X timings)
+            # after hotplug, primary changes and late display discovery.
             await self.apply_engine.push_display()
         self._start_boot()
 
@@ -1008,7 +1009,14 @@ class Hostd:
             note = winpc.resize_note(m) or schema.fixed_size_note(applied, (w, h), family=family)
             if note:
                 disp["note"] = note
-        if family == WINPC:
+        if getattr(m, "osx", False):
+            # WindowServer can restore a different mode, also on a remote-only Mac.
+            target = dpolicy.osx_target(m, disp, applied) or dpolicy.guest_geometry(
+                disp, applied["display.guest_size"], applied["display.pixel_scale"], family)
+            disp["target_size"] = list(target)
+            surface = getattr(sup, "guest_surface", None)
+            disp["guest_size"] = list(surface) if sup.active and surface else None
+        elif family == WINPC:
             # A game can temporarily change the video mode. Only the presenter's
             # surface describes what is on screen, even when resize is deferred.
             disp["target_size"] = None if winpc.resize_note(m) else disp.get("guest_size")

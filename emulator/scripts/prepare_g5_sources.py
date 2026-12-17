@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -62,6 +63,17 @@ def main() -> None:
         print(q)
         return
 
+    # Both OS X packages need the native driver that reads detailed
+    # timings. The stock driver can drop a 1360 x 768 boot mode to 800 x 600.
+    ndrv = lock['firmware']['qemu_vga.ndrv']
+    ndrv_src = Path(os.environ.get('PORT_OSX_NDRV_FROM') or
+                    ROOT / 'output/canonical-c20/share/qemu/qemu_vga.ndrv')
+    if not ndrv_src.is_file():
+        raise SystemExit('Build the OS X VGA driver with build_osx_ndrv.py and set PORT_OSX_NDRV_FROM, '
+                         'or build the G4 OS X package first.')
+    if ndrv_src.stat().st_size != ndrv['bytes'] or sha(ndrv_src) != ndrv['sha256']:
+        raise SystemExit(f'OS X qemu_vga.ndrv hash or length mismatch: {ndrv_src}')
+
     clone(lock['qemu'], q)
     clone(lock['classicmac'], c)
     if subprocess.check_output(['git', '-C', str(q), 'status', '--porcelain'], text=True):
@@ -72,10 +84,6 @@ def main() -> None:
     if not vb_path.is_file() or sha(vb_path) != vgabios['sha256']:
         raise SystemExit(f'vgabios-stdvga.bin hash mismatch: {vb_path}')
 
-    ndrv = lock['firmware']['qemu_vga.ndrv']
-    ndrv_src = c / ndrv['source_path']
-    if not ndrv_src.is_file() or sha(ndrv_src) != ndrv['sha256']:
-        raise SystemExit(f'ClassicMac qemu_vga.ndrv hash mismatch: {ndrv_src}')
     shutil.copy2(ndrv_src, q / 'pc-bios/qemu_vga.ndrv')
 
     for path, digest in patches:

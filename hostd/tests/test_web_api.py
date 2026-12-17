@@ -159,6 +159,23 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((st["display"]["pixel_scale"], st["display"]["guest_size"]), ("3", [848, 480]))
         self.assertEqual([c["scale"] for c in st["display"]["pixel_scales"] if c["available"]], [1, 2, 3])
 
+    async def test_tiger_reports_actual_and_requested_size_separately(self):
+        from unittest.mock import patch
+        from retroboot.supervisor import RUNNING
+        with patch("retroboot.osx.prepare"):
+            mac = self.app.machines.create_blank("Tiger", 1024 ** 3, guest_os="macosx-10.4")
+        self.app.settings.applied["machine.active"] = self.app.settings.desired["machine.active"] = mac.id
+        self.app.supervisor.machine = mac
+        self.app.supervisor.state = RUNNING
+        self.app.supervisor.guest_surface = [1280, 800]
+        await self.pair()
+        for output, target in ((None, [1024, 768]), ({"mode": [1920, 1080, 60], "scale": 2}, [1920, 1080])):
+            self.app.presenter.display = output
+            response = await self.client.get("/api/v1/status", headers=self.h())
+            display = (await response.json())["display"]
+            self.assertEqual(display["guest_size"], [1280, 800])
+            self.assertEqual(display["target_size"], target)
+
     async def test_settings_flow(self):
         await self.pair()
         snap = await (await self.client.get("/api/v1/settings", headers=self.h())).json()

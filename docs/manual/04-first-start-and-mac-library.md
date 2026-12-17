@@ -27,6 +27,8 @@ For Mac OS X 10.4 Tiger on a compatible PC, review **Power Mac Hardware & Graphi
 
 <img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac hardware and graphics options for Tiger">
 
+After a download or USB import, leave **Pixel Size** on **Automatic** and the startup screen on **Best for this display** to use the main display. An imported Mac OS X disk can retain a resolution saved in **System Preferences → Displays**. [Mac OS X startup resolution](06-display-and-3d-graphics.md#mac-os-x-startup-resolution)
+
 ### Interrupted downloads
 
 If the library does not load, check **Network…**, then choose **Try Again**. You can also use **From a USB Disk…**. **Stop Download** returns you to the list. Choose the same system and **Resume** when available. A server that cannot resume a transfer may start it again. RetroBoot verifies the download and prepares the disk before offering to start the system.

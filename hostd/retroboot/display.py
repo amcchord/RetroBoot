@@ -57,6 +57,47 @@ WIN311_SIZES = (
 )
 
 
+# Tiger's Radeon driver may discard a small custom timing such as 960 x 540
+# and start WindowServer at 848 x 480. Use common landscape modes within
+# the G4's 32 MiB framebuffer budget and the G5's single-link timings.
+_OSX_MODES = (
+    (1920, 1200), (1920, 1080), (1600, 1200), (1680, 1050), (1600, 900),
+    (1440, 900), (1280, 1024), (1280, 960), (1360, 768), (1280, 800),
+    (1280, 720), (1024, 768), (800, 600), (640, 480),
+)
+
+
+def osx_auto_size(width: int, height: int) -> tuple[int, int]:
+    """Prefer a native desktop, then an integer reduction (e.g. UHD to 1080p).
+
+    Use the main output's actual scanout. A KVM may expose a different
+    preferred EDID timing, and the RetroBoot panel has its own pixel grid.
+    """
+    if width <= 0 or height <= 0:
+        return 1024, 768
+    # 1366-wide panels have six columns beyond the nearest 8-pixel timing.
+    for w, h in _OSX_MODES:
+        scale = height // h
+        if scale and h * scale == height and 0 <= width - w * scale < 8:
+            return w, h
+    # Match the aspect ratio first on other panels. Keep the original
+    # proportions with margins when no matching timing is available.
+    fits = [(w, h) for w, h in _OSX_MODES if w <= width and h <= height]
+    return min(fits, key=lambda size: abs(size[0] / size[1] - width / height), default=GUEST_MIN)
+
+
+def osx_target(machine, display: dict | None, settings: dict) -> tuple[int, int] | None:
+    """Only automatic OS X screens override the classic pixel-size policy."""
+    if (not getattr(machine, "osx", False)
+            or settings.get("display.guest_size", "auto") != "auto"
+            or settings.get("display.pixel_scale", "auto") != "auto"):
+        return None
+    mode = (display or {}).get("mode")
+    if not mode:
+        return 1024, 768
+    return osx_auto_size(int(mode[0]), int(mode[1]))
+
+
 def win311_geometry(display: dict | None, choice: str) -> tuple[int, int]:
     """A fixed desktop is independent of the monitor, even after rotation."""
     if choice not in WIN311_SIZES:

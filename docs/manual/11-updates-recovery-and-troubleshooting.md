@@ -33,6 +33,10 @@ Save any open documents and dismiss application alerts. If the Mac has just star
 - If Power Mac G5 audio drops out, stop other demanding workloads and replay the same passage. In the G5 machine’s options, try **Processors → 1 CPU**, save and restart the guest. This reduced interruptions on Tiger in testing. If performance gets worse, restore the previous value. The default is **2 CPUs**.
 - In Mac OS X Panther, a resolution change can leave part of the desktop temporarily undrawn. Wait for the screen to settle before clicking. If it stays incomplete, return to the previous resolution.
 
+### Tiger opens at a low resolution
+
+Check **Display & Input** for the main display and guest screen. Use **Automatic** for pixel size and **Best for this display** for the startup screen. If a KVM limits the main display, connect the monitor or select its input before starting Mac OS X again. If Tiger still opens at 848 × 480 or 800 × 600, choose a supported size in **System Preferences → Displays**. Keep the current physical display mode if it already matches your monitor.
+
 ### A window is on a disconnected monitor
 
 Wait for the combined view or open **Screen** in the paired browser. Move the window back to the main screen. To stop extending, use the recovery keys (normally **Ctrl+Alt+Delete**), open **Display & Sound → Displays**, choose **Mirror** and restart the Mac. If you selected a missing connector, choose **Automatic**. A new connector or output resolution reverts after 15 seconds without confirmation.

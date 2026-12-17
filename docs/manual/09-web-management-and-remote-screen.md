@@ -55,6 +55,8 @@ The Web UI automatically switches between **Apple Platinum** (`html.pt`, using t
 
 5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (G4 **Standard** / **3D acceleration (ATI Radeon)** + **Install ATI Software…**, G5 **ATI Radeon 9800** Full GL / Fast / Software, **ATI Radeon 7000**, **Standard VGA** + **Download / Upload Radeon ROM…**, or **3dfx Voodoo2 3D** `display.winpc_3d` Auto / On / Off for Windows 95 & 98), display resolution, keyboard swaps, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **AppleJack Pippin Controller** stick/keyboard/button remapping (`#/display`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, and **Current Display** status.
 
+On Mac OS X, compare **Guest screen** with the physical display. **RetroBoot scale** applies to the local controls. When the desktop differs from the requested size, **OS X startup request** shows the original size. To change the desktop, use **System Preferences → Displays** inside OS X.
+
 <img src="../images/manual/web-display.png" width="760" alt="Web Display and Input page showing scaling, input settings, AppleJack controls, live Screen preview, Current Display, and 3D Acceleration status">
 
 6. **Sound (`#/sound`)** — Master volume (`0–100`), mute toggle, **Startup chime** style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), sound output device selector (supporting both hardware mixers and ALSA `softvol`), and **Test Sound**.

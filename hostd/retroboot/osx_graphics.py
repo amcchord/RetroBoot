@@ -14,6 +14,7 @@ import sys
 import time
 
 FEATURE = "macosx-ati-r100-1"
+TIGER_MONITOR_FEATURE = "macosx-ati-tiger-monitor-1"
 EGL_FEATURE = "ati-egl-render-node-1"
 COHERENT_FEATURE = "macosx-ati-coherent-vram-1"
 I8_FEATURE = "macosx-ati-i8-byte-order-1"

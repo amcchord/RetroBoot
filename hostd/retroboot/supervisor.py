@@ -1431,6 +1431,9 @@ class Supervisor:
             g = power_compact.SCREEN_SIZE
         elif "-g" in argv:      # the boot framebuffer actually used (ATI's startup mode with the card)
             g = tuple(int(v) for v in argv[argv.index("-g") + 1].split("x")[:2])
+        elif machine.osx:  # G5 Radeon, connect-time monitor timing
+            from .display import osx_target
+            g = osx_target(machine, display, settings) or g
         self.log.event("guest_start", session=session, machine=machine.id, reason=reason, attempt=self.attempts,
                        boot_speed=self.boot_speed, geometry=f"{g[0]}x{g[1]}",
                        display=(display or {}).get("mode"),

@@ -192,6 +192,7 @@ struct presenter {
     int surface_w, surface_h;   /* the connection's previous surface */
     enum rb_scaling scaling;
     int guest_w_cfg, guest_h_cfg; /* 0 = auto */
+    bool osx_auto;
     bool win311_boot;
     rb_content content;
     uint64_t content_mono_ms;
@@ -1879,7 +1880,7 @@ static void present_timer_fn(void *data) { (void)data; }
 
 static void target_for_frame(struct presenter *p, int w, int h, int s, int *gw, int *gh)
 {
-    if (p->guest_family == RB_FAMILY_WINPC && p->win311_boot) {
+    if (p->osx_auto || (p->guest_family == RB_FAMILY_WINPC && p->win311_boot)) {
         *gw = p->guest_w_cfg;
         *gh = p->guest_h_cfg;
     } else if (p->guest_family == RB_FAMILY_WINPC)
@@ -1899,7 +1900,7 @@ static void send_resize(struct presenter *p, const char *why)
     /* Never replace the Win16 startup request with a 9x resize on connect. */
     if (p->win311_boot && p->guest_family == RB_FAMILY_WINPC)
         return;
-    if (!rb_guest_connected(&p->guest) || !p->have_out || !p->target_w)
+    if (!rb_guest_connected(&p->guest) || (!p->have_out && !p->osx_auto) || !p->target_w)
         return;
     rb_guest_send_resize(&p->guest, (uint32_t)p->target_w, (uint32_t)p->target_h);
     tl_add(p, "resize", "RESIZE %dx%d (%s; %s)", p->target_w, p->target_h, p->guest_w_cfg ? "configured" : "auto",
@@ -1957,7 +1958,9 @@ static bool update_target(struct presenter *p, const char *why)
     guest_target_size(p, &w, &h);
     bool same_target = (w == p->target_w && h == p->target_h);
     bool guest_differs = p->guest.px && (p->guest.width != w || p->guest.height != h);
-    if (same_target && !guest_differs)
+    /* A redundant Radeon resize changes the EDID serial. Keep the
+     * monitor identity stable when Displays has chosen another mode. */
+    if (same_target && (!guest_differs || p->osx_auto))
         return false;
     p->target_w = w;
     p->target_h = h;
@@ -2297,7 +2300,7 @@ static void rotation_now(struct presenter *p, const char *why)
     display_changed(p, why);
     tl_add(p, "rotation", "%d -> %d: frame %dx%d, guest target %dx%d (%s)", old, p->user_rot, p->W, p->H, p->target_w,
            p->target_h, why);
-    if (starting) {
+    if (starting && !p->osx_auto) {
         /* the video driver may not take a RESIZE before it is up */
         p->retarget_pending = true;
         p->resize_attempts = 0;
@@ -3428,6 +3431,12 @@ static void guest_connected(void *data)
      * does not affect the "Apple Audio Extension - illegal instruction"
      * startup error, which comes from OpenBIOS's truncated sound-objects
      * property (emulator/reports/restart-crash-20261011.md). */
+    /* The Radeon still needs a monitor timing for Remote Screen. Only
+     * initialize this at connect. Unplugging must leave a live Mac alone. */
+    if (!p->have_out && p->osx_auto) {
+        p->target_w = p->guest_w_cfg;
+        p->target_h = p->guest_h_cfg;
+    }
     send_resize(p, "connect");
     rb_timer_arm(p->content_timer, CONTENT_POLL_MS);
     tl_add(p, "guest_connected", "pid %u session '%s'", p->guest.pid, p->guest.session);
@@ -3528,7 +3537,9 @@ static void guest_surface(void *data)
         /* QEMU's -g came from hostd before a turn (or a display change) that
          * the guest has not caught up with: re-request once Mac OS is up */
         p->surface_seen = true;
-        if (p->target_w && (p->guest.width != p->target_w || p->guest.height != p->target_h))
+        /* OS X firmware often shows 640 x 480 before the driver loads.
+         * The connect-time timing is a hint, never a mode to enforce. */
+        if (!p->osx_auto && p->target_w && (p->guest.width != p->target_w || p->guest.height != p->target_h))
             p->retarget_pending = true;
     }
     relayout(p);
@@ -5711,7 +5722,10 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
             p->automatic_port[0] = 0;
     }
     if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg ||
-                              d->win311_boot != p->win311_boot)) {
+                              d->win311_boot != p->win311_boot || d->osx_auto != p->osx_auto)) {
+        p->osx_auto = d->osx_auto;
+        if (p->osx_auto)
+            p->retarget_pending = false;
         p->win311_boot = d->win311_boot;
         p->guest_w_cfg = d->guest_w;
         p->guest_h_cfg = d->guest_h;

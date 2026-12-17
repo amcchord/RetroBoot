@@ -695,7 +695,8 @@ class Graphics:
         if not display or not display.get("mode"):
             return None
         if getattr(machine, "osx", False):
-            return osx_ati_screen(display, settings, self.exact())
+            from .display import osx_target
+            return osx_target(machine, display, settings) or osx_ati_screen(display, settings, self.exact())
         return mac_screen(display, settings, self.exact())
 
     def _guest_scale(self, display: dict | None, screen: list[int] | None, settings: dict) -> int | None:
@@ -793,6 +794,10 @@ class Graphics:
             return guest_geometry(display, settings.get("display.guest_size", "auto"),
                                   settings.get("display.pixel_scale", "auto"), getattr(m, "family", None))
         if getattr(m, "osx", False):
+            from .display import osx_target
+            target = osx_target(m, display, settings)
+            if target:
+                return target
             if (card or self.next_card()) == ATI:
                 return osx_ati_screen(display, settings, self.exact())
             from .display import guest_geometry
