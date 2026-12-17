@@ -166,6 +166,78 @@ def check_gart(card):
     assert card.read(card.BAR0 + dest, 8192) == blank
 
 
+def check_compressed(card):
+    # Sample texel (2,2), index 10 in a single 4x4 block. Keep the other
+    # selectors at zero to distinguish bit order and a stale cache entry.
+    def sample(fmt, data, expected, size=2):
+        card.reg(0x1c58, 0x40 | fmt | size << 8 | size << 12)
+        card.write(card.BAR0 + card.tex_mc(8), data.ljust(32, b'\0'))
+        pixel = card.draw_one(8)
+        assert pixel == expected, (fmt, hex(pixel), hex(expected))
+
+    def colors(a, b, index):
+        return struct.pack('<HHI', a, b, index << 20)
+
+    red, blue = 0xf800, 0x001f
+    sample(12, colors(red, blue, 1), 0xff0000ff)
+    sample(12, colors(red, blue, 2), 0xffaa0055)
+    sample(12, colors(red, blue, 3), 0xff5500aa)
+    sample(12, colors(blue, red, 2), 0xff7f007f)
+    sample(12, colors(blue, red, 3), 0x00000000)
+    # The two smallest mip dimensions still require one encoded block.
+    for size in (0, 1):
+        sample(12, colors(red, blue, 0), 0xffff0000, size)
+    sample(14, (11 << 40).to_bytes(8, 'little') + colors(blue, red, 3), 0xbbaa0055)
+    for a, b, index, value in [(210, 0, 2, 180), (0, 200, 2, 40),
+                               (0, 200, 6, 0), (0, 200, 7, 255)]:
+        alpha = bytes((a, b)) + (index << 30).to_bytes(6, 'little')
+        sample(15, alpha + colors(red, blue, 0), (value << 24) | 0xff0000)
+    card.set_single_tex_mode()
+
+
+def check_raw_tiles(card):
+    # Two 256-byte by 8-row tiles. Draw into the left one only.
+    start = 0x60000
+    addr = card.BAR0 + start
+    card.write(addr, bytes(4096))
+    card.reg(0x1c40, start)
+    card.reg(0x1c48, 128 | 1 << 16)
+    card.reg(0x1c44, 7 << 16 | 127)
+    card.draw_one(0, sync=False)
+    packet(card, 0x26, [0x11111111])
+    assert card.rword(addr + 256) == 0xff22cc55
+    assert card.rword(addr + 2048) == 0
+    # An unaligned access through the raw aperture spans two tiles.
+    card.write(addr + 2046, b'abcd')
+    assert card.read(addr + 2046, 4) == b'abcd'
+    # A surface descriptor covering the buffer exposes linear rows.
+    card.reg(0xb04, start)
+    card.reg(0xb08, start + 4095)
+    card.reg(0xb0c, 32)
+    assert card.read(addr + 256, 2) == b'cd'
+    assert card.read(addr + 7 * 512 + 254, 2) == b'ab'
+    assert card.rword(addr + 2048) == 0xff22cc55
+
+
+def check_indexed(card):
+    # Two five-pixel rows, little-endian indices, padding and clipping.
+    start = 0x68000
+    addr = card.BAR0 + start
+    colors = [(v << 16) | ((v ^ 0xaa) << 8) | (255 - v) for v in range(256)]
+    card.write(addr, bytes([0x77]) * 128)
+    packet(card, 0x2c, [2, *colors])
+    packet(card, 0x2c, [2, 0])  # short upload leaves the table intact
+    params = [0x7ccc16fa, (1 << 22) | (start >> 10), 1, 0x20005, 0, 0, 0, 0x20005]
+    data = [0x04030201, 0xffffff05, 0x00ff4080, 0x76543204]
+    packet(card, 0x94, [*params, 3, *data[:3]])
+    assert card.read(addr, 128) == bytes([0x77]) * 128
+    packet(card, 0x94, [*params, 4, *data])
+    expected = bytearray([0x77]) * 128
+    for off, indices in [(4, [2, 3, 4, 5]), (68, [64, 255, 0, 4])]:
+        struct.pack_into('<4I', expected, off, *(colors[i] for i in indices))
+    assert card.read(addr, 128) == expected
+
+
 def exercise(qemu, support, model):
     with TemporaryDirectory() as path:
         card = PCRadeon(qemu, support, Path(path), model)
@@ -183,10 +255,26 @@ def exercise(qemu, support, model):
                 assert pixel == color, (hex(pixel), hex(color), card.stats_raw())
             stats = card.stats()
             assert stats['draws3d'] == 2 and stats['ib_dw'] > 0, stats
-            for status in (0x790, 0x7b0):
-                assert card.rreg(status) & 31 == 8
+            for status, depth in ((0x790, 2), (0x7b0, 8)):
+                assert card.rreg(status) & 31 == depth
+            # Read through BAR0 immediately after WAIT_FOR_IDLE, without
+            # the RBBM_STATUS read normally done by sync_and_sample().
+            card.draw_one(0, sync=False)
+            packet(card, 0x26, [0x11111111])
+            screen = card.BAR0 + card.FB_MC
+            assert card.rword(screen + (8 * 64 + 8) * 4) == 0xff22cc55
+            check_compressed(card)
             check_glyphs_and_spans(card)
             check_gart(card)
+            check_indexed(card)
+            # The ICD uses 0x25 for immediate draws. Verify that a preceding
+            # palette load cannot affect dispatch or alter the texture.
+            commands = card.pkt3_draw_immd(1 << 7, 4, card.TRI_1TEX)
+            commands[0] = (commands[0] & ~0xff00) | 0x2500
+            card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
+            assert card.sync_and_sample() == 0xffcc4422
+            if model == 'rv100':
+                check_raw_tiles(card)
             print(model, card.stats_raw())
         finally:
             card.close()

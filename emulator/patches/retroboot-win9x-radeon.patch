@@ -105,7 +105,7 @@ index ec2beda..1aa29f0 100644
 
      /* reset vga */
 diff --git a/hw/display/ati_2d.c b/hw/display/ati_2d.c
-index ab6a9e8..48566a9 100644
+index ab6a9e8..e9787d8 100644
 --- a/hw/display/ati_2d.c
 +++ b/hw/display/ati_2d.c
 @@ -525,6 +525,57 @@ static bool ati_2d_fast(ATI2DCtx *c, const QemuRect *vis, int sx, int sy,
@@ -296,7 +296,43 @@ index ab6a9e8..48566a9 100644
      case 0x94:
          /*
           * CNTL_HOSTDATA_BLT: header, source fg and bg colours (always),
-@@ -1036,6 +1149,33 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -1027,8 +1140,34 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+             ati_reg_write(s, DP_SRC_FRGD_CLR, d[i++]);
+             ati_reg_write(s, DP_SRC_BKGD_CLR, d[i++]);
+             ati_reg_write(s, DST_Y_X, d[i]);
+-            ati_reg_write(s, DST_HEIGHT_WIDTH, d[i + 1]);
+             ndw = MIN(d[i + 2], n - (i + 3));
++            /* Indexed DIB to 32-bit display: one byte per palette index,
++             * padded to a whole word per row. Latch an ordinary colour
++             * blit so clipping, ROP and write masks follow the same path. */
++            if (extract32(d[0], 24, 4) == 12 &&
++                extract32(d[0], 8, 6) == 0x16) {
++                unsigned width = d[i + 1] & 0x3fff;
++                unsigned rows = (d[i + 1] >> 16) & 0x3fff;
++                unsigned stride = DIV_ROUND_UP(width, 4);
++                uint32_t datatype = s->regs.dp_datatype;
++
++                if (!width || !rows || rows * stride > ndw) {
++                    break;
++                }
++                s->regs.dp_datatype |= 3u << 16;
++                ati_reg_write(s, DST_HEIGHT_WIDTH, d[i + 1]);
++                s->regs.dp_datatype = datatype;
++                for (unsigned y = 0; y < rows; y++) {
++                    const uint32_t *row = d + i + 3 + y * stride;
++
++                    for (unsigned x = 0; x < width; x++) {
++                        unsigned idx = extract32(row[x / 4], (x % 4) * 8, 8);
++                        ati_reg_write(s, HOST_DATA0, s->cp.host_palette[idx]);
++                    }
++                }
++                break;
++            }
++            ati_reg_write(s, DST_HEIGHT_WIDTH, d[i + 1]);
+             i += 3;
+             for (uint32_t k = 0; k < ndw; k++) {
+                 ati_reg_write(s, k + 1 < ndw ? HOST_DATA0 : HOST_DATA_LAST,
+@@ -1036,6 +1175,33 @@ void ati_2d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
              }
          }
          break;
@@ -331,7 +367,7 @@ index ab6a9e8..48566a9 100644
          qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
                        "implemented\n", op, n);
 diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
-index 8858bd9..0a11c27 100644
+index 8858bd9..9a08169 100644
 --- a/hw/display/ati_3d.c
 +++ b/hw/display/ati_3d.c
 @@ -57,7 +57,8 @@
@@ -344,7 +380,15 @@ index 8858bd9..0a11c27 100644
  #define RB3D_ROPCNTL            0x1d80
  #define RB3D_PLANEMASK          0x1d84
  #define SE_VPORT_XSCALE         0x1d98
-@@ -171,6 +172,7 @@ struct ATI3DState {
+@@ -105,6 +106,7 @@ enum {
+ typedef struct ATITrack {
+     ATIImage img;
+     bool gl_owned;
++    bool macro_tile;
+     uint32_t depth_mc;
+     /* after a readback GL still holds the same pixels; the next draw takes
+      * them back without an upload if VRAM still hashes the same */
+@@ -171,6 +173,7 @@ struct ATI3DState {
      uint64_t tex_evictions;
      /* Global so retiring and recreating a track cannot reuse an old snapshot. */
      uint64_t render_seq, tex_copies, tex_fallbacks;
@@ -352,7 +396,191 @@ index 8858bd9..0a11c27 100644
      uint64_t zclears, upload_skips, flips, vblank_waits, readbacks_joined;
      uint64_t retired;           /* RetroBoot: tracks overlapped by a new one */
      uint64_t gl_presents, present_waits, cpu_merges;
-@@ -1967,6 +1969,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -182,6 +185,8 @@ struct ATI3DState {
+     struct ATITrap {
+         ATIVGAState *s;
+         bool on;
++        unsigned raw_pitch;
++        uint64_t raw_start, raw_end;
+         uint64_t start, end;            /* VRAM offsets, page-rounded */
+     } trap[MAX_TRACK];
+     uint64_t trap_arms, trap_hits, trap_reads;
+@@ -403,6 +408,46 @@ static void track_readback(ATIVGAState *s, ATITrack *k)
+  * access hits them; one that no longer matches its target is moved at the
+  * next status read.  Targets outside VRAM (AGP) are read back as before.
+  */
++/*
++ * The renderer, 2D engine and scanout share a linear VRAM image. The
++ * RV100 ICD can also read an offscreen macro-tiled target directly,
++ * without a SURFACE descriptor to linearize the CPU aperture. It then
++ * steps in 256-byte by 8-row tiles. Translate only that raw CPU view.
++ */
++static bool raw_color_tile(ATIVGAState *s, ATITrack *k, uint64_t *start)
++{
++    uint64_t len = (uint64_t)k->img.pitch * k->img.h, contig;
++
++    if (!k->macro_tile || !k->img.pitch || k->img.pitch % 256 ||
++        !k->img.h || k->img.h % 8 ||
++        ati_mc_translate(s, k->img.mc, start, &contig) != ATI_MC_VRAM ||
++        len > contig || *start + len > s->vga.vram_size) {
++        return false;
++    }
++    for (unsigned i = 0; i < 8; i++) {
++        unsigned reg = SURFACE_CNTL + 4 + i * 16;
++        uint32_t lo = R(s, reg), hi = R(s, reg + 4);
++
++        if (hi > lo && lo < *start + len && hi >= *start) {
++            return false;
++        }
++    }
++    return true;
++}
++
++static uint64_t raw_tile_byte(const struct ATITrap *p, uint64_t off)
++{
++    if (off >= p->raw_start && off < p->raw_end) {
++        uint64_t pos = off - p->raw_start;
++        unsigned band = p->raw_pitch * 8;
++        unsigned within = pos % band;
++
++        return p->raw_start + (pos - within) + (within / 2048) * 256 +
++               (within / 256 % 8) * p->raw_pitch + within % 256;
++    }
++    return off;
++}
++
+ static void ati_trap_hit(ATIVGAState *s, uint64_t off, unsigned size)
+ {
+     ATI3DState *t = s->r3d;
+@@ -411,16 +456,29 @@ static void ati_trap_hit(ATIVGAState *s, uint64_t off, unsigned size)
+     for (int i = 0; i < MAX_TRACK; i++) {
+         struct ATITrap *p = &t->trap[i];
+         if (p->on && off < p->end && off + size > p->start) {
+-            hit[i] = any = true;
+-            if (t->track[i].gl_owned) {
++            ATITrack *k = &t->track[i];
++            bool owned = k->gl_owned;
++
++            if (owned) {
+                 t->trap_reads++;
+-                track_readback(s, &t->track[i]);     /* may drop the BQL */
++                track_readback(s, k);     /* may drop the BQL */
++            }
++            if (k->gl_valid && (owned || p->raw_pitch) &&
++                raw_color_tile(s, k, &p->raw_start)) {
++                if (!p->raw_pitch) {
++                    t->trap_hits++;
++                }
++                p->raw_pitch = k->img.pitch;
++                p->raw_end = p->raw_start + (uint64_t)k->img.pitch * k->img.h;
++                continue;
+             }
++            p->raw_pitch = 0;
++            hit[i] = any = true;
+         }
+     }
+     if (!any) {
+-        /* the rest of an access begun on the old memory map (a device or
+-         * monitor read of many words keeps it): VRAM is current */
++        /* A raw tile view stays armed. An access begun on the old
++         * memory map may also continue here after a trap is removed. */
+         return;
+     }
+     t->trap_hits++;
+@@ -442,6 +500,14 @@ static uint64_t ati_trap_read(void *opaque, hwaddr addr, unsigned size)
+     uint64_t off = p->start + addr;
+
+     ati_trap_hit(s, off, size);
++    if (p->raw_pitch) {
++        uint64_t val = 0;
++
++        for (unsigned i = 0; i < size; i++) {
++            val = (val << 8) | s->vga.vram_ptr[raw_tile_byte(p, off + i)];
++        }
++        return val;
++    }
+     return ldn_be_p(s->vga.vram_ptr + off, size);
+ }
+
+@@ -453,6 +519,15 @@ static void ati_trap_write(void *opaque, hwaddr addr, uint64_t val,
+     uint64_t off = p->start + addr;
+
+     ati_trap_hit(s, off, size);
++    if (p->raw_pitch) {
++        for (unsigned i = 0; i < size; i++) {
++            uint64_t byte = raw_tile_byte(p, off + i);
++
++            s->vga.vram_ptr[byte] = val >> (8 * (size - 1 - i));
++            memory_region_set_dirty(&s->vga.vram, byte, 1);
++        }
++        return;
++    }
+     stn_be_p(s->vga.vram_ptr + off, size, val);
+     memory_region_set_dirty(&s->vga.vram, off, size);
+ }
+@@ -490,6 +565,7 @@ static bool track_trap_arm(ATIVGAState *s, int i)
+     memory_region_set_address(&t->trap_mr[i], start);
+     memory_region_set_enabled(&t->trap_mr[i], true);
+     p->on = true;
++    p->raw_pitch = 0;
+     p->start = start;
+     p->end = end;
+     t->trap_arms++;
+@@ -1434,6 +1510,7 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+     uint32_t fmt = R(s, PP_TXFORMAT_0 + u * PP_TEX_STRIDE);
+     uint32_t offs = R(s, PP_TXOFFSET_0 + u * PP_TEX_STRIDE);
+     unsigned f = tex_fmt(fmt), bpp = ati_fmt_bpp(f);
++    unsigned block = ati_dxt_bytes(f);
+     unsigned w, h, maxl, levels;
+     uint32_t pos;
+     uint8_t swp;
+@@ -1450,8 +1527,9 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+         h = 1u << ((fmt >> 12) & 15);
+         maxl = (filt >> 16) & 15;
+     }
+-    if (!bpp) {
+-        /* compressed or unsupported: not decoded yet (drawn untextured) */
++    /* R100 supports at most 2048 texels in each direction. Reject
++     * invalid exponents before calculating the chain length. */
++    if ((!bpp && !block) || w > 2048 || h > 2048) {
+         static bool warned;
+         if (!warned) {
+             warned = true;
+@@ -1475,17 +1553,31 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+     levels = 0;
+     for (unsigned l = 0; l <= maxl && l < 12; l++) {
+         unsigned lw = MAX(w >> l, 1), lh = MAX(h >> l, 1);
++        unsigned rows = block ? DIV_ROUND_UP(lh, 4) : lh;
++        unsigned bytes = block ? DIV_ROUND_UP(lw, 4) * block : lw * bpp;
+         uint32_t pitch;
+         if (fmt & (1u << 7)) {
+             pitch = (R(s, PP_TEX_PITCH_0 + u * PP_TEX_NPOT_STRIDE) & 0x3fe0) + 32;
++        } else if (!block && (offs & 0x18) == 0x08) {
++            /*
++             * TXO_MICRO_TILE_X2. Win9x writes the rows through the
++             * linear aperture. Two 16-byte rows share the last 32-byte
++             * tile at small mip levels. Each level still starts on a
++             * 32-byte boundary. Block-compressed rows use a full tile.
++             */
++            pitch = ROUND_UP(bytes, 16);
+         } else {
+-            pitch = ROUND_UP(lw * bpp, 32);
++            pitch = ROUND_UP(bytes, 32);
++        }
++        if (pitch < bytes) {
++            tu->enabled = false;
++            return;
+         }
+         tu->level_offs[l] = pos;
+         tu->level_w[l] = lw;
+         tu->level_h[l] = lh;
+         tu->level_pitch[l] = pitch;
+-        pos += pitch * lh;
++        pos += pitch * rows;
+         pos = ROUND_UP(pos, 32);
+         levels++;
+         if (lw == 1 && lh == 1) {
+@@ -1967,6 +2059,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      }
  }
 
@@ -361,7 +589,7 @@ index 8858bd9..0a11c27 100644
  static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                   ATIVertex *v, unsigned n)
  {
-@@ -1991,6 +1995,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1991,6 +2085,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      if (!decode_state(s, &st)) {
          return;
      }
@@ -371,7 +599,16 @@ index 8858bd9..0a11c27 100644
      en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
      trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
                        st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
-@@ -2152,42 +2159,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+@@ -2008,6 +2105,8 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+     }
+     if (en) {
+         ATITrack *target = track_acquire(s, &st.color);
++        target->macro_tile = s->dev_id == PCI_DEVICE_ID_ATI_RADEON_QY &&
++                             (R(s, RB3D_COLORPITCH) & (3 << 16)) == (1 << 16);
+         target->gen = ++t->render_seq;
+         ati_glr_draw(t->r, &st, glprim, ev, en);
+         t->draws++;
+@@ -2152,42 +2251,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
 
  /*
   * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
@@ -445,7 +682,7 @@ index 8858bd9..0a11c27 100644
  void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
  {
      ATI3DState *t = s->r3d;
-@@ -2259,7 +2281,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -2259,7 +2373,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
          break;
      case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
@@ -462,19 +699,59 @@ index 8858bd9..0a11c27 100644
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
-@@ -2308,6 +2338,7 @@ void ati_3d_tex_reset(ATIVGAState *s)
+@@ -2308,6 +2430,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
      if (!t) {
          return;
      }
 +    t->pending_zmask[1] = 0;
++    for (int i = 0; i < MAX_TRACK; i++) {
++        t->track[i].macro_tile = false;
++        t->trap[i].raw_pitch = 0;
++    }
      tex_cache_init(t);
      if (t->r) {
          ati_glr_tex_reset(t->r);
+diff --git a/hw/display/ati_3d.h b/hw/display/ati_3d.h
+index 7389766..79c30dc 100644
+--- a/hw/display/ati_3d.h
++++ b/hw/display/ati_3d.h
+@@ -32,6 +32,20 @@ enum {
+     ATI_FMT_DXT23, ATI_FMT_DXT45, ATI_FMT_AI44,
+ };
+
++/* Bytes per 4x4 compressed block. Other formats use ati_fmt_bpp(). */
++static inline unsigned ati_dxt_bytes(uint8_t fmt)
++{
++    switch (fmt) {
++    case ATI_FMT_DXT1:
++        return 8;
++    case ATI_FMT_DXT23:
++    case ATI_FMT_DXT45:
++        return 16;
++    default:
++        return 0;
++    }
++}
++
+ /* a block of guest memory interpreted as a 2D image */
+ typedef struct ATIImage {
+     uint32_t mc;               /* card address of texel/pixel (0,0) */
 diff --git a/hw/display/ati_cp.c b/hw/display/ati_cp.c
-index 7731814..7067b9f 100644
+index 7731814..8daed61 100644
 --- a/hw/display/ati_cp.c
 +++ b/hw/display/ati_cp.c
-@@ -187,6 +187,9 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
+@@ -181,18 +181,31 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
+         switch (op) {
+         case 0x10:  /* NOP */
+         case 0x24:  /* LOAD_MICROCODE */
+-        case 0x26:  /* WAIT_FOR_IDLE: always idle here */
++            break;
++        case 0x26:  /* WAIT_FOR_IDLE */
++            /* CPU reads after a ring fence must see completed 3D output,
++             * even if the driver never polls the MMIO status register. */
++            ati_3d_sync(s, ATI_SYNC_STATUS);
+             break;
+         case 0x33:  /* INDX_BUFFER: indirect buffer of 3D indices handled
                         by the 3D draw that uses it */
              ati_3d_packet(s, op, &pkt[1], count);
              break;
@@ -484,19 +761,148 @@ index 7731814..7067b9f 100644
          case 0x91 ... 0x9f:   /* 2D CNTL packets */
              ati_2d_packet(s, op, &pkt[1], count);
              break;
-@@ -385,6 +388,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
++        case 0x2c:  /* LOAD_PALETTE: Win9x uploads table 2 for host blits */
++            if (count == 257 && pkt[1] == 2) {
++                memcpy(s->cp.host_palette, &pkt[2], sizeof(s->cp.host_palette));
++            }
++            break;
+         case 0x20 ... 0x23:
+         case 0x25:
+-        case 0x28 ... 0x2f:
++        case 0x28 ... 0x2b:
++        case 0x2d ... 0x2f:
+         case 0x32:
+         case 0x34 ... 0x3f:
+             ati_3d_packet(s, op, &pkt[1], count);
+@@ -385,6 +398,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
          *val = s->cp.me_ram[s->cp.me_addr].lo;
          s->cp.me_addr = (s->cp.me_addr + 1) & 0xff;
          return true;
 +    case DMA_GUI_STATUS:
 +    case DMA_VID_STATUS:
-+        /* No requests pending on either DMA channel. Bits 4:0 report
-+         * available descriptors. An idle RV100 has eight free slots. */
-+        *val = 8;
++        /* Idle queue depths polled by the Win9x VxD in bits 4:0.
++         * The GUI and video channels have different capacities. */
++        *val = addr == DMA_GUI_STATUS ? 2 : 8;
 +        return true;
      case CP_CSQ_CNTL:
          /*
           * CSQ_CNT_PRIMARY (bits 7:0) counts free primary-queue entries; the
+diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
+index fec3a4f..22d0e7b 100644
+--- a/hw/display/ati_glr.c
++++ b/hw/display/ati_glr.c
+@@ -894,6 +894,66 @@ static void glr_tex_reset(ATIRenderer *r)
+     memset(r->texs, 0, sizeof(r->texs));
+ }
+
++/* Decode a single S3TC block to straight RGBA for the existing GL uploads.
++ * DXT1 can select a transparent fourth entry. DXT3 and DXT5 always have
++ * four RGB entries and store their alpha selectors in the first eight bytes.
++ */
++static void decode_dxt(const uint8_t *src, uint8_t *dst, unsigned stride,
++                       unsigned width, unsigned height, uint8_t fmt,
++                       uint8_t swap)
++{
++    uint8_t block[16], rgb[4][3], a[8];
++    unsigned size = ati_dxt_bytes(fmt);
++    const uint8_t *colors = block + size - 8;
++    bool four;
++    uint64_t alpha;
++    uint32_t index;
++
++    for (unsigned i = 0; i < size; i++) {
++        block[i] = src[perm_byte_index(i, swap)];
++    }
++    for (unsigned i = 0; i < 2; i++) {
++        uint16_t c = lduw_le_p(colors + 2 * i);
++        rgb[i][0] = ex5(c >> 11);
++        rgb[i][1] = ex6((c >> 5) & 63);
++        rgb[i][2] = ex5(c & 31);
++    }
++    four = size == 16 || lduw_le_p(colors) > lduw_le_p(colors + 2);
++    for (unsigned c = 0; c < 3; c++) {
++        int x = rgb[0][c], y = rgb[1][c];
++        rgb[2][c] = four ? (2 * x + y) / 3 : (x + y) / 2;
++        rgb[3][c] = four ? (x + 2 * y) / 3 : 0;
++    }
++    index = ldl_le_p(colors + 4);
++    alpha = ldq_le_p(block);
++    if (fmt == ATI_FMT_DXT45) {
++        unsigned steps = block[0] > block[1] ? 7 : 5;
++        a[0] = block[0];
++        a[1] = block[1];
++        a[6] = 0;
++        a[7] = 255;
++        for (unsigned i = 1; i < steps; i++) {
++            a[i + 1] = ((steps - i) * a[0] + i * a[1]) / steps;
++        }
++        alpha >>= 16;
++    }
++    for (unsigned y = 0; y < height; y++) {
++        for (unsigned x = 0; x < width; x++) {
++            unsigned k = 4 * y + x, sel = (index >> (2 * k)) & 3;
++            uint8_t *out = dst + y * stride + x * 4;
++
++            memcpy(out, rgb[sel], 3);
++            if (fmt == ATI_FMT_DXT23) {
++                out[3] = ex4((alpha >> (4 * k)) & 15);
++            } else if (fmt == ATI_FMT_DXT45) {
++                out[3] = a[(alpha >> (3 * k)) & 7];
++            } else {
++                out[3] = !four && sel == 3 ? 0 : 255;
++            }
++        }
++    }
++}
++
+ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+ {
+     ATIGL *gl = &r->gl;
+@@ -946,14 +1006,26 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+     gl->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
+     for (unsigned l = 0; l < u->levels; l++) {
+         unsigned w = u->level_w[l], h = u->level_h[l];
++        unsigned block = ati_dxt_bytes(u->img.fmt);
+         uint8_t *rgba = g_malloc((size_t)w * 4 * h);
+-        for (unsigned y = 0; y < h; y++) {
+-            size_t off = u->level_offs[l] + (size_t)y * u->level_pitch[l];
+-            if (off + (size_t)w * ati_fmt_bpp(u->img.fmt) <= c->len) {
+-                decode_row(c->data + off, rgba + y * w * 4, w, u->img.fmt,
+-                           u->img.swap, u->img.mc + off);
++        for (unsigned y = 0; y < h; y += block ? 4 : 1) {
++            unsigned row = block ? y / 4 : y;
++            size_t off = u->level_offs[l] + (size_t)row * u->level_pitch[l];
++            size_t len = block ? DIV_ROUND_UP(w, 4) * block :
++                                 w * ati_fmt_bpp(u->img.fmt);
++            uint8_t *dst = rgba + y * w * 4;
++
++            if (off + len > c->len) {
++                memset(dst, 0, w * 4 * MIN(h - y, block ? 4 : 1));
++            } else if (block) {
++                for (unsigned x = 0; x < w; x += 4) {
++                    decode_dxt(c->data + off + x / 4 * block, dst + x * 4,
++                               w * 4, MIN(w - x, 4), MIN(h - y, 4),
++                               u->img.fmt, u->img.swap);
++                }
+             } else {
+-                memset(rgba + y * w * 4, 0, w * 4);
++                decode_row(c->data + off, dst, w, u->img.fmt,
++                           u->img.swap, u->img.mc + off);
+             }
+         }
+         gl->TexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA,
+diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
+index c2fd659..9dd589e 100644
+--- a/hw/display/ati_int.h
++++ b/hw/display/ati_int.h
+@@ -110,6 +110,7 @@ typedef struct ATICPState {
+     uint8_t me_addr;
+     struct { uint32_t hi, lo; } me_ram[256];
+     ATICPQueue pio[2];
++    uint32_t host_palette[256];
+     uint64_t packets3;
+ } ATICPState;
+
 diff --git a/hw/display/ati_regs.h b/hw/display/ati_regs.h
 index e3a26d2..d859d24 100644
 --- a/hw/display/ati_regs.h

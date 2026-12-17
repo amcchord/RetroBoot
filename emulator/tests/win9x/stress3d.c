@@ -48,6 +48,72 @@ static void gl_frame(HDC dc, const char *name)
     ready(name);
 }
 
+/* Four selectors in each row. Alternate red and green endpoints by block
+ * position and use blue as the low endpoint. All thirds divide exactly. */
+static void compressed(HDC dc)
+{
+    typedef void (APIENTRY *Upload)(GLenum, GLint, GLenum, GLsizei, GLsizei,
+                                    GLint, GLsizei, const void *);
+    union { PROC proc; Upload upload; } fn;
+    DWORD data[8 * 8 * 2];
+    fn.proc = wglGetProcAddress("glCompressedTexImage2DARB");
+    EXPECT(fn.proc != NULL);
+    for (int y = 0; y < 8; y++) {
+        for (int x = 0; x < 8; x++) {
+            int index = 2 * (8 * y + x);
+            data[index] = 0x001f0000 | ((x ^ (y >> 1)) & 1 ? 0xf800 : 0x07e0);
+            data[index + 1] = 0x1b4eb1e4;
+        }
+    }
+    /* GL_COMPRESSED_RGBA_S3TC_DXT1_EXT */
+    fn.upload(GL_TEXTURE_2D, 0, 0x83f1, 32, 32, 0, sizeof(data), data);
+    EXPECT(glGetError() == GL_NO_ERROR);
+    glClear(GL_COLOR_BUFFER_BIT);
+    for (int y = 4; y < HEIGHT - 4; y += 32) {
+        for (int x = 0; x < WIDTH; x += 32) gl_rect(x, y, 32, 32, 0);
+    }
+    gl_frame(dc, "gl-dxt1");
+}
+
+/* Sample each 16-bit mip level at exactly one texel per pixel, including
+ * the narrow rows where a tiled and a linear pitch differ. */
+static void mipmaps(HDC dc)
+{
+    static GLubyte data[64 * 64 * 3];
+    GLuint tex;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    for (int level = 0; level < 7; level++) {
+        int size = 64 >> level;
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                int i = 3 * (size * y + x);
+                DWORD c = palette(texel(x, y) ^ (level + 1));
+                data[i] = c >> 16;
+                data[i + 1] = c >> 8;
+                data[i + 2] = c;
+            }
+        }
+        glTexImage2D(GL_TEXTURE_2D, level, GL_RGB5, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE, data);
+    }
+    glClear(GL_COLOR_BUFFER_BIT);
+    for (int level = 0; level < 7; level++) {
+        int x = (level % 4) * 80, y = (level / 4) * 96;
+        int repeat = 1 << level;
+        glBegin(GL_QUADS);
+        glTexCoord2i(0, 0); glVertex2i(x, y);
+        glTexCoord2i(repeat, 0); glVertex2i(x + 64, y);
+        glTexCoord2i(repeat, repeat); glVertex2i(x + 64, y + 64);
+        glTexCoord2i(0, repeat); glVertex2i(x, y + 64);
+        glEnd();
+    }
+    gl_frame(dc, "gl-mips");
+    glDeleteTextures(1, &tex);
+}
+
 static void opengl(void)
 {
     HDC dc = GetDC(window);
@@ -132,7 +198,9 @@ static void opengl(void)
         }
         gl_frame(dc, pass ? "gl-update" : "gl-texture");
     }
+    compressed(dc);
     glDeleteTextures(1, &tex);
+    mipmaps(dc);
     wglMakeCurrent(NULL, NULL);
     wglDeleteContext(gl);
     ReleaseDC(window, dc);

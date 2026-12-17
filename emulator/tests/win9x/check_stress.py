@@ -59,12 +59,22 @@ def references_2d(text_control):
         if box[2] > box[0] and box[3] > box[1]:
             screen.paste(ImageChops.invert(screen.crop(box)), box)
     yield "gdi-clip", screen
+    log = (text_control / "dbg").read_text(encoding="latin-1")
+    if (not log.startswith("begin stress2d\n") or not log.endswith("\nend\n")
+            or "primary 1234:1111\n" not in log or "failed " in log):
+        raise ValueError("Text control must be a completed standard VGA stress run")
     text = capture(text_control, "gdi-text")
     for row in range(10):
         counts = text.crop((0, row * 19 + 2, WIDTH, row * 19 + 19)).getcolors(256)
         if not counts or dict((c, n) for n, c in counts).get((row * 19, row * 11, 128), 0) < 250:
             raise ValueError(f"Invalid reference text on row {row}")
     yield "gdi-text", text
+    indexed = Image.new("RGB", (WIDTH, HEIGHT))
+    for y in range(HEIGHT):
+        for x in range(WIDTH):
+            i = (x + 7 * (HEIGHT - 1 - y)) & 255
+            indexed.putpixel((x, y), (i, i ^ 0xaa, 255 - i))
+    yield "gdi-indexed", indexed
 
     r = Random(2)
     a = Image.new("RGB", (WIDTH, HEIGHT))
@@ -130,6 +140,25 @@ def references_3d():
     yield "gl-texture", tiles(WIDTH, HEIGHT, 4)
     yield "gl-update", tiles(WIDTH, HEIGHT, 4, invert=True)
 
+    compressed = Image.new("RGB", (WIDTH, HEIGHT))
+    for y in range(4, HEIGHT - 4):
+        for x in range(WIDTH):
+            high = (x // 4 ^ (y - 4) // 8) & 1
+            selector = x % 4 ^ y % 4
+            value = (255, 0, 170, 85)[selector]
+            compressed.putpixel((x, y), (value * high, value * (1 - high), 255 - value))
+    yield "gl-dxt1", compressed
+
+    mipmaps = Image.new("RGB", (WIDTH, HEIGHT))
+    for level in range(7):
+        side = 64 >> level
+        for y in range(64):
+            for x in range(64):
+                i, j = x % side, y % side
+                color = palette(i ^ (3 * j) ^ (j >> 1) ^ (level + 1))
+                mipmaps.putpixel((80 * (level % 4) + x, 96 * (level // 4) + y), color)
+    yield "gl-mips", mipmaps
+
     r = Random(4)
     for name in ("d3d-quads", "d3d-flip"):
         screen = Image.new("RGB", (640, 480))
@@ -159,11 +188,15 @@ def check(directory, reference, radeon):
             raise ValueError("Specify --text-control for a 2D test")
         cases = references_2d(reference)
     elif log.startswith("begin stress3d\n"):
-        if "primary 1002:5159\n" not in log or "renderer RADEON 7000" not in log:
+        if "primary 1002:5159\n" not in log or "renderer radeon 7000" not in log.lower():
             raise ValueError("Expected ATI OpenGL and Radeon primary")
         cases = references_3d()
     else:
         raise ValueError("Unknown workload")
+    for size in [(800, 600), (1024, 768)]:
+        with Image.open(directory / ("%dx%d.png" % size)) as desktop:
+            if desktop.size != size:
+                raise ValueError(f"Resize failed for {size}")
     errors = 0
     for name, expected in cases:
         if log.count(f"view {name}\n") != 1:

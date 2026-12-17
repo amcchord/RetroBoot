@@ -31,7 +31,7 @@ static void line(const char *fmt, ...)
 #define DX(x) do { HRESULT hr_ = (x); if (FAILED(hr_)) { \
     line("failed line %d hr=%08lx", __LINE__, hr_); ExitProcess(1); } } while (0)
 
-static void ready(const char *name)
+static inline void ready(const char *name)
 {
     line("view %s", name);
     Sleep(1400);
@@ -46,7 +46,7 @@ static DWORD sample(DWORD limit)
     return seed % limit;
 }
 
-static RECT rectangle(void)
+static inline RECT rectangle(void)
 {
     RECT r;
     r.left = sample(WIDTH);

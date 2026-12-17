@@ -39,6 +39,31 @@ static void gdi(void)
         EXPECT(TextOutA(dc, 4, row * 19 + 2, text, length));
     }
     ready("gdi-text");
+
+    /* Bottom-up, 8-bit DIB with a non-monotonic palette. */
+    static struct {
+        BITMAPINFOHEADER header;
+        RGBQUAD colors[256];
+    } dib;
+    static BYTE indices[HEIGHT][WIDTH];
+    dib.header.biSize = sizeof(dib.header);
+    dib.header.biWidth = WIDTH;
+    dib.header.biHeight = HEIGHT;
+    dib.header.biPlanes = 1;
+    dib.header.biBitCount = 8;
+    dib.header.biCompression = BI_RGB;
+    dib.header.biClrUsed = 256;
+    for (int i = 0; i < 256; i++) {
+        dib.colors[i].rgbRed = i;
+        dib.colors[i].rgbGreen = i ^ 0xaa;
+        dib.colors[i].rgbBlue = 255 - i;
+    }
+    for (int y = 0; y < HEIGHT; y++) {
+        for (int x = 0; x < WIDTH; x++) indices[y][x] = (BYTE)(x + 7 * y);
+    }
+    EXPECT(SetDIBitsToDevice(dc, 0, 0, WIDTH, HEIGHT, 0, 0, 0, HEIGHT, indices,
+                             (BITMAPINFO *)&dib, DIB_RGB_COLORS) == HEIGHT);
+    ready("gdi-indexed");
     ReleaseDC(window, dc);
 }
 

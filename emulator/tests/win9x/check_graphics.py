@@ -13,16 +13,20 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def frame(path, color):
+def frame(path, color, radeon):
     with Image.open(path) as image:
         require(image.size == (640, 480), f"{path}: wrong video mode")
         rgb = image.convert("RGB")
-    # Allow up to two pixels of rasterization tolerance along each edge.
+    # Check pixel centers on Radeon. Preserve the previous boundary tolerance
+    # on the software Voodoo2 rasterizer, which samples at integer coordinates.
     for y in range(480):
         for x in range(640):
-            distance = 3 * (y - 80) - 4 * abs(x - 320)
-            if abs(distance) <= 8 or abs(y - 400) <= 2:
-                continue
+            if radeon:
+                distance = 3 * (2 * y + 1 - 160) - 4 * abs(2 * x + 1 - 640)
+            else:
+                distance = 3 * (y - 80) - 4 * abs(x - 320)
+                if abs(distance) <= 8 or abs(y - 400) <= 2:
+                    continue
             expected = color if distance > 0 and y < 400 else (0, 0, 255)
             if rgb.getpixel((x, y)) != expected:
                 raise ValueError(f"{path}: wrong color at {x},{y}")
@@ -63,10 +67,10 @@ def check(directory, radeon=False):
     errors = []
     for index, color in enumerate([(255, 0, 0), (0, 255, 0)]):
         try:
-            frame(directory / f"triangle{index}.png", color)
+            frame(directory / f"triangle{index}.png", color, radeon)
         except ValueError as error:
             errors.append(str(error))
-    if not any(line.startswith(gl) and line.endswith(" rgb=0,255,0 error=0")
+    if not any(line.lower().startswith(gl.lower()) and line.endswith(" rgb=0,255,0 error=0")
                for line in log.splitlines()):
         errors.append("unexpected system OpenGL provider or readback")
     require(not errors, "\n".join(errors))
