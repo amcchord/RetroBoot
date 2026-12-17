@@ -907,8 +907,33 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         st = await (await client.get("/api/v1/update", headers=hd)).json()
         self.assertTrue(st["staged"]["clean"])
 
-        # Restart with {"clean": true} arms clean update
-        r = await client.post("/api/v1/update/restart", json={"clean": True}, headers=hd)
+        from retroboot.panel.update import SoftwareUpdate
+        old = st["staged"]["restart_id"]
+        r = await client.post("/api/v1/update/mode", json={"clean": False, "restart_id": old}, headers=hd)
+        self.assertEqual(r.status, 200)
+        reloaded = await (await client.get("/api/v1/update", headers=hd)).json()
+        self.assertFalse(reloaded["staged"]["clean"])
+        self.assertFalse(app.updates._load_state()["staged"]["clean"])
+        panel = SoftwareUpdate(app.panel)
+        self.assertIn("Restart to Update", json.dumps(panel.doc()))
+        for endpoint, flags in (("mode", {}), ("restart", {"erase": True})):
+            r = await client.post("/api/v1/update/" + endpoint,
+                                  json={"clean": True, "restart_id": old, **flags}, headers=hd)
+            self.assertEqual(r.status, 409)
+        self.assertFalse(app.updates.staged()["clean"])
+        await panel.change("clean", True)
+        st = await (await client.get("/api/v1/update", headers=hd)).json()
+        self.assertTrue(st["staged"]["clean"])
+        key = st["staged"]["restart_id"]
+        self.assertNotEqual(old, key)
+        for invalid in ({"clean": True}, {"clean": True, "restart_id": key},
+                        {"restart_id": key, "confirm_force": True}, {"erase": True}):
+            r = await client.post("/api/v1/update/restart", json=invalid, headers=hd)
+            self.assertEqual(r.status, 422)
+        r = await client.post("/api/v1/update/restart", json={"restart_id": "stale"}, headers=hd)
+        self.assertEqual(r.status, 409)
+        r = await client.post("/api/v1/update/restart",
+                              json={"clean": True, "erase": True, "restart_id": key}, headers=hd)
         self.assertEqual(r.status, 202)
         rjob = app.jobs.get((await r.json())["job"]["id"])
         await rjob.done.wait()
@@ -919,11 +944,7 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
 
 
 class RestartToUpdateFinishedLate(Base):
-    """Restart to Update with Mac OS running (fake_qemu): an application holds Mac OS's Shut Down
-    past clean_stop_timeout (VM169, October 24 2026: Setup Assistant's "Are you sure you want to
-    quit?"), so the job fails and the update stays staged.  When Mac OS finishes the Shut Down,
-    Restart to Update goes on: the update is armed and the computer restarts.  It used to power
-    off instead."""
+    """A late shutdown must leave the update staged until a new explicit action."""
 
     def prepare_root(self):
         self.key, self.pem, self.kid = keypair()
@@ -952,25 +973,165 @@ class RestartToUpdateFinishedLate(Base):
     def before_start(self):
         self.app.updates.ops = FakeOps()
 
-    async def test_update_goes_on_when_mac_os_finishes(self):
+    async def blocked(self):
         await self.until_event("finder_detected")
-        updates = self.app.updates
-        incoming = updates.new_incoming()
+        u = self.app.updates
+        incoming = u.new_incoming()
         shutil.copy(self.bundle, incoming)
-        job = await self.job(updates.install_job({"kind": "file", "path": str(incoming)}))
+        job = await self.job(u.install_job({"kind": "file", "path": str(incoming)}))
         self.assertEqual(job.state, "succeeded", job.error)
-        job = await self.job(updates.restart_job(origin="test"), 60)
+        self.app.supervisor.qmp_ok = False
+        job = await self.job(u.restart_job())
         self.assertEqual(job.state, "failed", job.public())
-        self.assertIn("When Mac OS finishes, RetroBoot restarts.", json.dumps(job.public()))
-        self.assertEqual(updates.public()["staged"]["status"], "ready")
-        self.assertEqual(slotenv.read_env(self.esp)[0].get("rb_next", ""), "")
-        await self.until_event("host_reboot")
-        env, _ = slotenv.read_env(self.esp)
-        self.assertEqual((env["rb_next"], env["rb_tries"]), ("b", "1"))
-        self.assertTrue(helpers.events(self.app, "update_armed"))
-        self.assertEqual(self.ev("late_stop_finished")[0]["purpose"], "host-reboot")
+        self.assertFalse(slotenv.read_env(self.esp)[0]["rb_next"])
+        return job.result["shutdown"]
+
+    async def test_cancel_holds_late_shutdown_without_arming(self):
+        await self.until_event("finder_detected")
+        u = self.app.updates
+        job = await self.job(u.install_job({"kind": "file", "path": str(self.bundle)}))
+        self.assertEqual(job.state, "succeeded", job.error)
+        job = await self.job(u.restart_job(), 60)
+        self.assertEqual(job.state, "failed", job.public())
+        self.assertTrue(u.cancel_force(job.result["shutdown"]["token"]))
+        await self.until_event("late_stop_finished")
+        self.assertEqual(u.staged()["status"], "ready")
+        self.assertFalse(slotenv.read_env(self.esp)[0]["rb_next"])
+        self.assertFalse(self.ev("host_reboot"))
         self.assertFalse(self.ev("poweroff"))
-        self.assertFalse(self.app.powered_off)
+
+    async def test_force_bound_to_mode_machine_stage_and_cancel(self):
+        u = self.app.updates
+        offer = await self.blocked()
+        token = offer["token"]
+        for change in ("mode", "session", "stage", "cancel"):
+            old = self.app.supervisor.session
+            generation = u.staged()["generation"]
+            if change == "session":
+                self.app.supervisor.session = "replacement"
+            if change == "stage":
+                u.staged()["generation"] = "replacement"
+            if change == "cancel":
+                self.assertTrue(u.cancel_force(token))
+            job = await self.job(u.restart_job(confirm_force=token, clean=change == "mode"))
+            self.assertEqual(job.error["code"], "stale-confirmation")
+            self.app.supervisor.session = old
+            u.staged()["generation"] = generation
+        self.assertFalse(self.ev("force_request"))
+        self.assertFalse(self.ev("update_armed"))
+
+    async def test_retry_after_clearing_erase_revokes_previous_force_offer(self):
+        u = self.app.updates
+        await self.blocked()
+        self.assertTrue(u.set_staged_mode(u.restart_id(), True))
+        attempt = await self.job(u.restart_job(clean=True))
+        old = attempt.result["shutdown"]
+        self.assertTrue(u.set_staged_mode(u.restart_id(), False))
+        retry = await self.job(u.restart_job())
+        self.assertFalse(retry.result["shutdown"]["clean"])
+        stale = await self.job(u.restart_job(clean=True, restart_id=old["restart_id"], confirm_force=old["token"]))
+        self.assertEqual(stale.error["code"], "stale-confirmation")
+        self.assertFalse(self.ev("force_request"))
+        current = await self.job(u.restart_job(confirm_force=retry.result["shutdown"]["token"]), 45)
+        self.assertEqual(current.state, "succeeded", current.error)
+        self.assertFalse(u.state["armed"]["clean"])
+        self.assertTrue(self.app.supervisor.machine.disk.exists())
+
+    async def test_paired_api_cancel_retry_and_force(self):
+        from aiohttp.test_utils import TestClient, TestServer
+        offer = await self.blocked()
+        self.app.web.tls()
+        client = TestClient(TestServer(self.app.web.web_app, host="127.0.0.1"))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        code, _ = self.app.pairing.current_code()
+        r = await client.post("/api/v1/pair", json={"code": code, "device_name": "browser"})
+        cookie = r.headers.getall("Set-Cookie")[0].split("rb_session=", 1)[1].split(";", 1)[0]
+        hd = {"Cookie": f"rb_session={cookie}", "X-RetroBoot-CSRF": (await r.json())["csrf"]}
+
+        async def restart(**fields):
+            r = await client.post("/api/v1/update/restart", headers=hd,
+                                  json={"restart_id": offer["restart_id"], "clean": False, **fields})
+            self.assertEqual(r.status, 202)
+            job_id = (await r.json())["job"]["id"]
+            await self.job(self.app.jobs.get(job_id))
+            return await (await client.get(f"/api/v1/jobs/{job_id}", headers=hd)).json()
+
+        r = await client.post("/api/v1/update/cancel-force", headers=hd, json={"token": offer["token"]})
+        self.assertTrue((await r.json())["cancelled"])
+        denied = await restart(confirm_force=offer["token"])
+        self.assertEqual(denied["error"]["code"], "stale-confirmation")
+        self.app.supervisor.qmp_ok = False
+        retry = await restart()
+        self.assertEqual(retry["state"], "failed")
+        self.assertFalse(self.ev("force_request"))
+        forced = await restart(confirm_force=retry["result"]["shutdown"]["token"])
+        self.assertEqual(forced["state"], "succeeded", forced)
+        self.assertTrue(forced["result"]["exit"]["forced"])
+        self.assertFalse(self.app.updates.state["armed"]["clean"])
+
+    async def test_session_changes_during_evidence_capture(self):
+        offer = await self.blocked()
+        sup = self.app.supervisor
+        original = sup.session
+
+        async def replaced(*args, **kwargs):
+            sup.session = "replacement"
+            return "evidence"
+
+        try:
+            with patch.object(self.app.diagnostics, "capture_evidence", replaced):
+                j = await self.job(self.app.updates.restart_job(confirm_force=offer["token"]))
+            self.assertEqual(j.error["code"], "session_changed")
+            self.assertFalse(self.ev("force_request"))
+            self.assertFalse(self.ev("update_armed"))
+        finally:
+            sup.session = original
+
+    async def test_signed_kernel_changed_before_force(self):
+        offer = await self.blocked()
+        (self.root / "slots/b/boot/vmlinuz").write_bytes(b"changed")
+        j = await self.job(self.app.updates.restart_job(confirm_force=offer["token"]))
+        self.assertEqual(j.error["code"], "slot-changed")
+        self.assertFalse(self.ev("force_request"))
+        self.assertFalse(self.ev("update_armed"))
+
+    async def test_slot_changed_before_force(self):
+        offer = await self.blocked()
+        (self.root / "slots/b/usr/lib/retroboot/release.json").write_text("{}")
+        j = await self.job(self.app.updates.restart_job(confirm_force=offer["token"]))
+        self.assertEqual(j.error["code"], "slot-changed")
+        self.assertFalse(self.ev("force_request"))
+        self.assertFalse(self.ev("update_armed"))
+
+    async def test_disks_still_locked_after_exit(self):
+        offer = await self.blocked()
+        with patch.object(manager_mod, "check_disk_release", side_effect=BlockingIOError()):
+            j = await self.job(self.app.updates.restart_job(confirm_force=offer["token"]), 45)
+        self.assertEqual(j.error["code"], "disk-busy")
+        self.assertFalse(self.ev("update_armed"))
+        self.assertFalse(slotenv.read_env(self.esp)[0]["rb_next"])
+        self.assertEqual(self.app.updates.staged()["status"], "ready")
+
+    async def test_panel_requires_second_action_and_keeps_disks(self):
+        from retroboot.panel.update import ConfirmRestartUpdate, UpdateBlocked
+        offer = await self.blocked()
+        panel = self.app.panel
+        request = ConfirmRestartUpdate(panel, "test")
+        screen = UpdateBlocked(panel, request, offer)
+        await screen.action("force", {})
+        self.assertFalse(self.ev("force_request"))
+        doc = panel.screen.doc()
+        self.assertIn(offer["guest"], json.dumps(doc))
+        self.assertTrue(doc["items"][-1]["items"][0]["default"])
+        await panel.screen.action("confirm", {})
+        job = await self.job(self.app.jobs.holder("update"), 45)
+        self.assertEqual(job.state, "succeeded", job.error)
+        self.assertTrue(job.result["evidence"])
+        self.assertTrue(job.result["exit"]["forced"])
+        self.assertFalse(job.result["exit"]["clean"])
+        self.assertTrue(self.app.supervisor.machine.disk.is_file())
+        self.assertEqual(slotenv.read_env(self.esp)[0]["rb_next"], "b")
 
 
 class RpiTrybootTests(unittest.IsolatedAsyncioTestCase):
@@ -1538,7 +1699,7 @@ class CleanUpdateTests(unittest.IsolatedAsyncioTestCase):
         cancel_btn = next(b for b in cdoc["items"][-1]["items"] if b["id"] == "cancel")
         self.assertTrue(cancel_btn.get("default"))
 
-        rjob = app.updates.restart_job(origin="panel")
+        rjob = app.updates.restart_job(origin="panel", clean=True)
         await rjob.done.wait()
         self.assertEqual(rjob.state, "succeeded", rjob.error)
         self.assertFalse((app.paths.machines / "m1").exists())

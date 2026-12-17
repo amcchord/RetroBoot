@@ -6,6 +6,7 @@ export const THEME_WIN98 = 'win98';
 
 const root = document.documentElement;
 let current = root.classList.contains('win98') ? THEME_WIN98 : THEME_PLATINUM;
+let guestOS = '';
 const listeners = new Set();
 
 export function getTheme() {
@@ -62,6 +63,7 @@ export function syncThemeFromSession(session) {
 /** Update theme from GET /api/v1/status payload (updates live when switching Startup Disk). */
 export function syncThemeFromStatus(status) {
   if (!status || typeof status !== 'object') return false;
+  guestOS = status.guest?.guest_os || '';
   if (status.ui_theme === THEME_WIN98 || status.ui_theme === THEME_PLATINUM) {
     return applyTheme(status.ui_theme);
   }
@@ -80,10 +82,14 @@ export function osName() {
 }
 
 export function osMenuPhrase() {
+  if (guestOS === 'win311') return 'File → Exit Windows in Program Manager';
+  if (guestOS.startsWith('macosx-')) return 'Shut Down from the Apple menu';
   return isWinTheme() ? 'Shut Down from the Start menu' : 'Shut Down from the Special menu';
 }
 
 export function osRestartMenuPhrase() {
+  if (guestOS === 'win311') return 'File → Exit Windows in Program Manager';
+  if (guestOS.startsWith('macosx-')) return 'Restart from the Apple menu';
   return isWinTheme() ? 'Restart from the Start menu' : 'Restart from the Special menu';
 }
 

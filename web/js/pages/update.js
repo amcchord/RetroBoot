@@ -33,10 +33,9 @@ async function followInstall(job) {
   return final;
 }
 
-async function restartToUpdate(clean = false) {
-  const st = (u() || {}).staged;
+async function restartToUpdate(st) {
   if (!st) return;
-  const isClean = typeof clean === 'boolean' ? clean : !!st.clean;
+  const isClean = !!st.clean;
   if (isClean) {
     const ok = await confirm({
       title: `Clean Update to RetroBoot ${st.version}?`,
@@ -54,7 +53,7 @@ async function restartToUpdate(clean = false) {
     await powerJob('/api/v1/update/restart', `Clean Update to RetroBoot ${st.version}`, [
       `${osName()} has shut down and ${hw().the} is restarting into a fresh RetroBoot ${st.version}.`,
       'Your saved Wi-Fi networks are kept. Once RetroBoot starts up, pair this browser again from the RetroBoot Setup screen.',
-    ], { clean: true });
+    ], { clean: true, erase: true, restart_id: st.restart_id });
     return;
   }
   const ok = await confirm({
@@ -64,7 +63,7 @@ async function restartToUpdate(clean = false) {
     confirmLabel: 'Restart to Update',
   });
   if (!ok) return;
-  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false });
+  await powerJob('/api/v1/update/restart', `Installing RetroBoot ${st.version}`, [`${osName()} has shut down and ${hw().the} is restarting with RetroBoot ${st.version}.`, 'This page reconnects by itself when RetroBoot is back, usually within a minute or two.'], { clean: false, restart_id: st.restart_id });
 }
 
 async function goBack() {
@@ -90,10 +89,38 @@ async function powerJob(path, heading, text, body = {}) {
   pollFast(60000);
   if (!job) return;
   const final = await trackUntilGone(job);
-  if (final.state === 'succeeded' || (final.error && final.error.code === 'job-lost')) {
+  if (final.lost || final.error?.code === 'job-lost') {
+    emit('host-power', { action: 'reboot', bootId, heading: 'Checking the restart',
+      text: ['Connection lost. Check Software Update when RetroBoot reconnects.'] });
+  } else if (final.state === 'succeeded') {
     emit('host-power', { action: 'reboot', bootId, heading, text });
   } else {
     await refreshStatus().catch(() => {});
+    const offer = final.result?.shutdown;
+    if (offer && offer.restart_id === body.restart_id) {
+      const effect = body.clean ? cleanWarning : 'The update keeps your machines and saved files.';
+      const choice = await dialog({
+        title: `${offer.guest} hasn’t shut down.`, icon: 'caution',
+        message: ['Check for messages or unsaved files. Cancel leaves the update ready for later.', effect],
+        buttons: [
+          { label: 'Cancel', value: 'cancel', variant: 'default', autofocus: true },
+          { label: 'Try Again', value: 'retry' },
+          { label: 'Force Shut Down…', value: 'force', variant: 'danger' },
+        ],
+      });
+      if (choice === 'retry') return powerJob(path, heading, text, body);
+      if (choice === 'force' && await confirm({
+        title: `Force ${offer.guest} to shut down?`, danger: true,
+        message: ['Unsaved work will be lost. The disk may be damaged. RetroBoot will restart to finish the update.', effect],
+        acknowledge: body.clean ? 'I understand this erases all machines.' : undefined,
+        confirmLabel: body.clean ? 'Force Shut Down and Erase' : 'Force Shut Down',
+      })) {
+        return powerJob(path, heading, ['The machine was forced off. RetroBoot is restarting.'],
+          { ...body, confirm_force: offer.token });
+      }
+      await post('/api/v1/update/cancel-force', { token: offer.token }).catch(() => {});
+      return;
+    }
     dialog({ title: 'RetroBoot didn’t restart', icon: 'caution', message: jobOutcome(final), buttons: [{ label: 'OK', value: 'ok', variant: 'default', autofocus: true }] });
   }
 }
@@ -139,7 +166,7 @@ function versionBlock(info) {
   return out;
 }
 
-function stagedBlock(info, cleanOverride, onToggleClean) {
+function stagedBlock(info, savingMode, onToggleClean) {
   const st = info.staged;
   const job = updateJob();
   if (job && job.kind === 'update.install') {
@@ -148,7 +175,7 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
   if (!st) return null;
   if (st.status === 'writing') return [h('p', null, `RetroBoot ${st.label} is being written…`)];
   const failed = st.status === 'failed';
-  const isClean = cleanOverride !== null ? cleanOverride : !!st.clean;
+  const isClean = !!st.clean;
   return [
     h('p', null, h('strong', null, failed ? `RetroBoot ${st.label} didn’t finish starting last time.` : (isClean ? `RetroBoot ${st.label} is ready for a Clean Update.` : `RetroBoot ${st.label} is ready to install.`))),
     st.notes ? h('p', { class: 'muted' }, st.notes) : null,
@@ -158,7 +185,7 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
     h(
       'label',
       { class: 'check' },
-      h('input', { type: 'checkbox', checked: isClean, disabled: !!job, onchange: (e) => onToggleClean(e.target.checked) }),
+      h('input', { type: 'checkbox', checked: isClean, disabled: savingMode || !!job, onchange: (e) => onToggleClean(e.target.checked) }),
       h('span', null, cleanLabel),
     ),
     h(
@@ -173,9 +200,9 @@ function stagedBlock(info, cleanOverride, onToggleClean) {
             toast(friendlyMessage(err), { level: 'error' });
           }
         },
-        disabled: !!job,
+        disabled: savingMode || !!job,
       }),
-      button(isClean ? (failed ? 'Try Clean Update Again…' : 'Restart for Clean Update…') : (failed ? 'Try Again…' : 'Restart to Update…'), { variant: isClean ? 'danger' : 'default', icon: 'restart', onClick: () => restartToUpdate(isClean), disabled: !!job }),
+      button(isClean ? (failed ? 'Try Clean Update Again…' : 'Restart for Clean Update…') : (failed ? 'Try Again…' : 'Restart to Update…'), { variant: isClean ? 'danger' : 'default', icon: 'restart', onClick: () => restartToUpdate(st), disabled: savingMode || !!job }),
     ),
   ].filter(Boolean);
 }
@@ -193,8 +220,7 @@ export function render() {
   const panels = scope.add(settingsPanels('update'));
   let uploading = null; // {name, fraction}
   let uploadClean = false;
-  let stagedCleanOverride = null;
-  let stagedKey = '';
+  let savingMode = false;
   const fileInput = h('input', { type: 'file', accept: '.rbu,application/octet-stream', class: 'visually-hidden', 'aria-label': 'Update file' });
 
   fileInput.addEventListener('change', async () => {
@@ -300,18 +326,22 @@ export function render() {
       return;
     }
     const busy = !!job || !!uploading || !info.can_install;
-    const nextKey = info.staged ? `${info.staged.build_id || ''}:${info.staged.at || ''}` : '';
-    if (nextKey !== stagedKey) {
-      stagedKey = nextKey;
-      stagedCleanOverride = null;
-    }
     patch('ver', verEl, JSON.stringify([info.current, info.previous, info.last_result, info.boot]), () => versionBlock(info));
-    const staged = stagedBlock(info, stagedCleanOverride, (v) => {
-      stagedCleanOverride = v;
+    const staged = stagedBlock(info, savingMode, async (clean) => {
+      savingMode = true;
       paint();
+      try {
+        await post('/api/v1/update/mode', { clean, restart_id: info.staged.restart_id });
+      } catch (err) {
+        toast(friendlyMessage(err), { level: 'error' });
+      } finally {
+        await refreshStatus().catch(() => {});
+        savingMode = false;
+        paint();
+      }
     });
     stagedWin.hidden = !staged;
-    patch('staged', stagedEl, JSON.stringify([info.staged, stagedCleanOverride, job && [job.id, job.message, job.progress]]), () => staged || []);
+    patch('staged', stagedEl, JSON.stringify([info.staged, savingMode, job && [job.id, job.message, job.progress]]), () => staged || []);
     patch('upload', uploadEl, JSON.stringify([uploading, busy, uploadClean]), () =>
       uploading
         ? [h('p', null, formatTransferText(`Uploading ${uploading.name}…`, uploading)), progressBar(uploading.fraction, 'Uploading the update')]

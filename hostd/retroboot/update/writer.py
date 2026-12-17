@@ -37,7 +37,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Callable
 
-from . import slotenv
+from . import slotenv, tree
 from .bundle import Bundle, BundleError, sha256_file
 
 Progress = Callable[[float | None, str], None]
@@ -879,9 +879,16 @@ class SlotWriter:
         def mount_source(path):
             self.ops.mount_squashfs(str(bundle.path), off, sz, path)
             return path
-        return self._write(mount_source, True, bundle.file_list(), m["version"], m["build_id"], m["flavor"],
-                           m["kernel"]["cmdline"], m["root"]["installed_bytes"], progress, clean=clean,
-                           boot_meta=m.get("boot") or {})
+        entries = bundle.file_list()
+        result = self._write(mount_source, True, entries, m["version"], m["build_id"], m["flavor"],
+                             m["kernel"]["cmdline"], m["root"]["installed_bytes"], progress, clean=clean,
+                             boot_meta=m.get("boot") or {})
+        # Keep the signed list's startup entries for a second check after a
+        # potentially long delay between staging and the user's confirmation.
+        result["boot_entries"] = [e for e in entries if e[0].startswith((
+            "boot/vmlinuz", "boot/initrd", "usr/lib/retroboot/boot/boot.json",
+            "usr/lib/retroboot/gemini/boot/boot.img", "usr/lib/retroboot/release.json"))]
+        return result
 
     def write_tree(self, src: Path, entries: list, release: dict, cmdline: str, installed_bytes: int,
                    progress: Progress, *, clean: bool = False) -> dict:
@@ -1082,8 +1089,17 @@ class SlotWriter:
         finally:
             self.ops.umount(mnt)
 
-    def slot_release(self, slot: str) -> dict:
-        """release.json of a slot (mounted read-only briefly); {} if unreadable."""
+    def slot_release(self, slot: str, *, boot_entries: list | None = None) -> dict:
+        """Read the inactive release and optionally recheck signed startup files."""
+        def verified_release(root: Path) -> dict:
+            try:
+                for expected in boot_entries or ():
+                    if tree.entry(str(root), expected[0]) != expected:
+                        return {}
+            except OSError:
+                return {}
+            return release_info(root)
+
         if slot == self.lay.get("current"):
             return release_info(self.running_root)
         if self.mode == "gemini":
@@ -1091,7 +1107,7 @@ class SlotWriter:
                 slot_path = mnt / slotenv.GEMINI_SLOT_DIR[slot]
                 if not slot_path.is_dir():
                     return {}
-                info = release_info(slot_path)
+                info = verified_release(slot_path)
                 if not info:
                     return {}
                 boot = boot_payload(slot_path)[1]
@@ -1109,7 +1125,7 @@ class SlotWriter:
         except WriteError:
             return {}
         try:
-            info = release_info(Path(mnt))
+            info = verified_release(Path(mnt))
             boot = boot_payload(Path(mnt))[1]
             info["kernel_cmdline"] = boot.get("kernel_cmdline")
             info["update_capable"] = (Path(mnt) / "usr/lib/retroboot/hostd/retroboot/update").is_dir()

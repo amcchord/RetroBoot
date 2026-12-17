@@ -21,6 +21,8 @@ the new version.
 from __future__ import annotations
 
 import asyncio
+import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -74,6 +76,20 @@ UNAVAILABLE_GEMINI = ("This Gemini PDA uses an older startup image without A/B s
                       "Run gemini-install.sh --keep-data --activate once to enable Software Update.")
 
 
+def check_disk_release(machine) -> None:
+    """Probe the whole files for conflicting QEMU byte-range locks after exit."""
+    if machine is None:
+        return
+    from ..machines import resolved_extra_disks
+    paths = [machine.disk, *resolved_extra_disks(machine)]
+    if machine.nvram.exists():
+        paths.append(machine.nvram)
+    for path in paths:
+        with path.open("r+b") as disk:
+            fcntl.lockf(disk, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            os.fsync(disk.fileno())
+
+
 class UpdateManager:
     def __init__(self, app: "Hostd"):
         self.app = app
@@ -100,6 +116,7 @@ class UpdateManager:
         self.usb: list[dict] = []
         self.usb_seen: set[str] = set()
         self._tasks: list[asyncio.Task] = []
+        self._force_offer: dict | None = None
         self._panel_since: float | None = None
 
     # -- persistence ----------------------------------------------------------------
@@ -482,6 +499,7 @@ class UpdateManager:
         if st:
             out["staged"] = {k: st.get(k) for k in ("version", "build_id", "flavor", "notes", "status", "at",
                                                     "slot", "label", "clean")}
+            out["staged"]["restart_id"] = self.restart_id()
         if other and other.get("version"):
             newer = version_key(other.get("version"), other.get("build_id")) > \
                 version_key(cur.get("version", "0"), cur.get("build_id"))
@@ -593,7 +611,8 @@ class UpdateManager:
         label = describe_version(manifest["version"], manifest["build_id"])
         self.app.lifecycle.event("update_install_start", version=manifest["version"], build=manifest["build_id"],
                                  key=bundle.key_id, origin=origin, clean=bool(clean))
-        self.state["staged"] = {"version": manifest["version"], "build_id": manifest["build_id"],
+        self.state["staged"] = {"generation": secrets.token_hex(16), "version": manifest["version"],
+                                "build_id": manifest["build_id"], "settings_schema_min": manifest["settings_schema_min"],
                                 "flavor": manifest["flavor"], "notes": str(manifest.get("notes") or "")[:2000],
                                 "status": "writing", "at": wall(), "label": label,
                                 "settings_schema": manifest["settings_schema"], "clean": bool(clean),
@@ -622,7 +641,10 @@ class UpdateManager:
             raise
         self.env, _ = await asyncio.to_thread(self._read_env)
         (self.state.get("slots") or {}).pop(res["slot"], None)
-        self.state["staged"].update(status="ready", slot=res["slot"], written_s=round(time.monotonic() - t0, 1),
+        if self.boot_mode != "gemini":
+            self.state["staged"]["slot_config"] = slotenv.read_slot_cfg(self.esp, res["slot"])
+        self.state["staged"].update(status="ready", slot=res["slot"], boot_entries=res["boot_entries"],
+                                    written_s=round(time.monotonic() - t0, 1),
                                     converted_grub=res["converted_grub"], clean=bool(clean))
         self.save()
         self.app.lifecycle.event("update_staged", slot=res["slot"], version=manifest["version"],
@@ -635,62 +657,179 @@ class UpdateManager:
         return {"staged": self.public()["staged"], "restart_required": True}
 
     # -- restart to update ----------------------------------------------------------------------
-    def restart_job(self, origin: str = "web", clean: bool | None = None) -> Job:
+    def restart_id(self) -> str:
+        """Bind the displayed update to this boot and running machine, including restages."""
+        sup = self.app.supervisor
+        st = self.staged() or {}
+        context = [self.app.lifecycle.boot_id, sup.session, sup.active,
+                   sup.machine.id if sup.machine else None,
+                   *(st.get(k) for k in ("generation", "at", "build_id", "version", "slot", "status", "clean"))]
+        return hashlib.sha256(json.dumps(context).encode()).hexdigest()
+
+    def set_staged_mode(self, expected: str, clean: bool) -> bool:
+        """Both consoles edit one durable choice. Revoke every older confirmation."""
+        st = self.staged()
+        if (self.app.jobs.holder("update") or not st or st.get("status") not in ("ready", "failed")
+                or type(clean) is not bool or expected != self.restart_id()):
+            return False
+        self.state["staged"] = {**st, "clean": clean, "generation": secrets.token_hex(16)}
+        try:
+            self.save()
+        except OSError:
+            self.state["staged"] = st
+            return False
+        self._force_offer = None
+        self.app.lifecycle.event("update_mode", clean=clean, build=st.get("build_id"))
+        return True
+
+    def cancel_force(self, token: str) -> bool:
+        if self._force_offer and self._force_offer["token"] == token:
+            self._force_offer = None
+            return True
+        return False
+
+    def _verify_target(self, st: dict) -> None:
+        writer = self._writer()
+        target = writer.target()
+        env, _ = self._read_env()
+        if (st.get("slot") != target or env.get("rb_next")
+                or env.get("rb_active") != self.env.get("rb_active")):
+            raise JobFailed("The startup slot changed. Check Software Update again.", code="slot-changed")
+        if "slot_config" in st and (not st["slot_config"] or slotenv.read_slot_cfg(self.esp, target) != st["slot_config"]):
+            raise JobFailed("The startup files changed. Install the update again.", code="slot-changed")
+        if not st.get("clean") and (self._disk_schema() or schema.SCHEMA_VERSION) < st.get("settings_schema_min", 0):
+            raise JobFailed("This version can’t read your settings. Install the updates in between first.",
+                            code="settings-too-old")
+        release = writer.slot_release(target, boot_entries=st.get("boot_entries"))
+        if not release or any(not st.get(k) or release.get(k) != st[k] for k in ("version", "build_id", "flavor")):
+            raise JobFailed("The staged system changed. Install the update again.", code="slot-changed")
+
+    async def _stop_for_update(self, job: Job, origin: str, clean: bool, force: bool) -> dict:
+        sup = self.app.supervisor
+        session, event, handle = sup.session, sup.exit_event, sup.handle
+        guest = sup.machine.name if sup.machine else sup._guest_noun()
+        job.update(0.1, f"Shutting down {guest}…")
+        try:
+            if force:
+                result = await asyncio.wait_for(sup.job_force(job, "stop", False, origin), 65)
+            else:
+                # Never schedule a delayed reboot or erase after the user has
+                # regained control. A late guest shutdown leaves the panel up.
+                result = await asyncio.wait_for(
+                    sup.job_clean(job, "shutdown", poweroff=False, purpose="host-update"), 300)
+        except (JobFailed, asyncio.TimeoutError) as exc:
+            same = (session and sup.session == session and sup.active and not event.is_set()
+                    and handle is not None and handle is sup.handle)
+            if force or not same:
+                if isinstance(exc, JobFailed):
+                    raise
+                raise JobFailed("Shutdown timed out. The update is still staged.", code="stop_timeout")
+            sup.late_stop = {"session": session, "mono": time.monotonic(), "purpose": "update", "then": "hold"}
+            token = secrets.token_hex(24)
+            self._force_offer = {"token": token, "restart_id": self.restart_id(), "clean": clean,
+                                 "expires": time.monotonic() + 300, "handle": handle}
+            code = getattr(exc, "code", "stop_timeout")
+            self.app.lifecycle.event("update_shutdown_blocked", session=session, code=code, clean=clean)
+            raise JobFailed(f"{guest} hasn’t shut down. Check for messages or unsaved files, then try again. "
+                            "The update is still staged.", {"shutdown": {"guest": guest, "token": token,
+                            "clean": clean, "restart_id": self.restart_id()}}, code) from exc
+        info = result.get("exit") or {}
+        if (not event.is_set() or info.get("session") != session or sup.session != session
+                or (force and (not info.get("forced") or info.get("reason") not in ("host-signal", "host-qmp-quit")))
+                or (not force and (not info.get("clean") or info.get("forced")))):
+            raise JobFailed("The machine stopped unexpectedly. Check Recovery before updating.",
+                            {"exit": info}, "unexpected_exit")
+        return result
+
+    def restart_job(self, origin: str = "web", clean: bool = False, *, restart_id: str | None = None,
+                    confirm_force: str | None = None) -> Job:
+        expected = self.restart_id() if restart_id is None else restart_id
+
         async def body(job: Job):
             self.require_available()
             st = self.staged()
             if not st or st.get("status") not in ("ready", "failed"):
                 raise JobFailed("There is no update ready to install.", None, "nothing-staged")
-            do_clean = bool(st.get("clean")) if clean is None else bool(clean)
-            target = st["slot"]
             sup = self.app.supervisor
-            if sup.active:
-                job.update(0.1, "Shutting down the current system…")
-                # An application that holds Mac OS's Shut Down past the wait fails this job;
-                # when Mac OS finishes it, Restart to Update goes on (supervisor late_stop).
-                await sup.job_clean(job, "shutdown", poweroff=False, purpose="host-reboot",
-                                    resume=lambda: self.restart_job(origin, clean=do_clean)
-                                    if self.staged() else None)
-            # The screen stays black from Mac OS's shut down to the restart, as for Restart
-            # RetroBoot: the last steps take well under a second, and a progress window
-            # shown that briefly would only flash (outer capture, image/reports/update-*.md).
-            job.update(0.8, f"Installing RetroBoot {st['version']}…")
-            writer = self._writer()
-            carried = await asyncio.to_thread(writer.resync_state, target, clean=do_clean)
-            clean_summary = None
-            if do_clean:
-                if getattr(self.app, "pairing", None) is not None:
-                    self.app.pairing.frozen = True
-                clean_summary = await asyncio.to_thread(clean_reset_data, self.paths.data,
-                                                        None if self.boot_mode == "gemini" else self.esp,
-                                                        boot_mode=self.boot_mode)
-                snap = None
-            else:
-                snap = await asyncio.to_thread(self.snapshot_settings)
-                await asyncio.to_thread(self.app.store.save_now)
-            self.state["armed"] = {"slot": target, "boot_id": self.app.lifecycle.boot_id, "at": wall(),
-                                   "clean": do_clean,
-                                   "from": {"version": self.release.get("version"),
-                                            "build_id": self.release.get("build_id"),
-                                            "slot": (self.layout or {}).get("current")}}
-            st["clean"] = do_clean
-            st["status"] = "restarting"
-            self.save()
-            if self.boot_mode == "rpi":
-                await asyncio.to_thread(arm_rpi_tryboot, self.esp, target)
-            elif self.boot_mode == "gemini":
-                await asyncio.to_thread(writer.sync_bootimg, target, st.get("gemini_bootimg_sha256"))
-                await asyncio.to_thread(reset_gemini_boot_attempts, self.ops, self.layout or {}, self.work)
-            self.env = await asyncio.to_thread(self._update_env, rb_next=target, rb_tries="1")
-            ev_extra = {"clean_summary": clean_summary} if clean_summary is not None else {}
-            self.app.lifecycle.event("update_armed", slot=target, version=st["version"], build=st["build_id"],
-                                     carried=len(carried), settings_snapshot=bool(snap), origin=origin,
-                                     mode=self.boot_mode, clean=do_clean, **ev_extra)
-            job.update(0.95, "Restarting…")
-            await sup.reboot_host(f"update to {st['version']}", arg=("0 tryboot" if self.boot_mode == "rpi" else None))
-            return {"slot": target, "version": st["version"], "clean": do_clean}
-        return self.app.jobs.start("update.restart", body, resources=("guest", "host", "update"),
-                                   preemptible=True)
+            offer = self._force_offer
+            force = confirm_force is not None
+
+            def check():
+                stale = (expected != self.restart_id() or self.staged() is not st
+                         or bool(st.get("clean")) is not clean)
+                if force:
+                    stale = (stale or not offer or offer is not self._force_offer or offer["restart_id"] != expected
+                             or offer["clean"] is not clean or offer["token"] != confirm_force
+                             or offer["expires"] <= time.monotonic() or not sup.active or sup.handle is not offer["handle"])
+                if stale:
+                    raise JobFailed("The machine or update changed. Check Software Update again.",
+                                    code="stale-confirmation")
+                if sup.launch_pending or sup.relaunching:
+                    raise JobFailed("A machine is starting. Try again in a moment.", code="guest_busy")
+
+            check()
+            await asyncio.to_thread(self._verify_target, st)
+            check()
+            self._force_offer = None
+            machine = sup.machine
+            stop = await self._stop_for_update(job, origin, clean, force) if sup.active else {}
+            if sup.active or sup.handle or sup.launch_pending or sup.relaunching:
+                raise JobFailed("The machine is still in use. Try again.", code="guest_busy")
+            async with sup.launch_lock:
+                if sup.active or sup.handle or sup.relaunching or self.staged() is not st:
+                    raise JobFailed("The machine or update changed. Try again.", code="guest_busy")
+                try:
+                    await asyncio.wait_for(asyncio.to_thread(check_disk_release, machine), 10)
+                except (OSError, ValueError, asyncio.TimeoutError) as exc:
+                    self.app.lifecycle.event("update_disks_busy", session=sup.session, error=type(exc).__name__)
+                    raise JobFailed("The machine’s disks are still in use. Try again.", code="disk-busy") from exc
+                self.app.lifecycle.event("update_guest_stopped", session=sup.session, forced=force,
+                                         exit=stop.get("exit"), evidence=stop.get("evidence"))
+                await asyncio.to_thread(self._verify_target, st)
+                return await self._arm(job, st, origin, clean, stop)
+        return self.app.jobs.start("update.restart", body, resources=("guest", "host", "update"), dedupe=False)
+
+    async def _arm(self, job, st, origin, do_clean, stop):
+        target = st["slot"]
+        sup = self.app.supervisor
+        job.update(0.8, f"Installing RetroBoot {st['version']}…")
+        writer = self._writer()
+        carried = await asyncio.to_thread(writer.resync_state, target, clean=do_clean)
+        clean_summary = None
+        if do_clean:
+            if getattr(self.app, "pairing", None) is not None:
+                self.app.pairing.frozen = True
+            clean_summary = await asyncio.to_thread(clean_reset_data, self.paths.data,
+                                                    None if self.boot_mode == "gemini" else self.esp,
+                                                    boot_mode=self.boot_mode)
+            snap = None
+        else:
+            snap = await asyncio.to_thread(self.snapshot_settings)
+            await asyncio.to_thread(self.app.store.save_now)
+        self.state["armed"] = {"slot": target, "boot_id": self.app.lifecycle.boot_id, "at": wall(),
+                               "clean": do_clean,
+                               "from": {"version": self.release.get("version"),
+                                        "build_id": self.release.get("build_id"),
+                                        "slot": (self.layout or {}).get("current")}}
+        st["clean"] = do_clean
+        st["status"] = "restarting"
+        self.save()
+        if self.boot_mode == "rpi":
+            await asyncio.to_thread(arm_rpi_tryboot, self.esp, target)
+        elif self.boot_mode == "gemini":
+            await asyncio.to_thread(writer.sync_bootimg, target, st.get("gemini_bootimg_sha256"))
+            await asyncio.to_thread(reset_gemini_boot_attempts, self.ops, self.layout or {}, self.work)
+        self.env = await asyncio.to_thread(self._update_env, rb_next=target, rb_tries="1")
+        ev_extra = {"clean_summary": clean_summary} if clean_summary is not None else {}
+        self.app.lifecycle.event("update_armed", slot=target, version=st["version"], build=st["build_id"],
+                                 carried=len(carried), settings_snapshot=bool(snap), origin=origin,
+                                 mode=self.boot_mode, clean=do_clean, **ev_extra)
+        job.update(0.95, "Restarting…")
+        if not await sup.reboot_host(f"update to {st['version']}", arg=("0 tryboot" if self.boot_mode == "rpi" else None)):
+            raise JobFailed("The update is ready, but RetroBoot couldn’t restart. Restart from Recovery.",
+                            code="reboot-failed")
+        job.outcome = f"Restarting to install RetroBoot {st['version']}."
+        return {"slot": target, "version": st["version"], "clean": do_clean, **stop}
 
     def rollback_job(self, origin: str = "web") -> Job:
         async def body(job: Job):
@@ -733,10 +872,11 @@ class UpdateManager:
 
     def discard_staged(self) -> bool:
         st = self.staged()
-        if not st or st.get("status") == "writing":
+        if self.app.jobs.holder("update") or not st or st.get("status") not in ("ready", "failed"):
             return False
         self.state["staged"] = None
         self.save()
+        self._force_offer = None
         self.app.lifecycle.event("update_discarded", build=st.get("build_id"))
         return True
 

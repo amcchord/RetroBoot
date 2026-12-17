@@ -59,7 +59,7 @@ class SoftwareUpdate(Screen):
         self.scanning = True
         self.check: Job | None = None
         self.clean = False
-        self._clean_override: bool | None = None
+        self._shown_restart_id: str | None = None
         self.app.loop.create_task(self._scan())
         self._auto_check()
 
@@ -110,6 +110,7 @@ class SoftwareUpdate(Screen):
         job = self._job()
         last = p.get("last_result") or {}
         st = p.get("staged") or {}
+        self._shown_restart_id = st.get("restart_id")
         check = p.get("check") or {}
         found = check.get("found")
         latest = check.get("latest")
@@ -121,7 +122,7 @@ class SoftwareUpdate(Screen):
                       ui.progress(job.progress)]
         elif st.get("status") in ("ready", "failed"):
             again = st.get("status") == "failed"
-            clean_mode = self._clean_override if self._clean_override is not None else bool(st.get("clean"))
+            clean_mode = bool(st.get("clean"))
             if again:
                 heading = f"RetroBoot {st['version']} didn't finish starting last time."
             elif clean_mode:
@@ -197,8 +198,14 @@ class SoftwareUpdate(Screen):
 
     async def change(self, id, value):
         if id == "clean":
-            self.clean = bool(value)
-            self._clean_override = self.clean
+            u = self.app.updates
+            if self._shown_restart_id or u.staged():
+                if not u.set_staged_mode(self._shown_restart_id, bool(value)):
+                    await self.panel.message("caution", "Couldn’t save the choice.", "Check Software Update again.",
+                                             then=lambda: self.panel.show(SoftwareUpdate(self.panel)))
+                    return
+            else:
+                self.clean = bool(value)
             await self.panel.refresh()
 
     async def action(self, id, values):
@@ -227,12 +234,15 @@ class SoftwareUpdate(Screen):
                               self._after_install)
         elif id == "restart":
             st = u.staged() or {}
-            clean_mode = (bool(values.get("clean")) if "clean" in values else
-                          (self._clean_override if self._clean_override is not None else bool(st.get("clean"))))
+            clean_mode = bool(st.get("clean"))
+            if (u.restart_id() != self._shown_restart_id or
+                    ("clean" in values and bool(values["clean"]) != clean_mode)):
+                await p.refresh()
+                return
             await p.show(ConfirmRestartUpdate(p, st.get("label") or st.get("version") or "", clean=clean_mode))
         elif id == "discard":
             u.discard_staged()
-            self._clean_override = None
+            self._shown_restart_id = None
             await p.refresh()
         elif id == "goback":
             prev = u.public().get("previous")
@@ -254,6 +264,7 @@ class ConfirmRestartUpdate(Screen):
         super().__init__(panel)
         self.label = label
         self.clean = bool(clean)
+        self.restart_id = self.app.updates.restart_id()
 
     def doc(self):
         if self.clean:
@@ -273,13 +284,56 @@ class ConfirmRestartUpdate(Screen):
         if id == "cancel":
             await p.show(SoftwareUpdate(p))
         elif id == "restart":
-            await p.start_job(lambda: self.app.updates.restart_job(origin="panel", clean=self.clean),
-                              "Restart to Update", self._after, allow_force=False)
+            await self.start()
+
+    async def start(self, token=None):
+        await self.panel.start_job(lambda: self.app.updates.restart_job(
+            origin="panel", clean=self.clean, restart_id=self.restart_id, confirm_force=token),
+            "Restart to Update", self._after)
 
     async def _after(self, job: Job):
-        if job.state != SUCCEEDED:
+        if job.state == SUCCEEDED:
+            return
+        offer = (job.result or {}).get("shutdown")
+        if offer:
+            await self.panel.show(UpdateBlocked(self.panel, self, offer))
+        else:
             await self.panel.message("caution", "RetroBoot didn't restart to update.", job.message,
                                      then=lambda: self.panel.show(SoftwareUpdate(self.panel)))
+
+
+class UpdateBlocked(Screen):
+    def __init__(self, panel, request, offer, *, confirming=False):
+        super().__init__(panel)
+        self.request = request
+        self.offer = offer
+        self.confirming = confirming
+        self.doc_id = ("confirm-update-force" if confirming else "update-blocked") + "-" + offer["token"][:10]
+
+    def doc(self):
+        name = self.offer["guest"]
+        effect = _ERASE_WARNING if self.request.clean else "The update keeps your machines and saved files."
+        cancel = ui.btn("cancel", "Cancel", default=True)
+        if self.confirming:
+            label = "Force Shut Down and Erase" if self.request.clean else "Force Shut Down"
+            return ui.alert(self.doc_id, "caution", f"Force {name} to shut down?",
+                            f"Unsaved work will be lost. The disk may be damaged. RetroBoot will restart "
+                            f"to finish the update. {effect}", ui.buttons(cancel, ui.btn("confirm", label)), width=500)
+        return ui.alert(self.doc_id, "caution", f"{name} hasn’t shut down.",
+                        "Check for messages or unsaved files. Cancel leaves the update ready for later. "
+                        f"{effect}", ui.buttons(cancel, ui.btn("retry", "Try Again"),
+                                                ui.btn("force", "Force Shut Down…")), width=500)
+
+    async def action(self, id, values):
+        if id == "cancel":
+            self.app.updates.cancel_force(self.offer["token"])
+            await self.panel.close(to_guest=True)
+        elif not self.confirming and id == "retry":
+            await self.request.start()
+        elif not self.confirming and id == "force":
+            await self.panel.show(UpdateBlocked(self.panel, self.request, self.offer, confirming=True))
+        elif self.confirming and id == "confirm":
+            await self.request.start(self.offer["token"])
 
 
 class ConfirmGoBack(Screen):

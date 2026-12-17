@@ -336,7 +336,7 @@ class CleanUpdateStdlibTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(cdoc["alert_icon"], "caution")
         self.assertTrue(next(b for b in cdoc["items"][-1]["items"] if b["id"] == "cancel").get("default"))
 
-        rjob = app.updates.restart_job(origin="panel")
+        rjob = app.updates.restart_job(origin="panel", clean=True)
         await rjob.done.wait()
         self.assertEqual(rjob.state, "succeeded", rjob.error)
         self.assertFalse((app.paths.machines / "m1").exists())

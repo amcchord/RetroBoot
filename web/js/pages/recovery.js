@@ -9,7 +9,7 @@ import { track, doneMessage } from '../jobs.js';
 import { formatValue } from '../schema.js';
 import { hw } from '../words.js';
 import { enableDeveloperAccess } from './developer.js';
-import { isWinTheme, osName, osMenuPhrase } from '../theme.js';
+import { isWinTheme, osName, osMenuPhrase, osRestartMenuPhrase } from '../theme.js';
 
 export const meta = { title: 'Recovery', icon: 'recovery' };
 
@@ -33,8 +33,8 @@ function cleanBlock(status) {
     rows.push(actionRow(`Start ${os}`, `Starts ${os} on ${hw().the}, the same as at power on.`, button(`Start ${os}`, { variant: 'default', icon: 'power', disabled: !a.canStart, focusKey: 'rc-start', onClick: () => lifecycle('start') })));
   }
   rows.push(
-    actionRow('Restart', `Asks ${os} to restart, as if you chose Restart from ${menuPhrase}. Applications can ask to save documents first.`, button(`Restart ${os}`, { icon: 'restart', disabled: !a.canRestart, focusKey: 'rc-restart', onClick: () => lifecycle('restart') })),
-    actionRow('Shut Down', `Asks ${os} to shut down, as if you chose Shut Down from ${menuPhrase}. RetroBoot stays on unless you also choose to turn it off.`, button(`Shut Down ${os}…`, { icon: 'power', disabled: !a.canShutdown, focusKey: 'rc-shutdown', onClick: () => lifecycle('shutdown') })),
+    actionRow('Restart', `Asks ${os} to restart, as if you chose ${osRestartMenuPhrase()}. Applications can ask to save documents first.`, button(`Restart ${os}`, { icon: 'restart', disabled: !a.canRestart, focusKey: 'rc-restart', onClick: () => lifecycle('restart') })),
+    actionRow('Shut Down', `Asks ${os} to shut down, as if you chose ${menuPhrase}. RetroBoot stays on unless you also choose to turn it off.`, button(`Shut Down ${os}…`, { icon: 'power', disabled: !a.canShutdown, focusKey: 'rc-shutdown', onClick: () => lifecycle('shutdown') })),
   );
   if (isWin) {
     rows.push(
@@ -71,7 +71,7 @@ function powerBlock(status) {
   const on = a.on;
   const os = osName();
   return [
-    h('p', { class: 'win-intro' }, on ? `Both shut down ${os} cleanly first, as if you chose Shut Down from ${osMenuPhrase()}. Applications can ask to save open documents; answer those questions on ${hw().the}.` : `${os} is shut down, so RetroBoot turns off or restarts right away.`),
+    h('p', { class: 'win-intro' }, on ? `Both shut down ${os} cleanly first, as if you chose ${osMenuPhrase()}. Applications can ask to save open documents; answer those questions on ${hw().the}.` : `${os} is shut down, so RetroBoot turns off or restarts right away.`),
     actionRow('Restart RetroBoot', `Restarts the whole ${hw().Title.toLowerCase()}. This page loses its connection for a minute or two and reconnects by itself.`, button('Restart RetroBoot…', { icon: 'restart', disabled: !a.canPower, focusKey: 'rc-host-reboot', onClick: () => hostPower('reboot') })),
     actionRow('Turn Off RetroBoot', `Turns ${hw().the} off. To use it again, press its power button; this page can’t turn it back on.`, button('Turn Off RetroBoot…', { icon: 'power', disabled: !a.canPower, focusKey: 'rc-host-poweroff', onClick: () => hostPower('poweroff') })),
     !a.canPower ? h('p', { class: 'muted small' }, 'Available when the current action finishes.') : null,

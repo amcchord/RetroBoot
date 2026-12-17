@@ -4,7 +4,9 @@
     POST /api/v1/update/bundle          upload a .rbu (application/octet-stream, Content-Length) -> job update.install
     POST /api/v1/update/install         {"source": "usb", "id"} | {"source": "server"} -> job update.install
     POST /api/v1/update/check           -> job update.check (setting update.url, else RetroBoot downloads' list)
-    POST /api/v1/update/restart         -> job update.restart ("Restart to Update")
+    POST /api/v1/update/mode            {"restart_id", "clean"} save the staged choice across consoles
+    POST /api/v1/update/restart         {"restart_id", "clean", "erase"?, "confirm_force"?} -> job update.restart
+    POST /api/v1/update/cancel-force    {"token"} revoke a blocked shutdown confirmation
     POST /api/v1/update/rollback        -> job update.rollback ("Go Back to the Previous Version")
     POST /api/v1/update/discard         forget a staged update that was not installed
     POST /api/v1/update/usb             look for update files on USB disks now
@@ -29,7 +31,9 @@ def register(server: "WebServer", router: web.UrlDispatcher) -> None:
     router.add_post("/api/v1/update/bundle", api.upload)
     router.add_post("/api/v1/update/install", api.install)
     router.add_post("/api/v1/update/check", api.check)
+    router.add_post("/api/v1/update/mode", api.mode)
     router.add_post("/api/v1/update/restart", api.restart)
+    router.add_post("/api/v1/update/cancel-force", api.cancel_force)
     router.add_post("/api/v1/update/rollback", api.rollback)
     router.add_post("/api/v1/update/discard", api.discard)
     router.add_post("/api/v1/update/usb", api.usb)
@@ -129,15 +133,34 @@ class UpdateApi:
         await self._fields(request, set())
         return self.server.jobres(self.server.begin(lambda: self.u.check_job(origin="web")))
 
+    async def mode(self, request):
+        from .server import ApiError
+        self._ready()
+        data = await self._fields(request, {"restart_id", "clean"})
+        if type(data.get("clean")) is not bool:
+            raise ApiError(422, "invalid", "Choose whether to erase all machines.")
+        if not self.u.set_staged_mode(data.get("restart_id"), data["clean"]):
+            raise ApiError(409, "stale-confirmation", "Couldn’t save the choice. Check Software Update again.")
+        return web.json_response(self.u.public())
+
     async def restart(self, request):
         from .server import ApiError
         self._ready()
-        data = await self._fields(request, {"clean"})
-        if "clean" in data and data["clean"] is not None and type(data["clean"]) is not bool:
-            raise ApiError(422, "invalid", "Choose whether to run a Clean Update.",
-                           {"clean": "Must be true or false."})
-        clean = data.get("clean")
-        return self.server.jobres(self.server.begin(lambda: self.u.restart_job(origin="web", clean=clean)))
+        data = await self._fields(request, {"clean", "restart_id", "confirm_force", "erase"})
+        clean = data.get("clean", False)
+        force = data.get("confirm_force")
+        if (type(clean) is not bool or data.get("erase", False) is not clean
+                or ("confirm_force" in data and (not isinstance(force, str) or not force))):
+            raise ApiError(422, "invalid", "Confirm any erase or forced shutdown separately.")
+        expected = data.get("restart_id")
+        if not expected or expected != self.u.restart_id():
+            raise ApiError(409, "stale-confirmation", "Check Software Update again before restarting.")
+        return self.server.jobres(self.server.begin(lambda: self.u.restart_job(
+            origin="web", clean=clean, restart_id=expected, confirm_force=force)))
+
+    async def cancel_force(self, request):
+        data = await self._fields(request, {"token"})
+        return web.json_response({"cancelled": self.u.cancel_force(data.get("token"))})
 
     async def rollback(self, request):
         self._ready()

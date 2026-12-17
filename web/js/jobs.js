@@ -37,7 +37,7 @@ export const KIND_LABELS = {
 
 const ACTIVE = new Set(['queued', 'running']);
 // Jobs whose last step restarts or turns off RetroBoot (the job is gone afterwards).
-const RESTARTS = new Set(['host.reboot', 'host.poweroff', 'update.restart', 'update.rollback']);
+const RESTARTS = new Set(['host.reboot', 'host.poweroff', 'update.rollback']);
 const entries = new Map(); // id -> {job, label, waiters, dismissed, finishedAt, quiet}
 let timer = null;
 let trayEl = null;

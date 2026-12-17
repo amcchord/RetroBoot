@@ -198,9 +198,11 @@ class _FakeApp:
 
         async def _reboot_host(why, arg=None):
             self.reboot_calls.append((why, arg))
+            return True
 
         self.supervisor = SimpleNamespace(
             active=False, state="stopped", session=None, content_seen=False, failure=None,
+            machine=None, handle=None, relaunching=False, launch_pending=False, launch_lock=asyncio.Lock(),
             job_clean=_job_clean, reboot_host=_reboot_host,
         )
         self.panel = SimpleNamespace(
@@ -543,7 +545,7 @@ class GeminiManagerTests(unittest.IsolatedAsyncioTestCase):
         self.cmdline = self.root / "cmdline"
         self.cmdline.write_text("console=ttyS0\n")
         self.new_src = make_gemini_root(self.root / "new_src", version="6.3.0",
-                                        build_id="6.3.0-gemini-20261211T010203Z-bbbb2222",
+                                        build_id="6.3.0-gemini-20261211T010203Z-cafebabe",
                                         bootimg_bytes=b"BOOTIMG-B" * 512)
         if HAS_CRYPTO:
             self.key = Ed25519PrivateKey.generate()
