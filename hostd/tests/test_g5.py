@@ -386,7 +386,7 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(b_ok["graphics"]["unavailable_reason"])
         self.assertTrue(b_ok["graphics"]["g5"]["radeon9800_rom"])
 
-    async def test_g5_tiger_clean_shutdown_polls_slow_confirmation_modal_without_ctrl_f2(self):
+    async def test_g5_tiger_8i128_clean_shutdown_polls_slow_confirmation_modal_without_ctrl_f2(self):
         from types import SimpleNamespace
         from retroboot.supervisor import Supervisor
 
@@ -410,7 +410,7 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
         sup.machine = SimpleNamespace(
             g5=True,
             guest_os="macosx-10.4",
-            meta={"os_version": "10.4.11", "os_build": "8S165"},
+            meta={"os_version": "10.4.6", "os_build": "8I128"},
         )
         sup.qmp = SimpleNamespace(
             send_key=mock.AsyncMock(),
@@ -450,7 +450,7 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
             [("s",), ("h",), ("u",), ("ret",), ("ret",)],
         )
 
-    async def test_g5_measured_tiger_rejects_unrecognized_alert_after_tablet_navigation(self):
+    async def test_g5_tiger_8i128_rejects_unrecognized_alert_after_tablet_navigation(self):
         from types import SimpleNamespace
         from retroboot.supervisor import Supervisor
 
@@ -466,7 +466,7 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
         sup = Supervisor.__new__(Supervisor)
         sup.session = "g5"
         sup.machine = SimpleNamespace(g5=True, guest_os="macosx-10.4",
-                                      meta={"os_version": "10.4.11", "os_build": "8S165"})
+                                      meta={"os_version": "10.4.6", "os_build": "8I128"})
         sup.qmp = SimpleNamespace(send_key=mock.AsyncMock(), key_event=mock.AsyncMock(),
                                   execute=mock.AsyncMock(return_value=[{"current": True, "absolute": True}]))
         sup.log = SimpleNamespace(event=mock.Mock())
@@ -482,6 +482,30 @@ class G5GraphicsStatusAndRomPermissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(sup.restart_by_shutdown)
         self.assertEqual([c.args for c in sup.qmp.send_key.await_args_list],
                          [("s",), ("h",), ("u",), ("ret",)])
+
+    async def test_g5_tiger_8s165_power_waits_for_two_consecutive_shut_down_frames(self):
+        from types import SimpleNamespace
+        from retroboot.supervisor import Supervisor
+
+        sup = Supervisor.__new__(Supervisor)
+        sup.session = "g5-power"
+        sup.machine = SimpleNamespace(g5=True, guest_os="macosx-10.4",
+                                      meta={"os_version": "10.4.11", "os_build": "8S165"})
+        sup.qmp = SimpleNamespace(send_key=mock.AsyncMock(), key_event=mock.AsyncMock(),
+                                  execute=mock.AsyncMock())
+        sup.log = SimpleNamespace(event=mock.Mock())
+        sup.restart_by_shutdown = None
+        sup._session_alive = mock.Mock(return_value=True)
+        alert = "shutdown-confirmation"
+        sup._osx_power_state = mock.AsyncMock(side_effect=[None, None, alert, None, alert, alert])
+        with mock.patch("retroboot.supervisor.asyncio.sleep", new=mock.AsyncMock()):
+            ok = await sup._osx_shutdown_ui("restart", restart_by_shutdown=True)
+
+        self.assertTrue(ok)
+        self.assertEqual(sup.restart_by_shutdown["session"], "g5-power")
+        self.assertEqual(sup._osx_power_state.await_count, 6)
+        self.assertEqual([c.args for c in sup.qmp.send_key.await_args_list], [("power",), ("ret",)])
+        sup.qmp.key_event.assert_not_awaited()
 
 
 class G5ProbeRaceAndNoticeTests(unittest.IsolatedAsyncioTestCase):
