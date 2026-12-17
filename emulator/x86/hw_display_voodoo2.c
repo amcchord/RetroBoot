@@ -1775,6 +1775,15 @@ static void v2_reg_write(Voodoo2State *s, hwaddr addr, uint32_t val,
         s->cmdfifo_bump = val;
         break;
     case R_CMDFIFO_RD_L:
+        /*
+         * Reprogramming a disabled FIFO starts a new stream. An incomplete
+         * packet left on the MMIO path must not consume its first words or
+         * prevent the ordered aperture from being armed again.
+         */
+        if (!(s->fbi_init7 & 0x100u)) {
+            s->cmdfifo_wpos = 0;
+            s->cmdfifo_pkt5_rem = 0;
+        }
         s->cmdfifo_rdptr = val;
         s->cmdfifo_start = val;
         break;

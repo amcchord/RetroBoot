@@ -65,6 +65,49 @@ ORDERED = r"""
     /* Reserved packet 6 stops the transport. */
     movl $6,(%edi)
     movl (%ebx),%eax
+
+    /* Abandon a partial MMIO packet 1, disable and reset the FIFO.
+       Its register write must not consume the first new command. */
+    movl $0x00010289,(%edi)
+    movl $0,0x24c(%ebx)
+    movl $0x1000,0x1e8(%ebx)
+    movl $0x300,0x24c(%ebx)
+    movl $0,(%edi)
+    cmpl $0x1004,0x1e8(%ebx)
+    jne fail
+    cmpl $0x7f91fdbf,0x144(%ebx)
+    jne fail
+    /* A texture upload that extends beyond the ring must disarm it. */
+    movl $0xc03ffffd,4(%edi)
+    movl (%ebx),%eax
+    movl $0xc000000d,(%edi)
+    movl $0,4(%edi)
+    cmpl $0x1008,0x1e8(%ebx)
+    jne fail
+    /* Likewise abandon a partial MMIO packet 5 and start a new stream. */
+    movl $0,0x24c(%ebx)
+    movl $0x1000,0x1e8(%ebx)
+    movl $0x300,0x24c(%ebx)
+    movl $0x00010289,(%edi)
+    movl $0x12345678,4(%edi)
+    cmpl $0x12345678,0x144(%ebx)
+    jne fail
+    /* Fill the remaining ring exactly, with a JMP in its last slot. */
+    pushl %edi
+    addl $8,%edi
+    movl $1021,%ecx
+    xorl %eax,%eax
+    cld
+    rep stosl
+    movl $0x10018,(%edi)
+    popl %edi
+    cmpl $0x1000,0x1e8(%ebx)
+    jne fail
+    /* A packet reaching the end without space for a JMP disarms. */
+    movl $0x03ff0289,(%edi)
+    movl (%ebx),%eax
+    cmpl $0x12345678,0x144(%ebx)
+    jne fail
 """
 
 MMIO = r"""
@@ -96,6 +139,8 @@ def main():
         ("kvm", 1, False, False),
         ("kvm", 2, True, False),
         ("kvm", 1, True, True),
+        ("kvm:tcg", 1, True, True),
+        ("missing:tcg", 1, True, False),
     ]:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp).resolve()
@@ -106,14 +151,20 @@ def main():
                 emulator, "-nodefaults", "-machine", "pc", "-cpu", "pentium2,-apic",
                 "-m", "16", "-display", "none", "-nic", "none", "-device", dev,
                 "-device", "isa-debug-exit,iobase=0xf4,iosize=4", "-no-reboot",
-                "-bios", str(work / "test.bin"), "-accel", accel, "-smp", str(cpus),
+                "-bios", str(work / "test.bin"), "-smp", str(cpus),
             ]
+            for backend in accel.split(":"):
+                if backend == "missing":
+                    backend = f"kvm,device={work / 'no-kvm'}"
+                opts += ["-accel", backend]
             run = subprocess.run(opts, timeout=8, text=True, capture_output=True)
+            if accel == "missing:tcg" and "falling back to tcg" not in run.stderr:
+                raise SystemExit(f"Expected TCG fallback\n{run.stderr}")
             enabled = "ordered FIFO enabled" in run.stderr
-            if active and run.stderr.count("ordered FIFO enabled") != 2:
-                raise SystemExit(f"Expected two complete FIFO initializations\n{run.stderr}")
             if run.returncode != (0x73 << 1 | 1) or enabled != active:
                 raise SystemExit(f"FIFO failure {opts} exit={run.returncode}\n{run.stderr}")
+            if active and run.stderr.count("ordered FIFO enabled") != 4:
+                raise SystemExit(f"Expected four complete FIFO initializations\n{run.stderr}")
             print(f"Passed {accel} vCPUs={cpus} requested={option} enabled={active}")
 
 
