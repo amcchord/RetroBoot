@@ -4,7 +4,7 @@ For Windows 3.11, 95 and 98 SE, see [wheel helper builds and image staging](whee
 
 See [Windows 3.11](win311/README.md) for the display driver, Base and Deluxe image builder, and Entertainment Packs.
 
-For a private family PC, the [Windows 98 SE Mega Deluxe builder](win98/mega/README.md) starts with the released Deluxe v6 disk, including its wheel helper. Skip the separate wheel staging step for this edition.
+The [Windows 98 SE Mega Deluxe builder](win98/mega/README.md) starts with the released Deluxe v6 disk, including its wheel helper. Skip the separate wheel staging step for this edition.
 
 ## Windows 95 and 98 Deluxe builders
 

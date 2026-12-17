@@ -2,7 +2,7 @@
 
 Private Proxmox lab, 16 December 2026. These results apply to
 `win-98-mega-deluxe-v2` with the RetroBoot 7.3.0 Windows PC profile.
-Keep the disk, input packages, screenshots, audio and registration state private.
+Keep guest software, test captures and registration data outside Git.
 
 ## Build and import
 
@@ -64,6 +64,9 @@ distinct gameplay audio. No separate sound claim for the remaining utilities
 or games. Windows menu clicks alone do not establish game audio.
 
 This supplies image-level evidence relevant to APP-04, APP-05 and AUDIO-01.
-INSTALL-01 still needs a separate appliance install from an ISO. This run did
-not cover a public download, panel-driven installation, physical display or
+INSTALL-01 still needs a separate appliance install from an ISO. The lab run did not cover panel-driven installation, physical displays or
 speakers, GL acceleration or performance on other boards.
+
+## Download verification
+
+The complete [v2 download](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) matched the tested archive by length and SHA-256. The checksum sidecar, first and last byte ranges, license notice and download link passed HTTPS checks. Both 7.3 catalogs retained their prior entries. The legacy catalogs and update feeds remained unchanged.

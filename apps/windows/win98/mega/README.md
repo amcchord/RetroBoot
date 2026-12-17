@@ -1,8 +1,7 @@
 # Windows 98 SE Mega Deluxe
 
 Build a separate disk from an unbooted, privately imported Windows 98 SE Deluxe v6.
-This proposal targets the 7.3 catalog only. It does not update any catalog or hosted
-file. Use software you have permission to run. Keep media, logs, archives and
+The [published v2 disk](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) is in the 7.3 catalog. The builder runs locally and leaves hosted files unchanged. Use software you have permission to run. Keep media, logs, archives and
 registration data outside Git.
 
 ## Inputs
@@ -43,8 +42,8 @@ python3 "$tool/stage.py" hostd/tests/data/retroboot-public.json \
 RB_MEGA_DISK="$WORK/installed/$id/disk.img" python3 -m unittest discover -s "$tool" -v
 ```
 
-The URL is reserved for the proposal. No network fetch occurs. The staging
-tool checks the proposed entry alongside the original catalog and installs
+Use the original 7.3.0 fixture from before v2 was added. The staging
+tool rejects an ID or URL already in that catalog. It installs the local file
 through `catalog.install_machine`. It verifies the reconstructed disk and
 writes only the candidate entry to `installed/proposal.json`. Test a writable
 copy of the installed machine. Leave the generated factory disk unbooted.

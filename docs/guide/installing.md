@@ -53,7 +53,7 @@ Check the model, capacity, contents and serial number ending when shown. If two 
 ### 4. Choose the systems to install
 
 - **Mac OS 9.2.2 (Clean)** has a smaller download and a basic desktop. **Mega Deluxe** includes apps and games. Check the download size and space needed before continuing.
-- **Browse all** opens the full list. Choose a different system to replace the initial suggestion. Check more than one to install several and choose which **Starts first**. Review the selected systems before continuing. For Windows, read the license notice.
+- **Browse all** opens the full list. Choose a different system to replace the initial suggestion. Check more than one to install several and choose which **Starts first**. Review the selected systems before continuing. For Windows, read the license notice. On supported computers, choose **Windows 98 SE Mega Deluxe** for the [Kids folder](families-and-kids.md#use-the-kids-folder-on-windows-98).
 - **Install RetroBoot Only…** lets you choose after restart. Use this for Pippin or when no download or USB archive is available.
 
 <img src="../images/manual/installer-macs.png" width="586" alt="Mac editions with download sizes and the option to install RetroBoot alone">

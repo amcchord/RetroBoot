@@ -19,6 +19,8 @@ You can keep Mac OS 9 and Windows 98 on the same laptop. Press **Ctrl+Alt+Delete
 
 The [Mac library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X Tiger. You can also run [Windows 3.11, 95 and 98 SE](docs/manual/14-windows-311-95-98.md) or set up an [Apple/Bandai Pippin](docs/manual/13-apple-bandai-pippin.md).
 
+The [Windows 98 SE Mega Deluxe disk](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) adds a **Kids** folder with 26 offline activities, including seven playable demos.
+
 This source build supports [two displays](docs/manual/06-display-and-3d-graphics.md#two-displays). You can mirror the desktop or extend Finder on a Quadra 800 running System 7.5.5 or Mac OS 8.1.
 
 <p align="center">
