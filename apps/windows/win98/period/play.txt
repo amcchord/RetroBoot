@@ -1,0 +1,31 @@
+Game Guide
+==========
+
+Open Start, Programs, Games and choose a folder below. On Mega
+Deluxe you can also double-click Kids on the desktop. Leave the
+CD drive empty. Wait for the opening music and pictures to finish.
+
+LucasArts
+  Indiana Jones and His Desktop Adventures and Star Wars - Yoda
+  Stories: use the arrow keys to move. Walk into a doorway or up
+  to a character. Check File for saved games and Options for sound.
+
+MECC
+  The Oregon Trail: click Travel the Trail, register your party
+  and buy supplies. This is the Windows version. The earlier DOS
+  version is still in Games, Classic DOS Games.
+  The Amazon Trail and The Yukon Trail: choose a new trip and
+  click the choices on the screen. Check File before quitting.
+  Odell Down Under: choose a fish and explore the reef.
+  Math, Word and Knowledge Munchers Deluxe: choose a category.
+  Move with the arrows and press Space on a matching square.
+  Storybook Weaver Deluxe: click OK at the color notice. Click
+  the open book to start a story. Add a picture and type below it.
+
+Maxis
+  SimCity 2000: start a city or open a scenario.
+  SimFarm: choose a region, then buy land and plant a crop.
+  SimTower: choose New Tower and draw a lobby at ground level.
+
+Use File, Exit or Alt+F4 to quit. If a program asks about saving,
+save before you close it. Use the same game to reopen your file.
