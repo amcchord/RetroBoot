@@ -183,6 +183,8 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
 - **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses 2D graphics with Cirrus or standard VGA, depending on the installed driver. See [Chapter 14](14-windows-311-95-98.md).
 
+With host OpenGL active, the GPU draws the 3D scene. The CPU still runs Windows, the game and the 3dfx driver. RetroBoot groups triangles with matching graphics settings and sends the finished picture to the display after a buffer swap. On x86-64 PCs it also reuses shader programs for frequently used 3dfx settings. These changes work with existing Windows disks.
+
 ### Checking Mac OS X desktop response
 
 Check the active resolution in **System Preferences → Displays**. In Tiger, open **System Profiler → Graphics/Displays** to check the graphics card and **Quartz Extreme** status. A Mac can start at a different resolution from the one you requested.

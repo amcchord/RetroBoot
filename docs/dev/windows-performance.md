@@ -1,8 +1,8 @@
-# Windows desktop latency on x86 PCs
+# Windows desktop and game performance on x86 PCs
 
 A Windows pointer move can wait for the guest mouse driver, for QEMU to sample VGA memory and for the presenter to submit the frame. The change in [the presenter](../../presenter/src/presenter.c) shortens the second wait. It works with existing disks.
 
-On x86-64, when Windows is visible and taking input, the presenter asks QEMU to check the screen every 4 ms during pointer movement, clicks and typing and for 120 ms afterward. Scrolling restores the 16 ms interval immediately. The deadline expires even if the guest stops drawing. [QEMU](../../emulator/patches/retroboot-display-idle-refresh.patch) still backs off to 100 ms after a second without drawing or input. Console traces showed all three intervals. No guest timer, frame rate setting, disk image or driver changed.
+On x86-64, when Windows is visible and taking input, the presenter asks QEMU to check the screen every 4 ms during pointer movement, clicks and typing and for 120 ms afterward. Scrolling restores the 16 ms interval immediately. The deadline expires even if the guest stops drawing. [QEMU](../../emulator/patches/retroboot-display-idle-refresh.patch) still backs off to 100 ms after a second without drawing or input. Console traces showed all three intervals. This presenter change leaves guest timers, frame rate settings, disk images and drivers unchanged.
 
 ## Physical PCs, December 17, 2026
 
@@ -61,7 +61,7 @@ In our first Windows 95 comparison, the first quiet sample was high on both mach
 
 The final build also passed Notepad save, scroll and shutdown checks on 3.11 and 95 on both PCs. All 20 key presses and 20 wheel steps per visit changed the corresponding text area. We verified the 40 saved characters on each disk after the two visits that included typing.
 
-### KVM on physical hosts
+### KVM on physical hosts with the original device model
 
 Both CPUs exposed virtualization support and both hosts had `/dev/kvm`. QMP reported KVM disabled during the shipping runs. We also ran explicit KVM experiments on new copies with the same CPU models and the candidate presenter. Only the privileged lab process used the device. No account permissions or default accelerator changed.
 
@@ -153,3 +153,80 @@ python3 presenter/tools/windows_latency.py "$LAB_SCREEN_SOCKET"
 ```
 
 The tool alternates between 67% and 49% of the screen width at 60% height with a seeded 35–82 ms pause after each response. It measures to the first changed rectangle intersecting a 36 × 36 region around the destination. Background animation there can invalidate a sample. The tool stops on a display change or a missing response. Set `RB_PRESENT_TRACE=1` for presenter damage and submission times. QEMU's `-trace enable=console_refresh` records changes to its sampling interval.
+
+## Windows 98 SE games on physical displays
+
+The game tests below extend the earlier desktop work. They use a new PC emulator and keep the 7.4.0 Windows 98 SE Deluxe v6 disk as the control. **The normal launcher selects TCG.** The KVM results require a separate lab command, access to the host virtualization device and a particular command ordering contract with the 3dfx driver. There is no automatic change to an installed PC.
+
+### Measured frame rates
+
+Each rate is from 20 seconds of real-time demo playback at 640 × 480 on the same 1080p 60 Hz outputs. The first three rates count buffer swaps per second. The last two count guest frame sequences per second that reached a completed kernel page flip. We used the installed emulator for the first column and the same newly built binary for both candidate columns.
+
+| PC and game | 7.4.0 TCG | New TCG | Experimental KVM | New TCG flips | KVM flips |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| X1, Quake II Test | 12.20 | 42.15 | 243.39 | 39.55 | 60.00 |
+| X1, Quake III Arena Demo | 6.40 | 18.70 | 123.60 | 18.70 | 60.00 |
+| SER9, Quake II Test | 43.10 | 104.60 | 786.42 | 59.15 | 57.90 |
+| SER9, Quake III Arena Demo | 23.20 | 46.50 | 124.85 | 45.40 | 60.00 |
+
+Quake II Test can draw hundreds of frames per second, far more than these displays can show. Quake III Arena Demo had a 125 FPS limit for this comparison. These are game swaps during normal play, including rendering and sound. They are different from a timedemo score, a monitor's refresh rate and a guarantee of unique visible images. On 7.4.0 the X1 submitted 49.1 sequences per second in Quake III while the game swapped just 6.4 times per second. Writes to the back buffer repeatedly triggered reads of the unchanged front buffer. The new GL path read the front buffer about once per swap in both games.
+
+The X1 delivered 1,200 guest sequences in each KVM window. Its 95th-percentile flip interval was 16.7 ms and the longest was 33.3 ms. Quake III rendered 119–125 swaps per one-second interval. The SER9 delivered 1,200 Quake III sequences with a longest interval of 16.7 ms. Its Quake II run had a 717 ms gap. During two consecutive 250 ms samples the guest CPU used 249 ms each, with about 35,000 port I/O exits and zero swaps per sample. The GL worker was idle. That SER9 session also produced only 0.26 seconds of recorded PCM during Quake III. The graphics rate alone would have missed both problems.
+
+A repeat on the SER9 with another copy of the same source disk and the same experimental emulator reached 60.0 flips/s in both games, with 20.04 seconds of recorded audio each. The isolated short audio capture remains unexplained. We then tested the longer workloads below.
+
+### Tracking a pause during disk writes
+
+For this check we used copies of the [private demo builds](../../apps/windows/win98/quake3/README.md), Deluxe v8 on the X1 and Mega Deluxe v4 on the SER9. Both ran the same experimental KVM build. We launched the installed shortcut, used the menu and started `demo demo001` from the game console. We left its own frame cap alone. The guest desktop was 960 × 540. Gameplay switched to 640 × 480.
+
+In 40 seconds we observed 2,348 different submitted pixel samples on the X1 and 2,346 on the SER9. The longest gaps were **916 ms and 900 ms**. On an instrumented X1 repeat, three consecutive 250 ms intervals had zero new swaps. The vCPU stayed at the same guest instruction, nearly all sampled I/O was on the primary IDE data port (`0x1f0`), QMP block write counts advanced, and recorded audio stopped advancing. Guest disk transfers could block a frame even though the average bandwidth was low.
+
+On disposable copies only, we enabled **DMA** in Windows 98 Device Manager under **Disk drives → GENERIC IDE DISK TYPE95 → Properties → Settings**, shut down, and booted again. We kept the same IDE controller, raw disk format, guest RAM, game settings, firmware and write caching policy. Windows warns that the controller must support DMA. This setting belongs to the disk's Windows installation. The emulator changes and image builder do not turn it on.
+
+| PC and game with DMA | Seconds | Swaps/s | Distinct samples | Samples/s | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| X1, Quake III | 55 | 90.40 | 3,302 | 60.04 | 16.668 ms |
+| SER9, Quake III | 55 | 90.89 | 3,300 | 60.00 | 16.677 ms |
+| X1, Quake II | 20 | 245.12 | 1,201 | 60.04 | 16.668 ms |
+| SER9, Quake II | 20 | 839.86 | 1,200 | 60.00 | 16.677 ms |
+
+The ThinkPad panel runs at about 60.05 Hz. The 55-second windows included a burst of 210,432 bytes written on each PC, followed by 2,048 more. The X1 logged 23 swaps in the quarter second containing the first burst. Its earlier 48-second run had written 210,432 bytes over roughly a second during the pause. Windows reported DMA in use after the reboot. Both guests produced changing PCM over the full windows, returned to the 960 × 540 desktop, copied a 1 MiB file, and shut down. We checked every byte of each copy offline. These are short, single-machine tests with different boot histories. They do not qualify a disk driver change on other Windows releases or controller configurations.
+
+For the longer tests we used a private diagnostic build of the presenter. To reproduce the pixel check, sample every 64th column of every 64th row from the origin in `trace_submitted_buffer` instead of reading the whole framebuffer. Retain its pitch, offset, bounds, RGB mask and 1 ms observation limit. Tag the results separately from full-buffer hashes. With `RB_PRESENT_TRACE_HASH=1`, join each 30 × 17 grid hash to its kernel flip on the same guest, output and presentation number. Count distinct hashes during the sample interval. A different hash establishes that at least one sampled pixel differs. This measures delivered frames up to the kernel, excluding LCD response. No grid reads run during normal play.
+
+### Desktop input and power during the game comparison
+
+The absolute USB tablet in the x86-64 PC package now requests a 2 ms polling interval instead of 10 ms. Before gameplay we sent 72 desktop pointer moves. Median input-to-flip times on the X1 were 25.5 ms on 7.4.0, 17.8 on new TCG and 12.6 on KVM. On the SER9 they were 23.1, 14.4 and 13.1 ms. We matched 72, 68 and 72 moves on the X1 and 72, 70 and 72 on the SER9. Eight-second quiet package power readings were 1.01, 1.07 and 1.12 W on the X1 and 4.82, 4.95 and 5.06 W on the SER9. These are short checks on fresh desktops. They do not estimate battery life or reproduce the sustained Windows 98 kernel wait on the installed laptop disk.
+
+### Why the paths differ
+
+* **Graphics.** The GL worker sends geometry, textures and shader work to the host GPU. The game's simulation, geometry setup, driver and device commands still cost CPU time. The updated [Voodoo2 renderer](../../emulator/x86/hw_display_voodoo2_gl.c) groups up to 64 consecutive triangles with matching state and texture generations. It keeps at most one asynchronous front-buffer read outstanding and forwards completed frames immediately. Back-buffer-only draws wait for the swap. VGA and software rendering retain their separate paths.
+* **GPU time.** A general fragment shader evaluates the Voodoo2 color, texture, fog and depth modes. On x86-64 we compile the same expressions with constant selectors after 256 uses of a mode. Colors, textures and fog data remain variable. The cache tracks 32 modes and makes at most 12 link attempts per device. A miss or failed link uses the original program. With the first guarded KVM buffer on the X1, Quake III averaged 71.2 swaps and 55.85 flips per second. With the hardened buffer and specialized programs, it averaged 123.6 and 60.0. QEMU's Intel render-engine time fell from 76.7% to 34.5% of elapsed time. A separate unguarded buffer check ran at 72.9 swaps/s with a virtual output. These samples show the bottleneck moving as CPU overhead falls.
+* **Floating point.** TCG must reproduce the guest x87 register stack, 80-bit values, precision control, rounding and exception flags. An ordinary host double operation can give a different result. A direct x87 experiment that saved and restored host state around each arithmetic operation was expensive. In a synthetic three-term transform on the builder, median time was 239 ns with stock helpers, 1,141 ns with isolated host x87 and 94 ns with the initial integer implementation at 53-bit precision. The [new helpers](../../emulator/x86/target_i386_tcg_rb-x87.h) compute common finite operations with exact significands before guest rounding and defer other cases to SoftFloat. With KVM, ordinary guest x87 instructions execute directly on the processor.
+* **TCG device writes.** A translated block can be interrupted and replayed to perform an I/O operation. On x86-64, eligible aligned single stores can stage incomplete vertex data without replay. Packet completions, read operations, other devices, instruction counting and plugin instrumentation use the existing path. In separate offscreen presenter trials, Quake III on the X1 rose from 9.0 FPS with batching and readback changes to 12.85 with the first x87 changes and 17.15 with the staging change. The SER9 went from 27.0 to 36.6 to 46.75. Later dispatch changes and physical runs are included in the table.
+* **Mac comparison.** The [PowerPC build](../../emulator/manifests/sources.lock.json) already optimizes common scalar and AltiVec floating-point operations. Its ATI path can consume indexed geometry in buffers. The Windows guest submits 3dfx command words through PCI and uses x87. Matching host and guest instruction sets does not bypass either the CPU translator or the emulated graphics interface. We did not rerun Mac benchmarks in this comparison.
+
+### KVM limits
+
+Direct execution still exits for device access. Coalescing ordinary Voodoo2 command writes on the SER9 left 6.56 million total KVM exits in 20 seconds of Quake III and only 5.15 swaps per second. The experimental [ordered command buffer](../../emulator/x86/hw_display_voodoo2.c) maps RAM over just the active FIFO. The Windows driver selected 253,952 bytes. The emulator consumes groups of words on device access using the existing packet decoder. This removes the per-word trap for writes inside the window. Port I/O still accounts for most remaining exits.
+
+The option defaults off. It requires an x86-64 KVM host, one virtual CPU, a freshly enabled automatic FIFO, one writer storing ordered full words, complete packets before STATUS reads, a local jump back to the start and no reads of the mapped words. Out-of-window writes and unsupported headers disarm the mapping for subsequent accesses. Already malformed or overwritten commands cannot be reconstructed. Subword and out-of-order stores inside mapped RAM cannot be detected reliably. Validate each driver before broader use. Do not use this option with arbitrary guest drivers or for migration.
+
+On the AMD system KVM presented an AMD vendor string for the Pentium II. The Windows 98 Glide driver faulted at the 3DNow! FEMMS instruction. The same guest reached gameplay with the Intel vendor string used by the translated Pentium II. We reproduced the vendor difference and the fault under nested AMD virtualization. The nested test used software GL and cannot predict hardware frame rates. Windows 95 startup on the X1 and the earlier wheel and timing results rule out a blanket switch to KVM.
+
+### Repeating the game checks
+
+1. Use a verified disposable Deluxe v6 copy, a 960 × 540 desktop, 128 MiB RAM, one Pentium II, standard VGA, restricted PCnet, ES1370 WAV capture and the installed 7.4.0 firmware. Add the [demo files](../../apps/windows/win98/quake3/README.md) to the copy. Keep the installed 3dfx DLLs. Use a private QMP socket, one active output and a test presenter with `RB_PRESENT_TRACE=1`.
+2. For the translated comparison use `-accel tcg,tb-size=512 -cpu pentium2 -device voodoo2,id=v2,gl=on,addr=0x3`. For the separate lab experiment use `-accel kvm` and add `x-ordered-fifo=on` to that device, with `-cpu pentium2,vendor=GenuineIntel` on AMD. Check QMP's KVM status, the hardware renderer name and the ordered FIFO activation log. The normal launcher does not retry with another accelerator.
+3. Start Quake II Test in its own directory with `q2test.exe +set vid_ref gl +set gl_driver 3dfxgl +set s_volume 0.5`. Let the built-in demo play. Start Quake III in its own directory with `quake3.exe +set r_glDriver 3dfxvgl +set r_mode 3 +set com_introplayed 1 +set logfile 2 +set s_volume 0.5 +set com_maxfps 125 +demo demo001`. Use Quake II first for TCG and Quake III first for KVM. Quit each game through the console and confirm Windows returns before shutting down.
+4. After the scene loads, sample every 250 ms on the presenter host. The original 7.4.0 control comparison waited for at least 10 swaps and 16,000 drawn triangles above the starting counters. Later trials waited for 40 and 42,000. We checked captures and periodically sampled image hashes. The [frame tool](../../presenter/tools/windows_frames.py) joins guest submits and completed DRM flips by guest and presentation number, counts a sequence once and checks the output epoch and monotonic clock. It excludes input hardware and panel response. Small variations in demo start, load and temperature affect the results.
+
+```sh
+python3 presenter/tools/windows_frames.py "$LAB_QMP_SOCKET" --trace "$LAB_PRESENTER_LOG" --seconds 20
+```
+
+### Compatibility checks on this build
+
+The [x87 tests](../../emulator/tests/x87/check.py) compared 33,405,288 helper results, flags and stack positions across 12 precision and rounding combinations. A [standalone test BIOS](../../emulator/tests/x87/boot.py) produced identical bytes for 6,144 records on shipping and candidate TCG. The [FIFO test](../../emulator/tests/check_x86_fifo.py) observed 31 instruction rewinds under instruction counting and 27 in real time. The [KVM test](../../emulator/tests/check_ordered_fifo.py) exercised partial writes, wrap, marker-valued data, invalid streams, mode changes and the single-CPU guard. [GL checks](../../emulator/tests/qtest_voodoo2.py) compared the complete synthetic frame before and after shader specialization and checked color changes, front/back ordering, resize and reset on Intel, AMD and software GLES. These checks do not cover every texture or blend mode.
+
+On Proxmox the final TCG build completed 48 moves, 20 scroll requests, a drag, a verified 20-character save and clean shutdown on each of 3.11, 95 and 98 SE. All three received DHCP acknowledgements and produced non-silent PCM. The DOS Prince of Persia introduction changed all 299 sampled 20 ms audio windows. The tests used a recording backend and isolated networking. Speaker quality and external connectivity were outside this test. The earlier ARM presenter test used user-mode emulation. ARM hardware was not tested.
