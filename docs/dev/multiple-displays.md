@@ -1,6 +1,6 @@
 # Multiple displays
 
-See [Two displays](../manual/06-display-and-3d-graphics.md#two-displays) for setup and recovery. The catalog snapshot in `hostd/tests/data/retroboot-public.json` has 35 entries. This table describes RetroBoot's launch profiles. A guest with one screen can still mirror to multiple host outputs on the same graphics device. A host with only one usable output shows one picture.
+See [Two displays](../manual/06-display-and-3d-graphics.md#two-displays) for setup and recovery. The catalog snapshot in `hostd/tests/data/retroboot-public.json` has 37 entries. This table describes RetroBoot's launch profiles. A guest with one screen can still mirror to multiple host outputs on the same graphics device. A host with only one usable output shows one picture.
 
 | Machine and system | Entries | Independent guest screens | Evidence |
 | --- | ---: | --- | --- |
@@ -10,7 +10,7 @@ See [Two displays](../manual/06-display-and-3d-graphics.md#two-displays) for set
 | Quadra 800, System 7.5.5 and Mac OS 8.1 | 5 | Two with Extend | Guest interaction on both 7.5.5 disks and all three 8.1 disks. |
 | Power Mac G4, Mac OS 9.2.1 and 9.2.2 | 5 | One | The 9.2.1 secondary VGA and 9.2.2 dual VGA experiments failed to reach a usable desktop. The 9.2.1 single-card control produced changing frames. |
 | Power Mac G4, Mac OS X 10.2.8, 10.3.9 and 10.4.11 | 4 | One | A second VGA surface remained black through 18 samples per tested system. The Tiger Deluxe variant shares the launch policy. |
-| Windows PC, Windows 3.11, 95 and 98 SE | 6 | One | Cirrus or standard VGA drives the desktop. Voodoo2 accelerates 3D. The 98 SE Base probe never activated the second VGA surface. |
+| Windows PC, Windows 3.11, 95 and 98 SE | 8 | One | Cirrus or standard VGA drives the desktop. Voodoo2 accelerates 3D. The 98 SE Base probe never activated the second VGA surface. |
 | Power Mac G5, compatible OS X disks | Alternate profile | One | A Tiger standard VGA probe left the second output black in 18 samples. No dual ATI configuration was qualified. |
 | Apple/Bandai Pippin | Separate setup | One | Source inspection. The game and chooser use one console. |
 

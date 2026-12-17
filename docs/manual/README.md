@@ -1,4 +1,4 @@
-# RetroBoot 7.3.0 User Manual
+# RetroBoot 7.4.0 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,13 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.4.0
+
+- [Software Update](11-updates-recovery-and-troubleshooting.md) lets you retry a stalled shutdown or confirm **Force Shut Down** for that machine. Forcing a shutdown can lose recent saves and unsaved work.
+- [Mac OS X startup resolution](06-display-and-3d-graphics.md#mac-os-x-startup-resolution) uses the main display independently of the scale of RetroBoot’s controls.
+- [Windows 3.11](14-windows-311-95-98.md#windows-311-cpu-use) uses less CPU while idle on new disks. You can also install the driver on an older disk.
+- [Windows 3.11 and 98 SE Mega Deluxe](../guide/families-and-kids.md) include offline activities for children.
 
 ## Changes in RetroBoot 7.3.0
 

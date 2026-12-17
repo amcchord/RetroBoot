@@ -4,7 +4,7 @@
 
 ### Windows disks
 
-Update RetroBoot before importing new Windows disks. The six 7.3.0 downloads include the mouse wheel helper. For an existing Windows 3.11, 95 or 98 SE disk, [install the helper inside Windows](14-windows-311-95-98.md#existing-windows-installations). To use the new Windows 3.11 desktop sizes, install Base v2 or Deluxe v3 as a separate PC. Earlier disks keep their existing display driver.
+Use RetroBoot 7.3.0 or later to import the current Windows disks. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
@@ -75,7 +75,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.3.0-product.rbu` (x86-64 PC), `retroboot-update-7.3.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.3.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.3.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.4.0-product.rbu` (x86-64 PC), `retroboot-update-7.4.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.4.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.4.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

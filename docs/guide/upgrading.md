@@ -1,6 +1,6 @@
-# Upgrade to RetroBoot 7.3.0
+# Upgrade to RetroBoot 7.4.0
 
-Use the version shown in Software Update or on the downloads portal. For a signed 7.3.0 bundle, match the platform and Product or Debug edition, then verify the file against the [7.3.0 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.3.0).
+Use the version shown in Software Update or on the downloads portal. For a signed 7.4.0 bundle, match the platform and Product or Debug edition, then verify the file against the [7.4.0 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.4.0).
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -15,11 +15,11 @@ Choose the method for the computer running RetroBoot. Shut down your guests clea
 
 ### Mac OS 9 disks
 
-A normal 7.3.0 update applies the startup and shutdown fixes to existing Macs. System 1.1 now ejects disks before exit. This preserves pending writes but cannot repair existing disk damage. It preserves screen saver settings. On an existing Deluxe installation, [disable After Dark in Extensions Manager](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use) to avoid running animations while idle. No new disk is required.
+A normal 7.4.0 update applies the startup and shutdown fixes to existing Macs. System 1.1 now ejects disks before exit. This preserves pending writes but cannot repair existing disk damage. It preserves screen saver settings. On an existing Deluxe installation, [disable After Dark in Extensions Manager](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use) to avoid running animations while idle. No new disk is required.
 
 ### Windows disks
 
-Update RetroBoot before importing new Windows disks. The six 7.3.0 downloads include the mouse wheel helper. For an existing Windows 3.11, 95 or 98 SE disk, [install the helper inside Windows](../manual/14-windows-311-95-98.md#existing-windows-installations). To use the new Windows 3.11 desktop sizes, install Base v2 or Deluxe v3 as a separate PC. Earlier disks keep their existing display driver.
+Use RetroBoot 7.3.0 or later to import the current Windows disks. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
@@ -27,8 +27,8 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.3.0` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.3.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.4.0` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.4.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -54,7 +54,7 @@ Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading fr
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.3.0-rpi-zero2w-product.img.xz` (or `retroboot-7.3.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.4.0-rpi-zero2w-product.img.xz` (or `retroboot-7.4.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -66,12 +66,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.3.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.4.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.3.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.3.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.4.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.4.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.3.0-gemini
+cd retroboot-7.4.0-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

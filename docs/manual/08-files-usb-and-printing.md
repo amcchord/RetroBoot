@@ -98,7 +98,7 @@ Use **Direct USB** when a program needs to communicate with the device itself. T
 
 #### Controller and driver compatibility
 
-The table groups all 35 catalog entries by machine and OS, including Base, Full and Deluxe editions. It also covers the Macintosh 128K, Power Mac G5 and Pippin. Live attachment requires a running guest, a free port and an emulator built with Direct USB. The guest must provide both the controller driver and a driver for the device. Driver installers are separate.
+The table groups all 37 catalog entries by machine and OS, including Base, Full, Deluxe and Mega Deluxe editions. It also covers the Macintosh 128K, Power Mac G5 and Pippin. Live attachment requires a running guest, a free port and an emulator built with Direct USB. The guest must provide both the controller driver and a driver for the device. Driver installers are separate.
 
 | Machine and guest | Controller and live attachment | Guest requirements and verification |
 | --- | --- | --- |
