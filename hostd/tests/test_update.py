@@ -1643,9 +1643,11 @@ class CleanUpdateTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_update_prompts_account_for_windows_and_all_disks(self):
         from retroboot.panel.update import ConfirmGoBack, ConfirmRestartUpdate, SoftwareUpdate
-        from unittest.mock import patch
+        from types import SimpleNamespace
         app = await self.make_app()
-        for theme, noun in (("win98", "Windows"), ("platinum", "Mac OS")):
+        for theme, family, noun in (("platinum", "winpc", "Windows"), ("win98", "powermac", "Mac OS")):
+            app.supervisor.machine = SimpleNamespace(id=family, family=family)
+            app.supervisor.state = "running"
             with self.subTest(theme=theme), patch.object(app, "active_ui_theme", return_value=theme):
                 prev = ConfirmGoBack(app.panel, {"version": "3.1.0"})
                 restart = ConfirmRestartUpdate(app.panel, "3.2.1")
@@ -1654,7 +1656,7 @@ class CleanUpdateTests(unittest.IsolatedAsyncioTestCase):
                     text = json.dumps(prompt.doc())
                     self.assertIn(f"{noun} shuts down first", text)
                     self.assertNotIn("Special menu", text)
-                    if theme == "win98":
+                    if family == "winpc":
                         self.assertNotIn("Mac", text)
                 for clean in (False, True):
                     state = dict(app.updates.public(), staged={"status": "ready", "version": "3.2.1",

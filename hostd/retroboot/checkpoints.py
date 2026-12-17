@@ -117,7 +117,7 @@ class Checkpoints:
                      package: dict | None, *, kind: str | None = None) -> dict:
         st = machine.state()
         if not st.get("clean", False):
-            raise CheckpointError("Checkpoints need Mac OS to have shut down cleanly first.", "not_clean")
+            raise CheckpointError("Shut down the machine cleanly before saving a checkpoint.", "not_clean")
         base = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
         d = self.dir_for(machine.id)
         d.mkdir(parents=True, exist_ok=True)
@@ -274,7 +274,7 @@ class Checkpoints:
             from .machines import validate_meta
             saved_machine = validate_meta(read_json(cp / "machine.json", 1024 * 1024), machine.id)
             if saved_machine.get("guest_os") != machine.guest_os:
-                raise ValueError("The checkpoint's operating-system identity does not match this Mac.")
+                raise ValueError("The checkpoint's operating-system identity does not match this machine.")
             restored_meta = {k: v for k, v in machine.meta.items() if k not in ("os_version", "os_build", "extra_disks")}
             restored_meta.update({k: saved_machine[k] for k in ("os_version", "os_build", "extra_disks") if k in saved_machine})
             nvram = read_nvram(cp / "nvram.img")

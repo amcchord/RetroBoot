@@ -51,7 +51,7 @@ def _sanitize_job_name(raw: str) -> str:
     for suffix in (".ps", ".eps", ".pdf"):
         if name.lower().endswith(suffix):
             name = name[:-len(suffix)]
-    return (name.strip(" ._-") or "Mac OS Print")[:64]
+    return (name.strip(" ._-") or "RetroBoot Print")[:64]
 
 
 def _strip_eot(data: bytes) -> bytes:
@@ -80,10 +80,10 @@ def _strip_eot(data: bytes) -> bytes:
 def _extract_ps_title(data: bytes) -> str:
     m = TITLE_COMMENT_RE.search(data[:4096])
     if not m:
-        return "Mac OS Print"
+        return "RetroBoot Print"
     raw = m.group(1).strip().strip(b"()\r\n ")
     if not raw:
-        return "Mac OS Print"
+        return "RetroBoot Print"
     return raw.decode("mac_roman", "replace")
 
 
@@ -91,7 +91,7 @@ def _parse_lpd_control(data: bytes) -> str:
     for line in data.decode("mac_roman", "replace").splitlines():
         if line.startswith(("J", "N")) and line[1:].strip():
             return line[1:].strip()
-    return "Mac OS Print"
+    return "RetroBoot Print"
 
 
 def _extract_ipp_queue(path: str) -> str:
@@ -109,7 +109,7 @@ def _parse_ipp_request_ex(body: bytes) -> tuple[int, int, dict, bytes]:
         raise ValueError("IPP request too short")
     _maj, _min, op_id, req_id = struct.unpack_from(">BBHI", body, 0)
     pos = 8
-    attrs: dict = {"job-name": "Mac OS Print"}
+    attrs: dict = {"job-name": "RetroBoot Print"}
     n = len(body)
     while pos < n:
         tag = body[pos]
@@ -148,7 +148,7 @@ def _parse_ipp_request_ex(body: bytes) -> tuple[int, int, dict, bytes]:
 def _parse_ipp_request(body: bytes) -> tuple[int, int, str, bytes]:
     """Return ``(op_id, request_id, job_name, payload)`` from a raw IPP request."""
     op_id, req_id, attrs, payload = _parse_ipp_request_ex(body)
-    return op_id, req_id, attrs.get("job-name", "Mac OS Print"), payload
+    return op_id, req_id, attrs.get("job-name", "RetroBoot Print"), payload
 
 
 def _ipp_attr(tag: int, name: bytes, value: bytes) -> bytes:
@@ -381,7 +381,7 @@ class PrintServer:
         self.history.append(rec)
 
     async def process_job(
-        self, data: bytes, job_name: str = "Mac OS Print", *, source: str = "lpd", queue: str = "retroboot"
+        self, data: bytes, job_name: str = "RetroBoot Print", *, source: str = "lpd", queue: str = "retroboot"
     ) -> dict:
         if not self.is_enabled():
             raise PrintError("Print to PDF is turned off.", "disabled")
@@ -535,7 +535,7 @@ class PrintServer:
             queue = line[1:].decode("latin-1", "replace").strip() or "retroboot"
             writer.write(b"\x00")
             await writer.drain()
-            job_name = "Mac OS Print"
+            job_name = "RetroBoot Print"
             payloads: list[bytes] = []
             while True:
                 try:
@@ -772,7 +772,7 @@ class PrintServer:
             op_id, req_id, attrs, payload = _parse_ipp_request_ex(body)
         except ValueError:
             return _build_ipp_response(0x0400, 1)
-        job_name = attrs.get("job-name", "Mac OS Print")
+        job_name = attrs.get("job-name", "RetroBoot Print")
         port = self.bound_ipp_port or self.ipp_port
         q_label = queue if queue and queue != "retroboot" else PRINTER_NAME
         printer_uri = f"ipp://10.0.2.2:{port}/printers/{queue or 'retroboot'}".encode("utf-8")
@@ -820,7 +820,7 @@ class PrintServer:
                 return _build_ipp_response(0x0407, req_id)  # client-error-gone / canceled
             if payload:
                 rec["chunks"].append(payload)
-            if job_name and job_name != "Mac OS Print" and rec["job_name"] == "Mac OS Print":
+            if job_name and job_name != "RetroBoot Print" and rec["job_name"] == "RetroBoot Print":
                 rec["job_name"] = job_name
             last_doc = attrs.get("last-document", True)
             if not last_doc:

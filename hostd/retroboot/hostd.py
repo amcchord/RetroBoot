@@ -23,6 +23,7 @@ import sys
 import time
 from pathlib import Path
 
+from .guest_words import boot_events, guest_name, startup_machine
 from . import __version__, audio, schema
 from .guestprep import UNAVAILABLE, GuestPrep, catalog_disk_defaults
 from .airport import AirPort, prep_options as airport_prep_options
@@ -819,16 +820,6 @@ class Hostd:
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
 
-    BOOT_LABELS = {"guest_start": "Mac OS launched", "qmp_connected": "Emulator ready",
-                   "guest_content": "Mac OS startup screen", "guest_revealed": "Shown on the display",
-                   "boot_handoff": "Real-time clock restored", "finder_detected": "Finder ready",
-                   "osx_finder_visible": "Finder visible",
-                   "mac_os_started": "Mac OS started",
-                   "guest_paused": "Paused at startup options", "guest_resumed": "Resumed",
-                   "disk_repair": "Disk checked", "guest_prep": "Disk prepared",
-                   "clean_request": "Shut down requested", "power_key_sent": "Power key sent",
-                   "guest_exited": "Mac OS stopped"}
-
     def notices(self) -> list[dict]:
         out = []
         n = self.store.notice
@@ -840,12 +831,10 @@ class Hostd:
                         "message": f"{sup.failure.get('message')} Evidence {sup.failure.get('evidence')}."})
         m = sup.active_machine()
         prep = (m.meta.get("prep") or {}) if m else {}
-        m_act = sup.machine or sup.active_machine()
-        noun = "Windows" if getattr(m_act, "winpc", False) else "Mac OS"
-        unit = "PC" if noun == "Windows" else "Mac"
+        noun = guest_name(sup.machine if sup.active else startup_machine(self))
         if prep.get("result") == "failed":
             out.append({"id": "guest-prep-failed", "level": "warning",
-                        "message": f"RetroBoot could not prepare this {unit}'s disk, so {noun} may check its disk "
+                        "message": f"RetroBoot could not prepare the startup disk, so {guest_name(m)} may check its disk "
                                    "after an unexpected stop."})
         if self.guest_isolation.get("loaded") is False:
             out.append({"id": "guest-isolation-missing", "level": "warning",
@@ -884,10 +873,10 @@ class Hostd:
             rows["Memory"] = "512 MB: 68040 Macs use 64 MB by default, with a maximum of 128 MB."
         elif self.platform.small_memory:
             if self.platform.is_raspberry_pi:
-                rows["Memory"] = ("1 GB or less: RetroBoot is untested on this Raspberry Pi and Mac OS may run out "
+                rows["Memory"] = ("1 GB or less: RetroBoot is untested on this Raspberry Pi and the system may run out "
                                   "of memory. Use a Raspberry Pi with 2 GB or more.")
             else:
-                rows["Memory"] = ("1 GB or less: Mac OS may run out of memory. Give this computer or virtual "
+                rows["Memory"] = ("1 GB or less: The system may run out of memory. Give this computer or virtual "
                                   "machine 2 GB or more.")
         if self.health is not None:
             t = self.health.sample()["text"]
@@ -974,16 +963,18 @@ class Hostd:
         mdns = self.mdns.display_name(hn)
         urls = [f"https://{mdns}/"] + [self.web.url_for(r["address"]) for r in records if r["family"] == "ipv4"]
         guest = sup.public()
-        m = sup.machine or sup.active_machine()
+        m = sup.machine if sup.active or sup.session else sup.active_machine()
         applied = self.settings.applied
         guest.update(machine=guest.get("machine") or (m.id if m else None), machine_name=m.name if m else None,
-                     system=m.meta.get("os_version") if m else None, content=sup.content_seen,
+                     system=m.meta.get("os_version") if m else None, guest_os=m.guest_os if m else None,
+                     content=sup.content_seen,
                      family=m.family if m else None,
                      cpu=m.cpu_label(applied.get("machine.cpu")) if m else None)
-        timeline = sup.timeline()
-        boot = {"started_at": sup.started_wall,
-                "events": [{"id": e["event"].replace("_", "-"), "label": self.BOOT_LABELS.get(e["event"], e["event"]),
-                            "t_ms": int(e["t"] * 1000)} for e in timeline if e["t"] >= 0]}
+        selected = startup_machine(self)
+        # sup.machine belongs to the retained session, including after stop.
+        boot = {"started_at": sup.started_wall, "session": sup.session,
+                "machine": sup.machine.id if sup.machine else None,
+                "events": list(boot_events(sup.machine, guest["timeline"]))}
         disp = dict(self.presenter.display or {})
         disp["pixel_scale"] = applied["display.pixel_scale"]
         family = m.family if m else None
@@ -1024,14 +1015,21 @@ class Hostd:
                 disp["target_size"] = list(dpolicy.win311_geometry(disp, applied.get("display.win311_size", "auto")))
             disp["guest_size"] = list(sup.guest_surface) if sup.active and sup.guest_surface else None
         disp["scaling"] = applied["display.scaling"]
-        pkg = self.package.summary()
-        qhash = ((pkg.get("files") or {}).get("bin/qemu-system-ppc") or "")
+        if family == "winpc":
+            pkg = PackageCache(self.paths.qemu_x86_package, files=winpc.PACKAGE_FILES).summary()
+            binary = winpc.PACKAGE_BIN
+        else:
+            pkg = self.package.summary()
+            binary = "bin/qemu-system-ppc"
+        qhash = (pkg.get("files") or {}).get(binary) or ""
         m68k = self.package_m68k.summary() if quadra.package_present(self.paths) else {"present": False}
         g5_pkg = self.package_g5.summary() if g5.package_present(self.paths) else {"present": False}
         caps = self.capabilities()
         return {
             "guest": guest,
             "boot": boot,
+            "next_start": {"machine": selected.id, "machine_name": selected.name,
+                           "family": selected.family, "guest_os": selected.guest_os} if selected else None,
             "ui_theme": self.active_ui_theme(),
             "startup_style": self.startup.style(),
             "startup": self.startup.public(),
@@ -1160,7 +1158,7 @@ class Hostd:
                 m_sel = self.machines.get(machine_id)
                 job.message = ("The new PC starts the next time the system restarts."
                                if (m_sel is not None and getattr(m_sel, "winpc", False))
-                               else "The new Mac starts the next time Mac OS restarts.")
+                               else "The new Mac starts at the next restart.")
             return res
         return self.jobs.start("machines.select", body, resources=("settings",))
 
@@ -1253,7 +1251,7 @@ class Hostd:
         """New Blank Disk: a Mac with an empty disk, for Mac OS installed from a CD.  Quick
         (a sparse file), so no job.  Raises MachineError with a sentence for the user."""
         if family not in FAMILIES or family == PIPPIN:
-            raise MachineError("Choose the kind of Mac.")
+            raise MachineError("Choose the kind of computer.")
         from . import compact68k, oldworld
         from .machines import (CLASSIC, COMPACT_68K, G5_OS_CHOICES, OLDWORLD_PPC, OSX_PROFILES,
                                OSX_TEMPLATE_FAMILY, guest_os_of_template)
@@ -1315,7 +1313,7 @@ class Hostd:
             rom = self.roms.find(QUADRA800) if family == QUADRA800 else None
         kind = next((k for k in self.blank_kinds() if k["family"] == family), None)
         if kind is None:
-            raise MachineError("This kind of Mac is not available on this RetroBoot.")
+            raise MachineError("This kind of computer is not available on this RetroBoot.")
         if not kind["available"]:
             raise MachineError(kind["reason"])
         needs_disk = not (family == COMPACT_68K and not compact68k.MODELS[compact_model]["has_scsi"])
@@ -1323,8 +1321,8 @@ class Hostd:
             raise MachineError("Choose one of the disk sizes.")
         free = shutil.disk_usage(self.paths.machines if self.paths.machines.exists() else self.paths.root).free
         if free < 2 * 1024 ** 3:
-            raise MachineError("There isn't enough free space on this computer for a new Mac. "
-                               "Delete a Mac you don't use, then try again.")
+            raise MachineError("There isn't enough free space on this computer for a new machine. "
+                               "Delete a machine you don't use, then try again.")
         m = self.machines.create_blank(
             name,
             (size_gb * 1024 ** 3) if needs_disk else 0,
@@ -1618,7 +1616,7 @@ class Hostd:
         async def body(job: Job):
             m = self.machines.get(machine_id)
             if m is None:
-                raise JobFailed("That Mac isn't installed on this RetroBoot.", None, "not_found")
+                raise JobFailed("That machine isn't installed on this RetroBoot.", None, "not_found")
             sup = self.supervisor
             drives = await asyncio.to_thread(self.optical.list, True)
             cd = sup.resolve_cd(source or "drive:", drives)
@@ -1664,7 +1662,7 @@ class Hostd:
                     family = entry_family(entry)
                     if family not in runnable_families(self.paths, self.platform):
                         # Only listed where it can start; a direct API request is refused the same way.
-                        raise JobFailed(UNRUNNABLE.get(family, "This kind of Mac can't start on this RetroBoot."),
+                        raise JobFailed(UNRUNNABLE.get(family, "This kind of machine can't start on this RetroBoot."),
                                         None, "unsupported")
                     if family == WINPC:
                         prof_why = (self.platform.winpc_profile_unavailable(os_group(entry))
@@ -1705,7 +1703,7 @@ class Hostd:
                 elif spec["source"] == "upload":
                     archive = cleanup = Path(spec["path"])
                     limits = ExtractLimits(None, None)
-                    name, osv = spec.get("name") or "Uploaded Mac", None
+                    name, osv = spec.get("name") or "Uploaded machine", None
                     source = {"type": "upload"}
                     scale = (0.05, 0.9)
                 else:
@@ -1905,12 +1903,12 @@ class Hostd:
         unit = "PC" if getattr(machine, "winpc", False) else "Mac"
         if (sup.active or sup.launch_pending) and sup.machine is not None and sup.machine.id == machine.id:
             return ("guest-running", f"{noun} is running from this {unit}. Shut down {noun} and choose another "
-                                     f"startup {unit} before you remove it.")
+                                     "startup disk before you remove it.")
         if machine.id == self.settings.applied.get("machine.active"):
-            return ("machine-active", f"This is the startup {unit}. Choose another startup {unit} in Machine & Startup "
+            return ("machine-active", f"This is the startup {unit}. Choose another startup disk in Machine & Startup "
                                       "before you remove it.")
         if machine.id == self.settings.desired.get("machine.active"):
-            return ("machine-active", f"This {unit} is chosen to start next. Choose another startup {unit} before you "
+            return ("machine-active", f"This {unit} is chosen to start next. Choose another startup disk before you "
                                       "remove it.")
         if len(self.machines.list()) <= 1:
             return ("last-machine", f"This is the only {unit} on this RetroBoot. Install another before you remove it.")
@@ -1930,7 +1928,7 @@ class Hostd:
         async def body(job: Job):
             m = self.machines.get(machine_id)
             if m is None:
-                raise JobFailed("That Mac isn't installed on this RetroBoot.", None, "not_found")
+                raise JobFailed("That machine isn't installed on this RetroBoot.", None, "not_found")
             blocked = self.remove_blocked(m)
             if blocked:
                 raise JobFailed(blocked[1], None, blocked[0])
@@ -2508,13 +2506,13 @@ class Hostd:
     def restore_last_clean_checkpoint_job(self, machine_id: str, origin: str = "panel") -> Job:
         cp = self.latest_clean_checkpoint(machine_id)
         if cp is None:
-            raise CheckpointError("No clean checkpoint is available for this Mac.", "not_found")
+            raise CheckpointError("No clean checkpoint is available for this machine.", "not_found")
         return self.restore_job(machine_id, cp["id"], origin=origin)
 
     def reset_to_fresh_install_job(self, machine_id: str, origin: str = "panel") -> Job:
         cp = self.fresh_install_checkpoint(machine_id)
         if cp is None:
-            raise CheckpointError("No Fresh Install checkpoint is available for this Mac.", "not_found")
+            raise CheckpointError("No Fresh Install checkpoint is available for this machine.", "not_found")
         return self.restore_job(machine_id, cp["id"], origin=origin)
 
     def restore_job(self, machine_id: str, cp_id: str, origin: str = "web") -> Job:
@@ -2525,7 +2523,7 @@ class Hostd:
             sup = self.supervisor
             uses = sup.active and sup.machine is not None and sup.machine.id == machine_id
             if uses:
-                job.update(0.1, "Shutting down Mac OS…")
+                job.update(0.1, f"Shutting down {guest_name(m)}…")
                 await sup.ensure_stopped_clean(job)
             job.update(0.4, "Restoring the disk…")
             try:
@@ -2545,7 +2543,7 @@ class Hostd:
                                  origin=origin)
             if uses or (not sup.active and self.settings.applied.get("machine.active") == machine_id
                         and self.mode == "normal"):
-                job.update(0.7, "Starting Mac OS…")
+                job.update(0.7, "Starting the system…")
                 self.panel.forget()
                 await sup.start_guest("user")
                 await sup.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)

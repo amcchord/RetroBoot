@@ -571,7 +571,7 @@ class ChooseMacs(Screen):
         for src in ("lab", "catalog", *self.ps.custom):
             state = self.ps.status[src]["state"]
             reason = {"loading": "Looking…", "offline": "Not connected to a network",
-                      "signin": "Sign in to see these Macs", "rejected": "The sign-in was not accepted",
+                      "signin": "Sign in to see these systems", "rejected": "The sign-in was not accepted",
                       "error": "Could not be loaded"}.get(state)
             if reason and not self.ps.found[src]:
                 rows.append(ui.row(f"status:{src}", SOURCE_LABEL.get(src) or self.app.catalogs.label(src), reason, SOURCE_ICON.get(src, "web"), checked=False,

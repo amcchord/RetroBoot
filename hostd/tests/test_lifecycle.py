@@ -1111,19 +1111,23 @@ class AdoptionTests(unittest.IsolatedAsyncioTestCase):
     session is old enough; a young one is still starting (N5105: a restart request
     1 min into a boot confirmed a dialog that had not appeared)."""
 
-    async def adopt(self, age_s):
+    async def adopt(self, age_s, machine="mac-os-9"):
         from retroboot.util import mono
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)
+        helpers.make_machine(root, "mac-os-9")
         app = Hostd(helpers.make_config(root))
         app.settings.store.load()
         app.loop = asyncio.get_running_loop()
+        if machine == "win95":
+            from test_winpc import _make_win_machine
+            _make_win_machine(root, machine, machine, size_mb=8)
 
         class Handle:
             session, pid = "s-1", 4242
 
             def status(self):
-                return {"machine": "mac-os-9", "session": "s-1", "pid": 4242, "started_mono": mono() - age_s}
+                return {"machine": machine, "session": "s-1", "pid": 4242, "started_mono": mono() - age_s}
 
             async def wait(self):
                 await asyncio.Event().wait()
@@ -1147,6 +1151,13 @@ class AdoptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sup.finder_event.is_set())
         self.assertFalse(sup.mac_os_up)
         self.assertFalse(sup.up_event.is_set())
+
+    async def test_adopted_pc_and_unknown_session_do_not_imply_finder(self):
+        for machine in ("win95", "missing"):
+            sup = await self.adopt(600, machine)
+            self.assertFalse(sup.finder_seen)
+            self.assertFalse(sup.finder_event.is_set())
+            self.assertEqual(sup.up_event.is_set(), machine == "win95")
 
     async def test_settled_session_is_at_the_finder(self):
         sup = await self.adopt(600)

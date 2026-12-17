@@ -580,7 +580,7 @@ class Laptop:
             return
         await panel.message("caution", "Your battery is running low.",
                             f"{pct}% remains. Connect the power adapter, or save your work. "
-                            "Mac OS will shut down by itself before the battery runs out.")
+                            "The system will shut down by itself before the battery runs out.")
 
     async def _critical(self, pct: int) -> None:
         self.battery_state = "critical"
@@ -599,7 +599,7 @@ class Laptop:
                 await panel.close()
                 self._start_shutdown(pct)
             await panel.message("caution", "The battery is almost empty.",
-                                "Mac OS will shut down now and RetroBoot will turn off.", then=go,
+                                "The system will shut down now and RetroBoot will turn off.", then=go,
                                 button="Shut Down", auto_seconds=8)
         else:
             self._start_shutdown(pct)

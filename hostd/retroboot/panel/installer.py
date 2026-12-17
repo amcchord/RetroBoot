@@ -1177,7 +1177,7 @@ async def target_pass(app, st: InstallerState, job: Job, lo: float, hi: float, s
         (app.paths.logs / "install-to-disk.stderr.log").write_text("\n".join(err) + "\n")
         for m in pending:
             st.results[m["key"]] = {"state": "skipped" if skip else "failed", "id": m["id"],
-                                    "error": "The new disk could not be opened to add this Mac.", "code": "target"}
+                                    "error": "The new disk could not be opened to add this system.", "code": "target"}
         job.update(hi, "The new disk could not be opened.")
         return
     try:

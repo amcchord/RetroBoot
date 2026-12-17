@@ -415,7 +415,7 @@ class ShareApi:
                     raise ShareError(404, "not-found", "That isn't a file or folder in the shared folder.")
                 known = self.share.guest_open()
                 if not is_dir and self.share._is_open(src_st, known):
-                    raise ShareError(409, "file-open", "Close this file in Mac OS before moving it.")
+                    raise ShareError(409, "file-open", "Close this file before moving it.")
 
                 # If dst is "" or resolves to an existing folder, move src inside dst preserving name.
                 into_folder = False
@@ -462,7 +462,7 @@ class ShareApi:
                         if stat.S_ISDIR(existing_st.st_mode):
                             raise ShareError(409, "name-exists", "Cannot overwrite a folder.")
                         if self.share._is_open(existing_st, known):
-                            raise ShareError(409, "file-open", "The existing destination file is open in Mac OS.")
+                            raise ShareError(409, "file-open", "The existing destination file is open.")
                         os.unlink(other, dir_fd=dst_dfd)
                         for sc in mf.SIDECARS:
                             try:

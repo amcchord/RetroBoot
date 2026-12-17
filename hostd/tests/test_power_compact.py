@@ -472,7 +472,7 @@ class OlderMacSupervisorUnitTests(unittest.IsolatedAsyncioTestCase):
     async def test_oldworld_job_clean_restart_uses_by_shutdown(self):
         sup = object.__new__(Supervisor)
         sup.family = OLDWORLD_PPC
-        sup.machine = SimpleNamespace(osx=False, pippin=False)
+        sup.machine = SimpleNamespace(family=OLDWORLD_PPC, osx=False, pippin=False)
         sup.state = "running"
         sup.active_start_job = None
         sup.qmp = object()

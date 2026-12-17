@@ -83,7 +83,7 @@ def validate_entry(e) -> dict:
         raise ImportError_("A machine contains invalid download information.", "invalid_catalog")
     fam = e.get("machineFamily")
     if fam is not None and (not isinstance(fam, str) or fam not in TEMPLATE_FAMILIES):
-        raise ImportError_("This kind of Mac isn't supported by this RetroBoot.", "unsupported")
+        raise ImportError_("This kind of machine isn't supported by this RetroBoot.", "unsupported")
     resolved_fam = TEMPLATE_FAMILIES.get(fam, POWERMAC) if fam is not None else POWERMAC
     is_compact = resolved_fam == COMPACT_68K
     min_installed = 1 if is_compact else 512
@@ -594,7 +594,7 @@ def sanitize_template_config(raw: bytes) -> dict:
         raise ImportError_("The machine settings in the archive are not readable.", "unsafe_archive")
     if family_of_template(cfg) is None:
         # Power Mac G4 (mac99) and Quadra 800 (q800, quadra.py) Macs only.
-        raise ImportError_("This kind of Mac isn't supported by this RetroBoot.", "unsupported")
+        raise ImportError_("This kind of machine isn't supported by this RetroBoot.", "unsupported")
     keep = {}
     try:
         profile = guest_os_of_template(cfg)
@@ -618,7 +618,7 @@ def sanitize_template_config(raw: bytes) -> dict:
         keep["win311Display"] = cfg["win311Display"]
     if "osxDisplaySetup" in cfg:
         if profile != "macosx-10.4" or cfg["osxDisplaySetup"] != "firmware-desktop-1":
-            raise ImportError_("The startup display settings aren't supported for this Mac.", "unsafe_archive")
+            raise ImportError_("The startup display settings aren't supported for this machine.", "unsafe_archive")
         keep["osxDisplaySetup"] = cfg["osxDisplaySetup"]
     if "compactModel" in cfg:
         from . import compact68k
@@ -695,7 +695,7 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
             family = family_of_template(template)
             catalog_family = OSX_CATALOG_FAMILY if (family != POWERMAC_G5 and profile in ALL_OSX_PROFILES) else family
         if allowed_families is not None and catalog_family not in allowed_families:
-            raise ImportError_(UNRUNNABLE.get(catalog_family, "This kind of Mac can't start on this RetroBoot."),
+            raise ImportError_(UNRUNNABLE.get(catalog_family, "This kind of machine can't start on this RetroBoot."),
                                "unsupported")
         _check_family_files(staging, template, info["files"])
         if machines_dir is not None:
@@ -719,7 +719,7 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                 # A failed write or verification invalidates this staging copy.
                 # Let the finally block discard it without publishing the Mac.
                 log.warning("Preparing the downloaded disk failed: %s", exc)
-                raise ImportError_("Could not prepare the downloaded Mac. No machine was added.",
+                raise ImportError_("Could not prepare the downloaded machine. No machine was added.",
                                    "disk_preparation") from exc
         atomic_write_json(staging / "machine.json", meta)
         atomic_write_json(staging / "state.json", {"clean": True, "last_exit": None})

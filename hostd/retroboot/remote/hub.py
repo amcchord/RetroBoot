@@ -741,7 +741,7 @@ class RemoteScreen:
                                      self.app.settings.applied.get("input.recovery_chord", "ctrl+alt+delete"))
             if keys:
                 if msg.get("name") == "power" and not self.app.supervisor.active:
-                    await v.send_json({"t": "notice", "message": "Mac OS isn't running, so it has no Shut Down."})
+                    await v.send_json({"t": "notice", "message": "No system is running."})
                     return
                 asyncio.get_running_loop().create_task(self._combo(v, keys))
         elif t == "type":

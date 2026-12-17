@@ -22,17 +22,17 @@ QUEUED, RUNNING, SUCCEEDED, FAILED = "queued", "running", "succeeded", "failed"
 # What a finished job says when its body did not set an outcome (``message`` is the
 # current step while running, then the outcome).
 OUTCOMES = {
-    "guest.start": "Mac OS is running.",
-    "guest.restart": "Mac OS restarted.",
-    "guest.shutdown": "Mac OS shut down.",
-    "guest.force-stop": "Mac OS was stopped.",
-    "guest.force-restart": "Mac OS was restarted.",
+    "guest.start": "The system is running.",
+    "guest.restart": "The system restarted.",
+    "guest.shutdown": "The system shut down.",
+    "guest.force-stop": "The system was stopped.",
+    "guest.force-restart": "The system was restarted.",
     "host.poweroff": "RetroBoot is turning off.",
     "host.reboot": "RetroBoot is restarting.",
     "settings.apply": "The settings are applied.",
-    "machines.select": "The startup Mac is selected.",
-    "machines.import": "The Mac is installed.",
-    "machines.remove": "The Mac is removed.",
+    "machines.select": "The startup disk is selected.",
+    "machines.import": "The machine is installed.",
+    "machines.remove": "The machine is removed.",
     "checkpoint.create": "The checkpoint is saved.",
     "checkpoint.restore": "The checkpoint is restored.",
     "diagnostics.bundle": "The evidence bundle is ready.",
@@ -48,7 +48,7 @@ OUTCOMES = {
 
 # How a job kind is named to people (never the internal kind).
 LABELS = {
-    "guest.start": "Start Mac OS", "guest.restart": "Restart", "guest.shutdown": "Shut Down",
+    "guest.start": "Start System", "guest.restart": "Restart", "guest.shutdown": "Shut Down",
     "guest.force-stop": "Force Stop", "guest.force-restart": "Force Restart",
     "host.poweroff": "Turn Off", "host.reboot": "Restart RetroBoot",
     "update.install": "Software Update", "update.check": "Check for Updates",

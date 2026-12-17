@@ -144,7 +144,7 @@ WINPC_HELP = {
     "machine.cpu_limit": "Limit processor use during games to reduce heat and battery drain.",
     "system.timezone": "Windows reads the local clock when it starts.",
     "startup.autostart": "Turn this off to open startup options instead of starting Windows.",
-    "startup.progress_indicator": "Show startup progress until the Windows startup screen appears.",
+    "startup.progress_indicator": "Show startup progress until the first video appears.",
     "display.primary": "Choose which display sets the main screen size when the connector is Automatic.",
     "display.rotation": "Rotate the picture on the main display. Automatic follows the tilt sensor when available.",
     "input.recovery_chord": "Open RetroBoot with these keys. Windows will not receive the shortcut.",
@@ -669,7 +669,7 @@ WARNINGS = {
     "management.web": {"off": "Turning web management off ends this session. Only the RetroBoot panel on the "
                               "computer itself can turn it back on."},
     "management.hostname": {"*": "After the name changes, reconnect using the new address."},
-    "machine.active": {"*": "Mac OS restarts with the other machine when you apply this."},
+    "machine.active": {"*": "The selected machine starts at the next restart."},
 }
 UNITS = {"machine.ram_mb": "MB", "machine.osx_ram_mb": "MB", "machine.quadra_ram_mb": "MB",
          "machine.g5_ram_mb": "MB", "machine.winpc_ram_mb": "MB", "pippin.ram_mb": "MB",
@@ -931,7 +931,7 @@ OSX_CONTROL_NOTES = {
 SETTINGS: tuple[Setting, ...] = (
     _s(key="machine.active", type="machine", default=None, nullable=True, apply=GUEST_RESTART,
        group="machine", label="Startup machine",
-       help="The installed Mac that starts when RetroBoot turns on."),
+       help="The installed machine that starts when RetroBoot turns on."),
     _s(key="machine.ram_mb", type="enum", default=512, choices=(256, 384, 512, 768, 896),
        apply=GUEST_RESTART, group="machine", label="Memory", families=POWERMAC_ONLY,
        help="Memory available to Mac OS, in megabytes."),

@@ -16,6 +16,7 @@ import re
 import shutil
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
+from ..guest_words import guest_name, startup_machine
 from .. import __version__, catalogs as _catalogs, hostinfo, schema
 from ..display import M68K_FAMILIES, SIZE_68K, osx_target
 from ..catalog import download_of
@@ -437,20 +438,14 @@ class JobScreen(Screen):
 
 def _guest_noun(app, machine=None) -> str:
     sup = getattr(app, "supervisor", None)
-    sup_m = getattr(sup, "machine", None) if sup is not None else None
-    sup_active = bool(getattr(sup, "active", False)) if sup is not None else False
-    active_fn = getattr(sup, "active_machine", None) if sup is not None else None
-    m = machine or (sup_m if sup_active and sup_m is not None else (active_fn() if callable(active_fn) else None))
-    if m is not None and getattr(m, "winpc", False):
-        return "Windows"
-    if m is None and getattr(app, "active_ui_theme", lambda: "platinum")() == "win98":
-        return "Windows"
-    return "Mac OS"
+    if machine is None and sup is not None:
+        machine = getattr(sup, "machine", None) if sup.active else startup_machine(app)
+    return guest_name(machine)
 
 
 def guest_status_text(app) -> str:
     sup = app.supervisor
-    noun = _guest_noun(app)
+    noun = guest_name(sup.machine) if sup.machine else _guest_noun(app)
     if sup.state in ("running", "stopping") and sup.responsive is False:
         return f"{noun} is not responding."
     return {"running": f"{noun} is running.", "starting": f"{noun} is starting.", "paused": f"{noun} is paused.",
@@ -531,7 +526,7 @@ class RetroBootWindow(Screen):
         desired = app.settings.desired.get("machine.active")
         m = app.machines.get(desired) if desired else None
         if m is None:
-            return "Choose a Mac" if app.machines.list() else "No Mac yet"
+            return "Choose a machine" if app.machines.list() else "No machine yet"
         running = sup.machine.id if sup.active and sup.machine is not None else None
         return f"{m.name} · starts next" if running and running != m.id else m.name
 
@@ -598,8 +593,12 @@ class RetroBootWindow(Screen):
 
     def _diagnostics_summary(self) -> str:
         t = {e["event"]: e["t"] for e in self.app.supervisor.timeline()}
-        if "finder_detected" in t:
-            return f"{_guest_noun(self.app)} started in {t['finder_detected']:.0f} s"
+        if guest_name(self.app.supervisor.machine) == "Mac OS":
+            for key in ("finder_detected", "osx_finder_visible"):
+                if key in t:
+                    return f"Finder detected at {t[key]:.0f} s"
+        if "guest_content" in t:
+            return f"First video at {t['guest_content']:.0f} s"
         return f"RetroBoot {__version__}"
 
     def _speed_summary(self) -> str:
@@ -668,9 +667,7 @@ class RetroBootWindow(Screen):
     def _is_winpc(self) -> bool:
         sup = self.app.supervisor
         m = sup.machine if sup.active and sup.machine is not None else sup.active_machine()
-        if m is not None and getattr(m, "family", None) == "winpc":
-            return True
-        return getattr(sup, "family", None) == "winpc"
+        return guest_name(m) == "Windows"
 
     def panes(self) -> list[dict]:
         webproxy = getattr(self.app, "webproxy", None)
@@ -751,8 +748,7 @@ class RetroBootWindow(Screen):
         desired = app.settings.desired.get("machine.active")
         running = sup.machine.id if sup.active and sup.machine is not None else None
         if running and desired and desired != running and app.machines.get(desired) is not None:
-            what = "the system restarts" if self._is_winpc() else "Mac OS restarts"
-            out.append(ui.text(f"“{app.machines.get(desired).name}” starts the next time {what}.", "small"))
+            out.append(ui.text(f"“{app.machines.get(desired).name}” starts at the next restart.", "small"))
         return out
 
     def doc(self):
@@ -763,32 +759,21 @@ class RetroBootWindow(Screen):
         rows = self.panes()
         if self.selected not in {r["id"] for r in rows}:
             self.selected = None
-        state = "Mac OS is paused" if mode == "paused" else guest_status_text(app).rstrip(".")
+        guest_label = _guest_noun(app)
+        state = guest_status_text(app).rstrip(".")
         items = []
         if frozen:
-            items += [ui.columns(ui.icon("caution", 32), ui.stack(ui.text("Mac OS is not responding.", "emphasis"),
+            items += [ui.columns(ui.icon("caution", 32), ui.stack(ui.text(f"{guest_label} is not responding.", "emphasis"),
                                                                   ui.text(frozen, "small"))),
                       ui.buttons(ui.btn("force-shutdown", "Force Shut Down…"),
                                  ui.btn("force-restart", "Force Restart…"))]
         elif mode == "paused":
-            items.append(ui.text(f"Mac OS is paused while you choose. Start Mac OS to continue starting “{m.name}”."
-                                 if m else "Mac OS is paused while you choose."))
+            items.append(ui.text(f"{guest_label} is paused while you choose. Start {guest_label} to continue starting “{m.name}”."
+                                 if m else "Startup is paused while you choose."))
         elif mode == "stopped" and (self.notice or sup.failure):
             items.append(ui.text(self.notice or f"Last problem: {sup.failure.get('message')} "
                                                 f"Evidence {sup.failure.get('evidence')}."))
         is_pippin = self._is_pippin()
-        is_winpc = self._is_winpc()
-        guest_label = "Pippin" if is_pippin else ("Windows" if is_winpc else "Mac OS")
-        if is_winpc:
-            state = "Windows is paused" if mode == "paused" else (
-                "Windows is running" if mode == "running" else "Windows is shut down"
-            )
-            if frozen:
-                items[0] = ui.columns(ui.icon("caution", 32), ui.stack(ui.text("Windows is not responding.", "emphasis"),
-                                                                       ui.text(frozen, "small")))
-            elif mode == "paused":
-                items[0] = ui.text(f"Windows is paused while you choose. Start Windows to continue starting “{m.name}”."
-                                   if m else "Windows is paused while you choose.")
         items.append(ui.icon_view("pane", rows, self.selected, columns=4, header=f"{len(rows)} items, {state}"))
         items += self.about()
         chosen = self.selected is not None
@@ -964,7 +949,7 @@ def start_installer_job(app: "Hostd") -> Job:
             raise JobFailed("The installer is no longer on this card.", None, "no-installer")
         sup = app.supervisor
         if sup.active:
-            noun = "Windows" if (sup.machine is not None and getattr(sup.machine, "winpc", False)) else "Mac OS"
+            noun = guest_name(sup.machine)
             job.update(0.1, f"Shutting down {noun}…")
             await sup.job_clean(job, "shutdown", poweroff=False, purpose="host-reboot")
         app.lifecycle.event("installer_tryboot", build=info.get("build"))
@@ -1316,8 +1301,10 @@ class PowerAlert(Screen):
                 detail = "Windows shuts down cleanly first."
             elif osx:
                 detail = "Mac OS X shuts down first, as if you chose Shut Down from the Apple menu."
-            else:
+            elif guest_name(machine) == "Mac OS":
                 detail = "Mac OS shuts down first, as if you chose Shut Down from the Special menu."
+            else:
+                detail = "The system shuts down first."
         return ui.alert(self.doc_id, "caution", "Do you want to shut down this computer?",
                         detail,
                         ui.buttons(ui.btn("restart", "Restart"), ui.btn("cancel", "Cancel"),
@@ -1418,7 +1405,8 @@ class Diagnostics(Screen):
 
         app = self.app
         sup = app.supervisor
-        noun = _guest_noun(app)
+        noun = guest_name(sup.machine)
+        machine_label = {"Windows": "PC", "Mac OS": "Mac"}.get(noun, "Machine")
         windows = noun == "Windows"
         if windows:
             from ..machines import PackageCache
@@ -1446,19 +1434,18 @@ class Diagnostics(Screen):
             *(f"{k}: {v}" for k, v in app.computer_rows().items()),
             f"Emulator: QEMU {pkg.get('qemu') or 'not installed'}" + (f" ({digest[:12]})" if digest else ""),
             f"Display: {display}",
-            f"{'PC' if windows else 'Mac'}: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}",
+            f"{machine_label}: {sup.machine.name if sup.machine else 'none'} · {guest_status_text(app)}",
         ]
         if "guest_content" in timeline:
-            sys_lines.append(
-                f"Startup: {noun} screen at {timeline['guest_content']:.1f} s"
-                + (
-                    f", {'desktop' if windows else 'Finder'} at {timeline['finder_detected']:.1f} s"
-                    if "finder_detected" in timeline
-                    else f", started at {timeline['mac_os_started']:.1f} s"
-                    if "mac_os_started" in timeline
-                    else ""
-                )
-            )
+            name = guest_name(sup.machine, version=True)
+            timing = f"{name} video at {timeline['guest_content']:.1f} s"
+            finder = timeline.get("finder_detected", timeline.get("osx_finder_visible"))
+            idle = timeline.get("guest_idle", timeline.get("mac_os_started"))
+            if finder is not None and guest_name(sup.machine) == "Mac OS":
+                timing += f", Finder detected at {finder:.1f} s"
+            elif idle is not None:
+                timing += f", idle at {idle:.1f} s"
+            sys_lines.append("Startup: " + timing)
         sys_lines.append("Addresses: " + (", ".join(self.addresses) or "none"))
         last = app.diagnostics.last_evidence
         sys_lines.append(f"Last evidence ID: {last or 'none'}")
@@ -1679,7 +1666,7 @@ class NetworkWeb(Screen):
             items.append(ui.text(f"Paired devices: {len(app.pairing.devices())}", "small"))
         if self.wifi_hw or app.capabilities().get("wifi"):
             wifi_hint = ("Click Wi-Fi to choose the wireless network this computer uses."
-                         if _guest_noun(app) == "Windows" else
+                         if _guest_noun(app) != "Mac OS" else
                          "AirPort: Join Wi-Fi with Wi-Fi…; Mac OS AirPort shares this host connection.")
             items.append(ui.text(wifi_hint, "small"))
         webproxy = getattr(app, "webproxy", None)
@@ -1741,9 +1728,7 @@ class WebHelper(Screen):
             return [ui.text("This RetroBoot does not include the Modern Web Helper.", "emphasis")]
         if state == "running":
             pages = ((wp.get("stats") or {}).get("counts") or {}).get("pages") or 0
-            detail = ("Windows browsers can open secure sites through this computer."
-                      if _guest_noun(self.app) == "Windows" else
-                      "Mac OS's browsers open today's web, including secure sites, through this computer.")
+            detail = "Browsers can open secure sites through this computer."
             if pages:
                 detail += f" {pages} {'page' if pages == 1 else 'pages'} so far."
             return [ui.text("Modern Web Helper is on.", "emphasis"), ui.text(detail, "small")]
@@ -1776,9 +1761,7 @@ class WebHelper(Screen):
                             bool(v["network.web_proxy_lan"]), disabled=not (available and on)),
             ]),
             ui.text("Changes take effect immediately. Sites on the whitelist open directly. "
-                    "Manage redirects in Web Settings." if _guest_noun(self.app) == "Windows" else
-                    "Changes take effect at once; Mac OS keeps running. Sites on the whitelist open untouched, "
-                    "and old home page redirects are on the web page.", "small"),
+                    "Manage redirects in Web Settings.", "small"),
             ui.buttons(ui.btn("bypass", "Whitelist…", disabled=not (available and on)),
                        ui.btn("cancel", "Cancel"), ui.btn("ok", "OK", default=True, disabled=not available)),
         ]
@@ -2056,13 +2039,7 @@ class Printers(Screen):
         return target
 
     def _is_winpc(self) -> bool:
-        sup = getattr(self.app, "supervisor", None)
-        m = (sup.machine if sup and sup.active and sup.machine is not None else sup.active_machine()) if sup else None
-        if m is not None and getattr(m, "winpc", False):
-            return True
-        if getattr(sup, "family", None) == "winpc":
-            return True
-        return m is None and getattr(self.app, "active_ui_theme", lambda: "platinum")() == "win98"
+        return _guest_noun(self.app) == "Windows"
 
     def doc(self):
         s = self.app.settings.applied
@@ -2094,7 +2071,11 @@ class Printers(Screen):
         header_name = "RetroBoot Print to PDF" if winpc else "Color LaserWriter 12/600 PS"
         off_text = "Printing is turned off." if winpc else "Mac printing is turned off."
         if winpc:
-            hint_text = ("Windows prints via “RetroBoot Print to PDF” (10.0.2.2:9100)." if enabled else
+            sup = self.app.supervisor
+            machine = sup.machine if sup.active else startup_machine(self.app)
+            hint_text = (("Windows prints via “RetroBoot Print to PDF” (10.0.2.2:9100)."
+                          if guest_name(machine, version=True) == "Windows 98 SE" else
+                          "Use a PostScript driver in Windows with the print service at 10.0.2.2:9100.") if enabled else
                          "Check “Enable printing” below to print to PDF or a configured printer.")
         else:
             hint_text = ("Mac OS 9 auto-adds “RetroBoot Printer” (10.0.2.2, AppleTalk off)." if enabled else
@@ -3015,7 +2996,7 @@ class DisplaySound(Screen):
                       ui.buttons(ui.btn("pi-display.try", "Try Next Start"),
                                  ui.btn("pi-display.restart", "Restart Computer", disabled=not d.get("restart_required")))]
         if d.get("restart_required"):
-            items.append(ui.text("A computer restart is required. Restarting Mac OS alone does not change the display.", "small"))
+            items.append(ui.text("A computer restart is required. Restarting the guest alone does not change the display.", "small"))
         items.append(ui.text("If startup stops before RetroBoot opens, use another computer to copy auto.txt from retroboot/displays to retroboot/display.txt on the SD card.", "small"))
         return [ui.group("Raspberry Pi Display", items)]
 
@@ -3437,7 +3418,7 @@ class StartupDisk(Screen):
             rows.append(ui.row(m.id, m.name, " · ".join(parts), icon_name, checked=m.id == desired))
         sel = app.machines.get(self.selected) if self.selected else None
         is_win_theme = getattr(app, "active_ui_theme", lambda: "platinum")() == "win98"
-        items = [ui.text("Choose the system that starts with this computer." if is_win_theme else "Choose the Mac that starts with this computer."),
+        items = [ui.text("Choose the system that starts with this computer."),
                  ui.lst("machine", rows, self.selected, rows=5),
                  ui.buttons(ui.btn("setup-system", "Set Up a System…", align="left"),
                             ui.btn("download", "Install Windows…" if is_win_theme else "Download a System…", align="left"),
@@ -3446,16 +3427,15 @@ class StartupDisk(Screen):
                                    align="left", disabled=sel is None))]
         if running and desired and desired != running and desired in ids:
             name = app.machines.get(desired).name
-            items.append(ui.text(f"“{name}” starts the next time the system restarts." if is_win_theme
-                                 else f"“{name}” starts the next time Mac OS restarts.", "small"))
+            items.append(ui.text(f"“{name}” starts at the next restart.", "small"))
             items.append(ui.buttons(ui.btn("restart", "Restart Now")))
         startup = app.machines.get(desired) if desired else None
         osx = bool(startup and startup.osx)
         winpc_s = bool(startup and getattr(startup, "winpc", False))
         items.append(ui.group("When This Computer Starts", [
-            ui.checkbox("autostart", "Start Windows automatically" if winpc_s else "Start Mac OS automatically",
+            ui.checkbox("autostart", f"Start {guest_name(startup)} automatically",
                         app.settings.desired["startup.autostart"]),
-            ui.checkbox("progress", "Show BIOS splash while Windows starts" if winpc_s else "Show progress while Mac OS starts",
+            ui.checkbox("progress", "Show BIOS splash while Windows starts" if winpc_s else f"Show progress while {guest_name(startup)} starts",
                         app.settings.desired.get("startup.progress_indicator", True), disabled=osx),
             ui.text("Mac OS X shows its own startup screen and progress.", "small") if osx else None]))
         if self.usb_drives:
@@ -3682,7 +3662,7 @@ class MacOptions(Screen):
     def doc(self):
         m = self.app.machines.get(self.machine_id)
         if m is None:
-            return ui.alert(self.doc_id, "caution", "That Mac is no longer available.", None,
+            return ui.alert(self.doc_id, "caution", "That machine is no longer available.", None,
                             ui.buttons(ui.btn("cancel", "OK", default=True)))
         if getattr(m, "family", None) == "winpc":
             max_ram = getattr(getattr(self.app, "platform", None), "winpc_ram_max_mb", 512)
@@ -3981,8 +3961,8 @@ class Checkpoints(Screen):
             ui.text(f"Checkpoints of “{m.name if m else self.machine_id}”", "emphasis"),
             ui.text(("A checkpoint keeps this Mac's disk and startup memory together; restoring brings both back. "
                      "Mac OS X shuts down cleanly first." if m is not None and m.osx else
-                     "A checkpoint keeps the Mac's disk as it is now; restoring one brings that disk back. "
-                     "Mac OS shuts down cleanly first."), "small")))]
+                     "A checkpoint saves the disk as it is now. Restoring it replaces later changes. "
+                     "Shut down the machine cleanly first."), "small")))]
         items.append(ui.lst("checkpoint", rows, self.checkpoint, rows=4) if rows else ui.text("No checkpoints yet."))
         items.append(ui.buttons(ui.btn("restore", "Restore…", align="left", disabled=not self.checkpoint),
                                 ui.btn("save", "Save Checkpoint", disabled=m is None),
@@ -4050,9 +4030,9 @@ class NewBlankDisk(Screen):
 
     def _default_name(self) -> str:
         names = {m.name for m in self.app.machines.list()}
-        name, n = "Untitled Mac", 2
+        name, n = "Untitled Machine", 2
         while name in names:
-            name, n = f"Untitled Mac {n}", n + 1
+            name, n = f"Untitled Machine {n}", n + 1
         return name
 
     def kinds(self) -> list[dict]:
@@ -4130,8 +4110,8 @@ class NewBlankDisk(Screen):
             (k["family"], k["label"], False if k["family"] in (COMPACT_68K, OLDWORLD_PPC) else not k["available"])
             for k in kinds
         ]
-        family_item = (ui.radio("family", "Kind of Mac:", family_opts, self.family)
-                       if len(kinds) > 1 else ui.text(f"Kind of Mac: {kind['label']}", "small"))
+        family_item = (ui.radio("family", "Kind of Computer:", family_opts, self.family)
+                       if len(kinds) > 1 else ui.text(f"Kind of Computer: {kind['label']}", "small"))
         items = [ui.columns(ui.icon("winpc" if self.family == "winpc" else "disk", 32),
                             ui.stack(ui.text("Make an empty disk for a new system." if self.family == "winpc"
                                              else "Make an empty disk for a new Mac.", "emphasis"),
@@ -4156,7 +4136,7 @@ class NewBlankDisk(Screen):
                  ui.popup("size", "Size:", [(str(g), f"{g} GB") for g in kind["sizes_gb"]], self.size)
                  if has_scsi else ui.text("This Compact Mac uses floppy disks (no SCSI hard disk).", "small"),
                  ui.text(kind["note"], "small") if kind.get("note") else None,
-                 ui.text("The disk takes space on this computer only as Mac OS fills it."
+                 ui.text("The disk takes space on this computer only as you fill it."
                          + (f" {ui.human_bytes(free)} available." if free is not None else ""), "small")]
         if self.error:
             items.append(ui.text(self.error, "small"))
@@ -4524,7 +4504,7 @@ class StartFromCD(Screen):
                 what = "Connect a CD-ROM drive (USB) with a Mac OS CD in it, or add a CD image to Files on the web page."
             items.append(ui.text(what))
         if sup.active:
-            items.append(ui.text(f"{system} restarts. Save your work in {system} first.", "small"))
+            items.append(ui.text(f"Save your work in {_guest_noun(self.app)} before restarting.", "small"))
         items.append(ui.buttons(ui.btn("cancel", "Cancel"),
                                 ui.btn("start", "Restart" if sup.active else "Start Up", default=True,
                                        disabled=not self.selected)))
@@ -4553,7 +4533,7 @@ class StartFromCD(Screen):
             return
         m = self.app.machines.get(self.machine_id)
         is_win = m is not None and getattr(m, "winpc", False)
-        noun = "Windows" if is_win else "Mac OS"
+        noun = guest_name(m)
         disc = "disc" if (m is not None and (m.osx or is_win)) else "CD"
         await self.panel.message("caution", f"{noun} could not start up from the {disc}.", job.message,
                                  then=lambda: self.disk.reopen())
@@ -4569,7 +4549,7 @@ class NeedsCD(Screen):
 
     def doc(self):
         from ..supervisor import needs_cd_parts
-        machine = self.app.supervisor.machine or self.app.supervisor.active_machine()
+        machine = startup_machine(self.app)
         osx = bool(machine and machine.osx)
         winpc = bool(machine and getattr(machine, "winpc", False)) or _guest_noun(self.app) == "Windows"
         lead, detail = needs_cd_parts(self.name, self.blank, osx, winpc=winpc)
@@ -5015,7 +4995,7 @@ class CatalogList(Screen):
         show_lib = False
 
         if self.items is None:
-            items += [ui.text("Loading the Mac library…"), ui.progress(None)]
+            items += [ui.text("Loading the system library…"), ui.progress(None)]
         elif self.error:
             items.append(ui.text(self.error, "emphasis"))
             if "network" not in self.error.lower():
@@ -5025,7 +5005,7 @@ class CatalogList(Screen):
                 if self.selected == PIPPIN_CATALOG_KEY:
                     items.append(ui.text(
                         "Turn RetroBoot into an Apple / Bandai Pippin console with Archive.org or USB games. "
-                        "Switch between Mac OS and Pippin anytime in Startup Disk.",
+                        "Switch systems in Startup Disk.",
                         "small",
                     ))
         else:
@@ -5111,7 +5091,7 @@ class CatalogList(Screen):
             ):
                 items.append(ui.text(
                     "Set up Apple / Bandai Pippin with Bluetooth or USB controllers and Archive.org or USB games. "
-                    "Switch back and forth with Mac OS anytime in Startup Disk.",
+                    "Switch systems in Startup Disk.",
                     "small",
                 ))
             for sid, why in self.errors.items():

@@ -517,7 +517,7 @@ class PickerSignInTests(PickerBase):
 
     async def test_sign_in_and_remember(self):
         await self.to_macs()
-        await self.doc("installer-macs", "Sign in to see these Macs")
+        await self.doc("installer-macs", "Sign in to see these systems")
         rows = self.rows()
         self.assertTrue(rows["status:lab"]["disabled"])
         self.assertIsNotNone(self.button("signin"))
@@ -565,7 +565,7 @@ class PickerSignInTests(PickerBase):
         self.assertIsNotNone(self.button("wifi"))
         self.assertIn("Connect Ethernet or join Wi-Fi", json.dumps(self.fp.doc, ensure_ascii=False))
         self.online = ["192.168.1.50"]               # Wi-Fi joins: the window notices by itself
-        await self.doc("installer-macs", "Sign in to see these Macs", 15)
+        await self.doc("installer-macs", "Sign in to see these systems", 15)
 
 
 class PickerSpaceTests(PickerBase):

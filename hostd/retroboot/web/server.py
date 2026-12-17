@@ -520,7 +520,7 @@ class WebServer:
                 raise ApiError(409, "guest-unavailable", str(exc))
             return web.json_response(res)
         if action not in ("start", "restart", "shutdown", "force-stop", "force-restart"):
-            raise ApiError(404, "not_found", "RetroBoot doesn't have that Mac OS action.")
+            raise ApiError(404, "not_found", "RetroBoot doesn't have that system action.")
         data = await self.body(request, required=False)
         unknown = set(data) - {"power_off"}
         if unknown:
@@ -531,7 +531,7 @@ class WebServer:
         if type(power_off) is not bool:
             raise ApiError(422, "invalid", "power_off must be true or false.", {"power_off": "Must be a boolean."})
         if self.hostd.mode != "normal":
-            raise ApiError(409, "installer", "Mac OS can't be started while the installer is running.")
+            raise ApiError(409, "installer", "A system can't be started while the installer is running.")
         job = self.begin(lambda: self.hostd.lifecycle_job(action, poweroff=power_off, origin="web"))
         return self.jobres(job)
 
@@ -576,7 +576,7 @@ class WebServer:
             headers["X-RetroBoot-Masked"] = "1"
         try:
             if not masked and what == "guest" and not sup.active:
-                raise ApiError(409, "guest-not-running", "Mac OS isn't running, so there is no screen to show.")
+                raise ApiError(409, "guest-not-running", "No system is running. There is no screen to show.")
             ok = await (self.hostd.composed_screenshot(str(path)) if (masked or what != "guest")
                         else sup.guest_screenshot(str(path), timeout=8.0))
             if ok and path.exists():
@@ -585,7 +585,7 @@ class WebServer:
                 data = sup.last_frame_png          # hung guest: keep showing the last picture
                 headers["X-RetroBoot-Last-Frame"] = "1"
             elif what == "guest":
-                raise ApiError(409, "guest-not-running", "Mac OS has no screen to show yet.")
+                raise ApiError(409, "guest-not-running", "No screen is available yet.")
             else:
                 raise ApiError(503, "unavailable", "The RetroBoot screen can't be captured right now.")
         finally:
@@ -753,7 +753,7 @@ class WebServer:
         the only Mac (last-machine), with blocked_reason."""
         m = self._machine(request)
         if self.hostd.mode != "normal":
-            raise ApiError(409, "installer", "Macs can't be removed while the installer is running.")
+            raise ApiError(409, "installer", "Machines can't be removed while the installer is running.")
         blocked = self.hostd.remove_blocked(m)
         if blocked:
             raise ApiError(409, blocked[0], blocked[1], extra={"blocked_reason": blocked[1]})
@@ -769,10 +769,10 @@ class WebServer:
         if unknown:
             raise ApiError(422, "invalid", "Unknown fields.", {k: "Unknown field." for k in sorted(unknown)})
         if self.hostd.mode != "normal":
-            raise ApiError(409, "installer", "Macs can't be added while the installer is running.")
+            raise ApiError(409, "installer", "Machines can't be added while the installer is running.")
         family = data.get("family", "powermac")
         if not isinstance(family, str):
-            raise ApiError(422, "invalid", "Choose the kind of Mac.", {"family": "powermac or quadra800."})
+            raise ApiError(422, "invalid", "Choose the kind of computer.", {"family": "powermac or quadra800."})
         compact_model = data.get("compact_model", "macclassic")
         if not isinstance(compact_model, str):
             raise ApiError(422, "invalid", "Choose a Compact Macintosh model.")
@@ -873,7 +873,7 @@ class WebServer:
         except OSError as exc:
             log.warning("ROM upload not kept: %s", exc)
             raise ApiError(507, "no_space", "The ROM couldn't be saved on this computer. There may not be "
-                                            "enough free space; delete a Mac you don't use, then try again.")
+                                            "enough free space; delete a machine you don't use, then try again.")
         return web.json_response({"rom": info}, status=201 if info["added"] else 200)
 
     async def roms_download(self, request):
@@ -907,7 +907,7 @@ class WebServer:
         if src is not None and not isinstance(src, str):
             raise ApiError(422, "invalid", "Choose a CD.", {"source": "A CD id."})
         if self.hostd.mode != "normal":
-            raise ApiError(409, "installer", "Mac OS can't start while the installer is running.")
+            raise ApiError(409, "installer", "A system can't start while the installer is running.")
         return self.jobres(self.begin(lambda: self.hostd.cd_start_job(m.id, src, origin="web")))
 
     def _machine(self, request):
@@ -916,9 +916,8 @@ class WebServer:
             raise ApiError(404, "not_found", "That machine isn't installed on this RetroBoot.")
         return m
 
-    RUNNING_REASON = ("Mac OS is running from this machine. Checkpoints are taken and restored only after "
-                      "Mac OS shuts down cleanly, so its disk is consistent. Shut down Mac OS first.")
-    DIRTY_REASON = "Mac OS didn't shut down cleanly last time. Start it and shut it down normally first."
+    RUNNING_REASON = "This machine is running. Shut it down cleanly before saving or restoring a checkpoint."
+    DIRTY_REASON = "This machine didn't shut down cleanly last time. Start it and shut it down normally first."
 
     def _checkpoint_guard(self, m, creating: bool) -> None:
         sup = self.hostd.supervisor
@@ -970,7 +969,7 @@ class WebServer:
         self._checkpoint_guard(m, creating=False)
         cp = self.hostd.fresh_install_checkpoint(m.id)
         if cp is None:
-            raise ApiError(404, "not_found", "No Fresh Install checkpoint was found for this Mac.")
+            raise ApiError(404, "not_found", "No Fresh Install checkpoint was found for this machine.")
         return self.jobres(self.begin(lambda: self.hostd.restore_job(m.id, cp["id"], origin="web")))
 
     async def machines_settings_get(self, request):
@@ -1100,7 +1099,8 @@ class WebServer:
             "web_proxy": h.webproxy.public(),
             "guest": {"mode": h.settings.applied["network.guest"], "state": "up" if guest_up else "down",
                       "address": "10.0.2.15" if h.settings.applied["network.guest"] == "nat" else None,
-                      "adapter": "Ethernet (Sungem)",
+                      "adapter": {"winpc": "AMD PCnet", "powermac": "Ethernet (Sungem)"}.get(
+                          getattr(sup.machine, "family", None), "Ethernet"),
                       "port_forwards": list(h.settings.applied.get("network.port_forwards") or [])},
         })
 

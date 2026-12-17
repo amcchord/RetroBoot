@@ -1094,7 +1094,8 @@ class WinpcBackendTests(unittest.TestCase):
                 app.supervisor.timeline = lambda: [{"event": "finder_detected", "t": 4.0}]
                 win_scr = RetroBootWindow(app.panel)
                 win_doc = json.dumps(win_scr.doc())
-                self.assertIn("Windows started in 4 s", win_doc)
+                self.assertNotIn("Windows started", win_doc)
+                self.assertNotIn("Finder", win_doc)
                 self.assertIn('"winpc"', win_doc)
 
                 pa_doc = json.dumps(PowerAlert(app.panel).doc())

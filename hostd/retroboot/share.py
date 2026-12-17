@@ -16,7 +16,7 @@ semantics (``macfiles.py`` documents the on-disk representation):
   descriptors: no '..', no hidden names or sidecars, no symlinks, no devices.
 * Names become Mac OS Roman, at most 31 bytes, unique ignoring case
   ("Name copy"), written decomposed exactly as the guest writes them.  A host
-  name Mac OS can't show as it is (longer, other characters, a second spelling)
+  name The shared folder can't show as it is (longer, other characters, a second spelling)
   is listed under the shortened "Name#CNID.ext" Mac OS shows for it
   (``macfiles.shown_name``, classicvirtio-6).
 * Mac OS's open files are seen through QEMU's descriptors in ``/proc``: a data
@@ -233,7 +233,7 @@ class SharedFolder:
             return os.open(self.root, _O_DIR)
         except FileNotFoundError:
             raise ShareError(503, "share-missing", "The shared folder doesn't exist on RetroBoot yet. "
-                                                   "It's created when Mac OS starts with sharing on.")
+                                                   "It's created when the system starts with sharing on.")
 
     def _dir_fd(self, parts: list[str]) -> int:
         fd = self._root_fd()
@@ -615,22 +615,22 @@ class SharedFolder:
         if not name:
             raise ShareError(422, "invalid-name", "Type a name.", fields={"name": "Type a name."})
         if ":" in name:
-            raise ShareError(422, "invalid-name", "Names can't contain a colon (:) in Mac OS.",
+            raise ShareError(422, "invalid-name", "Names can't contain a colon (:) in the shared folder.",
                              fields={"name": "Names can't contain a colon."})
         if name.startswith("."):
-            raise ShareError(422, "invalid-name", "Names that start with a period are hidden in Mac OS.",
+            raise ShareError(422, "invalid-name", "Names that start with a period are hidden in the shared folder.",
                              fields={"name": "Names can't start with a period."})
         try:
             mac = name.encode("mac_roman")
         except UnicodeEncodeError as e:
             bad = name[e.start]
-            raise ShareError(422, "invalid-name", f"Mac OS can't show {_q(bad)} in a name.",
-                             fields={"name": f"Mac OS can't show {_q(bad)} in a name."})
+            raise ShareError(422, "invalid-name", f"The shared folder can't show {_q(bad)} in a name.",
+                             fields={"name": f"The shared folder can't show {_q(bad)} in a name."})
         if len(mac) > mf.MAX_NAME:
-            raise ShareError(422, "invalid-name", "Names can be up to 31 characters long in Mac OS.",
+            raise ShareError(422, "invalid-name", "Names can be up to 31 characters long in the shared folder.",
                              fields={"name": "Up to 31 characters."})
         if any(c < 0x20 for c in mac) or mf.is_sidecar(mf.host_name(mac)):
-            raise ShareError(422, "invalid-name", "Mac OS can't use that name.", fields={"name": "Choose another name."})
+            raise ShareError(422, "invalid-name", "The shared folder can't use that name.", fields={"name": "Choose another name."})
         return mac
 
     # -- folders, rename, delete ---------------------------------------------------------------
@@ -685,7 +685,7 @@ class SharedFolder:
                     raise ShareError(409, "name-exists", f"An item named {_q(mf.display(mac))} already exists in "
                                                          f"this location.")
                 if stat.S_ISREG(st.st_mode) and self._is_open(st, self.guest_open()):
-                    raise ShareError(409, "file-open", f"{_q(self._shown(old))} is open in Mac OS. Close it there "
+                    raise ShareError(409, "file-open", f"{_q(self._shown(old))} is open in the shared folder. Close it "
                                                        f"first, then rename it.")
                 if new != old:
                     os.rename(old, new, src_dir_fd=dfd, dst_dir_fd=dfd)
@@ -716,7 +716,7 @@ class SharedFolder:
                 known = self.guest_open()
                 if stat.S_ISREG(st.st_mode):
                     if self._is_open(st, known):
-                        raise ShareError(409, "file-open", f"{_q(self._shown(name))} is open in Mac OS. Close it "
+                        raise ShareError(409, "file-open", f"{_q(self._shown(name))} is open in the shared folder. Close it "
                                                            f"there first, then delete it.")
                     os.unlink(name, dir_fd=dfd)
                     for sc in mf.SIDECARS:
@@ -733,7 +733,7 @@ class SharedFolder:
                         os.close(sub)
                     if opened:
                         raise ShareError(409, "file-open", f"{_q(opened)}, inside {_q(self._shown(name))}, is open in "
-                                                           f"Mac OS. Close it there first.")
+                                                           "the shared folder. Close it first.")
                     if count and not recursive:
                         raise ShareError(409, "folder-not-empty", f"{_q(self._shown(name))} isn't empty.",
                                          items=count)
@@ -799,8 +799,8 @@ class SharedFolder:
         if length < 0:
             raise ShareError(411, "length-required", "Send the file with its size.")
         if length > self.max_file:
-            raise ShareError(413, "too-large", f"{_q(name)} is {human(length)}. Mac OS 9 can use files up to 2 GB; "
-                                               f"put larger disc images in the CD-ROM drive instead.",
+            raise ShareError(413, "too-large", f"{_q(name)} is {human(length)}. The shared folder accepts files up to 2 GB. "
+                                               f"Put larger disc images in the CD-ROM drive instead.",
                              max_bytes=self.max_file)
         if opts.conflict not in ("rename", "replace"):
             raise ShareError(422, "invalid", "conflict must be rename or replace.")
@@ -841,7 +841,7 @@ class SharedFolder:
         except FormatError as e:
             raise ShareError(422, "damaged-file", f"{_q(name)} looks like a {kind} file but couldn't be decoded: {e}.")
         if f.data_length > self.max_file:
-            raise ShareError(413, "too-large", f"The data in {_q(name)} is larger than the 2 GB Mac OS 9 can use.")
+            raise ShareError(413, "too-large", f"The data in {_q(name)} is over the shared folder’s 2 GB limit.")
         if f.source == "plain":
             codes = mf.codes_for(name)
             if codes:
@@ -883,7 +883,7 @@ class SharedFolder:
         if f.source == "plain":
             mac = mf.safe_mac(name)
             if mf.display(mac) != name:
-                notes.append(f"Named {_q(mf.display(mac))} in Mac OS.")
+                notes.append(f"Named {_q(mf.display(mac))} in the shared folder.")
         else:
             stem = name.rsplit(".", 1)[0] if mf.extension(name) in ("bin", "hqx", "as", "macbin") else name
             mac = mf.safe_mac_bytes(f.name) if f.name else mf.safe_mac(stem)
@@ -1017,8 +1017,8 @@ class SharedFolder:
                     st = os.stat(hit, dir_fd=dfd, follow_symlinks=False)
                     if conflict == "replace" and node.kind == "file" and stat.S_ISREG(st.st_mode):
                         if self._is_open(st, known):
-                            raise ShareError(409, "file-open", f"{_q(self._shown(hit))} is open in Mac OS, so it "
-                                                               f"can't be replaced. Close it there, or keep both.")
+                            raise ShareError(409, "file-open", f"{_q(self._shown(hit))} is open in the shared folder, so it "
+                                                               f"can't be replaced. Close it, or keep both.")
                         replace = hit
                     else:
                         node.mac = self._unique(node.mac, taken)
@@ -1147,7 +1147,7 @@ class SharedFolder:
                     if not stat.S_ISREG(st.st_mode):
                         raise ShareError(409, "name-exists", f"{_q(mf.display(mac))} is a folder.")
                     if self._is_open(st, self.guest_open()):
-                        raise ShareError(409, "file-open", f"{_q(mf.display(mac))} is open in Mac OS.")
+                        raise ShareError(409, "file-open", f"{_q(mf.display(mac))} is open in the shared folder.")
                 except FileNotFoundError:
                     fd = os.open(host, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o664, dir_fd=dfd)
                     os.close(fd)

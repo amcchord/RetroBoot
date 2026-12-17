@@ -279,7 +279,7 @@ class ApplyEngine:
             await self.app.startup.push_config()
             await self.push_set_config()
             await self.push_display()       # a 68k Mac's screen can be 512 x 384 (display.py)
-            await self.update_boot_display(why="startup Mac")
+            await self.update_boot_display(why="startup disk")
         elif "display.win311_size" in keys:
             await self.push_display()
         if "system.timezone" in keys:
@@ -370,7 +370,7 @@ class ApplyEngine:
                 # Even when the running Mac keeps its old profile until Restart,
                 # the next cold boot belongs to the selected Mac. Persist its
                 # preboot style now so a host restart cannot flash the old one.
-                await self.update_boot_display(why="startup Mac choice")
+                await self.update_boot_display(why="startup disk choice")
             if "audio.output" in restart_keys and sup.active and not restart:
                 await self.sync_audio_output(self.settings.desired.get("audio.output", "auto"))
             if not sup.active:
@@ -388,7 +388,7 @@ class ApplyEngine:
                                  pending_restart=result["pending_restart"], origin=origin)
         if result.get("restarting"):
             if job:
-                job.update(0.2, "Restarting Mac OS to apply the changes…")
+                job.update(0.2, "Restarting to apply the changes…")
             res = await sup.job_clean(job, "restart", poweroff=False) if job else None
             result["restart"] = res
         return result

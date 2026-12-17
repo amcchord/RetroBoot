@@ -426,7 +426,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         info = _all_text(Diagnostics(panel).doc())
         self.assertIn("Emulator: QEMU v11 (bbbbbbbbbbbb)", info)
         self.assertIn("PC: Windows 95", info)
-        self.assertIn("Windows screen at 4.0 s", info)
+        self.assertIn("Windows 95 video at 4.0 s", info)
         for screen in (NetworkWeb(panel), WebHelper(panel), TimeZone(panel, panel.show_recovery)):
             self.assertNotIn("Mac", _all_text(screen.doc()))
 
@@ -503,9 +503,11 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ip.is_pairing_visible())
 
     async def test_network_screens_qr_and_4x8_fingerprint_and_airport_hint(self):
-        app = _FakeApp(self.root)
+        app = _FakeApp(self.root, machines=[_FakeMachine("mac", "Power Mac")])
         panel = Panel(app)
         nw = NetworkWeb(panel)
+        self.assertNotIn("AirPort:", _all_text(nw.doc()))
+        app.settings.set_desired_and_applied({"machine.active": "mac"})
         await nw._load()
         doc = nw.doc()
         qr_nodes = [n for n in _walk(doc) if n.get("type") == "qr"]
@@ -749,7 +751,7 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("no longer receives", _all_text(doc))
         await ds.change("input.recovery_chord", "f12")
         self.assertEqual(ds.values["input.recovery_chord"], "f12")
-        self.assertIn("Mac OS no longer receives F12.", _all_text(ds.doc()))
+        self.assertIn("System no longer receives F12.", _all_text(ds.doc()))
         await ds.change("input.recovery_chord", "ctrl+shift+delete")
         self.assertNotIn("no longer receives", _all_text(ds.doc()))
 

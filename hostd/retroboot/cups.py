@@ -808,9 +808,9 @@ class CupsManager:
             raise CupsError(msg, "remove_failed")
         return {"removed": queue}
 
-    async def print_pdf(self, queue: str, pdf_path: Path, job_name: str = "Mac OS Print") -> dict:
+    async def print_pdf(self, queue: str, pdf_path: Path, job_name: str = "RetroBoot Print") -> dict:
         q = validate_queue_name(queue)
-        title = _clean_text(job_name, 64) or "Mac OS Print"
+        title = _clean_text(job_name, 64) or "RetroBoot Print"
         rc, out, err = await self._run(
             ["lp", "-h", self.socket_path, "-d", q, "-t", title, "--", str(pdf_path)],
             timeout=60.0,

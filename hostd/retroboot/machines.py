@@ -259,7 +259,7 @@ def guest_os_of_template(template) -> str:
     value = template.get("guestOS", CLASSIC) if isinstance(template, dict) else CLASSIC
     valid = (*GUEST_OS_CHOICES, "macosx-10.5") if fam == POWERMAC_G5 else tuple(GUEST_OS_CHOICES)
     if not isinstance(value, str) or value not in valid:
-        raise MachineError("This Mac's operating system is not supported by this RetroBoot.")
+        raise MachineError("This machine's operating system is not supported by this RetroBoot.")
     if (value in ALL_OSX_PROFILES) != (tag in (OSX_TEMPLATE_FAMILY, G5_TEMPLATE_FAMILY)):
         raise MachineError("Mac OS X needs its own machine type and operating-system version.")
     if value != CLASSIC and fam not in (POWERMAC, POWERMAC_G5):
@@ -1064,7 +1064,7 @@ def validate_meta(meta: Any, expected_id: str) -> dict:
         raise MachineError("Invalid disk file name")
     family = meta.get("family", POWERMAC)
     if family not in FAMILIES:
-        raise MachineError("Unknown kind of Mac")
+        raise MachineError("Unknown kind of machine")
     profile = guest_os_of_template(meta.get("template"))
     stored_profile = meta.get("guest_os", profile)
     valid_profiles = (
@@ -1173,10 +1173,10 @@ def blank_sizes_gb(family: str = POWERMAC) -> tuple[int, ...]:
 def clean_machine_name(name: object) -> str:
     """A Mac's name as typed: printable, single-spaced, at most 63 characters."""
     if not isinstance(name, str):
-        raise MachineError("Type a name for the new Mac.")
+        raise MachineError("Type a name for the new machine.")
     name = " ".join("".join(c if c.isprintable() else " " if c.isspace() else "" for c in name).split())[:63].strip()
     if not name:
-        raise MachineError("Type a name for the new Mac.")
+        raise MachineError("Type a name for the new machine.")
     return name
 
 
@@ -1380,7 +1380,7 @@ class MachineRegistry:
     def validate(self, machine: Machine | None) -> list[str]:
         problems = []
         if machine is None:
-            return ["No Mac OS machine is installed."]
+            return ["No machine is installed."]
         if machine.pippin:
             return []
         if machine.compact68k and not machine.disk.exists():

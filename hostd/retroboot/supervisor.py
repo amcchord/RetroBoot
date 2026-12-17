@@ -46,6 +46,7 @@ import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from .guest_words import guest_name, startup_machine
 from . import audio as hostaudio, finder, pointer, powerdlg, power_compact, power_osx, power_winpc, winpc
 from .freeze import FrozenGuestCheck
 from .guestprep import UNAVAILABLE
@@ -316,7 +317,7 @@ class Supervisor:
 
     async def _unresponsive_evidence(self, session: str | None, check: str) -> None:
         eid = await self.app.diagnostics.capture_evidence(
-            "guest_unresponsive", f"Mac OS is not responding ({check})", {"session": session})
+            "guest_unresponsive", f"{self._guest_noun()} is not responding ({check})", {"session": session})
         if session == self.session and self.responsive is False:
             self.unresponsive_evidence = eid
             self.log.event("guest_unresponsive_evidence", session=session, evidence=eid)
@@ -371,7 +372,7 @@ class Supervisor:
             if not self.app.machines.list():
                 await self.app.panel.show_setup()
             else:
-                await self.app.panel.show_startup_options(notice="The selected Mac could not be found. Choose another in Startup Disk.")
+                await self.app.panel.show_startup_options(notice="The selected machine could not be found. Choose another in Startup Disk.")
             return
         if getattr(m, "pippin", False) and self.app.settings.applied.get("pippin.boot_mode", "chooser") == "chooser" \
                 and not self._pippin_direct_once:
@@ -412,13 +413,16 @@ class Supervisor:
         # older session counts as being at the Finder; a younger one is probed.
         started = st.get("started_mono")
         age = mono() - started if isinstance(started, (int, float)) else None
-        self.finder_seen = not (self.machine and self.machine.osx) and (age is None or age >= self.cfg.adopt_settled_s)
+        settled = age is None or age >= self.cfg.adopt_settled_s
+        name = guest_name(self.machine)
+        self.finder_seen = settled and name == "Mac OS" and not self.machine.osx
         self.osx_finder_visible = False
-        self.started_seen = False
+        self.started_seen = settled and name == "Windows"
         self.finder_event = asyncio.Event()
         self.up_event = asyncio.Event()
         if self.finder_seen:
             self.finder_event.set()
+        if self.finder_seen or self.started_seen:
             self.up_event.set()
         self.t_start = started if age is not None else mono()
         self.content_mono = self.t_start
@@ -427,7 +431,7 @@ class Supervisor:
         self.log.event("guest_adopted", session=self.session, pid=handle.pid)
         self._adopt_hardware(self.session)
         self._place(self.session, handle, None)
-        settled = self.finder_seen or bool(self.machine and getattr(self.machine, "pippin", False))
+        settled = self.finder_seen or self.started_seen or bool(self.machine and getattr(self.machine, "pippin", False))
         await self._sync_cpu_limit("ready" if settled else "adopt", force_unlimited=not settled)
         await self.app.show_scene("guest", reveal="first-content")
         self._spawn(self._monitor(handle), "guest-monitor")
@@ -995,7 +999,7 @@ class Supervisor:
         ordinary clean path follows)."""
         self.start_cancel = True
         self.log.event("guest_start_cancel_requested", job=job.id)
-        job.update(0.2, "Mac OS hasn't started yet. Stopping its start…")
+        job.update(0.2, "Canceling startup…")
         while self.launch_pending:
             await asyncio.sleep(0.2)
         if self.active:
@@ -1010,7 +1014,7 @@ class Supervisor:
         self.manual_resize_notice = None
         if self.start_cancel:
             self.start_cancel = False
-            self.log.event("guest_start_cancelled", reason=reason, why="shut down requested before Mac OS started")
+            self.log.event("guest_start_cancelled", reason=reason, why="shut down requested before launch")
             return False
         engine = getattr(self.app, "apply_engine", None)
         if engine is not None:
@@ -1082,7 +1086,7 @@ class Supervisor:
             # Shut Down was asked for while the launch hooks ran (disk check, first-launch
             # preparation): they finished, and Mac OS is not started at all.
             self.start_cancel = False
-            self.log.event("guest_start_cancelled", reason=reason, why="shut down requested before Mac OS started")
+            self.log.event("guest_start_cancelled", reason=reason, why="shut down requested before launch")
             return False
         if self.boot_hold and reason == "boot":
             self.boot_hold = False
@@ -1416,7 +1420,7 @@ class Supervisor:
             await self._sync_cpu_limit("start-failed", force_unlimited=True)
             eid = await self.app.diagnostics.capture_evidence("launch_failed", str(exc))
             self.log.event("guest_start_failed", reason=reason, error=str(exc), evidence=eid)
-            await self.app.panel.show_failure("Mac OS could not start.", "The emulator could not be started.", eid)
+            await self.app.panel.show_failure(f"{self._guest_noun()} could not start.", "The emulator could not be started.", eid)
             return False
         self.handle = handle
         self._place(session, handle, audio_out)
@@ -1549,7 +1553,7 @@ class Supervisor:
             raise MediaError(
                 409,
                 "tray-locked",
-                f"Mac OS is currently using this disc. Eject it from the desktop first, or choose {action_label}.",
+                f"{self._guest_noun()} is currently using this disc. Eject it from the desktop first, or choose {action_label}.",
             )
         return info
 
@@ -1566,7 +1570,7 @@ class Supervisor:
                     raise MediaError(
                         409,
                         "tray-locked",
-                        "Mac OS is currently using this disc. Eject it from the desktop first, or choose Force Eject.",
+                        f"{self._guest_noun()} is currently using this disc. Eject it from the desktop first, or choose Force Eject.",
                     ) from exc
                 raise MediaError(500, "qmp-failed", f"Could not eject disc: {msg}") from exc
             if prev_file and prev_file.startswith("/dev/"):
@@ -1593,7 +1597,7 @@ class Supervisor:
                 raise MediaError(
                     409,
                     "tray-locked",
-                    "Mac OS is currently using the current disc. Eject it from the desktop first, or choose Force Replace.",
+                    f"{self._guest_noun()} is using the current disc. Eject it from the desktop first, or choose Force Replace.",
                 ) from exc
             raise MediaError(500, "qmp-failed", f"Could not insert disc: {msg}") from exc
         self.app.media.inserted = inserted_id
@@ -1638,7 +1642,7 @@ class Supervisor:
                        deadline_s=self.content_deadline)
         self.app.startup.on_failed()
         self.intent = "retry" if self.attempts < 2 else "failed"
-        self.failure = {"evidence": eid, "message": "Mac OS did not start in time."}
+        self.failure = {"evidence": eid, "message": f"{self._guest_noun()} did not display video in time."}
         if self.handle:
             await self.handle.stop()
 
@@ -1782,11 +1786,11 @@ class Supervisor:
                 continue
             need_content = self.cfg.content_probe and not self.content_seen
             osx = bool(self.machine and self.machine.osx)
-            pippin_m = bool(self.machine and getattr(self.machine, "pippin", False))
+            probe_finder = self.cfg.finder_probe and guest_name(self.machine) == "Mac OS"
             seen = self.osx_finder_visible if osx else self.finder_seen
-            need_finder = self.cfg.finder_probe and not seen and not pippin_m and mono() < self.probe_until
+            need_finder = probe_finder and not seen and mono() < self.probe_until
             if not need_content and not need_finder:
-                if self.cfg.finder_probe and not seen and self.content_seen and \
+                if probe_finder and not seen and self.content_seen and \
                         not self.finder_timeout_logged:
                     # Diagnostics only: Mac OS may show a dialog or a system error; the user decides.
                     self.finder_timeout_logged = True
@@ -1799,10 +1803,14 @@ class Supervisor:
                 await asyncio.sleep(0.5)
                 continue
             frame = await self.dump_frame()
+            if session != self.session:
+                return
             if frame:
                 w, h, rgb = frame
                 if need_content:
                     gray, gfrac, nb = await asyncio.to_thread(genuine_content, w, h, rgb)
+                    if session != self.session:
+                        return
                     samples = frame_samples(w, h, rgb)
                     changed = samples_changed(prev_samples, samples)
                     prev_samples = samples
@@ -1811,17 +1819,17 @@ class Supervisor:
                     if (gray and changed == 0.0) or (nb >= NONBLACK_FRACTION and changed <= SETTLED_CHANGE):
                         await self.on_guest_content(int((mono() - self.t_start) * 1000), "qmp-probe",
                                                     gray_fraction=round(gfrac, 3), nonblack_fraction=round(nb, 3))
-                if self.cfg.finder_probe and self.content_seen:
+                if need_finder and self.content_seen and session == self.session:
                     if osx and not self.osx_finder_visible:
                         from .finder_osx import finder_visible
                         rule = await asyncio.to_thread(finder_visible, self.machine.guest_os,
                                                        self.machine.meta.get("os_version"), w, h, rgb,
                                                        build=self.machine.meta.get("os_build"))
-                        if rule:
+                        if rule and session == self.session:
                             await self.on_osx_finder_visible(w, h, rule)
                     elif not osx and not self.finder_seen:
                         rule = await asyncio.to_thread(finder.finder_on_screen, w, h, rgb)
-                        if rule:
+                        if rule and session == self.session:
                             self.finder_frame = frame       # enabled menus for powerdlg.menu_state
                             await self.on_finder(w, h, rule)
             await asyncio.sleep(1.0 if need_content else 2.0)
@@ -1898,11 +1906,8 @@ class Supervisor:
             self._spawn(self._started_watch(self.session), "started-watch")
 
     async def _started_watch(self, session: str) -> None:
-        """The last resort when the Finder is not recognized (a theme finder.py does not
-        know, a screen it cannot read): Mac OS counts as started once it has shown content
-        for power_started_after_s and then stayed idle for power_started_idle_s.  It is busy
-        all through the extension parade and the Finder's first seconds, and idles at its
-        desktop.  Logged as mac_os_started; the probe keeps looking for the Finder."""
+        """Idle time after video is a fallback for power actions. It cannot identify
+        a desktop. On a Mac the separate Finder probe can still succeed later."""
         idle_since = None
         prev = None
         while session == self.session and self.active and not self.mac_os_up:
@@ -1915,12 +1920,15 @@ class Supervisor:
                 idle = self._idle_now()
                 if idle is None:                   # not measurable: a screen that stays still
                     cur = await self.dump_frame()
+                    if session != self.session:
+                        return
                     idle = cur is not None and prev is not None and powerdlg.screen_changed(prev, cur) == 0.0
                     prev = cur
                 idle_since = (idle_since or now) if idle else None
                 if idle_since and now - idle_since >= self.cfg.power_started_idle_s and not self.mac_os_up:
                     self.started_seen = True
-                    self.log.event("mac_os_started", session=session, why="idle without a recognized Finder menu bar",
+                    self.log.event("mac_os_started" if guest_name(self.machine) == "Mac OS" else "guest_idle",
+                                   session=session, why="idle after first video",
                                    since_content_s=round(now - t_content, 1),
                                    t_since_start=round(now - self.t_start, 3))
                     self.up_event.set()
@@ -2087,19 +2095,19 @@ class Supervisor:
             if self.attempts < 2:
                 eid = await self.app.diagnostics.capture_evidence("guest_crash", f"emulator exited ({reason})",
                                                                   {"exit": exit_info})
-                self.failure = {"evidence": eid, "message": "Mac OS stopped unexpectedly."}
+                self.failure = {"evidence": eid, "message": f"{self._guest_noun()} stopped unexpectedly."}
                 self.log.event("guest_retry", previous=session, evidence=eid)
                 await self.start_guest("retry")
             else:
                 eid = await self.app.diagnostics.capture_evidence("guest_crash", f"emulator exited ({reason})",
                                                                   {"exit": exit_info})
-                self.failure = {"evidence": eid, "message": "Mac OS stopped unexpectedly."}
+                self.failure = {"evidence": eid, "message": f"{self._guest_noun()} stopped unexpectedly."}
                 await self._show_failure()
 
     async def _show_failure(self) -> None:
         f = self.failure or {}
         self.log.event("failure_alert", evidence=f.get("evidence"), message=f.get("message"))
-        await self.app.panel.show_failure("Mac OS could not start.",
+        await self.app.panel.show_failure(f"{self._guest_noun()} could not start.",
                                           f.get("message") or "The emulator stopped unexpectedly.", f.get("evidence"))
 
     async def poweroff(self, why: str) -> None:
@@ -2175,6 +2183,8 @@ class Supervisor:
     # -- events ------------------------------------------------------------------------------
     async def on_presenter_event(self, msg: dict) -> None:
         ev = msg.get("event")
+        if ev in ("guest_content", "guest_revealed") and msg.get("session") and msg["session"] != self.session:
+            return
         if ev == "guest_content":
             if self.state in (STARTING, RUNNING) and self.session:
                 await self.on_guest_content(msg.get("t_ms"), "presenter")
@@ -2247,10 +2257,7 @@ class Supervisor:
         await self.app.panel.show_power_alert()
 
     def _guest_noun(self, machine=None) -> str:
-        m = machine or self.machine or self.active_machine()
-        if self.family == WINPC or (m is not None and getattr(m, "winpc", False)):
-            return "Windows"
-        return "Mac OS"
+        return guest_name(machine or self.machine or (None if self.active else self.active_machine()))
 
     # -- lifecycle requests (job bodies) ---------------------------------------------------
     async def wait_started(self, job: Job | None, timeout: float) -> dict:
@@ -2274,8 +2281,8 @@ class Supervisor:
         raise JobFailed(f"{self._guest_noun()} did not finish starting in time.", None, "timeout")
 
     async def job_start(self, job: Job) -> dict:
-        target = self.active_machine()
-        noun = self._guest_noun(target)
+        target = self.machine if self.active else startup_machine(self.app)
+        noun = guest_name(target)
         if self.state == PAUSED:
             await self.app.panel.close()
             await self.resume()
@@ -3208,8 +3215,8 @@ class Supervisor:
         else:
             self.log.event("clean_request", session=self.session, kind=kind, poweroff=poweroff, job=job.id)
         job.update(0.3, ("Stopping Pippin…" if kind == "shutdown" else "Restarting Pippin…") if pippin_m
-                   else ("Asking Windows to shut down…" if kind == "shutdown" else "Asking Windows to restart…") if winpc_m
-                   else ("Asking Mac OS to shut down…" if kind == "shutdown" else "Asking Mac OS to restart…"))
+                   else f"Asking {noun} to shut down…" if kind == "shutdown" or by_shutdown
+                   else f"Asking {noun} to restart…")
         exit_event = self.exit_event
         session = self.session
         self.intent = intent
@@ -3272,9 +3279,7 @@ class Supervisor:
             if not dialog and not exit_event.is_set():
                 raise self._clean_failure(purpose, self.power_failure if self.power_failure in ("busy", "alert", "osx-ui", "windows-ui")
                                           else "no-response")
-            job.update(0.5, "Waiting for Pippin to finish…" if pippin_m
-                       else "Waiting for Windows to finish…" if winpc_m
-                       else "Waiting for Mac OS to finish…")
+            job.update(0.5, f"Waiting for {noun} to finish…")
             timeout = self.cfg.clean_stop_timeout
             if purpose == "host-update" and not (winpc_m or pippin_m):
                 # A responsive Mac OS 9.2.2 took 93 seconds after Return. Wait
@@ -3320,10 +3325,11 @@ class Supervisor:
         if reason != expected:
             raise JobFailed(f"{noun} stopped unexpectedly ({reason}).", {"exit": self.last_exit}, "unexpected_exit")
         if kind == "restart":
-            job.update(0.7, f"Starting {noun} again…")
+            job.update(0.7, "Starting the selected system…")
             await asyncio.sleep(0.5)
             started = await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
-            job.outcome = f"{noun} restarted."
+            current = self._guest_noun()
+            job.outcome = f"{current} restarted." if noun == current else f"{current} started."
             return {"exit": self.last_exit, **started}
         job.outcome = (f"{noun} shut down. RetroBoot is turning off." if poweroff else
                        f"{noun} shut down. RetroBoot is still on.")
@@ -3374,10 +3380,12 @@ class Supervisor:
             if pidfd is not None:
                 os.close(pidfd)
         if kind == "restart":
-            job.update(0.6, f"Starting {noun} again…")
+            job.update(0.6, "Starting the selected system…")
             await asyncio.sleep(0.5)
             started = await self.wait_started(job, self.cfg.guest_content_timeout * 2 + 30)
-            job.outcome = f"{noun} was restarted. Evidence {eid}."
+            current = self._guest_noun()
+            action = "was restarted" if noun == current else "started"
+            job.outcome = f"{current} {action}. Evidence {eid}."
             return {"evidence": eid, "evidence_id": eid, **started}
         job.outcome = f"{noun} was stopped. Evidence {eid}."
         return {"evidence": eid, "evidence_id": eid, "exit": self.last_exit}
@@ -3421,19 +3429,23 @@ class Supervisor:
         if self.t_start is None:
             return []
         keep = ("guest_start", "qmp_connected", "guest_running", "guest_content", "guest_revealed", "boot_handoff",
-                "finder_detected", "osx_finder_visible", "mac_os_started", "guest_paused", "guest_resumed", "clean_request", "power_key_sent",
+                "finder_detected", "osx_finder_visible", "mac_os_started", "guest_idle", "guest_paused", "guest_resumed", "clean_request", "power_key_sent",
                 "guest_exited", "disk_repair", "guest_prep")
         machine = self.machine.id if self.machine else None
         out, seen = [], set()
         for r in self.app.lifecycle.since(self.t_start - 5):
             ev = r["event"]
-            if ev not in keep or ev in seen:
+            if ev not in keep or ev in seen or r["t_mono"] < self.t_start:
+                continue
+            if ev in ("finder_detected", "osx_finder_visible") and guest_name(self.machine) != "Mac OS":
                 continue
             if r.get("session") and self.session and r["session"] != self.session:
                 continue
             if r.get("machine") and machine and r["machine"] != machine:
                 continue
             seen.add(ev)
+            if ev == "clean_request" and r.get("kind") == "restart":
+                ev = "restart_request"
             out.append({"event": ev, "t": round(r["t_mono"] - self.t_start, 3), "wall": r["t_wall"]})
         return out
 
@@ -3448,7 +3460,7 @@ class Supervisor:
         if self.state == STOPPING:
             return "restart" if self.intent in ("restart", "force-restart") else "shutdown"
         if self.state == PAUSED:
-            return "Mac OS is paused at the startup options on this computer."
+            return f"{self._guest_noun()} is paused at the startup options on this computer."
         if self.web_state() == "failed":
             return (self.failure or {}).get("message")
         return None

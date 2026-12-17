@@ -488,7 +488,7 @@ class HostdContractTests(unittest.IsolatedAsyncioTestCase):
         c = jm.start("machines.import", final_message)
         for j in (a, b, c):
             await j.done.wait()
-        self.assertEqual(a.message, "Mac OS is running.")
+        self.assertEqual(a.message, "The system is running.")
         self.assertEqual(b.message, "Mac OS shut down. RetroBoot is still on.")
         self.assertEqual(c.message, "Mac OS 9.2.2 is installed.")
         d = jm.start("guest.restart", slow, resources=("guest",), preemptible=True)
