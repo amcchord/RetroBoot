@@ -2,7 +2,7 @@
 
 For Windows 3.11, 95 and 98 SE, see [wheel helper builds and image staging](wheel/README.md). Run that step on each completed Base and Deluxe image before packaging it.
 
-See [Windows 3.11](win311/README.md) for the display driver, Base and Deluxe image builder, and Entertainment Packs.
+See [Windows 3.11](win311/README.md) for the display driver, Base and Deluxe image builder, and Entertainment Packs. Stage the [3.11 idle driver](idle/README.md) on a fresh copy after the wheel helper. Windows 95 and 98 SE need no idle driver.
 
 ## Windows 95 and 98 Deluxe builders
 
