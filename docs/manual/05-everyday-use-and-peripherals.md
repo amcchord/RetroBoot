@@ -277,6 +277,7 @@ On laptops with a battery, RetroBoot runs PowerPC Mac OS as a **PowerBook** (`vi
   - **8%** *(or <3 minutes projected to floor)*: RetroBoot warns briefly, wakes Mac OS if asleep, triggers a **clean Mac OS Shut Down**, and powers off the laptop.
   - **5%:** If Mac OS is still running, Mac OS puts itself to sleep.
   - **2%** *(or <1 minute projected / 180 s critical timeout)*: RetroBoot forces power-off to protect hardware before battery cut-out.
+- RetroBoot checks the battery again after the warning and before each retry. If you plug in the power adapter, the charge recovers, or the reading becomes unavailable, RetroBoot cancels the pending shutdown request.
 - Turning off **Show the battery in Mac OS** (`system.battery_passthrough`) in Web **Machine & Startup** switches to desktop Power Mac mode (using RetroBoot's 10% caution and 4% clean shutdown thresholds).
 
 ### Brightness, Volume & Mute Keys (Native Mac OS HUD vs. RetroBoot HUD)
