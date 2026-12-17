@@ -2,7 +2,7 @@
   "schema_version": 1,
   "flavor": "x86",
   "package": "linux-x86",
-  "package_revision": "r5",
+  "package_revision": "r6",
   "target_list": "i386-softmmu",
   "binary": "qemu-system-i386",
   "note": "x86 PC (i440FX/PIIX4 & Q35) emulator package for Windows 3.11/95/98 SE. Uses pinned QEMU 11.0.2 and ClassicMac pins with RetroBoot display backend, TCG hot-data/notdirty fast paths, 3dfx Voodoo 2 PCI (121a:0002, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux), rb-wifi-pci (ORiNOCO 11c1:ab20 default / Prism 2.5 1260:3873), rb-battery (0x5300 I/O + power.sock), quiet SeaBIOS (APM 1.2), and ACPI SSDT.",
@@ -144,8 +144,21 @@
       ]
     },
     {
+      "path": "emulator/patches/retroboot-x86-fifo.patch",
+      "sha256": "33268bc942e4ca3ad0bdf5680860219dc7fd220ab5937e2c0d2db0aebb284d0e",
+      "shared_with_ppc": false,
+      "purpose": "Avoid replay for aligned single-store instructions that only stage partial Voodoo2 vertex packets on x86-64",
+      "files": [
+        "include/exec/memop.h",
+        "include/system/memory.h",
+        "target/i386/tcg/translate.c",
+        "target/i386/tcg/emit.c.inc",
+        "accel/tcg/cputlb.c"
+      ]
+    },
+    {
       "path": "emulator/patches/retroboot-x86-voodoo2.patch",
-      "sha256": "665d9a1fa93e9ecee9e1d42b90fc3306145c8ab89f49df0b1a55cced9163401d",
+      "sha256": "d68cec4a76b939a4e46ea1cb4b570210ddfce3d4877c0710d26093e7d7f51383",
       "shared_with_ppc": false,
       "purpose": "3dfx Voodoo 2 (SST-2) PCI device (voodoo2, 121a:0002, gl=on|off, EGL/GL3.3/GLES3 + SW fallback + VGA passthrough mux)",
       "files": [

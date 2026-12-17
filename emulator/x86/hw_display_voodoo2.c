@@ -2023,6 +2023,22 @@ static void v2_exec_pkt3(Voodoo2State *s, uint32_t w0, uint32_t nverts,
     }
 }
 
+static uint32_t v2_pkt3_words(uint32_t w0)
+{
+    uint32_t nverts = (w0 >> 6) & 0xfu;
+    uint32_t vmask = (w0 >> 10) & 0xffu;
+    uint32_t num_pad = (w0 >> 29) & 7u;
+    bool packed_col = (w0 & (1u << 28)) != 0;
+    uint32_t col_words = packed_col
+        ? ((vmask & 0x03u) ? 1u : 0u)
+        : (((vmask & 0x01u) ? 3u : 0u) + ((vmask & 0x02u) ? 1u : 0u));
+    uint32_t vwords = 2u + col_words + ctpop32(vmask & 0x1cu) +
+                      ((vmask & 0x20u) ? 2u : 0u) +
+                      ((vmask & 0x40u) ? 1u : 0u) +
+                      ((vmask & 0x80u) ? 2u : 0u);
+    return 1u + nverts * vwords + num_pad;
+}
+
 static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     Voodoo2State *s = opaque;
@@ -2115,21 +2131,12 @@ static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     } else if (ptype == 3) {
         uint32_t nverts = (w0 >> 6) & 0xfu;
         uint32_t vmask = (w0 >> 10) & 0xffu;
-        uint32_t num_pad = (w0 >> 29) & 7u;
-        bool packed_col = (w0 & (1u << 28)) != 0;
-        uint32_t col_words = packed_col
-            ? ((vmask & 0x03u) ? 1u : 0u)
-            : (((vmask & 0x01u) ? 3u : 0u) + ((vmask & 0x02u) ? 1u : 0u));
-        uint32_t vwords = 2u + col_words + ctpop32(vmask & 0x1cu) +
-                          ((vmask & 0x20u) ? 2u : 0u) +
-                          ((vmask & 0x40u) ? 1u : 0u) +
-                          ((vmask & 0x80u) ? 2u : 0u);
-        uint32_t total_words = 1u + nverts * vwords + num_pad;
+        uint32_t total_words = v2_pkt3_words(w0);
         if (total_words > ARRAY_SIZE(s->cmdfifo_buf)) {
             s->cmdfifo_wpos = 0;
             return;
         }
-        if (nverts == 0 && s->cmdfifo_wpos >= 1u + num_pad) {
+        if (nverts == 0 && s->cmdfifo_wpos >= total_words) {
             s->cmdfifo_wpos = 0;
             s->cmdfifo_rdptr = s->cmdfifo_start + (uint32_t)addr + 4;
         } else if (nverts > 0 && s->cmdfifo_wpos >= total_words) {
@@ -2175,7 +2182,21 @@ static void v2_cmd_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
     }
 }
 
+static bool v2_stages_le32(void *opaque, hwaddr addr, uint32_t value)
+{
+    const Voodoo2State *s = opaque;
+    uint32_t header;
+
+    if (!(s->fbi_init7 & 0x100u) || s->cmdfifo_pkt5_rem) {
+        return false;
+    }
+    /* Only buffer data. Keep packet completion on the ordinary I/O path. */
+    header = s->cmdfifo_wpos ? s->cmdfifo_buf[0] : value;
+    return (header & 7u) == 3 && s->cmdfifo_wpos + 1 < v2_pkt3_words(header);
+}
+
 static const MemoryRegionOps v2_cmd_ops = {
+    .stages_le32 = v2_stages_le32,
     .read = v2_cmd_read,
     .write = v2_cmd_write,
     .endianness = DEVICE_LITTLE_ENDIAN,

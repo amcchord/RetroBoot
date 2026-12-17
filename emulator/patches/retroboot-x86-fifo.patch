@@ -1,0 +1,125 @@
+diff --git a/include/exec/memop.h b/include/exec/memop.h
+--- a/include/exec/memop.h
++++ b/include/exec/memop.h
+@@ -125,6 +125,9 @@
+     MO_ATOM_NONE          = 5 << MO_ATOM_SHIFT,
+     MO_ATOM_MASK          = 7 << MO_ATOM_SHIFT,
+
++    /* Last access of a single-store instruction. See rb_final_st32(). */
++    MO_RB_FINAL_STORE     = 1 << 12,
++
+     /* Combinations of the above, for ease of use.  */
+     MO_UB    = MO_8,
+     MO_UW    = MO_16,
+diff --git a/include/system/memory.h b/include/system/memory.h
+--- a/include/system/memory.h
++++ b/include/system/memory.h
+@@ -357,6 +357,14 @@
+          */
+         bool unaligned;
+     } impl;
++
++    /*
++     * Optional, side-effect free predicate for aligned little-endian
++     * 32-bit stores. With the BQL held, true promises the ordinary write
++     * only stages data, requiring no instruction boundary, IRQ, virtual
++     * clock, CPU context, transaction error, DMA or event notification.
++     */
++    bool (*stages_le32)(void *opaque, hwaddr addr, uint32_t value);
+ };
+
+ typedef struct MemoryRegionClass {
+diff --git a/target/i386/tcg/translate.c b/target/i386/tcg/translate.c
+--- a/target/i386/tcg/translate.c
++++ b/target/i386/tcg/translate.c
+@@ -504,6 +504,22 @@
+     tcg_gen_qemu_st_tl(t0, a0, s->mem_index, idx | MO_LE);
+ }
+
++/*
++ * Only tag plain MOV and FST(S) stores. A second access in the same
++ * instruction could force a replay after already appending FIFO data.
++ * Keep plugins on their original MemOpIdx encoding.
++ */
++static MemOp rb_final_st32(DisasContext *s)
++{
++#if defined(__x86_64__) && !defined(CONFIG_USER_ONLY) && \
++    !defined(CONFIG_TCG_INTERPRETER)
++    if (!s->base.plugin_enabled && !(s->prefix & PREFIX_LOCK)) {
++        return MO_LEUL | MO_RB_FINAL_STORE;
++    }
++#endif
++    return MO_LEUL;
++}
++
+ static void gen_update_eip_next(DisasContext *s)
+ {
+     assert(s->pc_save != -1);
+@@ -2261,7 +2277,7 @@
+             t32 = tcg_temp_new_i32();
+             gen_helper_fsts_ST0(t32, tcg_env);
+             tcg_gen_qemu_st_i32(t32, s->A0,
+-                                s->mem_index, MO_LEUL);
++                                s->mem_index, rb_final_st32(s));
+             if ((op & 7) == 3) {
+                 gen_helper_fpop(tcg_env);
+             }
+diff --git a/target/i386/tcg/emit.c.inc b/target/i386/tcg/emit.c.inc
+--- a/target/i386/tcg/emit.c.inc
++++ b/target/i386/tcg/emit.c.inc
+@@ -2498,7 +2498,12 @@
+
+ static void gen_MOV(DisasContext *s, X86DecodedInsn *decode)
+ {
+-    /* nothing to do! */
++    X86DecodedOp *op = &decode->op[0];
++
++    /* Distinguish plain stores from multi-write instructions (e.g. PUSHA). */
++    if (op->unit == X86_OP_INT && op->has_ea && op->ot == MO_32) {
++        op->ot = rb_final_st32(s);
++    }
+ }
+
+ static void gen_NOP(DisasContext *s, X86DecodedInsn *decode)
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -37,6 +37,7 @@
+ #include "tcg/tcg.h"
+ #include "qemu/error-report.h"
+ #include "exec/log.h"
++#include "exec/icount.h"
+ #include "exec/helper-proto-common.h"
+ #include "exec/tlb-flags.h"
+ #include "qemu/atomic.h"
+@@ -2682,6 +2683,30 @@
+         if ((memop & MO_BSWAP) != MO_LE) {
+             val = bswap32(val);
+         }
++        /*
++         * An in-progress data packet cannot signal the CPU. Keep the same
++         * order, locks, dispatch and checks, but avoid rewinding the TB
++         * and replaying a single-store instruction for every data word.
++         * Never take this path for split, replayable or icount accesses.
++         */
++        if ((memop & MO_RB_FINAL_STORE) && !cpu->neg.can_do_io &&
++            !icount_enabled() && !(p->addr & 3)) {
++            CPUTLBEntryFull *full = p->full;
++            MemoryRegion *mr = full->section->mr;
++            if (mr->ops && mr->ops->stages_le32) {
++                hwaddr offset = full->xlat_offset + p->addr;
++                BQL_LOCK_GUARD();
++
++                if (!(offset & 3) && !mr->alias && !mr->ioeventfd_nb &&
++                    !mr->flush_coalesced_mmio &&
++                    mr->ops->stages_le32(mr->opaque, offset, val)) {
++                    cpu->mem_io_pc = ra;
++                    int_st_mmio_leN(cpu, full, val, p->addr, 4, mmu_idx,
++                                    ra, mr, offset);
++                    return;
++                }
++            }
++        }
+         do_st_mmio_leN(cpu, p->full, val, p->addr, 4, mmu_idx, ra);
+     } else if (unlikely(p->flags & TLB_DISCARD_WRITE)) {
+         /* nothing */
