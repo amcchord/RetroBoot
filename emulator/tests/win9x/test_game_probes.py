@@ -11,6 +11,7 @@ from PIL import Image
 import capture_dos
 import capture_modes
 import capture_vga
+import check_boards
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
@@ -121,6 +122,36 @@ class ModeTests(unittest.TestCase):
             session.q.qmp.side_effect = None
             session.shot.side_effect = [good, good]
             self.assertFalse(capture_modes.measure(session, "800x600")["passed"])
+
+
+class BoardTests(unittest.TestCase):
+    @patch("check_boards.board")
+    def test_counts_pixels_once_across_channels_and_rejects_stale_control(self, board):
+        first = Image.new("RGB", (10, 10), "white")
+        second = first.copy()
+        second.putpixel((3, 5), (0, 0, 0))
+        board.side_effect = [first, second]
+        with self.assertRaisesRegex(ValueError, r"mismatch count 1 in \(3, 5, 4, 6\)"):
+            check_boards.compare(Path("std"), Path("rv"), ["deal.png"])
+        board.side_effect = [first, first, first, first]
+        with patch("builtins.print"), self.assertRaisesRegex(ValueError, "no change"):
+            check_boards.compare(Path("std"), Path("rv"), ["deal.png", "move.png"])
+
+    def test_rejects_blank_or_fallback_and_excludes_taskbar(self):
+        with TemporaryDirectory() as tmp:
+            file = Path(tmp) / "board.png"
+            for size in [(800, 600), (1024, 768)]:
+                Image.new("RGB", size).save(file)
+                with self.assertRaises(ValueError):
+                    check_boards.board(file)
+            frame = Image.new("RGB", (1024, 768))
+            frame.putpixel((0, 0), (0, 255, 0))
+            frame.putpixel((991, 724), (255, 0, 0))
+            frame.paste("white", (0, 725, 1024, 768))
+            frame.save(file)
+            result = check_boards.board(file)
+            self.assertEqual(result.size, (992, 725))
+            self.assertEqual(result.getpixel((991, 724)), (255, 0, 0))
 
 
 class VGATests(unittest.TestCase):
