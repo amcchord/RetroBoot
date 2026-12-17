@@ -17,6 +17,10 @@ class TestMega(unittest.TestCase):
     def setUp(self):
         fixture = Path(__file__).resolve().parents[4] / "hostd/tests/data/retroboot-public.json"
         self.original = json.loads(fixture.read_text())
+        # Simulate the catalog immediately before adding this edition.
+        self.original["machines"] = [
+            m for m in self.original["machines"] if m["id"] != build.EDITION
+        ]
         parent = next(e for e in self.original["machines"] if e["id"] == build.PARENT)
         self.facts = dict(parent, verify={"ok": True}, thinArchive=dict(
             parent["thinArchive"], archiveURL=parent["archiveURL"].replace(build.PARENT, build.EDITION),

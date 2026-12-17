@@ -177,7 +177,7 @@
     {
       "id": "system-6-0-3-classic-v1",
       "name": "System 6.0.3 (Classic Built-In)",
-      "summary": "Instant-booting System 6.0.3 stored right inside the Macintosh Classic \u2014 starts up in seconds with no virtual hard drive required.",
+      "summary": "Instant-booting System 6.0.3 stored right inside the Macintosh Classic — starts up in seconds with no virtual hard drive required.",
       "osVersion": "6.0.3",
       "minimumAppVersion": "6.0.0",
       "tags": [
@@ -187,7 +187,7 @@
       ],
       "highlights": [
         "Boots straight from the Macintosh Classic built-in startup disk",
-        "Zero hard-drive setup \u2014 starts in seconds",
+        "Zero hard-drive setup — starts in seconds",
         "Authentic compact monochrome Mac desktop"
       ],
       "machineFamily": "compact68k",
@@ -769,7 +769,7 @@
     {
       "id": "os922-mega-deluxe-v7",
       "name": "Mac OS 9.2.2 Mega Deluxe v7",
-      "summary": "Our ultimate Kids & Family edition! 126 curated titles across an organized 8-tab Launcher and Start bar \u2014 highlighted by Kid Pix Studio Deluxe, Logical Journey of the Zoombinis, Color Oregon Trail, SimCity, and ClarisWorks \u2014 with clean menus, battery indicator, automatic virtual discs, and crisp display resolution.",
+      "summary": "Our ultimate Kids & Family edition! 126 curated titles across an organized 8-tab Launcher and Start bar — highlighted by Kid Pix Studio Deluxe, Logical Journey of the Zoombinis, Color Oregon Trail, SimCity, and ClarisWorks — with clean menus, battery indicator, automatic virtual discs, and crisp display resolution.",
       "osVersion": "9.2.2",
       "minimumAppVersion": "3.0.0",
       "tags": [
@@ -801,7 +801,7 @@
     },
     {
       "id": "mac-os-x-10-2-8-jaguar-period-v1",
-      "name": "Mac OS X 10.2.8 Jaguar \u00b7 Period Edition",
+      "name": "Mac OS X 10.2.8 Jaguar · Period Edition",
       "summary": "Classic 2002 Aqua-era Mac OS X 10.2.8 with period favorites including Camino web browser, VLC media player, BBEdit Lite, GLtron lightcycle game, and OnyX (for desktop PCs).",
       "osVersion": "10.2.8",
       "osBuild": "6R73",
@@ -832,7 +832,7 @@
     },
     {
       "id": "mac-os-x-10-3-9-panther-period-v1",
-      "name": "Mac OS X 10.3.9 Panther \u00b7 Period Edition",
+      "name": "Mac OS X 10.3.9 Panther · Period Edition",
       "summary": "Classic brushed-metal Mac OS X 10.3.9 Panther with Expose window switching, Camino browser, Smultron text editor, VLC media player, Fugu, Maelstrom, and GLtron (for desktop PCs).",
       "osVersion": "10.3.9",
       "osBuild": "7W98",
@@ -867,7 +867,7 @@
     },
     {
       "id": "mac-os-x-10-4-11-tiger-period-v1",
-      "name": "Mac OS X 10.4.11 Tiger \u00b7 Period Edition",
+      "name": "Mac OS X 10.4.11 Tiger · Period Edition",
       "summary": "Clean Mac OS X 10.4.11 Tiger with Spotlight search, Dashboard widgets, Camino browser, Audacity audio editor, Smultron, VLC media player, and GLtron (for desktop PCs).",
       "osVersion": "10.4.11",
       "osBuild": "8S165",
@@ -939,7 +939,7 @@
     {
       "id": "win-98-deluxe-v6",
       "name": "Windows 98 SE Deluxe with Encarta 98",
-      "summary": "Double-click Encarta 98 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. LEGO Island includes the sound fix. Open Games, then 3dfx 3D Games. Microsoft Encarta 98 Encyclopedia \u00a9 1993\u20131997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "summary": "Double-click Encarta 98 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. LEGO Island includes the sound fix. Open Games, then 3dfx 3D Games. Microsoft Encarta 98 Encyclopedia © 1993–1997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
       "osVersion": "98 SE",
       "guestOS": "win98",
       "machineFamily": "windowsPC",
@@ -974,7 +974,7 @@
     {
       "id": "win-98-mega-deluxe-v2",
       "name": "Windows 98 SE Mega Deluxe",
-      "summary": "Open Kids on the desktop for offline games, school activities and creative tools. Includes demos and shareware. Other Deluxe games remain available. Use with permission. Microsoft Encarta 98 Encyclopedia \u00a9 1993\u20131997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "summary": "Open Kids on the desktop for offline games, school activities and creative tools. Includes demos and shareware. Other Deluxe games remain available. Use with permission. Microsoft Encarta 98 Encyclopedia © 1993–1997 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
       "osVersion": "98 SE",
       "guestOS": "win98",
       "machineFamily": "windowsPC",
@@ -1041,7 +1041,7 @@
     {
       "id": "win-95-deluxe-v4",
       "name": "Windows 95 OSR2.5 Deluxe with Encarta 97",
-      "summary": "Double-click Encarta 97 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. Includes Windows Logon, Office 97, Hover!, Fuji Golf and SimCity 2000 SE. Microsoft Encarta 97 Encyclopedia \u00a9 1993\u20131996 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
+      "summary": "Double-click Encarta 97 on the Windows desktop to explore the encyclopedia and MindMaze offline. No CD or setup required. Includes Windows Logon, Office 97, Hover!, Fuji Golf and SimCity 2000 SE. Microsoft Encarta 97 Encyclopedia © 1993–1996 Microsoft Corporation. All rights reserved. For existing Encarta license holders or people exploring software from this era.",
       "osVersion": "95",
       "guestOS": "win95",
       "machineFamily": "windowsPC",
@@ -1107,9 +1107,9 @@
       }
     },
     {
-      "id": "win-311-deluxe-v3",
+      "id": "win-311-deluxe-v4",
       "name": "Windows 3.11 for Workgroups Deluxe",
-      "summary": "Windows for Workgroups 3.11 with Office 4.3 Pro, Netscape 3.01, After Dark, Paint Shop Pro, Win32s and classic games. Find all 28 Entertainment Pack games and IdleWild in four Program Manager groups. Choose a desktop size up to 3840 \u00d7 2160 before starting Windows. SkiFree supports pause and resume. Prince of Persia uses EGA and AdLib. The DOS power manager stays off.",
+      "summary": "Windows for Workgroups 3.11 with Office 4.3 Pro, Netscape 3.01, After Dark, Paint Shop Pro, Win32s and classic games. Find all 28 Entertainment Pack games and IdleWild in four Program Manager groups. Choose a desktop size up to 3840 × 2160 before starting Windows. SkiFree supports pause and resume. Prince of Persia uses EGA and AdLib. The DOS power manager stays off.",
       "osVersion": "3.11",
       "guestOS": "win311",
       "machineFamily": "windowsPC",
@@ -1126,17 +1126,17 @@
         "Adjustable startup resolution, ORiNOCO Wi-Fi, SB16, AdLib and the shared Z: drive",
         "Mouse wheel scrolling in supported Windows applications"
       ],
-      "archiveBytes": 189997676,
-      "sha256": "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188",
-      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v3.thin.tar.gz",
+      "archiveBytes": 189997614,
+      "sha256": "c3f73c06c277adce35a49a388691a576f7383e40d93d20bcadf29461562af581",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v4.thin.tar.gz",
       "installedBytes": 1073742012,
       "diskCapacityBytes": 1073741824,
       "requiredStorageBytes": 465567744,
       "thinArchive": {
         "format": "retroboot-thin-1",
-        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v3.thin.tar.gz",
-        "archiveBytes": 189997676,
-        "sha256": "207ca14e83620ee64e0f72dfb9d627b94861ca22477ed1091d527a0597f5a188"
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-deluxe-v4.thin.tar.gz",
+        "archiveBytes": 189997614,
+        "sha256": "c3f73c06c277adce35a49a388691a576f7383e40d93d20bcadf29461562af581"
       }
     },
     {
@@ -1175,9 +1175,9 @@
       }
     },
     {
-      "id": "win-311-base-v2",
+      "id": "win-311-base-v3",
       "name": "Windows 3.11 for Workgroups",
-      "summary": "Windows for Workgroups 3.11 with Win32s 1.30, ORiNOCO Wi-Fi, Sound Blaster 16, APM battery meter and the shared Z: drive. Choose a desktop size up to 3840 \u00d7 2160 before starting Windows.",
+      "summary": "Windows for Workgroups 3.11 with Win32s 1.30, ORiNOCO Wi-Fi, Sound Blaster 16, APM battery meter and the shared Z: drive. Choose a desktop size up to 3840 × 2160 before starting Windows.",
       "osVersion": "3.11",
       "guestOS": "win311",
       "machineFamily": "windowsPC",
@@ -1192,17 +1192,17 @@
         "SMB1 Z: share, APM POWER.EXE battery & clean shutdown (incl. Zero 2 W)",
         "Mouse wheel scrolling in supported Windows applications"
       ],
-      "archiveBytes": 40468031,
-      "sha256": "146979707e9a6db2d1190ec99e876506556ae1e9ebab2cbefeedd6dc0429860d",
-      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v2.thin.tar.gz",
+      "archiveBytes": 40467654,
+      "sha256": "71c2626a773d07db2cbc95c48f588221f4813a3f4cb7cbec7135889f3c922bb7",
+      "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v3.thin.tar.gz",
       "installedBytes": 1073742010,
       "diskCapacityBytes": 1073741824,
       "requiredStorageBytes": 71303168,
       "thinArchive": {
         "format": "retroboot-thin-1",
-        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v2.thin.tar.gz",
-        "archiveBytes": 40468031,
-        "sha256": "146979707e9a6db2d1190ec99e876506556ae1e9ebab2cbefeedd6dc0429860d"
+        "archiveURL": "https://mcchord.net/retroboot-downloads/files/win-311-base-v3.thin.tar.gz",
+        "archiveBytes": 40467654,
+        "sha256": "71c2626a773d07db2cbc95c48f588221f4813a3f4cb7cbec7135889f3c922bb7"
       }
     }
   ]
