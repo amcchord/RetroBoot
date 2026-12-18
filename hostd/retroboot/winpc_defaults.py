@@ -1,4 +1,4 @@
-"""Set up Scorched Earth on stopped, known Windows catalog disks."""
+"""Set up game and desktop defaults on clean, stopped Windows catalog disks."""
 from __future__ import annotations
 
 import asyncio
@@ -124,7 +124,71 @@ async def watch_buttons(qmp, serial_log: Path) -> None:
         return
 
 
+# Both Windows 98 game editions use this Plus! bitmap and a one-shot
+# registry import at startup. Never edit a running registry or replace a
+# user's startup script, wallpaper, or pending registry changes.
+BITMAP = "::/WINDOWS/PLUS98~1.BMP"
+PLUS98 = "1ea260dd1a3296b6f67b2aacf5aaf47dafcbefd1e48d74e8a629a13b14c080a8"
+AUTOEXEC = "cbf551f7186edea5be3548226166279072faa000692d9c1ef8ce4871f8bfa7df"
+PRESET = "afe8476954e6fa2e44a7e74aa95c17621201ffee209a18340767baf6eafdf9ac"
+CENTER = b'\r\n[HKEY_USERS\\.Default\\Control Panel\\Desktop]\r\n"WallpaperStyle"="0"\r\n\r\n'
+
+
+async def _center_wallpaper(fat):
+    async def read(path):
+        return await fat("mtype", path)
+
+    pending = "::/RBQA/PRE.REG"
+    backup = "::/RBQA/RBWALL.OLD"
+    staged = "::/RBQA/RBWALL.REG"
+    previous = await read(backup)
+    if previous is not None:
+        # A retained original is also the one-time marker. Recover a move
+        # interrupted before the updated import reached PRE.REG.
+        if (hashlib.sha256(previous).hexdigest() == PRESET and
+                await read(staged) == previous + CENTER and await read(pending) is None):
+            await fat("mmove", "-D", "s", staged, pending)
+        return
+    preset = await read(pending)
+    if preset is not None and hashlib.sha256(preset).hexdigest() != PRESET:
+        return
+    if hashlib.sha256(await read("::/AUTOEXEC.BAT") or b"").hexdigest() != AUTOEXEC:
+        return
+    ini = (await read("::/WINDOWS/WIN.INI") or b"").lower().splitlines()
+    if not {b"wallpaper=c:\\windows\\plus98~1.bmp", b"tilewallpaper=0", b"wallpaperstyle=2"}.issubset(ini):
+        return
+    user = await read("::/WINDOWS/USER.DAT") or b""
+    start = user.find(b"WallpaperC:\\WINDOWS\\Plus98_Wallpaper.bmp")
+    if start < 0 or not re.search(rb"TileWallpaper0.*WallpaperStyle2", user[start:start+192], re.S):
+        return
+    if hashlib.sha256(await read(BITMAP) or b"").hexdigest() != PLUS98:
+        return
+
+    data = (preset or b"REGEDIT4\r\n") + CENTER
+    if await read(staged) is None:
+        await fat("mcopy", "-D", "s", "-", staged, data=data)
+    if await read(staged) != data:
+        return
+    if preset is not None:
+        await fat("mmove", "-D", "s", pending, backup)
+        if await read(backup) != preset:
+            return
+    try:
+        await fat("mmove", "-D", "s", staged, pending)
+    finally:
+        if preset is not None and await read(pending) is None:
+            await fat("mmove", "-D", "s", backup, pending)
+    if preset is None and await read(pending) == data:
+        await fat("mcopy", "-D", "s", "-", backup, data=b"No previous PRE.REG\r\n")
+
+
 async def _apply(profile, fat):
+    await _game(profile, fat)
+    if profile == "98":
+        await _center_wallpaper(fat)
+
+
+async def _game(profile, fat):
     base = "::/GAMES/" + ("DOS/" if profile == "311" else "") + "SCORCH/"
 
     async def read(path):
@@ -230,14 +294,15 @@ async def prepare(machine, user: str | None):
                 if data:
                     p.stdin.write(data)
                     p.stdin.close()
+                limit = 2359350 if args == (BITMAP,) else 512 * 1024
                 out = bytearray()
                 while block := await p.stdout.read(65536):
                     out.extend(block)
-                    if len(out) > 512 * 1024:
-                        raise ValueError("Unexpected game file size")
+                    if len(out) > limit:
+                        raise ValueError("Unexpected Windows file size")
                 rc = await p.wait()
                 if rc and tool != "mtype":
-                    raise OSError("Could not stage game settings")
+                    raise OSError("Could not stage Windows settings")
                 return bytes(out) if not rc else None
             finally:
                 if p.returncode is None:

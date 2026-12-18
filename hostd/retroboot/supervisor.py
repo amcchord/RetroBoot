@@ -618,11 +618,11 @@ class Supervisor:
                     self.log.event("corrupt_disk_recovery", **log_fields)
                     return {"corrupt_disk_recovery": recovery}
             if not no_system and machine.state().get("clean", True):
-                from . import winpc_scorch
+                from . import winpc_defaults
                 try:
-                    await winpc_scorch.prepare(machine, getattr(self.cfg, "run_as_user", None))
+                    await winpc_defaults.prepare(machine, getattr(self.cfg, "run_as_user", None))
                 except (OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
-                    self.log.event("scorch_setup_skipped", machine=machine.id, error=type(exc).__name__)
+                    self.log.event("winpc_defaults_skipped", machine=machine.id, error=type(exc).__name__)
             await self.app.ensure_guest_isolation()
             return None
         if getattr(machine, "pippin", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
@@ -1766,9 +1766,9 @@ class Supervisor:
             self._watch_started()
         self._spawn(self._watchdog(session, q), "qmp-watchdog")
         if getattr(self.machine, "guest_os", None) == "win98":
-            from . import winpc_scorch
-            if winpc_scorch.profile_for(self.machine) == "98":
-                self._spawn(winpc_scorch.watch_buttons(q, self.paths.serial_log), "scorch-buttons")
+            from . import winpc_defaults
+            if winpc_defaults.profile_for(self.machine) == "98":
+                self._spawn(winpc_defaults.watch_buttons(q, self.paths.serial_log), "scorch-buttons")
         self._spawn(self.app.guest_usb.watch(q, session), "usb-watch")
         self._spawn(self._load_sampler(session), "guest-load")
         if self.cfg.frozen_check and self.cfg.display_backend == "retroboot":

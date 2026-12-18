@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, call, patch
 
-from retroboot import winpc_scorch as game
+from retroboot import winpc_defaults as game
 
 
 def digest(value):
@@ -41,6 +41,59 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
             raise OSError("disk full")
         self.writes += 1
         self.files[new] = self.files.pop(old) if tool == "mmove" else data
+
+    def wallpaper(self):
+        for key in ("AUTOEXEC", "PRESET", "PLUS98"):
+            mock = patch.object(game, key, digest(key.encode()))
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.files.update({
+            "::/AUTOEXEC.BAT": b"AUTOEXEC",
+            "::/RBQA/PRE.REG": b"PRESET",
+            game.BITMAP: b"PLUS98",
+            "::/WINDOWS/WIN.INI": b"[Desktop]\r\nWallpaper=C:\\WINDOWS\\PLUS98~1.BMP\r\n"
+                                   b"TileWallpaper=0\r\nWallpaperStyle=2\r\n",
+            "::/WINDOWS/USER.DAT": b"WallpaperC:\\WINDOWS\\Plus98_Wallpaper.bmp\0"
+                                    b"TileWallpaper0\0\nWallpaperStyle2",
+        })
+
+    async def test_fresh_wallpaper_keeps_other_imports_and_only_runs_once(self):
+        self.wallpaper()
+        await game._center_wallpaper(self.fat)
+        self.assertEqual(self.files["::/RBQA/RBWALL.OLD"], b"PRESET")
+        self.assertEqual(self.files.pop("::/RBQA/PRE.REG"), b"PRESET" + game.CENTER)
+        # A later choice of Stretch must stick, even with factory art.
+        self.writes = 0
+        await game._center_wallpaper(self.fat)
+        self.assertEqual(self.writes, 0)
+
+    async def test_installed_wallpaper_and_customizations(self):
+        self.wallpaper()
+        for path in list(self.files):
+            if path in (self.pif, self.keen) or path.startswith(self.folder):
+                continue
+            with self.subTest(custom=path):
+                old = self.files[path]
+                self.files[path] = b"user override"
+                await game._center_wallpaper(self.fat)
+                self.assertEqual(self.writes, 0)
+                self.files[path] = old
+        del self.files["::/RBQA/PRE.REG"]
+        await game._center_wallpaper(self.fat)
+        self.assertEqual(self.files.pop("::/RBQA/PRE.REG"), b"REGEDIT4\r\n" + game.CENTER)
+        self.writes = 0
+        await game._center_wallpaper(self.fat)
+        self.assertEqual(self.writes, 0)
+
+    async def test_wallpaper_restore_on_error_and_resume_after_interruption(self):
+        self.wallpaper()
+        self.fail = "::/RBQA/PRE.REG"
+        with self.assertRaises(OSError):
+            await game._center_wallpaper(self.fat)
+        self.assertEqual(self.files["::/RBQA/PRE.REG"], b"PRESET")
+        self.files["::/RBQA/RBWALL.OLD"] = self.files.pop("::/RBQA/PRE.REG")
+        await game._center_wallpaper(self.fat)
+        self.assertEqual(self.files["::/RBQA/PRE.REG"], b"PRESET" + game.CENTER)
 
     def test_eligibility(self):
         machine = SimpleNamespace(meta={"source": {}}, guest_os="win98")

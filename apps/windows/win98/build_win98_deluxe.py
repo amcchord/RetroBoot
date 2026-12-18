@@ -1001,7 +1001,7 @@ def _build_plus98_theme_reg() -> str:
         "",
         "[HKEY_CURRENT_USER\\Control Panel\\Desktop]",
         '"Wallpaper"="C:\\\\WINDOWS\\\\Plus98_Wallpaper.bmp"',
-        '"WallpaperStyle"="2"',
+        '"WallpaperStyle"="0"',
         '"TileWallpaper"="0"',
         '"Pattern"="(None)"',
         '"FontSmoothing"="2"',
@@ -1135,7 +1135,7 @@ def _set_win_ini_wallpaper(win_dir: Path, bmp_path: str) -> None:
     out_lines: list[str] = []
     in_desk = False
     seen: set[str] = set()
-    kv = {"wallpaper": bmp_path, "tilewallpaper": "0", "wallpaperstyle": "2"}
+    kv = {"wallpaper": bmp_path, "tilewallpaper": "0", "wallpaperstyle": "0"}
     for line in raw.splitlines():
         st = line.strip()
         if st.startswith("[") and st.endswith("]"):
