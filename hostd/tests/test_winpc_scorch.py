@@ -1,8 +1,11 @@
 """Exercise game setup with synthetic data only."""
+import asyncio
 import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, call, patch
 
 from retroboot import winpc_scorch as game
 
@@ -44,14 +47,14 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
         src = machine.meta["source"]
         for name in ("win-98-base-v4", "win-95-deluxe-v5", "my-deluxe"):
             src.update(type="catalog", template_id=name)
-            self.assertIsNone(game._profile(machine))
+            self.assertIsNone(game.profile_for(machine))
         for name in ("win-98-mega-deluxe-v5", "win-98-deluxe-v9"):
             src.update(type="catalog", catalog="internet", template_id=name)
-            self.assertEqual(game._profile(machine), "98")
+            self.assertEqual(game.profile_for(machine), "98")
         src.update(type="upload")
-        self.assertIsNone(game._profile(machine))
+        self.assertIsNone(game.profile_for(machine))
         src.update(type="usb", archive_sha256=next(k for k, v in game.ARCHIVES.items() if v == "98"))
-        self.assertEqual(game._profile(machine), "98")
+        self.assertEqual(game.profile_for(machine), "98")
 
     async def test_first_start_and_restart(self):
         await game._apply("98", self.fat)
@@ -112,3 +115,39 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
         self.files[path + "SCORCH.CFG"] = b"saved preferences"
         await game._apply("311", self.fat)
         self.assertEqual(self.writes, 1)
+
+
+class GameMouse(unittest.IsolatedAsyncioTestCase):
+    async def test_button_selection_for_game_only(self):
+        tablet = dict(name="QEMU HID Tablet", index=14, current=True)
+        ps2 = dict(name="QEMU PS/2 Mouse", index=8, current=False)
+        q = SimpleNamespace(closed=asyncio.Event(), execute=AsyncMock(return_value=[tablet, ps2]),
+                            hmp=AsyncMock())
+        self.assertIn(b"ECHO RBSCORCH1>COM1\r\nSCORCH.EXE\r\nECHO RBSCORCH0>COM1", game._launcher("98"))
+        self.assertNotIn(b"COM1", game._launcher("95"))
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "serial"
+            path.write_bytes(b"RBSCORCH1;reset\r\nRBSCORCH1\r")
+            steps = iter([b"\n", b"", b"RBSCORCH0\r\n", None])
+
+            async def advance(_):
+                data = next(steps)
+                if data is None:
+                    q.closed.set()
+                else:
+                    with path.open("ab") as f:
+                        f.write(data)
+                    if data == b"":
+                        tablet["current"], ps2["current"] = False, True
+
+            with patch.object(game.asyncio, "sleep", advance):
+                await game.watch_buttons(q, path)
+        self.assertEqual(q.hmp.await_args_list, [call("mouse_set 8"), call("mouse_set 14")])
+        self.assertEqual(q.execute.await_count, 2)
+
+    async def test_leave_unrelated_pointer_alone(self):
+        q = SimpleNamespace(execute=AsyncMock(return_value=[
+            dict(name="External mouse", index=14, current=True),
+            dict(name="QEMU PS/2 Mouse", index=8, current=False)]), hmp=AsyncMock())
+        await game._route_buttons(q, True)
+        q.hmp.assert_not_awaited()

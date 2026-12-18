@@ -11,6 +11,7 @@ import stat
 import subprocess
 
 from .guestprep import _fat_partition_range
+from .qmp import QMPError
 
 EXE = "05e4a11643ec7055b1c811531a73c5b4f5c67c463612f3e4910e557301c3179f"
 MENU = "::/WINDOWS/STARTM~1/PROGRAMS/GAMES/"
@@ -40,7 +41,7 @@ def _defaults(profile: str) -> bytes:
             b"MOUSE_RATE=" + rate + b"\r\nBIOS_KEYBOARD=On\r\n")
 
 
-def _profile(machine) -> str | None:
+def profile_for(machine) -> str | None:
     source = (getattr(machine, "meta", None) or {}).get("source") or {}
     if not isinstance(source, dict):
         return None
@@ -73,8 +74,52 @@ def _shortcut(profile: str, template: bytes) -> bytes:
 
 
 def _launcher(profile: str) -> bytes:
+    if profile == "98":
+        # The emulated serial port writes only to this session's guest log.
+        return (b"@ECHO OFF\r\nC:\r\nCD \\GAMES\\SCORCH\r\nECHO RBSCORCH1>COM1\r\n"
+                b"SCORCH.EXE\r\nECHO RBSCORCH0>COM1\r\nEXIT\r\n")
     driver = b"C:\\DRIVERS\\VBMOUSE\\VBMOUSE.EXE\r\n" if profile == "95" else b""
     return b"@ECHO OFF\r\nC:\r\nCD \\GAMES\\SCORCH\r\n" + driver + b"SCORCH.EXE\r\nEXIT\r\n"
+
+
+async def _route_buttons(qmp, playing: bool) -> None:
+    # The Windows 98 DOS box sees USB tablet motion but drops its buttons.
+    # QEMU still dispatches absolute motion to the tablet with PS/2 selected.
+    mice = await qmp.execute("query-mice")
+    before, after = "QEMU HID Tablet", "QEMU PS/2 Mouse"
+    if not playing:
+        before, after = after, before
+    targets = [m["index"] for m in mice if m["name"] == after]
+    if (len(targets) == 1 and type(targets[0]) is int
+            and any(m["current"] and m["name"] == before for m in mice)):
+        await qmp.hmp(f"mouse_set {targets[0]}")
+
+
+async def watch_buttons(qmp, serial_log: Path) -> None:
+    """Follow the game's two fixed markers. Never interpret guest commands."""
+    try:
+        # The launcher rotates this file before starting the emulator. A
+        # reattached supervisor can also recover the last complete marker.
+        fd = os.open(serial_log, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as serial:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                return
+            offset = 0
+            while not qmp.closed.is_set():
+                end = os.fstat(serial.fileno()).st_size
+                if end != offset:
+                    # Bound reads even for a noisy serial port. Include a
+                    # preceding line in case a marker arrived in two writes.
+                    start = max(0, end - 4096, min(end, offset) - 32)
+                    chunk = os.pread(fd, end - start, start)
+                    markers = [m for m in re.finditer(rb"(?m)^RBSCORCH([01])\r?\n", chunk)
+                               if m.end() + start > offset]
+                    if markers:
+                        await _route_buttons(qmp, markers[-1][1] == b"1")
+                    offset = end
+                await asyncio.sleep(0.4)
+    except (QMPError, OSError, asyncio.TimeoutError):
+        return
 
 
 async def _apply(profile, fat):
@@ -136,7 +181,7 @@ async def _apply(profile, fat):
 
 
 async def prepare(machine, user: str | None):
-    profile = _profile(machine)
+    profile = profile_for(machine)
     if not profile:
         return
     path = Path(machine.disk)

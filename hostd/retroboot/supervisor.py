@@ -1765,6 +1765,10 @@ class Supervisor:
         if self.content_seen:          # adopted while starting: the last-resort start rule too
             self._watch_started()
         self._spawn(self._watchdog(session, q), "qmp-watchdog")
+        if getattr(self.machine, "guest_os", None) == "win98":
+            from . import winpc_scorch
+            if winpc_scorch.profile_for(self.machine) == "98":
+                self._spawn(winpc_scorch.watch_buttons(q, self.paths.serial_log), "scorch-buttons")
         self._spawn(self.app.guest_usb.watch(q, session), "usb-watch")
         self._spawn(self._load_sampler(session), "guest-load")
         if self.cfg.frozen_check and self.cfg.display_backend == "retroboot":
