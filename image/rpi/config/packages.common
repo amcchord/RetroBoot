@@ -28,6 +28,7 @@ firmware-misc-nonfree
 e2fsprogs
 xfsprogs
 dosfstools
+mtools
 exfatprogs
 gdisk
 cloud-guest-utils
