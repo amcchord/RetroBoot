@@ -21,6 +21,10 @@ In Windows 3.11, select **Match display** and choose a pixel size. Restart Windo
 
 ### Windows disks
 
+**Windows 3.11** — With **Match display**, restart Windows after changing **Pixel Size**. At 2× on a 1920 × 1080 display, the desktop measures 960 × 540. See [display settings](../manual/06-display-and-3d-graphics.md).
+
+**Scorched Earth** — Shut Windows down normally, then start it again. On supported Deluxe and Mega Deluxe disks, RetroBoot adds missing defaults and updates the original Windows 95 and 98 shortcuts. It keeps custom settings and shortcuts. [Launch the game or reset its preferences](../manual/14-windows-311-95-98.md#scorched-earth).
+
 Use RetroBoot 7.5.0 or later for the current Windows 95 and 98 downloads. Windows 3.11 requires 7.3.0 or later. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
 The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.

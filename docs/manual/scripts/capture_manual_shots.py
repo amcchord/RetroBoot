@@ -229,7 +229,7 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.5.0/audit/vm361-ship-welcome.png"),
+    ("installer-welcome.png", "7.5.1/audit/vm361-ship-welcome.png"),
 ]
 
 GROUP_A_FULL = [
@@ -389,8 +389,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.5.0-20261217T214002Z-5e2f2952"
-PREVIOUS_BUILD = "7.4.0-20261217T034212Z-6bb9b81c"
+CURRENT_BUILD = "7.5.1-20261218T002541Z-140ce645"
+PREVIOUS_BUILD = "7.5.0-20261217T214002Z-5e2f2952"
 
 
 def manual_update_status() -> dict:
@@ -1380,7 +1380,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             upd_panel.SoftwareUpdate._auto_check = orig_auto_check  # type: ignore[method-assign]
         su.scanning = False
         su_doc = su.doc()
-        request = upd_panel.ConfirmRestartUpdate(p, "7.5.0")
+        request = upd_panel.ConfirmRestartUpdate(p, "7.5.1")
         offer = {"guest": "Windows 3.11 for Workgroups Deluxe", "token": "sample"}
         blocked = upd_panel.UpdateBlocked(p, request, offer)
         force = upd_panel.UpdateBlocked(p, request, offer, confirming=True)
