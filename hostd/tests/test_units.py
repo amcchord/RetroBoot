@@ -965,6 +965,13 @@ class ContentDeadline(unittest.TestCase):
         self.assertEqual(content_deadline([7.0], cap=6.0, factor=3, floor=20), 6.0)
         self.assertEqual(content_deadline(None, cap=2.5, factor=3, floor=20), 2.5)
 
+    def test_win311_bios_deadline_respects_cap_and_history(self):
+        from retroboot.supervisor import content_deadline
+        self.assertEqual(content_deadline([7.136], 60, 3, 20), 21.4)
+        self.assertEqual(content_deadline([7.136], 60, 3, 20, win311_boot=True), 45)
+        self.assertEqual(content_deadline([7.136], 10, 3, 20, win311_boot=True), 10)
+        self.assertEqual(content_deadline([19], 60, 3, 20, win311_boot=True), 57)
+
     def test_disk_stamp(self):
         import tempfile
         from retroboot.supervisor import disk_stamp

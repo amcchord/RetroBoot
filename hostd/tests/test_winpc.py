@@ -299,6 +299,46 @@ class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.sup._on_qmp_event("pc1", {"event": "SHUTDOWN", "data": {"reason": "guest-shutdown"}})
         await self.sup._on_exit({"reason": "guest-shutdown", "code": 0})
 
+    async def test_win311_bios_timeout_does_not_consume_vga_recovery(self):
+        from retroboot.supervisor import disk_stamp
+        td, root = helpers.scratch()
+        with td:
+            sup = self.sup
+            m = sup.machine = _make_win_machine(root, "vbe", "win311", size_mb=16)
+            m.meta["template"]["win311Display"] = "rb-vbe-1"
+            mode = {"mode": [5120, 2160]}
+            for seen, surface, written, expected in (
+                (False, [720, 400], False, (1280, 540)),
+                (True, [720, 400], False, (640, 480)),
+                (False, [640, 480], False, (640, 480)),
+                (False, [720, 400], True, (640, 480)),
+            ):
+                with self.subTest(seen=seen, surface=surface, written=written):
+                    sup.intent, sup.content_seen, sup.guest_surface = "retry", seen, surface
+                    m.set_state(win311_pending=[1280, 540])
+                    sup.launch_disk = disk_stamp(m.disk)
+                    if written:
+                        with m.disk.open("ab") as f:
+                            f.write(b"x")
+                    await sup._on_exit({"reason": "host-signal", "code": 20})
+                    self.assertEqual(winpc.boot_311(m, mode, schema.defaults()), expected)
+
+    async def test_content_arriving_during_timeout_evidence_keeps_session(self):
+        sup = self.sup
+        sup.state, sup.content_seen = "starting", False
+        sup.handle = mock.AsyncMock()
+        sup.app.startup = mock.Mock()
+
+        async def delayed_evidence(*args):
+            sup.content_seen = True
+            return "test"
+
+        sup.app.diagnostics = SimpleNamespace(capture_evidence=delayed_evidence)
+        await sup._content_timeout("pc1")
+        self.assertTrue(sup.content_seen)
+        sup.handle.stop.assert_not_awaited()
+        self.assertIsNone(sup.intent)
+
     async def test_start_outcome_uses_launched_machine(self):
         from retroboot.jobs import JobManager
         self.sup.active_machine = mock.Mock(return_value=self.sup.machine)
