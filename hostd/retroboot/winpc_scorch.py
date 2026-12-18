@@ -1,0 +1,210 @@
+"""Set up Scorched Earth on stopped, known Windows catalog disks."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+
+from .guestprep import _fat_partition_range
+
+EXE = "05e4a11643ec7055b1c811531a73c5b4f5c67c463612f3e4910e557301c3179f"
+MENU = "::/WINDOWS/STARTM~1/PROGRAMS/GAMES/"
+# Only replace the exact shortcuts shipped with the game. Use the same disk's
+# ordinary Windows DOS box settings, never import a PIF from another machine.
+SHORTCUTS = {
+    "95": ("53da20f9fb13f079ed8c84d94b67c3946d58a46b06f4ce84321d43c878a211a7",
+           "ac5983f2812bb4f2360e93444d19f9177c5f5178f8b8ec495ffb1d15108ba6ad"),
+    "98": ("807c520fd0313e2d157ac0f348fc5bc1496d2a6dc9da682a439ad72a7a1ef5f5",
+           "11a469437dcab83b4fc46f336a2ca001723b10222dc4a9cf9c724e934c44db5c"),
+}
+VBMOUSE = "eb34c5fc0a215d310bd486cfd63dd747df63481db0bbb18635b57e67585b8c91"
+# USB imports have the verified archive digest, but no catalog template ID.
+ARCHIVES = {
+    "c3f73c06c277adce35a49a388691a576f7383e40d93d20bcadf29461562af581": "311",
+    "94b734c86746b4d47edfef8a28a50de86431a9bb15004cd4d8403b4a5dca8d54": "311",
+    "d8059003bae4cb05db5e837616a09f4eed518d22a2f801c4d9eb146d7562842e": "95",
+    "2ef3fd03a2b1e7811319cc9112b094e8f48a81b438365881af2b7b3a22e8a00b": "98",
+    "be6225b53ac7678318991f28a2d949d236051e69ebe485d2524d36d98e13ce54": "98",
+}
+
+
+def _defaults(profile: str) -> bytes:
+    # VGA doubles both axes to 640x480. The DOS drivers use different motion units.
+    rate = {"311": b"0.16", "95": b"0.16", "98": b"0.32"}[profile]
+    return (b"GRAPHICS_MODE=320x240\r\nPOINTER=mouse\r\n"
+            b"MOUSE_RATE=" + rate + b"\r\nBIOS_KEYBOARD=On\r\n")
+
+
+def _profile(machine) -> str | None:
+    source = (getattr(machine, "meta", None) or {}).get("source") or {}
+    if not isinstance(source, dict):
+        return None
+    known = ARCHIVES.get(str(source.get("archive_sha256")))
+    if known and getattr(machine, "guest_os", None) == "win" + known:
+        return known
+    if source.get("type") != "catalog" or source.get("catalog") not in ("internet", "lab", None):
+        return None
+    match = re.fullmatch(r"win-(311|95|98)-(?:mega-)?deluxe-v[1-9]\d*", str(source.get("template_id")))
+    if match and getattr(machine, "guest_os", None) == "win" + match[1]:
+        return match[1]
+    return None
+
+
+def _shortcut(profile: str, template: bytes) -> bytes:
+    data = bytearray(template)
+    # Standard PIF fields and Windows VMM 4.0 icon path in these pinned files.
+    for pos, value in ((2, b"Scorched Earth".ljust(30)),
+                       (36, b"C:\\GAMES\\SCORCH\\RBSTART.BAT\0"),
+                       (101, b"C:\\GAMES\\SCORCH\0"),
+                       (627, b"C:\\GAMES\\SCORCH\\SCORCH.ICO\0")):
+        data[pos:pos + len(value)] = value
+    # Windows 98's DOS box has a mouse. Windows 95 needs real DOS and
+    # its own driver. Keep the Windows 95 prompt to save any open work.
+    data[432] |= 4  # Clear “Suggest MS-DOS mode as necessary”.
+    if profile == "95":
+        data[431] |= 0x80  # Run in MS-DOS mode.
+    data[1] = -sum(data[2:369]) % 256
+    return bytes(data)
+
+
+def _launcher(profile: str) -> bytes:
+    driver = b"C:\\DRIVERS\\VBMOUSE\\VBMOUSE.EXE\r\n" if profile == "95" else b""
+    return b"@ECHO OFF\r\nC:\r\nCD \\GAMES\\SCORCH\r\n" + driver + b"SCORCH.EXE\r\nEXIT\r\n"
+
+
+async def _apply(profile, fat):
+    base = "::/GAMES/" + ("DOS/" if profile == "311" else "") + "SCORCH/"
+
+    async def read(path):
+        return await fat("mtype", path)
+
+    async def put(path, data):
+        # Skip name conflicts, including a user's hidden or zero-length file.
+        if await read(path) is None:
+            await fat("mcopy", "-D", "s", "-", path, data=data)
+        return await read(path) == data
+
+    cfg = base + "SCORCH.CFG"
+    if await read(cfg) is None:
+        if hashlib.sha256(await read(base + "SCORCH.EXE") or b"").hexdigest() != EXE:
+            return
+        if not await put(cfg, _defaults(profile)):
+            return
+    if profile == "311":
+        return
+    menu = MENU + ("CLASSI~1/" if profile == "98" else "")
+    shortcut = menu + "Scorched Earth.pif"
+    backup = base + "RBORIG.PIF"
+    old = await read(shortcut)
+    old_sha, template_sha = SHORTCUTS[profile]
+    tmp = base + "RBNEW.PIF"
+    if old is None:
+        # Recover a factory shortcut if power failed between the two moves.
+        # A manually deleted shortcut has no pending file to install.
+        if (await read(tmp) is not None and
+                hashlib.sha256(await read(backup) or b"").hexdigest() == old_sha):
+            await fat("mmove", "-D", "s", backup, shortcut)
+            old = await read(shortcut)
+    if hashlib.sha256(old or b"").hexdigest() != old_sha or await read(backup) is not None:
+        return
+    template = await read(menu + "Commander Keen 4.pif")
+    if hashlib.sha256(template or b"").hexdigest() != template_sha:
+        return
+    if hashlib.sha256(await read(base + "SCORCH.EXE") or b"").hexdigest() != EXE:
+        return
+    if profile == "95":
+        driver = await read("::/DRIVERS/VBMOUSE/VBMOUSE.EXE")
+        if hashlib.sha256(driver or b"").hexdigest() != VBMOUSE:
+            return
+    if not await put(base + "RBSTART.BAT", _launcher(profile)):
+        return
+    if not await put(tmp, _shortcut(profile, template)):
+        return
+    await fat("mmove", "-D", "s", shortcut, backup)
+    if await read(backup) != old:
+        return
+    try:
+        await fat("mmove", "-D", "s", tmp, shortcut)
+    finally:
+        if await read(shortcut) is None:
+            await fat("mmove", "-D", "s", backup, shortcut)
+
+
+async def prepare(machine, user: str | None):
+    profile = _profile(machine)
+    if not profile:
+        return
+    path = Path(machine.disk)
+    part = _fat_partition_range(path)
+    if not part or part[0] != (32256 if profile == "311" else 1048576):
+        return
+    with open(os.open(path, os.O_RDWR | os.O_NOFOLLOW), "rb+") as disk:
+        fd = disk.fileno()
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or sum(part) > info.st_size:
+            return
+        boot = os.pread(fd, 512, part[0])
+        if (boot[510:] != b"\x55\xaa" or boot[11:13] != b"\0\x02" or
+                (boot[54:62] != b"FAT16   " if profile == "311" else boot[82:90] != b"FAT32   ")):
+            return
+        reserved = int.from_bytes(boot[14:16], "little")
+        # FAT entry 1 carries the clean-shutdown and disk-error bits.
+        fat_head = os.pread(fd, 8, part[0] + reserved * 512)
+        if (len(fat_head) != 8 or not reserved or
+                (fat_head[3] & 0xc0 != 0xc0 if profile == "311" else fat_head[7] & 0x0c != 0x0c)):
+            return
+        # Only the inherited file descriptor grants access through private
+        # parent directories. Drop privileges before parsing any FAT contents.
+        options = {}
+        restore_gid = False
+        restore_mode = False
+        if os.geteuid() == 0:
+            if not user:
+                return
+            pw = pwd.getpwnam(user)
+            if not pw.pw_uid or not pw.pw_gid:
+                return
+            options = dict(user=pw.pw_uid, group=pw.pw_gid, extra_groups=[])
+            if info.st_gid != pw.pw_gid:
+                restore_gid = True
+
+        async def fat(tool, *args, data=None):
+            p = await asyncio.create_subprocess_exec(
+                tool, "-i", f"/proc/self/fd/{fd}@@{part[0]}", *args, pass_fds=(fd,),
+                env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "MTOOLSRC": "/dev/null"},
+                stdin=subprocess.PIPE if data else subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL, **options)
+            try:
+                if data:
+                    p.stdin.write(data)
+                    p.stdin.close()
+                out = bytearray()
+                while block := await p.stdout.read(65536):
+                    out.extend(block)
+                    if len(out) > 512 * 1024:
+                        raise ValueError("Unexpected game file size")
+                rc = await p.wait()
+                if rc and tool != "mtype":
+                    raise OSError("Could not stage game settings")
+                return bytes(out) if not rc else None
+            finally:
+                if p.returncode is None:
+                    p.kill()
+                    await p.communicate()
+        try:
+            if restore_gid:
+                os.fchown(fd, -1, pw.pw_gid)
+            if options and (info.st_mode & 0o060) != 0o060:
+                os.fchmod(fd, stat.S_IMODE(info.st_mode) | 0o060)
+                restore_mode = True
+            await asyncio.wait_for(_apply(profile, fat), timeout=6)
+        finally:
+            if restore_mode:
+                os.fchmod(fd, stat.S_IMODE(info.st_mode))
+            if restore_gid:
+                os.fchown(fd, -1, info.st_gid)
