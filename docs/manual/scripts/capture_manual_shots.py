@@ -1780,9 +1780,11 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
         machine.meta.pop("source", None)
         machine.meta["template"] = {"guestOS": "win311", "win311Display": "rb-vbe-1"}
         machine.name = "Windows 3.11 Deluxe"
+        app.presenter.display["mode"] = [1920, 1080, 60]
         app.settings.set_desired_and_applied({"display.win311_size": "800x600"})
         screen = DisplaySound(panel)
-        screen.values["display.win311_size"] = "3840x2160"
+        screen.values["display.win311_size"] = "auto"
+        screen.values["display.pixel_scale"] = "2"
         doc = screen.doc()
         doc["theme"] = panel._doc_theme(screen)
         (doc_dir / "win311.json").write_text(json.dumps(doc), encoding="utf-8")
