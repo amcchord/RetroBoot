@@ -2997,6 +2997,8 @@ class Hostd:
                 good["machine.active"] = ms[0].id
             if good:
                 self.settings.set_desired_and_applied(good, ctx)
+                if "display.graphics" in good:
+                    self.graphics.sync_selection(self.supervisor.active_machine(), changed=True)
                 self.lifecycle.event("install_seed_applied", keys=sorted(good))
         is_rpi = self.platform.is_raspberry_pi or getattr(self.platform, "image_model", None) is not None
         if self.mode == "normal" and (

@@ -84,9 +84,14 @@ def _valid_state(data: Any) -> dict:
     if pc is not None:
         if not isinstance(pc, dict) or not isinstance(pc.get("previous"), dict):
             raise ValueError("bad pending_confirm")
-    return {"schema": schema.SCHEMA_VERSION, "revision": rev, "desired": desired,
-            "applied": applied, "applied_revision": ar, "known_good": kg,
-            "pending_confirm": pc}
+    state = {"schema": schema.SCHEMA_VERSION, "revision": rev, "desired": desired,
+             "applied": applied, "applied_revision": ar, "known_good": kg,
+             "pending_confirm": pc}
+    # While Display mirrors a per-Mac OS 9 choice, keep the prior shared
+    # setting across reboots for disks that still use that shared setting.
+    if data.get("shared_graphics") in schema.BY_KEY["display.graphics"].choices:
+        state["shared_graphics"] = data["shared_graphics"]
+    return state
 
 
 class SettingsStore:
@@ -304,6 +309,20 @@ class SettingsService:
         self.store.save()
         self._changed("applied")
         return self.revision
+
+    def mirror_graphics(self, card: str | None, *, changed: bool) -> None:
+        """Show this disk's card in Display, or restore the shared value on leaving it."""
+        key = "display.graphics"
+        if card is None:
+            card = self.state.pop("shared_graphics", None)
+            if card is None:
+                return
+        else:
+            self.state.setdefault("shared_graphics", self.applied[key])
+        if not changed and self.desired[key] == self.applied[key] != card:
+            self.set_desired_and_applied({key: card})
+        else:
+            self.store.save()
 
     # -- timed confirmation ---------------------------------------------
     def begin_confirm(self, previous: dict, seconds: int) -> dict:

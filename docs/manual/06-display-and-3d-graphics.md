@@ -179,6 +179,10 @@ If your test image calls for the PC BIOS, use these steps in Web Management.
 
 ## 3D Acceleration on Power Mac G4 (Emulated ATI Radeon R100 / `ATY,Rage6p`)
 
+On the first start of a new Mac OS 9 download, RetroBoot selects **ATI Radeon** when the emulator, the computer’s graphics hardware and the disk’s ATI drivers support it. Otherwise it selects **Standard VGA**. A software update keeps your existing choice. Starting from a CD always uses Standard VGA for that session.
+
+To switch back to Standard, clear **3D acceleration (ATI Radeon)** in **Display & Sound → Monitor** or choose **Standard** in the browser under **Display & Input → Graphics card**. Restart Mac OS for the change to take effect.
+
 Checking **3D acceleration (ATI Radeon)** in **Display & Sound** (or selecting it under **Graphics card** in the Web UI or per-Mac **Options…**) replaces QEMU's standard VGA card with an emulated **ATI Radeon R100** (`ati-vga,model=r100,vgamem_mb=32`, reported in Apple System Profiler as **`ATI,Rage6p`**, vendor ID `1002`, `32 MB` VRAM). Changes take effect when Mac OS restarts. RetroBoot **7.1.0** (`linux-ppc-r28` & `canonical-c18`) incorporates **ClassicMac 5.5.0** and `@jm2` upstream ATI R100 and PPC FPU improvements (PRs `#27`, `#28`, `#29`) alongside an **ARM64 NEON AltiVec/FPU fast path** inspired by `dadanobel/ptolemy` (`5072/5072` IEEE-754 hash parity on both x86-64 and ARM64):
 
 - **>1,024 Texture Cache Eviction Fix:** Evicts stale entries cleanly beyond 1,024 active Radeon R100 textures instead of blacking out complex 3D scenes in Mac OS 9 and Mac OS X.

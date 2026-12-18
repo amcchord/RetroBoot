@@ -278,6 +278,10 @@ class ApplyEngine:
 
     async def apply_restart_keys(self, keys: list[str]) -> None:
         """Host adapters for restart-class keys at the moment they become applied."""
+        if "machine.active" in keys or "display.graphics" in keys:
+            sync = getattr(getattr(self.app, "graphics", None), "sync_selection", None)
+            if sync:
+                sync(self._display_machine(), changed="display.graphics" in keys)
         if "input.legacy_mouse" in keys:
             await self.push_input()
         if "machine.active" in keys:

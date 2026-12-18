@@ -407,6 +407,7 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         m = reg.get(mid)
         self.assertIsNotNone(m)
         self.assertEqual(m.disk.read_bytes(), bytes(disk))
+        self.assertTrue(m.meta["graphics"]["auto_radeon"])
         st = m.disk.stat()
         self.assertLess(st.st_blocks * 512, len(disk) // 2)  # holes preserved
         self.assertNotIn("secret", m.meta["template"])
@@ -416,8 +417,24 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
         mid2 = await catalog.install_machine(arc, reg, "Mac OS 9.2.1", None, {"type": "test"},
                                              catalog.ExtractLimits(), lambda f, m: None)
         self.assertNotEqual(mid, mid2)
+        self.assertNotIn("graphics", reg.get(mid2).meta)  # unknown OS, even with a matching name
         self.assertEqual(sorted(reg.ids()), sorted([mid, mid2]))
         self.assertFalse([p for p in paths.machines.iterdir() if p.name.startswith(".staging")])
+
+    async def test_installer_marks_only_new_os9_disks_without_a_graphics_choice(self):
+        for i, (version, recommended, automatic) in enumerate([
+            ("9.2.2", {}, True), ("9.0.4", {}, True), ("9.2.2", {"graphics": "vga"}, False),
+            ("8.6", {}, False), ("95", {}, False), ("10.4.11", {}, False),
+        ]):
+            cfg = json.dumps({"machineFamily": "powerMacG4", "recommendedSettings": recommended}).encode()
+            arc = self.root / "mac.tar.gz"
+            make_archive(arc, [("config.json", cfg, "file"), ("disk.img", bytes(4096), "file")])
+            machines = self.root / "install" / "machines"
+            mid = await catalog.install_machine(arc, None, "Mac", version, {"type": "catalog"},
+                                                catalog.ExtractLimits(), lambda *_: None,
+                                                machines_dir=machines, machine_id=f"mac-{i}")
+            meta = json.loads((machines / mid / "machine.json").read_text())
+            self.assertEqual(meta.get("graphics", {}).get("auto_radeon", False), automatic)
 
     def test_display_compatibility_config_validation(self):
         self.assertNotIn("directFramebuffer", catalog.sanitize_template_config(b'{}'))

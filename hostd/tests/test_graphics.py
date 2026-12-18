@@ -1,5 +1,5 @@
 """Graphics card (retroboot/graphics.py, research/gfx): std-VGA stays the
-default and its arguments are unchanged; "3D acceleration (ATI Radeon)" is a
+fallback and its arguments are unchanged. "3D acceleration (ATI Radeon)" is a
 visible choice that is offered only with a capable package, a working host GL
 (libEGL, a render node, a GLES 3 context) and ATI's drivers on the Mac's disk,
 takes effect at the next Mac OS start, replaces the VGA arguments, starts Mac
@@ -448,6 +448,58 @@ def test_prepare_launch_records_the_check_and_public():
         assert graphics.read_hint(paths.state)["card"] == "standard"
     finally:
         td.cleanup()
+
+
+def test_os9_initial_card_and_saved_display_choice():
+    from retroboot.apply import ApplyEngine
+    from retroboot.settings import SettingsService, SettingsStore
+
+    for package, gl, driver, saved, expected in [
+        (True, GL_OK, True, None, graphics.ATI),
+        (False, GL_OK, True, None, graphics.STANDARD),
+        (True, {"ok": False}, True, None, graphics.STANDARD),
+        (True, GL_OK, False, None, graphics.STANDARD),
+        (True, GL_OK, True, "vga", graphics.STANDARD),
+    ]:
+        td, paths, mac = setup(capable=package, gl=gl, edid=True)
+        try:
+            prefs = {"ram_mb": 512}
+            if saved:
+                prefs["graphics"] = saved
+            mac.update_meta(graphics={"auto_radeon": True}, settings=prefs)
+            app, _ = _app(paths, mac, {}, [])
+            app.guestprep.ati_software_present = lambda _: driver
+            app.settings = SettingsService(SettingsStore(mac.dir / "store.json", mac.dir / "known.json"))
+            app.settings.store.load()
+            app.settings.set_desired_and_applied({"machine.active": mac.id})
+            app.supervisor.active_machine = lambda: MachineRegistry(paths).get(mac.id)
+            g = app.graphics = graphics.Graphics(app)
+            run(g.prepare_launch(mac))
+            assert g.next_card() == expected
+            assert g.public()["requested"] == app.settings.applied[graphics.SETTING] == expected
+            assert mac.settings()["ram_mb"] == 512
+            argv = build_argv(mac, app.settings.applied, paths, DISPLAY)
+            assert any(x.startswith("ati-vga,") for x in argv) == (expected == graphics.ATI)
+            if expected == graphics.ATI:
+                # A second disk retains the old shared setting across a host restart.
+                helpers.make_machine(paths.root, "old-disk")
+                app.settings.store.load()
+                app.settings.set_desired_and_applied({"machine.active": "old-disk"})
+                g.sync_selection(MachineRegistry(paths).get("old-disk"))
+                assert app.settings.applied[graphics.SETTING] == graphics.STANDARD
+                app.settings.set_desired_and_applied({"machine.active": mac.id})
+                g.sync_selection(mac)
+                assert app.settings.applied[graphics.SETTING] == graphics.ATI
+                # The panel and web apply display edits through the same restart hook.
+                app.settings.set_desired_and_applied({graphics.SETTING: graphics.STANDARD})
+                run(ApplyEngine(app).apply_restart_keys([graphics.SETTING]))
+                reloaded = app.supervisor.active_machine()
+                run(g.prepare_launch(reloaded))
+                assert reloaded.settings()["graphics"] == "vga"
+                assert g.next_card() == graphics.STANDARD
+                assert graphics.requested({graphics.SETTING: graphics.ATI}, reloaded) == graphics.STANDARD
+        finally:
+            td.cleanup()
 
 
 def test_availability_reasons():

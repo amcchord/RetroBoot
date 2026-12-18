@@ -1,6 +1,6 @@
 """The guest's graphics card (ARCHITECTURE §4.9; research/gfx).
 
-``standard`` (default) is QEMU's std-VGA with RetroBoot's NDRV, host resize
+``standard`` is QEMU's std-VGA with RetroBoot's NDRV, host resize
 and the accelerated-boot hand-off.  ``ati-radeon``, offered in the classic
 panel and the web as "3D acceleration (ATI Radeon)", is the emulated ATI
 Radeon R100 that Mac OS 9's own ATI drivers drive: hardware 3D through RAVE
@@ -420,8 +420,8 @@ def machine_settings(settings: dict | None, machine, package_root: Path | None =
         out["machine.osx_ram_mb"] = osx_ram
 
     gfx = ms.get("graphics")
-    if gfx in (STANDARD, ATI):
-        out[SETTING] = gfx
+    if gfx in (STANDARD, ATI) or (gfx == "vga" and not getattr(machine, "osx", False)):
+        out[SETTING] = STANDARD if gfx == "vga" else gfx
     elif gfx in (None, "auto"):
         tpl_gfx = tpl.get("graphics") or (tpl.get("recommendedSettings") or {}).get("graphics")
         if tpl_gfx in (STANDARD, ATI) and out.get(SETTING, STANDARD) == STANDARD:
@@ -1049,8 +1049,12 @@ class Graphics:
             await self.reprobe_if_changed()
             await self.sync_startup(machine)
             return
-        if getattr(machine, "osx", False) or requested(machine_settings(self.app.settings.applied, machine, self._pkg_for(machine)), machine) == ATI:
-            await self.wait_probe()          # the first launch may come before the probe ends
+        auto = (machine.meta.get("graphics") or {}).get("auto_radeon") and not machine.settings().get("graphics")
+        selected = machine_settings(self.app.settings.applied, machine, self._pkg_for(machine))
+        if auto or getattr(machine, "osx", False) or requested(selected, machine) == ATI:
+            # The host probe waits up to 20 seconds for a late GPU. Don't
+            # delay a first boot that has no render device for that long.
+            await self.wait_probe(timeout=2.0 if auto and not render_nodes() else 30.0)
             await self.reprobe_if_changed()
         if getattr(machine, "osx", False):
             # Original native ATI drivers belong to OS X. Never run OS9 tools
@@ -1067,7 +1071,31 @@ class Graphics:
             if any(old.get(k) != v for k, v in seen.items()):
                 machine.update_meta(graphics={**old, **seen})
                 self.app.lifecycle.event("graphics_check", machine=machine.id, **seen)
+        if auto:
+            # The installer has no guest driver report. Choose after the actual
+            # disk and host probes and before calculating startup geometry.
+            ready = seen and seen.get("ati_software") == "present" and capable(self.app.paths.qemu_package)
+            machine.update_meta(settings={**machine.settings(), "graphics": ATI if ready else "vga"})
+            self.sync_selection(machine)
         await self.sync_startup(machine)
+
+    def sync_selection(self, machine, *, changed=False) -> None:
+        """Keep the Display control and this Mac's startup options in agreement."""
+        settings = self.app.settings
+        if (not machine or settings.desired.get("machine.active") != machine.id
+                or settings.applied.get("machine.active") != machine.id):
+            return
+        if not (machine.meta.get("graphics") or {}).get("auto_radeon"):
+            settings.mirror_graphics(None, changed=changed)
+            return
+        saved = machine.settings()
+        if changed:
+            card = ATI if settings.applied[SETTING] == ATI else "vga"
+            if saved.get("graphics") != card:
+                saved["graphics"] = card
+                machine.update_meta(settings=saved)
+        if saved.get("graphics"):
+            settings.mirror_graphics(ATI if saved["graphics"] == ATI else STANDARD, changed=changed)
 
     async def sync_startup(self, machine=None) -> None:
         """Record the next launch's card (state hint for rb-bootdisplay) and push the
