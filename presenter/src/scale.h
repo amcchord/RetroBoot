@@ -59,8 +59,9 @@ void rb_guest_size_for(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *
 void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh);
 bool rb_pixel_scale_valid(int w, int h, int s);
 int rb_effective_scale(int w, int h, int requested);
-/* Windows 9x's desktop helper has a narrower range than the Mac driver. */
-int rb_guest_scale(int w, int h, int requested, bool winpc);
+/* Win16 uses the full VBE range. The Windows 9x helper has narrower limits. */
+enum rb_scale_profile { RB_SCALE_CLASSIC, RB_SCALE_WIN9X, RB_SCALE_WIN311 };
+int rb_guest_scale(int w, int h, int requested, enum rb_scale_profile profile);
 void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *gh);
 /* "retroboot.pixel_scale=auto|1..4" on a kernel command line (GRUB passes the
  * configured scale so the splash and the presenter draw GRUB's checkerboard);

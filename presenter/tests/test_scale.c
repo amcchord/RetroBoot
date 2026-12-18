@@ -27,13 +27,18 @@ static void test_winpc_targets(void)
     };
     int gw, gh;
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
-        int s = rb_guest_scale(cases[i].w, cases[i].h, cases[i].req, true);
+        int s = rb_guest_scale(cases[i].w, cases[i].h, cases[i].req, RB_SCALE_WIN9X);
         CHECK_EQ(s, cases[i].s);
         rb_winpc_guest_size(cases[i].w, cases[i].h, s, cases[i].cfg_w, cases[i].cfg_h, &gw, &gh);
         CHECK_EQ(gw, cases[i].gw);
         CHECK_EQ(gh, cases[i].gh);
     }
-    CHECK_EQ(rb_guest_scale(3840, 2160, 1, false), 1);
+    CHECK_EQ(rb_guest_scale(3840, 2160, 1, RB_SCALE_CLASSIC), 1);
+    CHECK_EQ(rb_guest_scale(3840, 2160, 1, RB_SCALE_WIN311), 1);
+    CHECK_EQ(rb_guest_scale(2160, 3840, 1, RB_SCALE_WIN311), 1);
+    CHECK_EQ(rb_guest_scale(3840, 2160, 0, RB_SCALE_WIN311), 4);
+    CHECK_EQ(rb_guest_scale(1920, 1080, 2, RB_SCALE_WIN311), 2);
+    CHECK_EQ(rb_guest_scale(1080, 1920, 2, RB_SCALE_WIN311), 1);
     rb_guest_size_for(3840, 2160, 1, 0, 0, &gw, &gh);
     CHECK_EQ(gw, 3840);
     CHECK_EQ(gh, 2160);

@@ -2053,9 +2053,16 @@ static void render_dimmed_bg(struct presenter *p)
  * and the panel, whose logical buffers are ceil(W/s) x ceil(H/s). */
 static void fit_mirror_mode(struct presenter *p, struct rb_output *h);
 
+static enum rb_scale_profile scale_profile(const struct presenter *p)
+{
+    if (p->guest_family != RB_FAMILY_WINPC)
+        return RB_SCALE_CLASSIC;
+    return p->win311_boot ? RB_SCALE_WIN311 : RB_SCALE_WIN9X;
+}
+
 static void setup_grid(struct presenter *p)
 {
-    p->s = rb_guest_scale(p->W, p->H, p->pixel_req, p->guest_family == RB_FAMILY_WINPC);
+    p->s = rb_guest_scale(p->W, p->H, p->pixel_req, scale_profile(p));
     p->lw = (p->W + p->s - 1) / p->s;
     p->lh = (p->H + p->s - 1) / p->s;
     /* The checkerboard's pattern pixel: GRUB's (retroboot.checker_scale) as
@@ -2267,7 +2274,7 @@ static void set_pixel_scale(struct presenter *p, int req)
         tl_add(p, "display_config", "pixel_scale %d (no display yet)", req);
         return;
     }
-    if (rb_guest_scale(p->W, p->H, req, p->guest_family == RB_FAMILY_WINPC) != old_s) {
+    if (rb_guest_scale(p->W, p->H, req, scale_profile(p)) != old_s) {
         setup_grid(p);
         p->panel_force = true;
         if (p->view == VIEW_CHECKER || p->view == VIEW_PANEL)
@@ -2355,7 +2362,7 @@ static void set_rotation(struct presenter *p, int rot)
     /* The frame and guest target under the new rotation. */
     int nw, nh, tw, th;
     rb_rotated_size(rb_rotation_add(p->out.panel_rot, rot), p->out.w, p->out.h, &nw, &nh);
-    int ns = rb_guest_scale(nw, nh, p->pixel_req, p->guest_family == RB_FAMILY_WINPC);
+    int ns = rb_guest_scale(nw, nh, p->pixel_req, scale_profile(p));
     target_for_frame(p, nw, nh, ns, &tw, &th);
     if (p->view == VIEW_GUEST && guest_visible_ok(p) && p->content.detected &&
         (tw != p->guest.width || th != p->guest.height)) {
@@ -5785,6 +5792,9 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
         if (!p->main_port[0])
             p->automatic_port[0] = 0;
     }
+    /* A switch between two Windows disks can change the legal grid without
+     * changing the stored pixel request or the family. */
+    bool profile_changed = d->has_guest_size && d->win311_boot != p->win311_boot;
     if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg ||
                               d->win311_boot != p->win311_boot || d->osx_auto != p->osx_auto)) {
         p->osx_auto = d->osx_auto;
@@ -5796,8 +5806,8 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
         ind_relayout(p);
     }
     /* One retarget for both: the pixel scale change includes the guest_size one. */
-    if (d->has_pixel_scale && d->pixel_scale != p->pixel_req)
-        set_pixel_scale(p, d->pixel_scale);
+    if (profile_changed || (d->has_pixel_scale && d->pixel_scale != p->pixel_req))
+        set_pixel_scale(p, d->has_pixel_scale ? d->pixel_scale : p->pixel_req);
     else if (d->has_guest_size)
         update_target(p, "guest_size");
     if (d->has_rotation && (d->rotation != p->rot_req || (d->rotation != p->user_rot && !p->rot_deferred))) {

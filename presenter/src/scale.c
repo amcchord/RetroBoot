@@ -108,26 +108,28 @@ void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh)
     *gh = h / s;
 }
 
-static bool scale_valid(int w, int h, int s, bool winpc)
+static bool scale_valid(int w, int h, int s, enum rb_scale_profile profile)
 {
     if (s < 1 || s > RB_PIXEL_SCALE_MAX)
         return false;
     int gw, gh, mnw, mnh, mxw, mxh;
     rb_scaled_guest_size(w, h, s, &gw, &gh);
-    guest_limits(w, h, winpc, &mnw, &mnh, &mxw, &mxh);
+    guest_limits(w, h, profile == RB_SCALE_WIN9X, &mnw, &mnh, &mxw, &mxh);
+    if (profile == RB_SCALE_WIN311)
+        mnw = 640; /* Even in portrait, VBE needs a full VGA scan line. */
     return gw >= mnw && gh >= mnh && gw <= mxw && gh <= mxh;
 }
 
 bool rb_pixel_scale_valid(int w, int h, int s)
 {
-    return scale_valid(w, h, s, false);
+    return scale_valid(w, h, s, RB_SCALE_CLASSIC);
 }
 
-int rb_guest_scale(int w, int h, int requested, bool winpc)
+int rb_guest_scale(int w, int h, int requested, enum rb_scale_profile profile)
 {
     if (requested <= 0) {
         requested = rb_suggested_scale(w, h);
-        if (!winpc || requested > RB_PIXEL_SCALE_MAX)
+        if (profile == RB_SCALE_CLASSIC || requested > RB_PIXEL_SCALE_MAX)
             return requested;
     }
     if (requested > RB_PIXEL_SCALE_MAX)
@@ -135,17 +137,17 @@ int rb_guest_scale(int w, int h, int requested, bool winpc)
     /* the nearest valid scale, preferring smaller (larger Mac pixels never
      * push the Mac screen below 640x480) */
     for (int s = requested; s >= 1; s--)
-        if (scale_valid(w, h, s, winpc))
+        if (scale_valid(w, h, s, profile))
             return s;
     for (int s = requested + 1; s <= RB_PIXEL_SCALE_MAX; s++)
-        if (scale_valid(w, h, s, winpc))
+        if (scale_valid(w, h, s, profile))
             return s;
     return rb_suggested_scale(w, h);
 }
 
 int rb_effective_scale(int w, int h, int requested)
 {
-    return rb_guest_scale(w, h, requested, false);
+    return rb_guest_scale(w, h, requested, RB_SCALE_CLASSIC);
 }
 
 int rb_cmdline_pixel_scale(const char *cmdline)
