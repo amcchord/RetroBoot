@@ -18,7 +18,7 @@ Every RetroBoot serves its own management page. Open it from a phone or another 
 
 <img src="../images/manual/web-overview.png" width="760" alt="The paired RetroBoot Overview shows the running Mac, startup timeline and system status">
 
-<sub>Rendered from RetroBoot 7.5.0 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
+<sub>Rendered from RetroBoot 7.5.1 in RetroBoot's Platinum theme (automatically switching to a classic Windows 98 desktop theme when a Windows 3.11/95/98 startup disk is active).</sub>
 
 The Platinum theme uses Mac-style controls. The Windows 98 theme has a **Start** button. Both show the system RetroBoot is running. **Signed in as Mac (Safari)** identifies the browser you paired.
 

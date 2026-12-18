@@ -1,4 +1,4 @@
-# RetroBoot 7.5.0 User Manual
+# RetroBoot 7.5.1 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,12 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.5.1
+
+- New [Mac OS 9](06-display-and-3d-graphics.md) downloads use ATI Radeon when both the host and the Mac support it. Existing graphics choices are preserved.
+- [Windows 3.11](14-windows-311-95-98.md) now accounts for pixel size when matching the desktop to the display.
+- Scorched Earth uses a 4:3 picture and mouse controls on supported Windows collections.
 
 ## Changes in RetroBoot 7.5.0
 
