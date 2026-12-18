@@ -981,12 +981,13 @@ class Hostd:
         family = m.family if m else None
         if disp.get("mode"):
             w, h = int(disp["mode"][0]), int(disp["mode"][1])
+            scale_family = dpolicy.WIN311_PROFILE if winpc.native_311(m) else family
             # The presenter reports the scale in effect; compute it for older presenters.
-            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"], family)
+            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"], scale_family)
             if dpolicy.presenter_pixel_scale(w, h, applied["display.pixel_scale"], family) != \
                     applied["display.pixel_scale"]:
                 # a 68k Mac's 512 x 384 at 2x: the presenter's grid stays 1x, the Mac's pixels are 2x
-                disp["scale"] = dpolicy.effective_scale(w, h, applied["display.pixel_scale"], family)
+                disp["scale"] = dpolicy.effective_scale(w, h, applied["display.pixel_scale"], scale_family)
             disp["guest_size"] = list(dpolicy.guest_geometry(disp, applied["display.guest_size"],
                                                              applied["display.pixel_scale"], family))
             # With the ATI Radeon Mac OS picks one of ATI's sizes (graphics.py): report the
@@ -997,7 +998,7 @@ class Hostd:
             elif sup.active and self.graphics.running == "ati-radeon" and surface:
                 disp["guest_size"] = list(surface)
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
-            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, family)
+            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, scale_family)
             note = winpc.resize_note(m) or schema.fixed_size_note(applied, (w, h), family=family)
             if note:
                 disp["note"] = note
@@ -1013,7 +1014,9 @@ class Hostd:
             # surface describes what is on screen, even when resize is deferred.
             disp["target_size"] = None if winpc.resize_note(m) else disp.get("guest_size")
             if winpc.native_311(m):
-                disp["target_size"] = list(dpolicy.win311_geometry(disp, applied.get("display.win311_size", "auto")))
+                desired = self.settings.desired
+                disp["target_size"] = list(dpolicy.win311_geometry(
+                    disp, desired.get("display.win311_size", "auto"), desired["display.pixel_scale"]))
             disp["guest_size"] = list(sup.guest_surface) if sup.active and sup.guest_surface else None
         disp["scaling"] = applied["display.scaling"]
         if family == "winpc":

@@ -129,7 +129,8 @@ def native_311(machine: "Machine | None") -> bool:
 
 def boot_311(machine: "Machine", display: dict | None, settings: dict) -> tuple[int, int]:
     """Retry an unobserved desktop at VGA, without rewriting the user's choice."""
-    size = win311_geometry(display, settings.get("display.win311_size", "auto"))
+    size = win311_geometry(display, settings.get("display.win311_size", "auto"),
+                           settings.get("display.pixel_scale", "auto"))
     if machine.state().get("win311_pending") == list(size):
         return 640, 480
     return size

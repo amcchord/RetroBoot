@@ -350,6 +350,10 @@ class Setting:
                 d["help"] = "Play Windows sound through this computer."
             elif self.key == "audio.output":
                 d["help"] = "Change the sound output for Windows on its next start."
+            elif self.key == "display.pixel_scale" and ctx.win311_native:
+                d["apply"] = apply_policy(self.key, ctx.values or {}, True)
+                d["help"] = ("With Match display, restart Windows to change the desktop size. "
+                             "For a fixed desktop, Sharp uses the selected scale when it fits.")
             elif self.key == "display.scaling":
                 d["help"] = "Scale the Windows screen using whole pixels or smooth scaling."
             elif self.key == "display.winpc_3d" and (ctx.machine_guest_os or {}).get(
@@ -498,7 +502,7 @@ class Setting:
                 raise ValueError("Choose Automatic, 1×, 2×, 3× or 4×.")
             mode = ctx.display_mode if ctx is not None else None
             if value != "auto" and mode:
-                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value), display_family(ctx))
+                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value), pixel_scale_family(ctx))
                 if reason:
                     raise ValueError(f"{value}× isn't available on this display. {reason}")
             return value
@@ -718,6 +722,17 @@ def display_family(ctx: "ValidationContext | None") -> str | None:
     return None
 
 
+def apply_policy(key: str, values: dict, win311_native: bool = False) -> str:
+    """Win16 reads a new desktop size only at startup. Fixed desktops still zoom live."""
+    if key == "display.pixel_scale" and win311_native and values.get("display.win311_size", "auto") == "auto":
+        return GUEST_RESTART
+    return BY_KEY[key].apply
+
+
+def pixel_scale_family(ctx: "ValidationContext | None") -> str | None:
+    return dpolicy.WIN311_PROFILE if ctx and ctx.win311_native else display_family(ctx)
+
+
 def pixel_scale_label(value: str, mode: tuple[int, int] | None, family: str | None = None) -> str:
     if value == "auto":
         if not mode:
@@ -735,14 +750,16 @@ def pixel_scale_label(value: str, mode: tuple[int, int] | None, family: str | No
     if gw < lo[0] or gh < lo[1]:
         nw, nh = dpolicy.needed_display(mode[0], mode[1], s, family)
         return f"{s}× — needs a larger display ({nw} × {nh})"
-    return f"{s}× — Mac screen too large"
+    return f"{s}× — Windows desktop too large" if family == dpolicy.WIN311_PROFILE else f"{s}× — Mac screen too large"
 
 
 def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     """Dynamic choices: the resulting Mac resolution for each pixel size on the
     current display; sizes the display can't use are disabled with a reason."""
     mode = ctx.display_mode if ctx is not None else None
-    family = display_family(ctx)
+    family = pixel_scale_family(ctx)
+    win16 = family == dpolicy.WIN311_PROFILE
+    fixed = win16 and (ctx.values or {}).get("display.win311_size", "auto") != "auto"
     out = []
     for v in PIXEL_SCALES:
         c: dict[str, Any] = {"value": v, "label": pixel_scale_label(v, mode, family)}
@@ -755,11 +772,14 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
             c["help"] = "Use the main display for OS X. A saved resolution in Displays can take precedence."
             out.append(c)
             continue
-        if family == "winpc":
+        if family == "winpc" or fixed:
             # The desktop driver or a full-screen game can choose another resolution.
             c["label"] = "Automatic" if v == "auto" else f"{v}×"
         if v == "auto":
-            c["help"] = ("Choose a scale for this display." if family == "winpc"
+            if win16 and mode and not fixed:
+                gw, gh = dpolicy.win311_geometry({"mode": mode}, "auto")
+                c["label"] = f"Automatic ({dpolicy.effective_scale(*mode, v, family)}× — {gw} × {gh})"
+            c["help"] = ("Choose a scale for this display." if family == "winpc" or win16
                          else "The largest pixels that keep the Mac screen at least 720 × 540.")
         elif mode:
             s = int(v)
@@ -1033,7 +1053,7 @@ SETTINGS: tuple[Setting, ...] = (
        choice_labels={v: "Match display" if v == "auto" else v.replace("x", " × ")
                       for v in dpolicy.WIN311_SIZES},
        apply=GUEST_RESTART, group="display", label="Windows 3.11 desktop", families=WINPC_ONLY,
-       help="Restart Windows to change the desktop size. Match display uses the monitor at startup. "
+       help="Restart Windows to change the desktop size. Match display divides the monitor size by the pixel scale. "
             "Choose 640 × 480 for recovery."),
     _s(key="display.guest_size", type="enum", default="auto", choices=GUEST_SIZES,
        choice_labels={"auto": "Best for this display"},

@@ -49,6 +49,7 @@ WINPC_MAX = (2560, 1600)
 PIXEL_SCALES = (1, 2, 3, 4)
 
 # Win16 uses its own restart-only choice. Never feed these modes to RBDISP9X.
+WIN311_PROFILE = "win311"
 WIN311_SIZES = (
     "auto", "640x480", "800x600", "1024x768", "1152x870", "1280x720", "1280x800",
     "1280x1024", "1360x768", "1440x900", "1600x900", "1600x1200", "1680x1050",
@@ -98,7 +99,7 @@ def osx_target(machine, display: dict | None, settings: dict) -> tuple[int, int]
     return osx_auto_size(int(mode[0]), int(mode[1]))
 
 
-def win311_geometry(display: dict | None, choice: str) -> tuple[int, int]:
+def win311_geometry(display: dict | None, choice: str, pixel_scale="auto") -> tuple[int, int]:
     """A fixed desktop is independent of the monitor, even after rotation."""
     if choice not in WIN311_SIZES:
         return GUEST_MIN
@@ -109,10 +110,11 @@ def win311_geometry(display: dict | None, choice: str) -> tuple[int, int]:
     if not mode:
         return 800, 600
     w, h = int(mode[0]), int(mode[1])
-    # DISPI masks the low three bits of X. Choose the smallest divisor
-    # that fits video memory and the input/surface limits, preserving shape.
-    scale = max(1, (max(w, h) + 3839) // 3840, (min(w, h) + 2159) // 2160)
-    return max(640, (w // scale) & ~7), max(480, h // scale)
+    # The Win16 driver reads the mailbox only once. Keep the requested pixel
+    # grid, DISPI's eight-pixel pitch and the driver's orientation limits.
+    scale = effective_scale(w, h, pixel_scale, WIN311_PROFILE)
+    scale = max(scale, (max(w, h) + 3839) // 3840, (min(w, h) + 2159) // 2160)
+    return auto_guest_size(w, h, scale, WIN311_PROFILE)
 
 
 def portrait(width: int, height: int) -> bool:
@@ -125,6 +127,8 @@ def is_68k(family: str | None) -> bool:
 
 def guest_limits(width: int, height: int, family: str | None = None) -> tuple[tuple[int, int], tuple[int, int]]:
     """(min, max) Mac screen for a display of this orientation (and startup Mac family)."""
+    if family == WIN311_PROFILE:
+        return ((640, 640), GUEST_PMAX) if portrait(width, height) else (GUEST_MIN, GUEST_MAX)
     if family == "winpc":
         return ((640, 640), WINPC_MAX[::-1]) if portrait(width, height) else (GUEST_MIN, WINPC_MAX)
     if portrait(width, height):
@@ -180,7 +184,7 @@ def effective_scale(width: int, height: int, pixel_scale="auto", family: str | N
     req = requested_scale(pixel_scale)
     if not req:
         req = suggested_scale(width, height)
-        if family != "winpc" or req > PIXEL_SCALES[-1]:
+        if family not in ("winpc", WIN311_PROFILE) or req > PIXEL_SCALES[-1]:
             return req
     for s in list(range(req, 0, -1)) + list(range(req + 1, PIXEL_SCALES[-1] + 1)):
         if pixel_scale_valid(width, height, s, family):
@@ -229,7 +233,7 @@ def unavailable_reason(width: int, height: int, s: int, family: str | None = Non
         nw, nh = needed_display(width, height, s, family)
         return f"{s}× needs a display of at least {nw} × {nh}; this display is {width} × {height}."
     if gw > hi[0] or gh > hi[1]:
-        if family == "winpc":
+        if family in ("winpc", WIN311_PROFILE):
             return f"{s}× would exceed the Windows desktop limit of {hi[0]} × {hi[1]}."
         return (f"{s}× would make the Mac screen {gw} × {gh}; RetroBoot supports up to "
                 f"{hi[0]} × {hi[1]}.")

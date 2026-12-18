@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from ..guest_words import guest_name, startup_machine
 from ..battery import SHUTDOWN_SETTING, host_has_battery
 from .. import __version__, catalogs as _catalogs, hostinfo, schema
-from ..display import M68K_FAMILIES, SIZE_68K, osx_target
+from ..display import M68K_FAMILIES, SIZE_68K, osx_target, win311_geometry
 from ..catalog import download_of
 from ..jobs import Busy, FAILED, Job, SUCCEEDED
 from ..machines import (BLANK_SIZES_GB, COMPACT_68K, FAMILY_LABELS, OLDWORLD_PPC, POWERMAC, QUADRA800,
@@ -2886,9 +2886,12 @@ class DisplaySound(Screen):
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
         # screen it gives on this display; sizes the display can't use are dimmed, and the
         # note under them says why).
-        choices = schema.pixel_scale_choices(schema.ValidationContext(display_mode=mode, display_family=family))
+        scale_ctx = schema.ValidationContext(display_mode=mode, display_family=family, values=v,
+                                             win311_native=winpc.native_311(pc))
+        choices = schema.pixel_scale_choices(scale_ctx)
+        match = scale_ctx.win311_native and v.get("display.win311_size", "auto") == "auto"
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
-                        (f"  {c['size'][0]} × {c['size'][1]}" if not windows and c.get("size") and not c.get("disabled") else ""),
+                        (f"  {c['size'][0]} × {c['size'][1]}" if (not windows or match) and c.get("size") and not c.get("disabled") else ""),
                         disabled=bool(c.get("disabled"))) for c in choices]
         auto = next((c["label"] for c in choices if c["value"] == "auto"), "")
         note = schema.fixed_size_note(v, mode, family=family) or (
@@ -2901,7 +2904,11 @@ class DisplaySound(Screen):
         if windows:
             surface = getattr(app.supervisor, "guest_surface", None) if app.supervisor.active else None
             note = f"Windows is using {surface[0]} × {surface[1]}." if surface else None
-        why = schema.pixel_scale_reason(mode, family)
+            if scale_ctx.win311_native:
+                target = win311_geometry({"mode": mode}, v.get("display.win311_size", "auto"), v["display.pixel_scale"])
+                if not surface or tuple(surface) != target:
+                    note = (f"Now {surface[0]} × {surface[1]}. " if surface else "") + f"Next start {target[0]} × {target[1]}."
+        why = schema.pixel_scale_reason(mode, schema.pixel_scale_family(scale_ctx))
         pixel = ui.group("Pixel Size", [
             ui.columns(dict(ui.radio("display.scaling", "", [("integer", "Sharp"), ("fit", "Smooth")], v["display.scaling"]),
                             width=84),
@@ -3152,11 +3159,13 @@ class DisplaySound(Screen):
                               ui.at(tabs, 89, 10)], 76, rule="bottom")]
         items += {"monitor": self._monitor_page, "sound": self._sound_page, "screens": self._screens_page,
                   "keyboard": self._keyboard_page, "pi-display": self._pi_display_page}[self.page](v, caps)
-        pending = app.settings.pending_by_policy()[schema.GUEST_RESTART]
+        from .. import winpc
+        native311 = winpc.native_311(app.machines.get(app.settings.applied.get("machine.active")))
+        pending = app.settings.pending_by_policy(win311_native=native311)[schema.GUEST_RESTART]
         # restart-class changes made in this window (3D acceleration, sound) count too, so
         # "Apply and Restart" is offered as soon as one is ticked
         pending = pending or [k for k, val in v.items() if k in schema.BY_KEY and
-                              schema.BY_KEY[k].apply == schema.GUEST_RESTART and val != app.settings.desired.get(k)]
+                              schema.apply_policy(k, v, native311) == schema.GUEST_RESTART and val != app.settings.desired.get(k)]
         noun = _guest_noun(app)
         if self.notice and not self.error:
             items.append(ui.text(self.notice + (f" Some take effect when {noun} restarts."

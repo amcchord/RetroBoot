@@ -254,10 +254,10 @@ class SettingsService:
     def pending_keys(self) -> list[str]:
         return sorted(k for k in self.desired if self.desired[k] != self.applied.get(k))
 
-    def pending_by_policy(self) -> dict[str, list[str]]:
+    def pending_by_policy(self, *, win311_native: bool = False) -> dict[str, list[str]]:
         out: dict[str, list[str]] = {schema.LIVE: [], schema.GUEST_RESTART: [], schema.HOST_REBOOT: []}
         for k in self.pending_keys():
-            out[schema.BY_KEY[k].apply].append(k)
+            out[schema.apply_policy(k, self.desired, win311_native)].append(k)
         return out
 
     def _changed(self, what: str) -> None:
@@ -396,7 +396,7 @@ class SettingsService:
             "applied": self.applied,
             "applied_revision": self.state["applied_revision"],
             "pending": self.pending_keys(),
-            "pending_by_policy": self.pending_by_policy(),
+            "pending_by_policy": self.pending_by_policy(win311_native=bool(ctx and ctx.win311_native)),
             "pending_confirm": pc_public,
             "known_good_revision": kg["revision"] if kg else None,
             "known_good": kg,
