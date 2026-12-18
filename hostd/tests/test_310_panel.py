@@ -96,7 +96,7 @@ class _MemSettings:
         self.applied.update(changes)
         self.revision += 1
 
-    def pending_by_policy(self):
+    def pending_by_policy(self, *, win311_native=False):
         return {schema.LIVE: [], schema.GUEST_RESTART: [], schema.HOST_REBOOT: []}
 
     def pending_confirm_public(self):

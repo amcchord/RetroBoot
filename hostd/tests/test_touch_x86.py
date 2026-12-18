@@ -109,7 +109,7 @@ class TouchPanelAndWebTests(unittest.TestCase):
         values = schema.defaults()
         app = SimpleNamespace(
             settings=SimpleNamespace(desired=dict(values), applied=dict(values),
-                                     pending_by_policy=lambda: {schema.GUEST_RESTART: []}),
+                                     pending_by_policy=lambda *, win311_native=False: {schema.GUEST_RESTART: []}),
             rpi_display=SimpleNamespace(enabled=False, public=lambda: {"available": False}),
             speakers=None,
             capabilities=lambda: {"touch": touch_cap, "audio": True, "display_modes": True},

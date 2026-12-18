@@ -102,7 +102,7 @@ class FakeSettings:
         self.applied.update(self.desired)
         return {"applied": True}
 
-    def pending_by_policy(self) -> dict:
+    def pending_by_policy(self, *, win311_native=False) -> dict:
         return {schema.LIVE: set(), schema.GUEST_RESTART: set(), schema.HOST_REBOOT: set()}
 
 

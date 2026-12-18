@@ -89,7 +89,7 @@ def _make_panel_app(
         applied=dict(defaults),
         revision=1,
         pending_keys=lambda: [],
-        pending_by_policy=lambda: {schema.GUEST_RESTART: [], schema.HOST_REBOOT: [], schema.LIVE: []},
+        pending_by_policy=lambda *, win311_native=False: {schema.GUEST_RESTART: [], schema.HOST_REBOOT: [], schema.LIVE: []},
         patch=lambda rev, ch, ctx=None: ch,
     )
     machine = SimpleNamespace(
