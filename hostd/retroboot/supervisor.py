@@ -617,6 +617,12 @@ class Supervisor:
                     log_fields = {("machine_name" if k == "name" else k): v for k, v in recovery.items()}
                     self.log.event("corrupt_disk_recovery", **log_fields)
                     return {"corrupt_disk_recovery": recovery}
+            if not no_system and machine.state().get("clean", True):
+                from . import winpc_scorch
+                try:
+                    await winpc_scorch.prepare(machine, getattr(self.cfg, "run_as_user", None))
+                except (OSError, ValueError, KeyError, asyncio.TimeoutError) as exc:
+                    self.log.event("scorch_setup_skipped", machine=machine.id, error=type(exc).__name__)
             await self.app.ensure_guest_isolation()
             return None
         if getattr(machine, "pippin", False) or getattr(machine, "compact68k", False) or getattr(machine, "oldworld", False):
