@@ -91,7 +91,7 @@ def needs_cd_text(name: str, blank: bool, osx: bool = False, winpc: bool = False
 CONTENT_HISTORY = 5     # first-content times kept per machine (state.json "content_s")
 
 
-def content_deadline(history, cap: float, factor: float, floor: float) -> float:
+def content_deadline(history, cap: float, factor: float, floor: float, *, win311_boot: bool = False) -> float:
     """Seconds to wait for genuine guest content (the Mac OS gray) before a retry.
 
     A cold boot shows the gray after a nearly constant time on a given host
@@ -105,6 +105,10 @@ def content_deadline(history, cap: float, factor: float, floor: float) -> float:
                   if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v < cap)
     if not vals:
         return cap
+    # The Win16 TCG BIOS memory test can exceed a deadline learned at a
+    # smaller display mode under heavy redraw. Keep the configured cap.
+    if win311_boot:
+        floor = max(floor, 45.0)
     n = len(vals)
     median = vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2
     return round(min(cap, max(floor, factor * median, 2 * vals[-1])), 1)
@@ -1408,9 +1412,6 @@ class Supervisor:
         before = machine.state()
         self.launch_clean = (bool(before.get("clean", True)), before.get("dirty_since"))
         self.paused_before_content = False
-        self.content_deadline = content_deadline(
-            before.get("content_s"), self.cfg.guest_content_timeout, self.cfg.guest_content_factor,
-            self.cfg.guest_content_floor)
         self.launch_disk = None if pippin_m else disk_stamp(machine.disk)   # after prep and the AirPort hook wrote it
         trial = {}
         win311_size = None
@@ -1420,6 +1421,9 @@ class Supervisor:
             if win311_size == (640, 480) and before.get("win311_pending"):
                 self.log.event("win311_vga_recovery", previous=before["win311_pending"])
             trial["win311_pending"] = list(win311_size) if win311_size != (640, 480) else None
+        self.content_deadline = content_deadline(
+            before.get("content_s"), self.cfg.guest_content_timeout, self.cfg.guest_content_factor,
+            self.cfg.guest_content_floor, win311_boot=win311_size is not None)
         machine.set_state(clean=False, dirty_since=wall(), running_session=session, **trial)
         self.machine = machine
         self.session = session
@@ -1719,6 +1723,9 @@ class Supervisor:
         eid = await self.app.diagnostics.capture_evidence(
             "no_guest_content", f"no genuine guest content within {self.content_deadline:.0f} s",
             {"attempt": self.attempts, "deadline_s": self.content_deadline})
+        # Capturing evidence yields to the presenter and the session monitor.
+        if session != self.session or self.content_seen or self.state != STARTING:
+            return
         self.log.event("guest_content_timeout", session=session, attempt=self.attempts, evidence=eid,
                        deadline_s=self.content_deadline)
         self.app.startup.on_failed()
@@ -2104,6 +2111,10 @@ class Supervisor:
                 # before the gray): the disk is as it was, so is its clean state.
                 was_clean, dirty_since = self.launch_clean
                 fields.update(clean=was_clean, dirty_since=None if was_clean else dirty_since)
+                # A retry while still in BIOS text mode has not tested the
+                # Win16 driver. Preserve VGA recovery after any actual trial.
+                if self.intent == "retry" and self.guest_surface == [720, 400] and winpc.native_311(self.machine):
+                    fields["win311_pending"] = None
                 self.log.event("disk_untouched", session=session, reason=reason, clean=was_clean)
             self.machine.set_state(**fields)
         intent = self.intent
