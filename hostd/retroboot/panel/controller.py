@@ -3651,6 +3651,8 @@ class MacOptions(Screen):
             )
         self.ram = str(raw_ram)
         self.graphics = str(cur.get("graphics") or self.app.settings.desired.get("display.graphics", "standard"))
+        if self.graphics == "vga":
+            self.graphics = "standard"
         self.g5_cpus = str(cur.get("g5_cpus") or self.app.settings.desired.get("machine.g5_cpus", 2))
         self.g5_ram_mb = str(cur.get("g5_ram_mb") or self.app.settings.desired.get("machine.g5_ram_mb", 2048))
         self.g5_graphics = str(cur.get("g5_graphics") or self.app.settings.desired.get("display.g5_graphics", "ati-radeon9800"))

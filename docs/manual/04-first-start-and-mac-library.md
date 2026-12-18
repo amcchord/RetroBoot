@@ -23,6 +23,8 @@ Press **Tab** or **Shift+Tab** to move between controls. Use arrows to change a 
 - **Classic Windows PC** opens the [Windows setup screens](14-windows-311-95-98.md). Read the software notice before choosing an edition. [Windows 3.11 Mega Deluxe](14-windows-311-95-98.md#windows-311-mega-deluxe-v3) opens a group of activities for children. Windows 98 SE Deluxe v7 includes [Windows games](14-windows-311-95-98.md#windows-98-game-folders). For the same games in **Kids**, choose [Mega Deluxe for kids](14-windows-311-95-98.md#windows-98-se-mega-deluxe-for-kids). The Power Mac G5 Radeon ROM is incompatible with Windows.
 - **Apple / Bandai Pippin** opens [Pippin setup](13-apple-bandai-pippin.md) for the startup ROM, controllers, games and console settings.
 
+On its first start, a new Mac OS 9 download uses **ATI Radeon** if the computer supports 3D acceleration and the disk has ATI’s drivers. Otherwise it uses **Standard VGA**. You can change the card in **Startup Disk → Options…**.
+
 For Mac OS X 10.4 Tiger on a compatible PC, review **Power Mac Hardware & Graphics**. The G5 and Radeon option may require an additional ROM. Follow the prompts for software you have the right to use. Standard VGA is also available.
 
 <img src="../images/manual/oobe-g5-tiger.png" width="540" alt="Power Mac hardware and graphics options for Tiger">

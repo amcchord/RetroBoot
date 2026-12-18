@@ -20,6 +20,8 @@ If setup lists several startup disks, highlight the one you want. Choose **Start
 
 If the catalog fails, use **Network…** and **Try Again**. After **Stop Download**, select the same edition and choose **Resume** when available. Wait for verification and disk preparation to finish before starting the system.
 
+New Mac OS 9 downloads start with **ATI Radeon** when the computer and disk support it. To use Standard VGA, clear **3D acceleration (ATI Radeon)** in **Display & Sound → Monitor** and restart Mac OS.
+
 For Mac OS X, leave pixel size on **Automatic** to request 1× where supported. After a download or import, check the actual size in **System Preferences → Displays**. [Mac OS X startup resolution](../manual/06-display-and-3d-graphics.md#mac-os-x-startup-resolution)
 
 ## What RetroBoot does to a new Mac disk

@@ -34,7 +34,7 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 from . import sparsetar
-from .machines import (ALL_OSX_PROFILES, COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_PROFILES,
+from .machines import (ALL_OSX_PROFILES, CLASSIC, COMPACT_68K, OLDWORLD_PPC, OSX_CATALOG_FAMILY, OSX_PROFILES,
                        OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC, POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE,
                        TEMPLATE_FAMILIES, WINPC, WIN_OS_CHOICES, MachineError, MachineRegistry, direct_framebuffer,
                        family_fields, family_of_template, guest_os_of_template, unique_machine_id, validate_meta)
@@ -708,6 +708,12 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                 "template": template, "files": info["files"], **family_fields(template)}
         if profile in ALL_OSX_PROFILES and os_build is not None:
             meta["os_build"] = os_build
+        # Both installer and online imports pass here. Only a newly installed
+        # Mac gets a default. An existing Standard selection may be intentional.
+        if (family == POWERMAC and profile == CLASSIC
+                and re.fullmatch(r"(?:Mac OS\s+)?9(?:\.\d+){0,2}", str(os_version).strip(), re.I)
+                and not (template.get("recommendedSettings") or {}).get("graphics")):
+            meta["graphics"] = {"auto_radeon": True}
         try:
             validate_meta(meta, mid)
         except MachineError as exc:
