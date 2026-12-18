@@ -42,7 +42,7 @@ On x86 PCs running Windows, RetroBoot checks the guest screen every 4 ms while y
 
 On Windows 95 and 98, RetroBoot limits desktop requests to **2560 × 1600** in landscape and **1600 × 2560** in portrait. A stored **1×** setting on a 3840 × 2160 monitor uses **2×** for a 1920 × 1080 desktop. **Automatic** uses **4×** for a 960 × 540 desktop. These limits prevent crashes when Windows changes resolution. They leave the monitor resolution unchanged.
 
-On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. Scaling and monitor adjustments can be made while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
+On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. With **Match display**, **Pixel Size** sets the desktop resolution at startup. Restart Windows after changing it. With a fixed size, Pixel Size changes how the desktop is drawn while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
 
 On laptops with a supported backlight, open **Display & Input → Current Display** in a paired browser. **Built-in display brightness** affects only the built-in screen. Some panels round the percentage to the nearest available level.
 

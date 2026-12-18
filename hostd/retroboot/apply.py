@@ -63,6 +63,7 @@ class ApplyEngine:
     def display_depends_on_mode(self) -> bool:
         machine = self._display_machine()
         return (dpolicy.is_68k(getattr(machine, "family", None))
+                or winpc.native_311(machine)
                 or dpolicy.osx_target(machine, None, self.settings.applied) is not None)
 
     def display_config(self) -> dict:
@@ -88,7 +89,7 @@ class ApplyEngine:
         # the startup mailbox intact until its display driver reads it.
         boot_only = winpc.native_311(machine)
         if boot_only:
-            gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"))
+            gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"), a["display.pixel_scale"])
         return {**({"win311_boot": True} if boot_only else {}),
                 **({"osx_auto": True} if osx else {}),
                 "scaling": a["display.scaling"],
@@ -284,8 +285,10 @@ class ApplyEngine:
             await self.push_set_config()
             await self.push_display()       # a 68k Mac's screen can be 512 x 384 (display.py)
             await self.update_boot_display(why="startup disk")
-        elif "display.win311_size" in keys:
+        elif "display.win311_size" in keys or "display.pixel_scale" in keys:
             await self.push_display()
+            if "display.pixel_scale" in keys:
+                await self.update_boot_display()
         if "system.timezone" in keys:
             await self.apply_timezone()
         if "display.graphics" in keys and getattr(self.app, "graphics", None) is not None \
@@ -304,7 +307,7 @@ class ApplyEngine:
         Restart, Recovery's Restart, a relaunch. Apply and Restart has already applied
         them. A startup Mac that was removed meanwhile is not applied (the current one
         starts)."""
-        keys = self.settings.pending_by_policy()[schema.GUEST_RESTART]
+        keys = self.settings.pending_by_policy(win311_native=winpc.native_311(self._display_machine()))[schema.GUEST_RESTART]
         if "machine.active" in keys and self.app.machines.get(self.settings.desired.get("machine.active")) is None:
             keys = [k for k in keys if k != "machine.active"]
         if not keys:
@@ -331,7 +334,7 @@ class ApplyEngine:
     # -- apply ---------------------------------------------------------------------
     async def apply(self, revision, restart: bool, job: Job | None, origin: str = "web") -> dict:
         self.settings.check_revision(revision)
-        pending = self.settings.pending_by_policy()
+        pending = self.settings.pending_by_policy(win311_native=winpc.native_311(self._display_machine()))
         live = pending[schema.LIVE]
         restart_keys = pending[schema.GUEST_RESTART]
         result: dict = {"revision": self.settings.revision, "applied": [], "pending_restart": [],

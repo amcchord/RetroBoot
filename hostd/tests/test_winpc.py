@@ -1467,6 +1467,27 @@ class WinpcBackendTests(unittest.TestCase):
             service.mark_applied([key])
             self.assertEqual(reload_settings().applied[key], "1920x1080")
 
+    def test_win311_pixel_size_restart_policy(self):
+        from retroboot.settings import SettingsService, SettingsStore
+        td, root = helpers.scratch()
+        key = "display.pixel_scale"
+        with td:
+            store = SettingsStore(root / "settings.json", root / "known-good.json")
+            store.load()
+            service = SettingsService(store)
+            ctx = schema.ValidationContext(display_family="winpc", display_mode=(3840, 2160),
+                                           win311_native=True, values=service.desired)
+            service.patch(service.revision, {key: "1"}, ctx)
+            defs = {d["key"]: d for d in schema.describe(ctx)}
+            self.assertEqual(defs[key]["apply"], schema.GUEST_RESTART)
+            self.assertEqual(service.snapshot(ctx)["pending_by_policy"][schema.GUEST_RESTART], [key])
+            self.assertEqual(service.pending_by_policy()[schema.LIVE], [key])  # Win9x or legacy Win16
+            choices = {c["value"]: c for c in schema.pixel_scale_choices(ctx)}
+            self.assertIn("960 × 540", choices["auto"]["label"])
+            self.assertFalse(choices["1"].get("disabled"))
+            service.patch(service.revision, {"display.win311_size": "800x600"}, ctx)
+            self.assertEqual(service.pending_by_policy(win311_native=True)[schema.LIVE], [key])
+
     def test_win311_boot_only_driver(self):
         from retroboot import catalog, display
         from retroboot.apply import ApplyEngine
@@ -1496,7 +1517,7 @@ class WinpcBackendTests(unittest.TestCase):
             self.assertEqual(defs[key]["apply"], schema.GUEST_RESTART)
             for choice in display.WIN311_SIZES:
                 settings.update(schema.validate_changes(settings, {key: choice}, ctx))
-                w, h = (3840, 2160) if choice == "auto" else schema.parse_size(choice)
+                w, h = (960, 540) if choice == "auto" else schema.parse_size(choice)
                 argv = build_argv(m, settings, paths, mode, LaunchOptions())
                 self.assertIn("VGA.vgamem_mb=32", argv)
                 self.assertIn(f"rb-display,id=rbdisp,width={w},height={h}", argv)
@@ -1506,13 +1527,22 @@ class WinpcBackendTests(unittest.TestCase):
             with self.assertRaises(schema.ValidationError):
                 schema.validate_changes(settings, {key: "1921x1080"}, ctx)
             settings[key] = "auto"
-            m.set_state(win311_pending=[3840, 2160])
+            m.set_state(win311_pending=[960, 540])
             self.assertIn("rb-display,id=rbdisp,width=640,height=480",
                           build_argv(m, settings, paths, mode, LaunchOptions()))
             self.assertEqual(winpc.boot_311(m, {"mode": [1366, 768]}, settings), (1360, 768))
             self.assertEqual(winpc.boot_311(m, {"mode": [1000, 731]}, settings), (1000, 731))
             m.set_state(win311_pending=None)
-            self.assertEqual(winpc.boot_311(m, {"mode": [7680, 4320]}, settings), (3840, 2160))
+            self.assertEqual(winpc.boot_311(m, {"mode": [7680, 4320]}, settings), (960, 540))
+            for scale, size in (("1", (3840, 2160)), ("2", (1920, 1080)), ("3", (1280, 720)), ("4", (960, 540))):
+                settings["display.pixel_scale"] = scale
+                self.assertEqual(winpc.boot_311(m, mode, settings), size)
+                self.assertEqual(ApplyEngine(app).display_config()["guest_size"], list(size))
+            settings["display.pixel_scale"] = "2"
+            self.assertEqual(winpc.boot_311(m, {"mode": [1080, 1920]}, settings), (1080, 1920))
+            self.assertEqual(winpc.boot_311(m, {"mode": [1920, 1080]}, settings), (960, 540))
+            settings[key] = "800x600"
+            self.assertEqual(winpc.boot_311(m, mode, settings), (800, 600))
 
     def test_winpc_vgamem_and_rb_display_device(self):
         td, root = helpers.scratch()
