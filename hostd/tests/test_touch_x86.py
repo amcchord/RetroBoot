@@ -108,6 +108,7 @@ class TouchPanelAndWebTests(unittest.TestCase):
     def _make_panel_screen(self, *, touch_cap: bool, touch_devices: list[dict]):
         values = schema.defaults()
         app = SimpleNamespace(
+            machines={},
             settings=SimpleNamespace(desired=dict(values), applied=dict(values),
                                      pending_by_policy=lambda *, win311_native=False: {schema.GUEST_RESTART: []}),
             rpi_display=SimpleNamespace(enabled=False, public=lambda: {"available": False}),
