@@ -55,7 +55,7 @@ assets in its source repository or redistributable public artifacts.
 ## Optional Windows guest downloads
 
 Windows 3.11 Base v2 and later, Deluxe v3 and later and Mega Deluxe v3 include a modified WINVBE 1.3 display
-driver. The [corresponding source](https://github.com/amcchord/RetroBoot/releases/download/v7.5.0/RetroBoot-WINVBE-7.3.0-source.zip)
+driver. The [corresponding source](https://github.com/amcchord/RetroBoot/releases/download/v7.5.1/RetroBoot-WINVBE-7.3.0-source.zip)
 includes the GPLv3 license, the x86emu notice and the build scripts.
 See the [driver build instructions](../apps/windows/win311/README.md).
 The Windows installations and applications require separate licenses.
