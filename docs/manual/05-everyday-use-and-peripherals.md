@@ -321,7 +321,7 @@ If your laptop reports 0% while it still has charge, connect the power adapter b
 2. Clear **Shut down automatically when the battery is critically low**. Choose **Save** on the laptop or **Apply → Apply Anyway** in the browser.
 3. Check **Overview** for the laptop's reported charge. The setting applies immediately, survives restarts and covers every startup disk.
 
-RetroBoot still warns you when the gauge reads low. It skips automatic shutdown and forced power-off for low charge. A system that receives battery updates sees at least **20%** and still detects the power adapter. For example, a reading of 7% appears as 20% in the guest and 7% in RetroBoot. A reading of 55% stays at 55%.
+If the shutdown notice is opening when you disable automatic shutdown, RetroBoot closes it. RetroBoot still warns you when the gauge reads low. It skips automatic shutdown and forced power-off for low charge. A system that receives battery updates sees at least **20%** and still detects the power adapter. For example, a reading of 7% appears as 20% in the guest and 7% in RetroBoot. A reading of 55% stays at 55%.
 
 **The battery can run out while the guest shows 20%.** Save often and keep the adapter connected. Check the box again to restore automatic shutdown and normal readings. A shutdown already underway inside the guest can still finish.
 

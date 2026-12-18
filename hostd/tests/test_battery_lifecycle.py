@@ -74,6 +74,15 @@ class BridgeAfterRestart(PMUBase):
         await self.until_event("finder_detected")
         await helpers.wait_for(lambda: self.app.battery.writer is not None, 5, what="bridge")
         key = "system.battery_shutdown"
+        # Make the setting change land between screen creation and the
+        # presenter's acknowledgement, even on a fast test machine.
+        original = self.app.panel.message
+        async def slow_notice(*args, **kwargs):
+            alert = await original(*args, **kwargs)
+            if kwargs.get("button") == "Shut Down":
+                await asyncio.sleep(0.12)
+            return alert
+        self.app.panel.message = slow_notice
         _w(self.bat / "capacity", 0)
         await self.until_event("battery_critical")
         await helpers.wait_for(lambda: self.app.panel.screen is not None, 2, what="critical notice")

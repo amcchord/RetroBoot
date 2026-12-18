@@ -348,6 +348,7 @@ class Laptop:
         self._task: asyncio.Task | None = None
         self._critical_task: asyncio.Task | None = None
         self._battery_notice = None
+        self._notice_lock = asyncio.Lock()
 
     # -- lifecycle ---------------------------------------------------------------------
     async def start(self) -> None:
@@ -522,10 +523,17 @@ class Laptop:
         self._critical_since = None
         self.battery_state = "ok"
         self.app.battery.send_battery(force=True)
-        panel = self.app.panel
-        notice, self._battery_notice = self._battery_notice, None
-        if notice is not None and panel.screen is notice:
-            await panel.close()
+        # panel.message exposes its screen before the presenter has finished
+        # showing it. Wait for registration before dismissing that notice.
+        async with self._notice_lock:
+            panel = self.app.panel
+            notice, self._battery_notice = self._battery_notice, None
+            if notice is not None and panel.screen is notice:
+                await panel.close()
+
+    async def _show_notice(self, *args, **kwargs) -> None:
+        async with self._notice_lock:
+            self._battery_notice = await self.app.panel.message(*args, **kwargs)
 
     def discharging(self) -> bool:
         bat = self.power.get("battery")
@@ -609,12 +617,12 @@ class Laptop:
             # With battery passthrough Mac OS shows its own reserve-power alert (battery.py).
             return
         if self.shutdown_enabled:
-            self._battery_notice = await panel.message(
+            await self._show_notice(
                 "caution", "Your battery is running low.",
                 f"{pct}% remains. Connect the power adapter, or save your work. "
                 "The system will shut down by itself before the battery runs out.")
         else:
-            self._battery_notice = await panel.message(
+            await self._show_notice(
                 "caution", f"The battery gauge reads {pct}%.",
                 "Automatic shutdown is off. Save your work or connect the power adapter.",
                 auto_seconds=8)
@@ -635,7 +643,7 @@ class Laptop:
             async def go():
                 await panel.close()
                 self._start_shutdown()
-            self._battery_notice = await panel.message(
+            await self._show_notice(
                 "caution", "The battery is almost empty.",
                 "The system will shut down now and RetroBoot will turn off.", then=go,
                 button="Shut Down", auto_seconds=8)
