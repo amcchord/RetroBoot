@@ -1488,6 +1488,54 @@ class WinpcBackendTests(unittest.TestCase):
             service.patch(service.revision, {"display.win311_size": "800x600"}, ctx)
             self.assertEqual(service.pending_by_policy(win311_native=True)[schema.LIVE], [key])
 
+    def test_win311_panel_and_web_restart_match_display(self):
+        from retroboot.panel.controller import DisplaySound
+
+        async def run():
+            td, root = helpers.scratch()
+            with td:
+                _make_x86_pkg(root, features=["rb-display-1"])
+                app = Hostd(Config(root=str(root), dev=True, allow_network_tools=False, guest_isolation=False))
+                app.paths.ensure()
+                app.store.load()
+                app.loop = asyncio.get_running_loop()
+                app.presenter.display = {"mode": [3840, 2160, 60]}
+                m = _make_win_machine(root, "vbe", "win311", size_mb=16)
+                m.update_meta(template=dict(m.meta["template"], win311Display="rb-vbe-1"))
+                app.settings.set_desired_and_applied({"machine.active": m.id}, app.validation_context())
+                app.supervisor.machine = m
+                app.supervisor.state = "running"
+                await app.supervisor.on_presenter_event({"event": "guest_surface", "size": [960, 540]})
+                key = "display.pixel_scale"
+                panel = DisplaySound(app.panel)
+                panel.values[key] = "2"
+                doc = panel.doc()
+                self.assertIn("Next start 1920 × 1080", json.dumps(doc, ensure_ascii=False))
+                self.assertFalse(next(b for b in _buttons(doc) if b.get("id") == "restart").get("disabled"))
+                ctx = app.validation_context()
+                self.assertTrue(ctx.win311_native)
+                app.settings.patch(app.settings.revision, {key: "2"}, ctx)
+                result = await app.apply_engine.apply(app.settings.revision, restart=False, job=None)
+                self.assertEqual(result["pending_restart"], [key])
+                self.assertEqual(app.apply_engine.display_config()["guest_size"], [960, 540])
+                display = (await app.status())["display"]
+                self.assertEqual(display["guest_size"], [960, 540])
+                self.assertEqual(display["target_size"], [1920, 1080])
+                app.supervisor.state = "stopped"
+                self.assertEqual(await app.apply_engine.apply_pending_restart("test"), [key])
+                self.assertEqual(app.apply_engine.pushed_display["pixel_scale"], 2)
+                self.assertEqual(app.apply_engine.pushed_display["guest_size"], [1920, 1080])
+                self.assertEqual(winpc.boot_311(m, app.presenter.display, app.settings.applied), (1920, 1080))
+                app.settings.set_desired_and_applied({"display.win311_size": "800x600"}, app.validation_context())
+                app.supervisor.state = "running"
+                app.settings.patch(app.settings.revision, {key: "3"}, app.validation_context())
+                result = await app.apply_engine.apply(app.settings.revision, restart=False, job=None)
+                self.assertEqual(result["pending_restart"], [])
+                self.assertEqual(app.apply_engine.pushed_display["pixel_scale"], 3)
+                self.assertEqual(app.apply_engine.pushed_display["guest_size"], [800, 600])
+
+        asyncio.run(run())
+
     def test_win311_boot_only_driver(self):
         from retroboot import catalog, display
         from retroboot.apply import ApplyEngine
