@@ -68,6 +68,8 @@ def _shortcut(profile: str, template: bytes) -> bytes:
     data[432] |= 4  # Clear “Suggest MS-DOS mode as necessary”.
     if profile == "95":
         data[431] |= 0x80  # Run in MS-DOS mode.
+    else:
+        data[99] |= 0x10  # Close the Windows 98 DOS window on exit.
     data[1] = -sum(data[2:369]) % 256
     return bytes(data)
 

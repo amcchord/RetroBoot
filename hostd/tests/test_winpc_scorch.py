@@ -62,6 +62,7 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(data), 967)
         self.assertEqual(sum(data[1:369]) % 256, 0)
         self.assertTrue(data[432] & 4)
+        self.assertTrue(data[99] & 0x10)
         self.assertTrue(data[36:].startswith(b"C:\\GAMES\\SCORCH\\RBSTART.BAT\0"))
         self.writes = 0
         await game._apply("98", self.fat)
