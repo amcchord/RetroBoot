@@ -41,10 +41,12 @@ On a Quadra 800 with one display, this source build can [save a running game and
 
 The [PC installer](docs/manual/01-system-requirements.md) works on 64-bit Intel and AMD computers, including Intel Macs. You’ll need a spare USB stick of at least 4 GB.
 
-**A fresh install erases the destination drive.** Back up your files first. If Windows uses BitLocker, save your recovery key before turning off Secure Boot. You can also [try RetroBoot in VirtualBox](docs/guide/installing.md#running-in-virtualbox).
+To try it without changing your internal disk, write the **PC ISO** to a spare USB stick, start from it and choose **Run from USB**. Use **Save Images to USB** to keep downloads for offline setup. [USB setup and space requirements](docs/manual/03-installation.md#use-the-installer-stick)
+
+**Writing the ISO erases the USB stick. Installing on another disk erases that disk.** Back up your files first. If Windows uses BitLocker, save your recovery key before turning off Secure Boot. You can also [try RetroBoot in VirtualBox](docs/guide/installing.md#running-in-virtualbox).
 
 1. [Download the PC or Intel Mac installer](https://mcchord.net/retroboot-downloads/#devices) and write it to the USB stick with balenaEtcher. If you use Rufus, choose **DD Image mode**.
-2. Boot from the USB stick with Secure Boot off. Choose the destination by model, size and serial number when shown. Connect to Wi-Fi or Ethernet for downloads.
+2. Boot from the USB stick with Secure Boot off. Choose **Wi-Fi…** at the welcome screen or connect Ethernet. To install on another disk, check its model, size and serial number before confirming.
 3. Choose **Clean Mac OS 9.2.2** for a smaller download, **Mega Deluxe** for Kid Pix and The Oregon Trail, or browse other systems. To choose later, use **Install RetroBoot Only…**. [Review the disk and finish setup](docs/guide/installing.md) before removing the stick.
 
 Using a Raspberry Pi or Gemini PDA? [Choose the download for your device](https://mcchord.net/retroboot-downloads/#devices). The available systems depend on your hardware.

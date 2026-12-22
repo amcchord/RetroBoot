@@ -1,5 +1,7 @@
 # Software Update
 
+**Run from USB** uses the version on the PC ISO. Software Update is unavailable in this mode. Keep your current stick and write the new ISO to a separate stick. Writing over the original erases your systems and files. [USB setup](../manual/03-installation.md#use-the-installer-stick)
+
 RetroBoot updates itself without erasing anything. Your Mac, its documents, your settings, Wi-Fi networks and paired browsers stay as they are. Mac OS keeps running while an update installs; at the end you choose **Restart to Update**, Mac OS shuts down the usual way, and the computer starts again with the new version: checkerboard, then Mac OS.
 
 If you use [Save States](../manual/05-everyday-use-and-peripherals.md#save-and-restore-a-game), save progress inside your game before updating. A different emulator build can prevent a state from loading. **Clean Update** erases saved states along with the machines.

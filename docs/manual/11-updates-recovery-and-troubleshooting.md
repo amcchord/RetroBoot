@@ -2,6 +2,8 @@
 
 # Chapter 11 — Updates, Recovery, and Troubleshooting
 
+**Run from USB** uses the version on the PC ISO. Software Update is unavailable in this mode. Keep your current stick and write the new ISO to a separate stick. Writing over the original erases your systems and files. [USB setup](../manual/03-installation.md#use-the-installer-stick)
+
 ### Windows disks
 
 Use RetroBoot 7.3.0 or later to import the current Windows disks. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
@@ -79,7 +81,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.5.1-product.rbu` (x86-64 PC), `retroboot-update-7.5.1-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.5.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.5.1-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.6.0-product.rbu` (x86-64 PC), `retroboot-update-7.6.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.6.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.6.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

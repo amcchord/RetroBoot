@@ -142,6 +142,12 @@ Because Mac OS paints its startup screen top-down, cutting immediately on the fi
 
 ---
 
+## Portable USB storage
+
+The directly flashed PC ISO keeps its boot files and read-only system image. When you confirm either USB option, RetroBoot adds an XFS partition named `RBUSB` after the three ISO partitions. **Save Images to USB** stores verified archives and their checksums. **Run from USB** adds persistent machines, settings and files, then enables startup from the same stick. Boot uses the partition on the stick that supplied the ISO. It does not install a boot loader on another disk or change the firmware boot order.
+
+The two-slot layout below applies to a separate disk installation. Portable USB mode runs the version of the ISO and has no second update slot.
+
 ## Disk Layout, A/B Root Slots & `RBDATA` Structure
 
 RetroBoot separates immutable OS slots from persistent user data so Software Updates can be written in the background while Mac OS keeps running, tested in a single trial boot, and rolled back automatically if anything goes wrong. (On **Raspberry Pi Zero 2 W**, the same dual-slot A/B `tryboot` lifecycle runs on a 4-partition MBR table—`p1` FAT32 boot, `p2` `RBROOT_A`, `p3` `RBROOT_B`, `p4` `RBDATA`—identified by filesystem labels and MBR `PARTUUID`s.)

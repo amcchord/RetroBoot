@@ -229,7 +229,7 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.5.1/audit/vm363-ship-welcome.png"),
+    ("installer-welcome.png", "7.6.0/audit/ship-welcome.png"),
 ]
 
 GROUP_A_FULL = [
@@ -389,8 +389,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.5.1-20261218T004504Z-f90c19c6"
-PREVIOUS_BUILD = "7.5.0-20261217T214002Z-5e2f2952"
+CURRENT_BUILD = "7.6.0-20261222T234707Z-278c49c8"
+PREVIOUS_BUILD = "7.5.1-20261218T004504Z-f90c19c6"
 
 
 def manual_update_status() -> dict:
@@ -1380,7 +1380,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             upd_panel.SoftwareUpdate._auto_check = orig_auto_check  # type: ignore[method-assign]
         su.scanning = False
         su_doc = su.doc()
-        request = upd_panel.ConfirmRestartUpdate(p, "7.5.1")
+        request = upd_panel.ConfirmRestartUpdate(p, "7.6.0")
         offer = {"guest": "Windows 3.11 for Workgroups Deluxe", "token": "sample"}
         blocked = upd_panel.UpdateBlocked(p, request, offer)
         force = upd_panel.UpdateBlocked(p, request, offer, confirming=True)
@@ -1498,6 +1498,13 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             hardware_doc = hardware.doc()
         disk_doc = installer.Destination(ip).doc()
         erase_doc = installer.EraseConfirm(ip).doc()
+        disk = ip.st.target
+        ip.st.disks = [dict(disk, mode=mode, key="usb#" + mode, model=label, device="Example USB",
+                            size_bytes=23 * 1024**3, usb_identity="example")
+                       for mode, label in (("portable", "Run from USB"), ("images", "Save Images to USB"))] + [disk]
+        ip.st.target = None
+        usb_doc = installer.Destination(ip).doc()
+        ip.st.target, ip.st.disks = disk, [disk]
         ps = ip.st.picker = picker.Picker(ip)
         ps.loading = asyncio.current_task()
         ps.status.update({k: {"state": "ready"} for k in ("catalog", "disc", "usb")})
@@ -1642,6 +1649,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             ("panel-diagnostics.png", diag_doc),
             ("installer-hardware.png", hardware_doc),
             ("installer-disk.png", disk_doc),
+            ("installer-usb.png", usb_doc),
             ("installer-erase.png", erase_doc),
             ("installer-macs.png", systems.doc()),
             ("installer-review.png", installer.ReadyToInstall(ip, systems).doc()),
@@ -1835,6 +1843,7 @@ def verify_all(include_windows: bool = True) -> None:
             "panel-diagnostics.png",
             "installer-hardware.png",
             "installer-disk.png",
+            "installer-usb.png",
             "installer-erase.png",
             "installer-review.png",
             "installer-macs.png",

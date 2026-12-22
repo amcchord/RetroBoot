@@ -1,6 +1,8 @@
-# Upgrade to RetroBoot 7.5.1
+# Upgrade to RetroBoot 7.6.0
 
-Use the version shown in Software Update or on the downloads portal. For a signed 7.5.1 bundle, match the platform and Product or Debug edition, then verify the file against the [7.5.1 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.5.1).
+**Run from USB** uses the version on the PC ISO. Software Update is unavailable in this mode. Keep your current stick and write the new ISO to a separate stick. Writing over the original erases your systems and files. [USB setup](../manual/03-installation.md#use-the-installer-stick)
+
+Use the version shown in Software Update or on the downloads portal. For a signed 7.6.0 bundle, match the platform and Product or Debug edition, then verify the file against the [7.6.0 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.6.0).
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -33,8 +35,8 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 
 ## x86 PC
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.5.1` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.5.1-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.6.0` matching your installed flavor (`Product` or `Debug`).
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.6.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -60,7 +62,7 @@ Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading fr
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.5.1-rpi-zero2w-product.img.xz` (or `retroboot-7.5.1-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.6.0-rpi-zero2w-product.img.xz` (or `retroboot-7.6.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -72,12 +74,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.5.1-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.6.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.5.1` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.5.1-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.6.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.6.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.5.1-gemini
+cd retroboot-7.6.0-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```
