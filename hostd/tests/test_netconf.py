@@ -283,6 +283,20 @@ class InstallerWifiTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(DUMMY, f.read_text(errors="replace"), str(f))
         self.assertNotIn(DUMMY, json.dumps(json.loads(self.state.read_text())["calls"]))
 
+    async def test_wifi_at_welcome_and_adapter_connected_late(self):
+        await self.doc("installer-welcome")
+        self.assertIn("wifi", self.buttons())
+        adapter = self.app.network
+        original = adapter.wifi_state
+        adapter.wifi_state = lambda: asyncio.sleep(0, result={"available": False})
+        self.fp.click("wifi")
+        await self.doc("wifi", "No adapter detected")
+        adapter.wifi_state = original
+        self.fp.click("scan")
+        await self.doc("wifi", "LabNet")
+        self.fp.click("cancel")
+        await self.doc("installer-welcome")
+
     async def test_join_on_screen_is_carried_to_the_installed_system(self):
         await self.doc("installer-welcome")
         self.fp.click("continue")

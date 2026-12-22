@@ -277,6 +277,53 @@ class PickerBase(unittest.IsolatedAsyncioTestCase):
 
 
 
+class USBInstallerTests(PickerBase):
+    embedded_macs = False
+
+    async def usb(self, mode):
+        disk = dict(path="/dev/sdb", model="Installer", size_bytes=24 * GiB, removable=True,
+                    transport="usb", is_boot_medium=True, eligible=False,
+                    usb_storage=dict(identity="iso-2", bytes=23 * GiB))
+        self.script = self.app.paths.installer_dir / "list-disks"
+        self.script.write_text(f"#!{sys.executable}\nimport json\nprint(json.dumps([{disk!r}]))\n")
+        await self.doc("installer-welcome")
+        self.fp.click("continue")
+        await self.doc("installer-hardware", "This stick")
+        self.fp.click("continue")
+        await self.doc("installer-destination", "Run from USB")
+        self.assertEqual(set(self.rows()), {"/dev/sdb#portable", "/dev/sdb#images"})
+        self.assertTrue(self.button("continue").get("disabled"))
+        self.fp.click("continue", {"disk": "/dev/sdb#" + mode})
+        await self.doc("installer-erase", "internal disk stays unchanged")
+        self.fp.click("erase")
+        await self.doc("installer-macs", "Recommended")
+
+    async def test_saved_image_has_digest_without_starting_portable_mode(self):
+        await self.usb("images")
+        self.files["/lab/x5.tar.gz"] = self.files["/lab/os921-full-v4.tar.gz"]
+        self.assertIsNone(self.button("host-only"))
+        self.fp.click("continue")
+        await self.doc("installer-ready", "Save Images")
+        self.fp.click("install")
+        await self.doc("installer-done", "1 image saved", 20)
+        archive, = (self.data / "images").glob("*.tar.gz")
+        self.assertEqual(Path(str(archive) + ".sha256").read_text().strip(),
+                         hashlib.sha256(archive.read_bytes()).hexdigest())
+        self.assertFalse((self.data / ".rb-start").exists())
+        self.assertFalse((self.data / "config/lab-auth.env").exists())
+        for args in self.calls():
+            self.assertIn("images", args)
+            self.assertIn("iso-2", args)
+            self.assertNotIn("--network-profiles", args)
+
+    async def test_portable_rechecks_disk_before_writing(self):
+        await self.usb("portable")
+        self.script.write_text(self.script.read_text().replace("iso-2", "iso-3"))
+        await self.to_install()
+        await self.doc("message", "selected disk changed")
+        self.assertFalse(self.record.exists())
+
+
 class PickerTests(PickerBase):
     async def test_download_stop_keeps_disk_and_retry_finishes(self):
         await self.to_macs()

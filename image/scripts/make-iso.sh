@@ -162,7 +162,10 @@ EOF
 cat > "$efi_stage/SETUP.txt" <<'EOF'
 RetroBoot PC installer
 
-Boot this USB drive or DVD on your PC or Intel Mac to install RetroBoot.
+Boot this drive on your PC or Intel Mac. Choose Wi-Fi to join a network.
+Choose Run from USB to keep systems and settings on this stick.
+Save Images downloads systems for later installation without a network.
+Hold Shift at startup to reopen the installer after setting up USB mode.
 Most home routers connected by Ethernet need no Wi-Fi setup.
 Control-Alt-Delete opens settings and troubleshooting during installation.
 

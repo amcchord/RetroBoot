@@ -162,6 +162,9 @@ def main():
                                                         dev.get('children') or [])
             except (OSError, ValueError, rpi_layout.LayoutError) as error:
                 sys.stderr.write(f'list-disks: free space on {dev["name"]}: {error}\n')
+        if is_boot and medium == dev['name'] and dev.get('tran') == 'usb':
+            import usb_layout
+            rec['usb_storage'] = usb_layout.describe(medium)
         result.append(rec)
     json.dump(result, sys.stdout)
     sys.stdout.write('\n')

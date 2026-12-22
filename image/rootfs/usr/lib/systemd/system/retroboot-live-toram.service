@@ -1,4 +1,5 @@
 [Unit]
+ConditionPathExists=!/run/retroboot/live/portable
 Description=Copy the live installer root into RAM so the medium can be removed
 ConditionPathIsMountPoint=/run/retroboot/live/medium
 After=retroboot-hostd.service

@@ -2580,12 +2580,14 @@ class WiFi(Screen):
     def doc(self):
         items = []
         avail = bool(self.state and self.state["available"])
-        if self.state is None:
+        if self.state is None and self.error:
+            items.append(ui.text(self.error))
+        elif self.state is None:
             items.append(ui.text("Looking for Wi-Fi networks…"))
             items.append(ui.progress(None))
         elif not avail:
             items.append(ui.text("No Wi-Fi hardware", "emphasis"))
-            items.append(ui.text("This computer has no Wi-Fi adapter. Use an Ethernet connection instead."))
+            items.append(ui.text("No adapter detected. Click Scan Again after connecting an adapter, or use Ethernet."))
         else:
             cur = self.connected()
             status = f"Connected to “{cur}”." if cur else "Not connected to a Wi-Fi network."
@@ -2605,7 +2607,7 @@ class WiFi(Screen):
                 items.append(ui.progress(None))
             if self.error:
                 items.append(ui.text(self.error, "small"))
-        scan = ui.btn("scan", "Scan Again", disabled=not avail or self.busy, align="left")
+        scan = ui.btn("scan", "Scan Again", disabled=self.busy, align="left")
         if self.pending():
             buttons = ui.buttons(scan, ui.btn("cancel", "Done"), ui.btn("join", "Join…", default=True))
         else:

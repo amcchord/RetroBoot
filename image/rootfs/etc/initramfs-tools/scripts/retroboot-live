@@ -55,7 +55,25 @@ rb_find_medium()
 		for fstype in iso9660 vfat; do
 			if mount -t "$fstype" -o ro "$dev" "$rb_live_dir/medium" 2>/dev/null; then
 				if [ -f "$rb_live_dir/medium/$marker" ]; then
-					readlink -f "$dev" > "$rb_live_dir/medium-device"
+					physical=$(readlink -f "$dev")
+					echo "$physical" > "$rb_live_dir/medium-device"
+					# A whole-device ISO mount excludes mounts of its partitions.
+					# Use a read-only loop for the ISO so Wi-Fi setup can read the
+					# ESP and portable mode can use partition 4 at the same time.
+					case "$physical:$fstype" in
+					/dev/sd*[a-z]:iso9660)
+						umount "$rb_live_dir/medium" || rb_panic "ISO busy"
+						iso_loop=$(losetup -f)
+						if losetup -r "$iso_loop" "$physical"; then
+							if mount -t iso9660 -o ro "$iso_loop" "$rb_live_dir/medium"; then
+								losetup -d "$iso_loop" || true
+								return 0
+							fi
+							losetup -d "$iso_loop" || true
+						fi
+						mount -t iso9660 -o ro "$physical" "$rb_live_dir/medium" || continue
+						;;
+					esac
 					return 0
 				fi
 				umount "$rb_live_dir/medium"
@@ -74,6 +92,39 @@ rb_live_rootfs()
 	elif [ -f "$1/live/rootfs.squashfs" ]; then
 		echo "$1/live/rootfs.squashfs"
 	fi
+}
+
+# Bind storage only to the physical USB disk containing this ISO. Never
+# search for data by label (the computer may already run RetroBoot).
+rb_usb_storage()
+{
+	disk=$(cat "$rb_live_dir/medium-device")
+	case "$disk" in /dev/sd*[a-z]) ;; *) return ;; esac
+	sys=/sys/class/block/${disk##*/}
+	case "$(readlink -f "$sys")" in */usb[0-9]*/*) ;; *) return ;; esac
+	[ -r "$sys/diskseq" ] || return
+	cat "$sys/diskseq" > "$rb_live_dir/usb-diskseq"
+	printf '%s\n' "$marker" > "$rb_live_dir/iso-marker"
+	case " $(cat /proc/cmdline) " in *" rb.setup=1 "*) return ;; esac
+	[ -b "${disk}4" ] && grep -qx 'PARTNAME=RBUSB' "$sys/${disk##*/}4/uevent" || return
+	target="${rootmnt}/var/lib/retroboot"
+	modprobe -q xfs || true
+	mkdir -p "$target"
+	mount -t xfs -o ro,norecovery,nosuid,nodev "${disk}4" "$target" || return
+	start=no
+	if [ -f "$target/.rb-start" ] && [ ! -L "$target/.rb-start" ] &&
+	   [ -f "$target/.rb-usb" ] && [ ! -L "$target/.rb-usb" ] &&
+	   grep -Fxq "$marker" "$target/.rb-usb"; then
+		start=yes
+	fi
+	umount "$target" || rb_panic "USB storage is busy"
+	[ "$start" = yes ] || return
+	mount -t xfs -o noatime,nosuid,nodev "${disk}4" "$target" || return
+	touch "$rb_live_dir/portable"
+	if [ -f "$target/.rb-machine-id" ] && grep -Eq '^[0-9a-f]{32}$' "$target/.rb-machine-id"; then
+		cat "$target/.rb-machine-id" > "${rootmnt}/etc/machine-id"
+	fi
+	rb_note "stage portable-usb"
 }
 
 mountroot()
@@ -128,6 +179,7 @@ mountroot()
 		chmod 0644 "${rootmnt}/etc/machine-id" 2>/dev/null || true
 	fi
 	rm -f "${rootmnt}/var/lib/dbus/machine-id" 2>/dev/null || true
+	rb_usb_storage || true
 	rb_note "stage root-mounted"
 	echo "RBMARK live-root-mounted" > /dev/ttyS0 2>/dev/null || true
 }

@@ -879,11 +879,13 @@ class ArchiveSources:
         walk(data.get("blockdevices"), False)
         return parts
 
-    async def list(self) -> list[dict]:
+    async def list(self, *, only: str | None = None) -> list[dict]:
         found = []
         if self.embedded_dir.is_dir():
             found += scan_archives(self.embedded_dir, "embedded", depth=0)
         for part in await self.removable_partitions():
+            if only and part.get("path") != only:
+                continue
             mp = part.get("mountpoint")
             if not mp:
                 name = re.sub(r"[^A-Za-z0-9_-]", "_", part.get("name") or "usb")
@@ -896,6 +898,11 @@ class ArchiveSources:
                     continue
                 self.mounted.append(target)
                 mp = str(target)
+            if part.get("label") == "RBUSB":
+                directory = Path(mp) / "images"
+                if not directory.is_symlink():
+                    found += [a for a in scan_archives(directory, "usb:RBUSB", depth=0) if a["sha256"]]
+                continue
             found += scan_archives(Path(mp), "usb:" + (part.get("label") or part.get("name") or "USB"), depth=1)
         self.known = {a["id"]: a for a in found}
         return [{k: v for k, v in a.items() if not k.startswith("_")} for a in found]

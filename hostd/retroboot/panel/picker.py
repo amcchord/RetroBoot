@@ -202,6 +202,8 @@ def archive_choice(a: dict) -> Choice:
     for suffix in (".tar.gz", ".tgz"):
         if name.lower().endswith(suffix):
             name = name[: -len(suffix)]
+    if a["origin"] == "usb:RBUSB" and a.get("sha256"):
+        name = name.removesuffix("-" + a["sha256"][:12])
     return Choice(f"{'discarc' if source == 'disc' else 'usb'}:{a['id']}", source, "archive", name[:100] or "Mac OS",
                   None, int(a["bytes"] * ARCHIVE_GROWTH), estimate=True, path=Path(a["_path"]), sha256=a.get("sha256"),
                   origin=a["origin"])
@@ -302,9 +304,16 @@ class Picker:
         app = self.app
         self.found["disc"] = embedded_choices(app.paths.installer_dir / "embedded")
         self.status["disc"] = {"state": "ready"}
-        if usb:
+        target = self.st.target or {}
+        if target.get("mode") == "images":
+            self.found["disc"] = self.found["usb"] = []
+            self.status["usb"] = {"state": "ready"}
+        elif usb:
             try:
-                await app.archives.list()            # mounts USB disks read-only until the end
+                if target.get("mode") == "portable":
+                    await app.archives.list(only=target["path"] + "4")
+                else:
+                    await app.archives.list()            # mounts USB disks read-only until the end
                 archives = list(app.archives.known.values())
             except Exception:  # noqa: BLE001 -- a USB problem never blocks the installer
                 log.exception("archive scan failed")
@@ -395,7 +404,8 @@ class Picker:
         target = self.st.target
         room = room_for_macs(target) if target else None
         def _fits(c: Choice) -> bool:
-            return room is None or (c.size or 0) + c.download + DOWNLOAD_RESERVE <= room
+            installed = 0 if (target or {}).get("mode") == "images" else c.size or 0
+            return room is None or installed + c.download + DOWNLOAD_RESERVE <= room
 
         d_id = ((deluxe.entry or {}).get("id") or deluxe.machine_id or "").lower() if deluxe else ""
         has_922 = any(str(c.os_version or "").startswith("9.2.2") for c in hosted)
@@ -518,6 +528,8 @@ class Picker:
     # -- space ---------------------------------------------------------------------
     def needed(self) -> int:
         chosen = self.chosen()
+        if (self.st.target or {}).get("mode") == "images":
+            return self.download_bytes() + DOWNLOAD_RESERVE
         need = sum(c.size or 0 for c in chosen)
         downloads = [c.download for c in chosen if c.kind == "catalog"]
         if downloads:   # one archive is stored at a time, then removed
@@ -584,10 +596,14 @@ class ChooseMacs(Screen):
         lab, cat = self.ps.status["lab"], self.ps.status["catalog"]
         if "offline" in (lab["state"], cat["state"]):
             connection = "Connect Ethernet" if self.st.has_wifi is False else "Connect Ethernet or join Wi-Fi"
-            out.append(f"{connection} to download systems. Or insert a USB disk with system archives "
-                       "and choose Check Again.")
+            if self.st.target.get("usb_identity"):
+                out.append(f"{connection} to download systems.")
+            else:
+                out.append(f"{connection} to download systems. Or insert a USB disk with system archives "
+                           "and choose Check Again.")
         if any(self.ps.status[src]["state"] == "loading" for src in ("catalog", "lab", *self.ps.custom)):
-            out.append("Looking for downloads… You can use a USB archive or install RetroBoot only.")
+            out.append("Looking for downloads…" if self.st.target.get("mode") == "images" else
+                       "Looking for downloads… You can use a USB archive or install RetroBoot only.")
         if lab["state"] == "signin":
             out.append("RetroBoot downloads needs a user name and password. Click Sign In….")
         elif lab["state"] == "rejected":
@@ -605,6 +621,7 @@ class ChooseMacs(Screen):
 
     def doc(self):
         ps, d = self.ps, self.st.target
+        saving = d.get("mode") == "images"
         chosen = ps.chosen()
         all_vis = ps.visible()
         deluxe, base = hero_picks(ps.all())
@@ -649,7 +666,7 @@ class ChooseMacs(Screen):
             is_mega = d_id.startswith("os922-mega-deluxe")
 
             def featured(c: Choice, label: str) -> tuple[str, str]:
-                required = (c.size or 0) + c.download + DOWNLOAD_RESERVE
+                required = (0 if saving else c.size or 0) + c.download + DOWNLOAD_RESERVE
                 if required > room_for_macs(d):
                     label += " (needs more space)"
                 elif c.key == ps.recommended:
@@ -690,14 +707,15 @@ class ChooseMacs(Screen):
                 items.append(ui.checkbox("older", "Show older versions", ps.show_older))
 
         first = ps.startup_choice()
-        if len(chosen) >= 2:
+        if len(chosen) >= 2 and not saving:
             items.append(ui.popup("startup", "Starts first:", [(c.key, c.name) for c in chosen] or [("none", "—")],
                                   first.key if first else "none", disabled=len(chosen) < 2))
         room = room_for_macs(d)
         need = ps.needed()
         if not chosen:
             if all_vis:
-                items.append(ui.text("Choose a system now, or add one after installing RetroBoot."))
+                items.append(ui.text("Choose images to save." if saving else
+                                     "Choose a system now, or add one after installing RetroBoot."))
         elif need > room:
             if len(chosen) == 1:
                 subject = "This system needs"
@@ -710,33 +728,37 @@ class ChooseMacs(Screen):
         else:
             n = len(chosen)
             dl = ps.download_bytes()
-            items.append(ui.text(f"{n} system{'s' if n != 1 else ''}: {ui.human_bytes(need)} of "
+            if saving:
+                items.append(ui.text(f"Download {ui.human_bytes(dl)} to this stick. "
+                                     f"{ui.human_bytes(room)} available.", "small"))
+            else:
+                items.append(ui.text(f"{n} system{'s' if n != 1 else ''}: {ui.human_bytes(need)} of "
                                  f"{ui.human_bytes(room)} available on “{d['model']}”"
                                  + (f", {ui.human_bytes(dl)} to download during installation." if dl else "."),
                                  "small"))
         notes = self.notes()
         for note in notes:
             items.append(ui.text(note, "small"))
-        if not chosen and not all_vis:
+        if not saving and not chosen and not all_vis:
             items.append(ui.text("Install RetroBoot Only lets you choose a system after restart.", "small"))
         items.append(ui.buttons(ui.btn("servers", "Image Servers…", align="left"),
                                 ui.btn("retry", "Check Again", disabled=any(v["state"] == "loading" for v in ps.status.values()))
                                 if not all_vis or notes else None,
-                                ui.btn("host-only", "Install RetroBoot Only…")))
+                                None if saving else ui.btn("host-only", "Install RetroBoot Only…")))
         sel_c = ps.get(sel)
         buttons = []
         if show_lib and sel_c is not None:
             buttons.append(ui.btn("toggle", "Remove" if sel_c.key in ps.checked else "Add", align="left"))
         if "offline" in (ps.status["lab"]["state"], ps.status["catalog"]["state"]) or \
                 ps.status["catalog"]["state"] == "error":
-            if self.st.has_wifi is not False:
+            if self.st.has_wifi is not False or d.get("usb_identity"):
                 buttons.append(ui.btn("wifi", "Wi-Fi…"))
         if ps.status["lab"]["state"] in ("signin", "rejected"):
             buttons.append(ui.btn("signin", "Sign In…"))
         buttons += [ui.btn("back", "Back"),
                     ui.btn("continue", "Continue", default=True, disabled=not chosen or need > room)]
         items.append(ui.buttons(*buttons))
-        return ui.window(self.doc_id, "Choose Systems to Install", items, width=540,
+        return ui.window(self.doc_id, "Save Images to USB" if saving else "Choose Systems to Install", items, width=540,
                          focus=("macs" if show_lib else "hero_pick") if all_vis else None)
 
     async def on_tick(self):
@@ -812,7 +834,7 @@ class ChooseMacs(Screen):
                 await p.show(self)
                 await ps.load_hosted()
             await p.show(ImageServers(p, back))
-        elif id in ("host-only", "pippin-oobe"):
+        elif id in ("host-only", "pippin-oobe") and self.st.target.get("mode") != "images":
             self.st.plan = []
             self.st.host_only = True
             self.st.oobe_after_install = True
@@ -825,6 +847,12 @@ class ChooseMacs(Screen):
             chosen = ps.chosen()
             if not chosen or not self.fits():
                 await p.refresh()
+                return
+            if self.st.target.get("mode") == "images":
+                from .installer import ReadyToInstall
+                self.st.plan = plan_install(ps, self.app)
+                self.st.host_only = False
+                await p.show(ReadyToInstall(p, self))
                 return
             from ..machines import WINPC
             if any(c.kind == "catalog" and entry_family(c.entry or {}) == WINPC for c in chosen):

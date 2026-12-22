@@ -135,6 +135,11 @@ async def _fat_partition(medium: Path, runner) -> str | None:
     """The boot medium's FAT partition labelled RBINSTEFI (USB sticks), if any."""
     rc, out, _ = await runner(["findmnt", "-n", "-o", "SOURCE", "--target", str(medium)], timeout=5)
     src = out.strip().splitlines()[0] if rc == 0 and out.strip() else ""
+    if src.startswith("/dev/loop"):
+        try:
+            src = (medium.parent / "medium-device").read_text().strip()
+        except OSError:
+            return None
     if not src.startswith("/dev/"):
         return None
     rc, out, _ = await runner(["lsblk", "-n", "-r", "-o", "PKNAME", src], timeout=5)

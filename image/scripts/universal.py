@@ -466,9 +466,11 @@ def grub_cfg_problems(text, marker, startup):
     linux = f'linux {LIVE_X86}/vmlinuz boot=retroboot-live rb.live={marker} fstab=no retroboot.mode=installer ' \
             'retroboot.medium=universal'
     entries = re.findall(r'menuentry "[^"]+" --id (\S+) \{\n\t(linux [^\n]*)\n\t(initrd [^\n]*)\n\}', text)
-    if [e[0] for e in entries] != ['installer', 'details', 'safe-display']:
+    if [e[0] for e in entries] != ['installer', 'details', 'safe-display', 'setup']:
         problems.append(f'grub.cfg menu entries: {[e[0] for e in entries]}')
     for eid, lin, ini in entries:
+        if ('rb.setup=1' in lin.split()) != (eid == 'setup'):
+            problems.append(f'grub.cfg entry {eid}: invalid setup override')
         if not lin.startswith(linux):
             problems.append(f'grub.cfg entry {eid}: {lin[:120]}')
         if ini != initrd:

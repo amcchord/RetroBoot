@@ -704,6 +704,8 @@ class Config:
             cfg.update({k: v for k, v in overrides.items() if v is not None})
         if not (overrides or {}).get("mode"):
             cfg.mode = boot_mode(cfg.mode, os.environ, cfg.read_cmdline())
+            if cfg.mode == "installer" and (cfg.paths.run / "live/portable").is_file():
+                cfg.mode = "normal"
         if cfg.dev:
             # Development runs never power off, reboot or rename the machine
             # they run on unless a hook was configured explicitly.  An empty

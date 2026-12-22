@@ -171,6 +171,9 @@ class UpdateManager:
             if rel["board"] == "rpi" and not rel.get("model"):
                 rel["model"] = "zero2w" if getattr(plat, "is_zero2w", False) else "pi4-5"
         self.release = rel
+        if (self.app.paths.run / "live/portable").is_file():
+            self.unavailable = "USB mode uses the installer version. Write a newer ISO to a separate stick to upgrade."
+            return
         if self.app.mode != "normal":
             self.unavailable = "Software Update isn't available while the installer is running."
             return

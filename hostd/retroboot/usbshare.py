@@ -21,7 +21,7 @@ from .util import run as run_cmd
 log = logging.getLogger("retroboot.usbshare")
 
 ALLOWED_FS = frozenset({"vfat", "fat32", "msdos", "exfat", "hfsplus", "hfs", "ntfs", "ntfs3"})
-PROTECTED_LABELS = frozenset({"RBEFI", "BIOSBOOT", "RBROOT_A", "RBROOT_B", "RBDATA", "RBINSTEFI", "RETROBOOT"})
+PROTECTED_LABELS = frozenset({"RBEFI", "BIOSBOOT", "RBROOT_A", "RBROOT_B", "RBDATA", "RBUSB", "RBINSTEFI", "RETROBOOT"})
 PROTECTED_MOUNTS = frozenset({"/", "/boot", "/boot/efi", "/boot/firmware", "/var/lib/retroboot", "/usr", "/etc"})
 DEV_PATH_RE = re.compile(r"^/dev/[A-Za-z0-9_/-]+$")
 

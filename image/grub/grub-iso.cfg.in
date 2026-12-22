@@ -24,7 +24,7 @@ else
 	background_image -m normal "$rb_checker"
 fi
 echo -n " "
-set rb_cmdline="@CMDLINE@"
+set rb_cmdline="@CMDLINE@ systemd.gpt_auto=no noresume"
 # Startup options: holding Shift at power-on shows them (ARCHITECTURE 16), in
 # RetroBoot's own font (make-menu-font.py) on a plain light page. Without
 # Shift, or when the font is missing, nothing changes: the first entry starts
@@ -43,7 +43,7 @@ if keystatus --shift; then
 		set timeout_style=menu
 	fi
 fi
-menuentry "Start the RetroBoot Installer" --id installer {
+menuentry "Start RetroBoot" --id installer {
 	linux @LIVE@/vmlinuz boot=retroboot-live rb.live=@MARKER@ fstab=no retroboot.mode=installer@MEDIUM_ARGS@ $rb_cmdline
 	initrd @LIVE@/microcode.cpio @LIVE@/initrd.img@STARTUP_INITRD@
 }
@@ -57,5 +57,10 @@ menuentry "Start and show Startup Details" --id details {
 # no scatter-gather display, i915 PSR off.
 menuentry "Start with safe display settings" --id safe-display {
 	linux @LIVE@/vmlinuz boot=retroboot-live rb.live=@MARKER@ fstab=no retroboot.mode=installer@MEDIUM_ARGS@ $rb_cmdline amdgpu.dcdebugmask=0xe10 amdgpu.sg_display=0 i915.enable_psr=0
+	initrd @LIVE@/microcode.cpio @LIVE@/initrd.img@STARTUP_INITRD@
+}
+
+menuentry "Open the RetroBoot Installer" --id setup {
+	linux @LIVE@/vmlinuz boot=retroboot-live rb.live=@MARKER@ fstab=no retroboot.mode=installer@MEDIUM_ARGS@ $rb_cmdline rb.setup=1
 	initrd @LIVE@/microcode.cpio @LIVE@/initrd.img@STARTUP_INITRD@
 }

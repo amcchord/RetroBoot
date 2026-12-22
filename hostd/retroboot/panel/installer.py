@@ -52,7 +52,7 @@ from ..catalog import CatalogClient, ExtractLimits, ImportError_, download_of, i
 from ..jobs import Job, JobFailed, SUCCEEDED
 from ..network import NetworkError
 from ..security import qr_matrix
-from ..util import atomic_write_json, mono, run as run_cmd
+from ..util import atomic_write_bytes, atomic_write_json, mono, run as run_cmd
 from . import ui
 from .controller import JobScreen, KeepSetting, Panel, Screen, TimeZone, VM_NAT_NOTE, WiFi, is_vm_nat_only
 from .picker import ChooseMacs
@@ -207,6 +207,8 @@ class InstallerPanel(Panel):
         if not isinstance(data, list):
             raise RuntimeError("list-disks returned no list")
         disks = []
+        usb = []
+        self.st.free_note = None
         for d in data:
             if not isinstance(d, dict) or not isinstance(d.get("path"), str) or not d["path"].startswith("/dev/"):
                 continue
@@ -221,6 +223,16 @@ class InstallerPanel(Panel):
             disks.append(disk)
             if disk["is_boot_medium"] and self.board != "rpi":
                 self.st.medium_name = f"installation {medium_name(disk)}"
+                storage = d.get("usb_storage")
+                if storage and disk["transport"] == "usb":
+                    if storage.get("message"):
+                        self.st.free_note = storage["message"]
+                    elif storage.get("identity") and storage.get("bytes", 0) > GiB:
+                        for mode, label in (("portable", "Run from USB"), ("images", "Save Images to USB")):
+                            usb.append(dict(disk, key=disk["path"] + "#" + mode, mode=mode,
+                                            model=label, device=disk["model"], eligible=True, reason=None,
+                                            is_boot_medium=False, retroboot=False, fixed_bytes=0,
+                                            usb_identity=storage["identity"], size_bytes=storage["bytes"]))
         disks.sort(key=lambda item: (bool(item["is_boot_medium"]), bool(item["removable"]), item["path"]))
         if self.board == "rpi":
             boot_raw = next((r for r in data if isinstance(r, dict) and r.get("is_boot_medium")), None)
@@ -229,7 +241,7 @@ class InstallerPanel(Panel):
                 free = self.free_space_target(boot_disk, boot_raw.get("free_space"))
                 if free:
                     disks.insert(0, free)
-        return disks
+        return usb + disks
 
     def free_space_target(self, medium: dict, fs) -> dict | None:
         """The installer's own card as a destination: only the free space after the installer."""
@@ -283,6 +295,8 @@ def medium_name(d: dict) -> str:
 
 def target_args(panel: "InstallerPanel", st: "InstallerState") -> list[str]:
     """install-to-disk's --board/--mode for the chosen destination ([] on a PC)."""
+    if (st.target or {}).get("mode") in ("portable", "images"):
+        return ["--mode", st.target["mode"], "--usb-identity", st.target["usb_identity"]]
     if panel.board != "rpi":
         return []
     return ["--board", "rpi"] + (["--mode", "free-space"] if (st.target or {}).get("mode") == "free-space" else [])
@@ -313,6 +327,8 @@ def disk_serial(d: dict, disks: list[dict]) -> str:
 
 def disk_detail(d: dict, disks: list[dict]) -> str:
     """Size, transport, what the disk holds now and, for look-alike disks, a serial suffix."""
+    if d.get("mode") in ("portable", "images"):
+        return f"{ui.human_bytes(d['size_bytes'])} free · {d['device']}"
     if d.get("mode") == "free-space":     # the window's note says that the installer is kept
         return f"{ui.human_bytes(d['size_bytes'])} " + ("with RetroBoot, after the installer" if d.get("existing")
                                                         else "free after the installer")
@@ -339,20 +355,22 @@ class Welcome(IScreen):
     doc_id = "installer-welcome"
 
     def doc(self):
-        text = ("Install RetroBoot or update an existing installation. You can choose a Mac or "
-                "Windows PC during setup. Nothing is erased until you confirm.")
+        text = ("Install or update RetroBoot. On a USB stick with free space, you can also save images "
+                "or run RetroBoot without changing the internal disk. Nothing is erased until you confirm.")
         if self.panel.board == "rpi":      # no updates in place on a Pi; its own card can hold RetroBoot
             text = ("Install RetroBoot in the free space on the installer’s own card or USB drive, or choose "
                     "another disk. Nothing is erased until you confirm.")
         return ui.window(self.doc_id, "RetroBoot Installer", [
             ui.text("Welcome to RetroBoot", "emphasis"),
             ui.text(text),
-            ui.buttons(ui.btn("poweroff", "Shut Down"), ui.btn("continue", "Continue", default=True)),
+            ui.buttons(ui.btn("wifi", "Wi-Fi…", align="left"), ui.btn("poweroff", "Shut Down"), ui.btn("continue", "Continue", default=True)),
         ], width=480)
 
     async def action(self, id, values):
         if id == "continue":
             await self.panel.show(HardwareCheck(self.panel))
+        elif id == "wifi":
+            await self.panel.show(WiFi(self.panel, back=lambda: self.panel.show(self)))
         elif id == "poweroff":
             await self.app.supervisor.poweroff("installer")
 
@@ -425,8 +443,11 @@ class HardwareCheck(IScreen):
         elif self.st.disk_error:
             lines.append(("Disks", "Could not be listed"))
         else:
-            n = len(self.candidates())
-            lines.append(("Disks", f"{n} disk{'s' if n != 1 else ''} available" if n else "No disk available"))
+            if any(d.get("usb_identity") for d in self.candidates()):
+                lines.append(("Storage", "This stick can save images or run RetroBoot."))
+            else:
+                n = len(self.candidates())
+                lines.append(("Disks", f"{n} disk{'s' if n != 1 else ''} available" if n else "No disk available"))
         if self.st.disks is not None and not self.candidates():
             reasons = {d.get("reason") for d in self.st.disks}
             if "too-small" in reasons:
@@ -460,8 +481,7 @@ class HardwareCheck(IScreen):
         if media:
             items.append(ui.text(media, "small"))
         buttons = [ui.btn("back", "Back"), ui.btn("rescan", "Check Again", disabled=self.st.disks is None)]
-        if self.wifi:
-            buttons.append(ui.btn("wifi", "Wi-Fi…"))
+        buttons.append(ui.btn("wifi", "Wi-Fi…"))
         buttons.append(ui.btn("continue", "Continue", default=True, disabled=not self.candidates()))
         items.append(ui.buttons(*buttons))
         return ui.window(self.doc_id, "Hardware Check", items, width=520)
@@ -505,23 +525,29 @@ class Destination(IScreen):
         # were listed and the preselected one held data, not the Windows install).
         self.st.erase_confirmed = False
         self.selected = disk_key(self.st.target) if self.st.target in cands else \
-            (disk_key(cands[0]) if len(cands) == 1 else None)
+            (disk_key(cands[0]) if len(cands) == 1 and not self.st.free_note else None)
 
     def doc(self):
         cands = [d for d in self.st.disks or [] if available(d)]
         rows = [ui.row(disk_key(d), d["model"], disk_detail(d, cands), "disk") for d in cands]
         pi = self.panel.board == "rpi"
         free = [d for d in cands if d.get("mode") == "free-space"]
-        if free:
+        if any(d.get("usb_identity") for d in cands):
+            note = ("Run from USB keeps systems and settings on this stick. Save Images stores downloads "
+                    "for offline installation. Other disks require a separate install or update.")
+        elif free:
             note = (f"“{free[0]['model']}” keeps the installer and uses only the free space after it"
                     + ("; any other disk you choose will be erased." if len(cands) > 1 else "."))
         elif any(d.get("retroboot") for d in cands) and not pi:
             note = "A disk that already has RetroBoot can be updated; any other disk you choose will be erased."
         else:
             note = "The disk you choose will be erased."
-        items = [ui.text("Choose where to install RetroBoot." if free else "Choose the disk to install RetroBoot on."),
+        prompt = "Choose where to install RetroBoot." if free else "Choose the disk to install RetroBoot on."
+        if any(d.get("usb_identity") for d in cands):
+            prompt = "Use this USB stick or install on another disk."
+        items = [ui.text(prompt),
                  ui.lst("disk", rows, self.selected, rows=5), ui.text(note, "small")]
-        if pi and self.st.free_note:
+        if self.st.free_note:
             items.append(ui.text(self.st.free_note, "small"))
         items.append(ui.buttons(ui.btn("back", "Back"),
                                 ui.btn("continue", "Continue", default=True, disabled=not self.selected)))
@@ -539,6 +565,8 @@ class Destination(IScreen):
             sel = values.get("disk") or self.selected
             disk = next((d for d in self.st.disks or [] if disk_key(d) == sel and available(d)), None)
             if disk:
+                if self.st.target != disk:
+                    self.st.picker = None
                 self.st.target = disk
                 if disk.get("retroboot") and self.panel.board != "rpi":
                     await self.panel.show(UpdateOrErase(self.panel))
@@ -643,6 +671,14 @@ class EraseConfirm(IScreen):
 
     def doc(self):
         d = self.st.target
+        if d.get("usb_identity"):
+            portable = d["mode"] == "portable"
+            return ui.alert(self.doc_id, "note", f"{d['model']}?",
+                            f"Use the space after the installer on “{d['device']}”. "
+                            + ("This stick will start RetroBoot and save your files, settings and Wi-Fi profiles. "
+                               if portable else "Save verified downloads for offline setup. The stick will still start the installer. ")
+                            + "Your internal disk stays unchanged.",
+                            ui.buttons(ui.btn("cancel", "Cancel", default=True), ui.btn("erase", "Choose Systems…")))
         if d.get("mode") == "free-space":
             return self.free_space_doc(d)
         holds = f" It contains: {d['contents']}." if d.get("contents") and d["contents"] != "Empty" else ""
@@ -675,7 +711,9 @@ class EraseConfirm(IScreen):
             await self.panel.show(Destination(self.panel))
         elif id == "erase":
             self.st.erase_confirmed = True
-            if self.st.target.get("mode") == "free-space":
+            if self.st.target.get("usb_identity"):
+                self.app.lifecycle.event("installer_usb_confirmed", mode=self.st.target["mode"])
+            elif self.st.target.get("mode") == "free-space":
                 self.app.lifecycle.event("installer_erase_confirmed", target=self.st.target["path"],
                                          model=self.st.target["model"], size_bytes=self.st.target["size_bytes"],
                                          mode="free-space", existing=self.st.target.get("existing"))
@@ -867,6 +905,14 @@ class ReadyToInstall(IScreen):
         extra = [ui.text(f"{join_names(downloads)} {'is' if len(downloads) == 1 else 'are'} downloaded onto the "
                          "disk during the installation.", "small")] if downloads else None
         systems = "RetroBoot" if self.st.host_only else f"RetroBoot and {self.st.names()}"
+        if d.get("usb_identity"):
+            portable = d["mode"] == "portable"
+            action = "Set Up USB" if portable else "Save Images"
+            message = (f"{systems} will run from this stick. Leave it connected during use." if portable else
+                       f"Save {self.st.names()} for offline installation. The installer stays on this stick.")
+            return ui.alert(self.doc_id, "note", f"{action} on “{d['device']}”?",
+                            message + " Other disks stay unchanged.",
+                            ui.buttons(ui.btn("install", action), ui.btn("cancel", "Back", default=True)))
         if d.get("mode") == "free-space":
             name = d.get("medium_name") or "card"
             return ui.alert(self.doc_id, "caution", "Ready to install.",
@@ -887,7 +933,8 @@ class ReadyToInstall(IScreen):
         if id == "cancel":
             await p.show(self.previous)
         elif id == "install" and self.st.erase_confirmed:
-            await run_install(p, lambda: install_job(self.app, self.st), "Installing RetroBoot")
+            title = "Saving Images" if self.st.target.get("mode") == "images" else "Installing RetroBoot"
+            await run_install(p, lambda: install_job(self.app, self.st), title)
 
 
 def join_names(names: list[str]) -> str:
@@ -953,6 +1000,8 @@ class InstallProgress(JobScreen):
             for m in st.plan[:8]:
                 r = st.results.get(m["key"]) or {}
                 word = STATUS_WORDS.get(r.get("state", "waiting"), "")
+                if st.target.get("mode") == "images" and word == "installed":
+                    word = "saved"
                 if r.get("state") == "downloading":
                     word = r.get("detail") or (
                         f"{int(round(r['fraction'] * 100))}%" if isinstance(r.get("fraction"), (int, float)) else word
@@ -984,6 +1033,9 @@ class DownloadProblem(IScreen):
         detail = ("RetroBoot is installed" + (f" with {join_names(done)}" if done else "") +
                   ". Try again, or skip " + ("it" if len(failed) == 1 else "them") +
                   " and add " + ("it" if len(failed) == 1 else "them") + " later with Download a System.")
+        if st.target.get("mode") == "images":
+            msg = "Some images could not be saved."
+            detail = "Try again to resume the download. Skip keeps the images already saved."
         return ui.alert(self.doc_id, "caution", msg, detail,
                         ui.buttons(ui.btn("wifi", "Wi-Fi…", align="left") if st.has_wifi is not False else None,
                                    ui.btn("skip", "Skip"),
@@ -1019,6 +1071,14 @@ def install_job(app, st: InstallerState) -> Job:
     async def body(job: Job):
         if not (st.target and st.erase_confirmed and (st.plan or st.host_only)):
             raise JobFailed("The installation is not ready.", None, "not_ready")
+        mode = st.target.get("mode")
+        if mode == "images" and (not st.plan or any(m["choice"].kind != "catalog" for m in st.plan)):
+            raise JobFailed("Choose images to download.", None, "not_ready")
+        if mode in ("images", "portable"):
+            # Finish the read-only scan before reopening this stick for writing.
+            if st.picker and st.picker.loading and not st.picker.loading.done():
+                await st.picker.loading
+            await app.archives.release()
         job.update(0.0, "Checking the selected disk…")
         try:
             disks = await app.panel.list_disks()
@@ -1049,17 +1109,19 @@ def install_job(app, st: InstallerState) -> Job:
         # Wi-Fi joined during installation (on screen or from the media's network.conf)
         # goes to the installed system's data partition; it joins at first start.
         profiles = network_profiles(app.network.nm_dir)
-        if profiles:
+        if profiles and mode != "images":
             argv += ["--network-profiles", str(app.network.nm_dir)]
         # A Bluetooth keyboard or mouse paired during installation (the setup assistant pairs
         # one when no keyboard is attached) keeps working on the installed system.
         from ..bluetooth import stored_pairings
         bt_pairings = stored_pairings(app.paths.bluetooth_storage)
-        if bt_pairings:
+        if bt_pairings and mode != "images":
             argv += ["--bluetooth", str(app.paths.bluetooth_storage)]
         local_w = sum(m["choice"].size or 0 for m in local)
         remote_w = sum(_weight(m) for m in remote)
         share = (SYSTEM_WEIGHT + local_w) / (SYSTEM_WEIGHT + local_w + remote_w)
+        if mode in ("images", "portable") and remote:
+            share = 0.05
         extra = {"board": "rpi", "mode": st.target.get("mode", "disk")} if app.panel.board == "rpi" else {}
         app.lifecycle.event("install_started", target=st.target["path"], model=st.target["model"],
                             size_bytes=st.target["size_bytes"], machines=len(st.plan), embedded=len(local),
@@ -1088,7 +1150,7 @@ def install_job(app, st: InstallerState) -> Job:
         for m in local:     # an install-to-disk without per-machine lines (older contract)
             if st.results[m["key"]]["state"] != "installed":
                 st.results[m["key"]] = {"state": "installed", "id": m["id"]}
-        if remote or st.remember_auth is not None or _has_staged_roms(app):
+        if mode == "portable" or remote or st.remember_auth is not None or _has_staged_roms(app):
             await target_pass(app, st, job, share, 1.0)
         result = install_summary(st)
         if app.panel.board == "rpi":
@@ -1167,9 +1229,14 @@ async def target_pass(app, st: InstallerState, job: Job, lo: float, hi: float, s
                st.results.get(m["key"], {}).get("state") not in ("installed", "skipped")]
     job.update(lo, "Opening the new disk…")
     extra = target_args(app.panel, st)
+    mode = st.target.get("mode")
+    if mode == "portable" and network_profiles(app.network.nm_dir):
+        extra += ["--network-profiles", str(app.network.nm_dir)]
     rc, last_phase, err = await _run_tool(app, [tool, "--target", target, *extra, "--mount-data", str(mnt)], job,
                                           lo, lo)
     if rc != 0:
+        if mode in ("portable", "images"):
+            raise JobFailed("Could not open the USB storage. Keep the stick connected.", None, "usb_open")
         # RetroBoot and the Macs from the disc are installed; only these Macs are missing
         # (Try Again opens the disk again; Skip finishes without them: the installed hostd
         # starts the first installed Mac when the seed names a missing one).
@@ -1209,15 +1276,24 @@ async def target_pass(app, st: InstallerState, job: Job, lo: float, hi: float, s
                 app.lifecycle.event("installer_mac", machine=r["id"], source=c.source, kind=c.kind, state=r["state"],
                                     code=r.get("code"))
                 done += w
+        if mode == "images":
+            job.update(hi, "Finished saving images.")
+            return
         auth = st.remember_auth
         if auth is not None:
             write_lab_auth(mnt, auth)
             app.lifecycle.event("installer_lab_auth_kept")
         _copy_staged_roms(app, mnt)
         finalize_seed(mnt, st)
+        if mode == "portable" and not failed_macs(st):
+            import uuid
+            atomic_write_bytes(mnt / ".rb-machine-id", (uuid.uuid4().hex + "\n").encode())
+            atomic_write_bytes(mnt / ".rb-start", b"1\n")
     finally:
         rc, _, err = await _run_tool(app, [tool, "--target", target, *extra, "--unmount-data", str(mnt)], job, hi, hi)
         if rc != 0:
+            if mode in ("portable", "images"):
+                raise JobFailed("Could not close USB storage. Shut down before removing the stick.", None, "usb_close")
             log.warning("closing the new disk failed: %s", (err or [""])[-1][:200])
     job.update(hi, "Installation finished." if not failed_macs(st) else "Some systems could not be installed.")
 
@@ -1236,7 +1312,7 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
             res["fraction"] = f
             status = ui.format_download_status(f, message)
             res["detail"] = status
-            progress((f or 0.0) * 0.7, f"{c.name}\n{status}")
+            progress((f or 0.0) * (1.0 if st.target.get("mode") == "images" else 0.7), f"{c.name}\n{status}")
         progress(0.0, f"Connecting to download {c.name}…")
         st.download = asyncio.create_task(client.download(c.entry, dl_progress))
         try:
@@ -1249,6 +1325,14 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
             st.download = None
         res["state"] = "unpacking"
         dl = download_of(c.entry)
+        if st.target.get("mode") == "images":
+            images = data / "images"
+            images.mkdir(exist_ok=True)
+            name = re.sub(r"[^\w .()+-]", "_", c.name).strip(". ")[:48] or "System"
+            filename = f"{name}-{dl['sha256'][:12]}.tar.gz"
+            atomic_write_bytes(images / (filename + ".sha256"), (dl["sha256"] + "\n").encode())
+            archive.replace(images / filename)
+            return m["id"]
         source = {"type": "catalog", "template_id": c.entry["id"], "archive_sha256": dl["sha256"],
                   "archive_format": dl["format"], "catalog_url": c.catalog_url,
                   "catalog": c.source, "via": "installer"}
@@ -1272,6 +1356,9 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
             _apply_installed_g5_meta(machines / mid, m.get("family"), m.get("settings"))
         return mid
     res["state"] = "unpacking"
+    if st.target.get("mode") == "portable" and c.origin == "usb:RBUSB":
+        # The read-only archive mount was released before opening this same partition for writing.
+        c.path = data / "images" / c.path.name
     if c.sha256:
         progress(0.0, f"Checking {c.name}…")
         from ..catalog import _sha256
@@ -1394,7 +1481,17 @@ class Done(IScreen):
         detail = f"Remove the {st.medium_name}, then choose Restart."
         button = ui.btn("restart", "Restart", default=True)
         extra = []
-        if self.panel.board == "rpi":
+        mode = (st.target or {}).get("mode")
+        if mode == "images":
+            n = len(installed)
+            return ui.alert(self.doc_id, "note", f"{n} image{'s' if n != 1 else ''} saved on this USB stick.",
+                            "Start the installer again and choose the saved images under USB disk. "
+                            "You can also set up Run from USB.",
+                            ui.buttons(ui.btn("shutdown", "Shut Down"), ui.btn("restart", "Restart", default=True)))
+        if mode == "portable":
+            detail = ("Leave the stick connected. Choose Restart and boot from this USB stick. "
+                      "Shut down before removing it.")
+        elif self.panel.board == "rpi":
             detail, button, extra = self.pi_finish()
         if installed and self.panel.board != "rpi":
             first = next((m for m in installed if m["startup"]), installed[0])
