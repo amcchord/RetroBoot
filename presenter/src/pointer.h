@@ -4,6 +4,8 @@
 
 /* Fractional pixels survive slow trackpad motion and integer screen scaling. */
 struct rb_pointer_delta { double x, y; };
+/* Panel coordinates use output pixels, before the UI scale is applied. */
+void rb_pointer_panel_move(double *x, double *y, double dx, double dy, double speed, int w, int h);
 bool rb_pointer_relative(struct rb_pointer_delta *remainder, double dx, double dy,
                          double gain, double ratio, int32_t *x, int32_t *y);
 

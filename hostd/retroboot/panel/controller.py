@@ -3093,6 +3093,7 @@ class DisplaySound(Screen):
         return "Detected: " + ", ".join(parts) if parts else None
 
     def _keyboard_page(self, v: dict, caps: dict) -> list:
+        speed = schema.BY_KEY["input.pointer_speed"]
         swap = bool(v.get("input.swap_command_option"))
         gamepad_opts = _choice_items("input.gamepad_mode", GAMEPAD_MODE_LABELS)
         touch_items: list = []
@@ -3122,9 +3123,7 @@ class DisplaySound(Screen):
                      list(schema.BY_KEY["input.recovery_chord"].choice_labels.items()), v["input.recovery_chord"]),
             ui.text(schema.RECOVERY_KEY_NOTES[v["input.recovery_chord"]].replace("Mac OS", noun), "small")
             if v["input.recovery_chord"] in schema.RECOVERY_KEY_NOTES else None,
-            ui.popup("input.pointer_speed", "Pointer speed:",
-                     [(str(x), f"{x:g}×") for x in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)],
-                     str(float(v["input.pointer_speed"]))),
+            ui.slider(speed.key, "Pointer speed:", float(v[speed.key]), *speed.range, speed.step, unit="×"),
             ui.popup("input.gamepad_mode", "Game controller:", gamepad_opts, str(v.get("input.gamepad_mode", "arrows"))),
             ui.columns(
                 dict(ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]), width=180),

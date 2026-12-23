@@ -1,5 +1,6 @@
 /* render.c - draw the laid-out document with the Platinum controls */
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "rbui_internal.h"
@@ -466,6 +467,13 @@ static void draw_slider(rbui *ui, rb_gfx *g, rb_node *n, int disabled)
     }
     if (s.lo_x >= 0) icon_draw_themed(g, n->icon, 16, s.lo_x, y, disabled, ui->theme);
     if (s.hi_x >= 0) icon_draw_themed(g, n->icon2, 16, s.hi_x, y, disabled, ui->theme);
+    if (n->unit) {
+        char value[64];
+        snprintf(value, sizeof value, "%g%s", n->val, n->unit);
+        int x = (s.hi_x >= 0 ? s.hi_x + 16 : s.track.x + s.track.w) + 9;
+        int w = n->r.x + n->r.w - x;
+        if (w > 0) tx_draw_fit(g, ui_ctrl_font(ui), x, y + 12, w, value, fg(ui, disabled));
+    }
     int pressed = ui->track == TR_SLIDER && ui->tnode == n;
     if (w98) {
         w98_slider(g, s.track, s.thumb_x, y, pressed, disabled);

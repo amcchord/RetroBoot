@@ -4463,12 +4463,8 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
     touch_input(p);
     if (p->diag.visible)
         return;
-    p->px += dx;
-    p->py += dy;
-    if (p->px < 0) p->px = 0;
-    if (p->py < 0) p->py = 0;
-    if (p->px > p->W - 1) p->px = p->W - 1;
-    if (p->py > p->H - 1) p->py = p->H - 1;
+    /* The guest independently scales the original deltas below. */
+    rb_pointer_panel_move(&p->px, &p->py, dx, dy, p->ptr.speed, p->W, p->H);
     if (p->layout_ok) {
         rb_rect b = p->desktop.second;
         bool over_second = p->split && p->ptr.gx >= b.x && p->ptr.gx < b.x + b.w &&
