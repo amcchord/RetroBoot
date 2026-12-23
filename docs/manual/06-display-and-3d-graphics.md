@@ -118,7 +118,7 @@ From the moment the bootloader hands off to the kernel, RetroBoot draws a classi
 
 For [drawing tablet pressure](05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9), a pad covers the Mac picture even when it has black borders. On a pen display, check **Touchscreen orientation** if the pen moves along the wrong axis.
 
-For a slow trackpad or pointing stick, open **Keyboard & Mouse**, move the **Pointer speed** slider and choose **Apply**. The setting affects both the local panel and guest. **Mouse DPI** is for a separate mouse.
+For a slow trackpad or pointing stick, open **Keyboard & Mouse**, move the **Pointer speed** slider and try the pointer in the panel. Choose **Apply** to keep that speed in both the panel and guest. **Mouse DPI** is for a separate mouse.
 
 ## Per-Mac Screen Size, Physical Modes & 15-Second Auto-Revert
 

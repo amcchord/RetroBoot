@@ -28,6 +28,48 @@ def frame(tap, view, width, height):
     raise AssertionError(f"No {view} picture: {tap.records[-4:]}")
 
 
+def check_speed_preview(ctl, tap, other_doc):
+    slider = {"type": "slider", "id": "input.pointer_speed", "min": .25,
+              "max": 4, "step": .25, "value": 1.5}
+    doc = {"id": "display-sound", "items": [slider], "focus": slider["id"]}
+    assert ctl.request("input_config", pointer_speed=1.5)["ok"]
+
+    def speeds(panel, applied):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            s = ctl.request("status")
+            assert s["config"]["pointer_speed"] == applied
+            if s["input"]["pointer"]["panel_speed"] == panel:
+                return
+            time.sleep(.01)
+        raise AssertionError(s["input"]["pointer"])
+
+    def adjust(code):
+        tap._send(16, code, 1)
+        tap._send(16, code, 0)
+
+    assert ctl.request("ui_show", doc=doc)["ok"]
+    adjust(106)  # Right
+    speeds(1.75, 1.5)
+    slider["value"] = 1.75
+    assert ctl.request("ui_show", doc=doc)["ok"]  # hostd redraws the buttons
+    speeds(1.75, 1.5)
+    adjust(107)  # End
+    speeds(4, 1.5)
+    assert ctl.request("ui_show", doc=other_doc)["ok"]  # Cancel
+    speeds(1.5, 1.5)
+    assert ctl.request("ui_show", doc=doc)["ok"]
+    adjust(102)  # Home
+    speeds(.25, 1.5)
+    assert ctl.request("ui_show", doc={**doc, "reset": True})["ok"]
+    speeds(1.5, 1.5)
+    adjust(107)
+    speeds(4, 1.5)
+    assert ctl.request("input_config", pointer_speed=4)["ok"]  # Apply
+    assert ctl.request("ui_show", doc=other_doc)["ok"]
+    speeds(4, 4)
+
+
 def check(root):
     ctl = Control(root / "ctl", io.StringIO())
     assert ctl.request("hello")["display"] is None
@@ -43,6 +85,7 @@ def check(root):
         assert ctl.request("ui_show", doc=doc)["ok"]
         assert ctl.request("set_scene", scene="panel")["ok"]
         assert frame(tap, "panel", 800, 600) != before
+        check_speed_preview(ctl, tap, doc)
     finally:
         tap.close()
     tap = RemoteTap(root / "screen", root / "reconnected.jsonl")
