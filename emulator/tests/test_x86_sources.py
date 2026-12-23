@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import runpy
 import unittest
 from pathlib import Path
 
@@ -58,6 +59,18 @@ class X86Sources(unittest.TestCase):
             self.assertEqual(sha(ROOT / entry['path']), entry['sha256'])
             self.assertTrue(any(f.startswith('hw/display/') for f in touched(entry['path'])))
         self.assertNotIn('win9x-radeon-1', X86['features'])
+
+    def test_pc_radeon_console_refresh_files(self):
+        prepare = runpy.run_path(str(ROOT / 'emulator/x86/prepare_x86_sources.py'))
+        options = prepare['display_patch_options']
+        patches = X86['x86_64_display_patches']
+        for shared in patches[:-1]:
+            self.assertEqual(options(shared['path']), ('--include=hw/display/*',))
+        pc = patches[-1]['path']
+        other = {f for f in touched(pc) if not f.startswith('hw/display/')}
+        self.assertEqual(other, {'ui/console.c', 'include/ui/console.h'})
+        expected = {'--include=' + f for f in other}
+        self.assertEqual(set(options(pc)), expected | {'--include=hw/display/*'})
 
     def test_x86_patches_carry_canonical_sources(self):
         wheel = (ROOT / 'emulator/patches/retroboot-x86-wheel.patch').read_text()

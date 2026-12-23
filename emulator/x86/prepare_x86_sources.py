@@ -34,6 +34,15 @@ def clone(spec: dict, dest: Path) -> None:
         run('git', '-C', str(dest), 'checkout', '--detach', spec['commit'])
 
 
+def display_patch_options(path: str) -> tuple[str, ...]:
+    # The shared AGP patch also touches UniNorth. Keep its display hunks.
+    # The PC-specific patch also notifies the console of ready frames.
+    options = ('--include=hw/display/*',)
+    if path == 'emulator/patches/retroboot-win9x-radeon.patch':
+        options += ('--include=ui/console.c', '--include=include/ui/console.h')
+    return options
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument('--work-dir', type=Path, default=ROOT / 'build/linux-x86')
@@ -51,8 +60,7 @@ def main() -> None:
     arch = os.environ.get('PORT_ARCH', 'x86_64')
     patches = [(e, ()) for e in lock['retroboot_patches']]
     if arch == 'x86_64':
-        # The shared AGP patch also touches UniNorth. Only apply its display hunks.
-        patches.extend((e, ('--include=hw/display/*',)) for e in lock['x86_64_display_patches'])
+        patches.extend((e, display_patch_options(e['path'])) for e in lock['x86_64_display_patches'])
     identity = ':'.join([sha(LOCK), arch] + [sha(ROOT / e['path']) for e, _ in patches])
     if stamp.exists():
         state = json.loads(stamp.read_text())
