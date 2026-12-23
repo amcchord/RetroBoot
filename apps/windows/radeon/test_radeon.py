@@ -277,6 +277,54 @@ class RadeonTest(unittest.TestCase):
         self.assertEqual(warm, expected + ["exec rb3prefs.cfg"] + ["wait"] * 20
                          + ["set bot_minplayers 4"])
 
+    def test_local_play_keeps_menu_and_saved_resolution(self):
+        listing = b"::/Q3ADEMO/DEMOQ3/PAK0.PK3\r\n"
+        files = stage.local_play_files(listing)
+        self.assertFalse(files.keys() & stage.bot_match_files(listing).keys())
+        self.assertEqual(set(files), {stage.DEMO + "rb3local.cfg", stage.DEMO + "rb3load.cfg"})
+        self.assertNotIn("r_mode", stage.LOCAL_ARGS)
+        self.assertLess(len(stage.LOCAL_ARGS), 128)
+        self.assertIn("+set r_glDriver opengl32", stage.LOCAL_ARGS)
+        self.assertIn("+set net_ip 127.0.0.1 +exec rb3local.cfg", stage.LOCAL_ARGS)
+        self.assertNotIn("rb3local", stage.QUAKE3)
+        arm = 'set activeAction "exec rb3load.cfg"'
+        init = files[stage.DEMO + "rb3local.cfg"].decode().splitlines()
+        self.assertEqual(init, ["set cg_forceModel 0", "set cg_deferPlayers 0",
+                                "set com_maxfps 125", "set timedemo 0", arm])
+        warm = files[stage.DEMO + "rb3load.cfg"].decode().splitlines()
+        self.assertEqual(warm, stage.warm_settings() + [arm])
+        self.assertLess(warm.index("exec rb3prefs.cfg"), warm.index(arm))
+        for data in files.values():
+            self.assertLess(len(data), 2048)
+            self.assertEqual(data, b"\r\n".join(data.splitlines()) + b"\r\n")
+            for command in (b"r_mode", b"addbot", b"bot_minplayers", b"map ", b"logfile"):
+                self.assertNotIn(command, data)
+
+    def test_local_play_install_preserves_the_other_shortcuts(self):
+        listing = b"::/Q3ADEMO/DEMOQ3/PAK0.PK3\r\n"
+        regular = stage.quake3_files(b"", single_model=True)
+        self.assertEqual(len(regular), 1)
+        bots = stage.quake3_files(listing, single_model=True, bot_match=True)
+        both = stage.quake3_files(listing, single_model=True, bot_match=True, local_play=True)
+        self.assertLess(regular.items(), bots.items())
+        self.assertLess(bots.items(), both.items())
+        self.assertEqual(len(both), 7)
+        shortcut = stage.GAMES + "/Quake III Local Play (Radeon).lnk"
+        self.assertNotIn(shortcut, bots)
+        self.assertIn(stage.LOCAL_ARGS.encode("ascii"), both[shortcut])
+        self.assertNotIn(b"cg_forceModel 1", both[shortcut])
+        self.assertNotIn(b"r_mode", both[shortcut])
+
+    def test_local_play_needs_new_files_and_quake3(self):
+        for name in (b"rb3prefs.cfg", b"RB3LOCAL.CFG", b"Rb3Load.cfg"):
+            with self.assertRaises(ValueError):
+                stage.local_play_files(b"pak0.pk3\n::/demoq3/" + name + b"\n")
+        with self.assertRaises(ValueError):
+            stage.local_play_files(b"pak1.pk3\n")
+        here = Path(__file__)
+        with self.assertRaisesRegex(ValueError, "requires --quake3"):
+            stage.stage(here, "", "", here, "98", "0001", here.with_suffix(".img"), local_play=True)
+
     def test_bot_match_requires_unused_paths(self):
         for name in (b"rb3prefs.cfg", b"RB3BOTS.CFG", b"Rb3Warm.cfg"):
             with self.assertRaises(ValueError):

@@ -24,9 +24,14 @@ HELPER = "/WINDOWS/RBDISP9X.EXE"
 GAMES = PROGRAMS + "/Games"
 QUAKE3 = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
           "+set com_maxfps 125 +set cg_deferPlayers 0 +set s_volume 0.5")
+GAME = "/Q3ADEMO/quake3.exe"
 DEMO = "/Q3ADEMO/DEMOQ3/"
 BOT_ARGS = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
             "+set net_ip 127.0.0.1 +exec rb3bots.cfg")
+# Start at the menu, keeping the user's saved r_mode. Bind local games to
+# loopback so cycling player appearances is separate from online play.
+LOCAL_ARGS = ("+set r_glDriver opengl32 +set com_introplayed 1 "
+              "+set net_ip 127.0.0.1 +exec rb3local.cfg")
 APPEARANCES = ("grunt", "grunt/stripe", "major", "major/daemia", "visor", "sarge")
 
 
@@ -55,17 +60,50 @@ def warm_settings():
     return warm
 
 
-def bot_match_files(listing):
+def demo_configs(listing, scripts):
+    """Reserve only the files used by this launcher, including its runtime save."""
+
     names = {line.rsplit(b"/", 1)[-1].lower() for line in listing.splitlines()}
-    if b"pak0.pk3" not in names or names & {b"rb3bots.cfg", b"rb3warm.cfg", b"rb3prefs.cfg"}:
+    reserved = {name.encode("ascii") for name in scripts} | {b"rb3prefs.cfg"}
+    if b"pak0.pk3" not in names or names & reserved:
         raise ValueError("Expected a fresh Quake III demo installation")
 
     def config(lines):
         return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
-    match = match_settings()
-    warm = warm_settings() + ["set bot_minplayers 4"]
-    return {DEMO + "rb3bots.cfg": config(match), DEMO + "rb3warm.cfg": config(warm)}
+    return {DEMO + name: config(lines) for name, lines in scripts.items()}
+
+
+def bot_match_files(listing):
+    return demo_configs(listing, {
+        "rb3bots.cfg": match_settings(),
+        "rb3warm.cfg": warm_settings() + ["set bot_minplayers 4"],
+    })
+
+
+def local_play_files(listing):
+    # Quake clears activeAction when a map starts. Arm it again after
+    # restoring the player so the next map works without restarting.
+    arm = 'set activeAction "exec rb3load.cfg"'
+    return demo_configs(listing, {
+        "rb3local.cfg": ["set cg_forceModel 0", "set cg_deferPlayers 0",
+                         "set com_maxfps 125", "set timedemo 0", arm],
+        "rb3load.cfg": warm_settings() + [arm],
+    })
+
+
+def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False):
+    files = {GAMES + "/Quake III Arena Demo (Radeon).lnk":
+             link(GAME, GAMES, arguments=quake3_args(single_model))}
+    if local_play:
+        files.update(local_play_files(listing))
+        files[GAMES + "/Quake III Local Play (Radeon).lnk"] = link(
+            GAME, GAMES, arguments=LOCAL_ARGS)
+    if bot_match:
+        files.update(bot_match_files(listing))
+        files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
+            GAME, GAMES, arguments=BOT_ARGS)
+    return files
 
 
 def boot_files(windows, autoexec, reg, dma):
@@ -185,13 +223,15 @@ def _partition_modes(data):
 
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
-          display_9138=None, display_sha256=None, expand_modes=False):
+          display_9138=None, display_sha256=None, expand_modes=False, local_play=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
         raise ValueError("--single-model requires --quake3")
     if bot_match and not quake3:
         raise ValueError("--bot-match requires --quake3")
+    if local_play and not quake3:
+        raise ValueError("--local-play requires --quake3")
     display = display_files(windows, display_9138, display_sha256)
     profile = dict(display_9138=bool(display), expand_modes=expand_modes)
     modes = driver_modes(windows, replace_mode, **profile)
@@ -226,14 +266,10 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         files[DRIVER] = add_modes(driver, windows, modes)
         files[HELPER] = exe
         if quake3:
-            game = "/Q3ADEMO/quake3.exe"
-            fat("mdir", "::" + game)
-            files[GAMES + "/Quake III Arena Demo (Radeon).lnk"] = link(
-                game, GAMES, arguments=quake3_args(single_model))
-            if bot_match:
-                files.update(bot_match_files(fat("mdir", "-b", "::" + DEMO)))
-                files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
-                    game, GAMES, arguments=BOT_ARGS)
+            fat("mdir", "::" + GAME)
+            listing = fat("mdir", "-b", "::" + DEMO) if bot_match or local_play else b""
+            files.update(quake3_files(listing, single_model=single_model,
+                                      bot_match=bot_match, local_play=local_play))
         for name, data in files.items():
             replace = name in display or name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
@@ -259,6 +295,8 @@ if __name__ == "__main__":
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",
                         help="Use the same player model to reduce pauses when opponents join")
+    parser.add_argument("--local-play", action="store_true",
+                        help="Add a local Quake III menu shortcut that preloads players on each map")
     parser.add_argument("--bot-match", action="store_true",
                         help="Add a local Quake III match that preloads distinct player models")
     mode_option(parser)
