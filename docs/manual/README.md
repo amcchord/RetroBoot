@@ -1,4 +1,4 @@
-# RetroBoot 7.6.1 User Manual
+# RetroBoot 7.6.2 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,12 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.6.2
+
+- In **Keyboard & Mouse**, try a pointer speed as you move the slider. **Apply** saves it and changes the guest speed. **Cancel** restores the saved speed.
+- On supported PC laptops, choose [what happens when you close the lid](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) in **Battery**. The Intel Surface Laptop 3 model 1872 sleeps by default. Other PC laptops keep running by default.
+- On that Surface model, [single-finger taps and drags](05-everyday-use-and-peripherals.md#touchpad-touchscreens--stylus-pens) continue when the touchscreen switches to short reports. Touch can still stop after waking the computer.
 
 ## Changes in RetroBoot 7.6.1
 
