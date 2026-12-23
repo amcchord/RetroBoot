@@ -214,7 +214,7 @@ Write the **PC or Intel Mac ISO** directly to a spare USB stick. Flashing erases
 At **Choose a Disk**, select one of the first two rows. Neither option changes your internal disk. If the rows are missing, go back and choose **Check Again**. Do not select the internal drive to try RetroBoot.
 
 - **Save Images to USB** keeps the installer as the default. Choose one or more systems, then **Save Images**. After the download finishes, restart. For offline setup select **Run from USB** or a separate destination and choose the saved systems labeled **USB disk “RBUSB”**. RetroBoot checks each saved archive again before unpacking it.
-- **Run from USB** makes the stick start RetroBoot on subsequent boots. Choose downloaded or saved systems, or **Install RetroBoot Only…** to decide later. Set the time zone and confirm **Set Up USB**. Restart with the stick connected and use your computer’s boot menu to select it again if necessary. Hold Shift at startup and choose **Open the RetroBoot Installer** to return to setup.
+- **Run from USB** makes the stick start RetroBoot on subsequent boots. Choose downloaded or saved systems, or **Install RetroBoot Only…** to decide later. Set the time zone and confirm **Set Up USB**. Restart with the stick connected and use your computer’s boot menu to select it again if necessary. If your firmware passes Shift to the startup menu, hold Shift at power-on and choose **Open the RetroBoot Installer**. If RetroBoot starts normally, use a separate installer stick to return to setup.
 
 <img src="../images/manual/installer-usb.png" width="540" alt="Choose a Disk with Run from USB and Save Images to USB above a separate SSD">
 
@@ -284,7 +284,7 @@ The chosen system starts after restart. If no systems installed, [choose one on 
 
 `retroboot-installer-7.6.0-universal-product.img.xz` combines an MBR partition table with a `512 MiB` FAT32 partition (`RBINSTEFI`) containing Raspberry Pi boot firmware/kernel plus both `EFI/BOOT/BOOTX64.EFI` (64-bit UEFI) and `EFI/BOOT/BOOTIA32.EFI` (32-bit UEFI with `efi_uga`) for PCs, followed by an ISO 9660 payload partition (`RETROBOOT`) holding both `x86_64` and `aarch64` squashfs roots. *(2006–2007 32-bit EFI Intel Macs should use `retroboot-installer-7.6.0-product.iso`, whose GPT 36 MB FAT32 ESP is compatible with Apple's 32-bit EFI firmware while keeping Universal MBR `0x0c` intact for Raspberry Pi 4.)*
 
-- **On an x86-64 PC or Intel Mac:** Runs the exact same live installer walkthrough above onto an internal or external disk (`>= 8 GiB`).
+- **On an x86-64 PC or Intel Mac:** Installs on a separate internal or external disk (`>= 8 GiB`).
 - **On a Raspberry Pi 4 / 5:** Lets you install either onto **another disk** (such as a USB SSD or second SD card via `--mode disk`), or directly into the **free space at the end of the same SD card/USB stick** (`--mode free-space`). In free-space mode, RetroBoot keeps the installer's partitions intact and saves its configuration as `tryboot.txt`, allowing you to re-enter the installer once at any time via **Recovery → Start Installer…**.
 
 ---
