@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import PROFILES, add_modes, driver_modes, mode_option, registry
+from prepare import PROFILES, SCALED_SLOTS, add_modes, driver_modes, mode_option, registry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
@@ -154,21 +154,21 @@ def display_files(windows, folder, expected):
     return files
 
 
-def expand_9031(data):
+def expand_9031(data, *, scaled_modes=False):
     """Resize the two adjacent mode lists in the Windows 95 driver."""
     # Pin all 33 code segments, including the registry readers and every
     # reference to the lists. The timing table follows them in the data.
     layout = hashlib.sha256(data[:0xA9B80]).hexdigest()
     if layout != "0c941b755f56ede19eddf7bcad41c3923f01d5a8080d55ccde2420ac75bd029a":
         raise ValueError("Unrecognized 9031 display driver layout")
-    return _partition_9031(data)
+    return _partition_9031(data, scaled_modes=scaled_modes)
 
 
-def _partition_9031(data):
-    # The local custom list starts 0x3e8 bytes below the frame pointer.
-    # Its 320 bytes end at the restricted list header (-0x2a8). Move
-    # that header and its data up by 64 bytes. The restricted list still
-    # ends at -0x160 and both registry formats use the new capacities.
+def _partition_9031(data, *, scaled_modes=False):
+    # Move the restricted header up by exactly the bytes added to the
+    # custom table. Both formats must still end at frame offset -0x160.
+    capacity = SCALED_SLOTS if scaled_modes else 48
+    shift = (capacity - 40) * 8
     begin, end = 0x3E14E, 0x3EBED
     restricted = (0x3E159, 0x3E18E)
     custom = (0x3E267, 0x3E2A8)
@@ -183,15 +183,15 @@ def _partition_9031(data):
         if len(refs) != count:
             raise ValueError("Unexpected 9031 restricted list references")
         for p in refs:
-            struct.pack_into("<h", updated, p, offset + 64)
+            struct.pack_into("<h", updated, p, offset + shift)
     for p in restricted:
-        struct.pack_into("<H", updated, p, 32 * 8)
+        struct.pack_into("<H", updated, p, (80 - capacity) * 8)
     for p in custom:
-        struct.pack_into("<H", updated, p, 48 * 8)
+        struct.pack_into("<H", updated, p, capacity * 8)
     return bytes(updated)
 
 
-def expand_9138(data):
+def expand_9138(data, *, scaled_modes=False):
     """Repartition the existing DAL lists on the tested private 9138 build."""
     # The operator also pins the complete driver set. Independently match
     # all 62 code segments up to the first data segment, including all accesses
@@ -199,23 +199,25 @@ def expand_9138(data):
     layout = hashlib.sha256(data[:0xE7E00]).hexdigest()
     if layout != "019b0f398c52a25002372ea085ea8eb881b1589f8e185a2b6645c17aa12b1b75":
         raise ValueError("Unrecognized 9138 display driver layout")
-    return _partition_modes(data)
+    return _partition_modes(data, scaled_modes=scaled_modes)
 
 
-def _partition_modes(data):
+def _partition_modes(data, *, scaled_modes=False):
     # Each adjacent list has an eight-byte header and eight bytes per entry.
-    # This image clears the factory restrictions. Lend eight unused entries
-    # to the custom list, preserving both headers and the end of the array.
+    # The image clears the factory restrictions. Keep both headers,
+    # at least eight restricted entries and the original combined size.
+    capacity = SCALED_SLOTS if scaled_modes else 48
+    remaining = 80 - capacity
     restricted, custom = 0x489A3, 0x489C2
     references = (0x489BB, 0x5E147, 0x5E402)
     first = 0x6EA6  # Both list addresses are subtracted from the same base.
     old = first - (8 + 40 * 8)
-    new = first - (8 + 32 * 8)
+    new = first - (8 + remaining * 8)
     if (len(data) < references[-1] + 2 or data[restricted] != 40 or data[custom] != 40
             or any(struct.unpack_from("<H", data, pos)[0] != old for pos in references)):
         raise ValueError("Unexpected 9138 mode list limits or locations")
     updated = bytearray(data)
-    updated[restricted], updated[custom] = 32, 48
+    updated[restricted], updated[custom] = remaining, capacity
     for pos in references:
         struct.pack_into("<H", updated, pos, new)
     return bytes(updated)
@@ -223,7 +225,8 @@ def _partition_modes(data):
 
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
-          display_9138=None, display_sha256=None, expand_modes=False, local_play=False):
+          display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
+          scaled_modes=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -233,11 +236,11 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     if local_play and not quake3:
         raise ValueError("--local-play requires --quake3")
     display = display_files(windows, display_9138, display_sha256)
-    profile = dict(display_9138=bool(display), expand_modes=expand_modes)
+    profile = dict(display_9138=bool(display), expand_modes=expand_modes, scaled_modes=scaled_modes)
     modes = driver_modes(windows, replace_mode, **profile)
     reg = registry(adapter, windows, replace_mode, **profile)
-    if expand_modes and display:
-        display[DRIVER] = expand_9138(display[DRIVER])
+    if (expand_modes or scaled_modes) and display:
+        display[DRIVER] = expand_9138(display[DRIVER], scaled_modes=scaled_modes)
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
         raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
@@ -261,9 +264,9 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
         files.update(display)
         driver = display.get(DRIVER, original)
-        if expand_modes and windows == "95":
-            driver = expand_9031(driver)
-        files[DRIVER] = add_modes(driver, windows, modes)
+        if (expand_modes or scaled_modes) and windows == "95":
+            driver = expand_9031(driver, scaled_modes=scaled_modes)
+        files[DRIVER] = add_modes(driver, windows, modes, scaled_modes=scaled_modes)
         files[HELPER] = exe
         if quake3:
             fat("mdir", "::" + GAME)
@@ -291,6 +294,8 @@ if __name__ == "__main__":
     parser.add_argument("--display-sha256", help="Expected SHA-256 of the 9138 file manifest")
     parser.add_argument("--expand-modes", action="store_true",
                         help="Enable 57 desktop sizes on Windows 95 (9031) or Windows 98 with --display-9138")
+    parser.add_argument("--scaled-modes", action="store_true",
+                        help="Enable 83 desktop sizes on Windows 95 or Windows 98 with --display-9138")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

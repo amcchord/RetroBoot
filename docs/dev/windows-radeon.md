@@ -596,6 +596,23 @@ switch. A list returned by Windows or a successful `CDS_TEST` request
 alone cannot confirm the live mode. Run the low-resolution checks on
 another snapshot of the same disk.
 
+For the scaled 9031 and 9138 profiles, substitute `--scaled-modes`
+for `--expand-modes` on both the builder and the probe. Omit
+`--display-9138` on Windows 95. On December 23, 2026 UTC each system
+passed 83 live 32-bit desktop sizes plus the return to 1024 × 768 in
+the TCG lab. Both retained Start menu response and shut down. In a
+separate test, the drivers ignored the tenth block of custom registry
+entries. The scaled profiles use nine blocks. A custom size also needs
+a matching timing record.
+
+Fourteen sizes outside the scaled list failed on both systems. We
+replaced 14 of the new timings with those sizes using `--replace-mode`
+and repeated the full live test on each OS. Both passed 84 changes
+again. That gives 97 different 32-bit desktop sizes across the two
+images for each OS, with 83 on either image. Use the
+[panel planner](../../apps/windows/radeon/README.md) to reserve the
+grids required for a particular set of monitors.
+
 Run `emulator/tests/qtest_x86_radeon.py` to check the ring across
 wraparound, incomplete submissions, two PIO queues and a repeated
 base write. Test the guest as well. Start a Quake III bot match at

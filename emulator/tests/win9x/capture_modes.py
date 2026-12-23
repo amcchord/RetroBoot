@@ -63,10 +63,11 @@ def taskbar_matches(reference, image):
     return sum(diff.convert("L").histogram()[1:]) <= 100
 
 
-def radeon_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False):
+def radeon_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False,
+                 scaled_modes=False):
     from radeon.prepare import STANDARD, desktop_modes
     custom = desktop_modes(windows, replace_mode, display_9138=display_9138,
-                           expand_modes=expand_modes)
+                           expand_modes=expand_modes, scaled_modes=scaled_modes)
     sizes = dict.fromkeys((STANDARD[0], *custom, *STANDARD[1:]))
     return [f"{w}x{h}" for w, h in sizes] + ["1024x768"]
 
@@ -76,10 +77,12 @@ def capture(args):
         raise ValueError("--replace-mode requires --radeon-matrix")
     display_9138 = getattr(args, "display_9138", False)
     expand_modes = getattr(args, "expand_modes", False)
-    if (display_9138 or expand_modes) and not args.radeon_matrix:
+    scaled_modes = getattr(args, "scaled_modes", False)
+    if (display_9138 or expand_modes or scaled_modes) and not args.radeon_matrix:
         raise ValueError("Driver profile options require --radeon-matrix")
     modes = radeon_modes(args.windows, args.replace_mode,
-                         display_9138=display_9138, expand_modes=expand_modes) if args.radeon_matrix else MODES
+                         display_9138=display_9138, expand_modes=expand_modes,
+                         scaled_modes=scaled_modes) if args.radeon_matrix else MODES
     session = GameSession(args)
     results = []
     with session.windows():
@@ -120,6 +123,8 @@ if __name__ == "__main__":
                         help="Check the Windows 98 low-mode profile")
     parser.add_argument("--expand-modes", action="store_true",
                         help="Include all 57 desktop sizes on an expanded 9031 or 9138 image")
+    parser.add_argument("--scaled-modes", action="store_true",
+                        help="Check all 83 desktop sizes on the scaled 9031 or 9138 image")
     parser.add_argument("--radeon-matrix", action="store_true",
                         help="Check the extended driver sizes and the factory bottom taskbar")
     capture(parser.parse_args())

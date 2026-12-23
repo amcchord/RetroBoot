@@ -5,6 +5,7 @@ import struct
 import tempfile
 import unittest
 
+import panel_modes
 import prepare
 import stage
 
@@ -24,6 +25,22 @@ def synthetic(windows):
 
 
 class RadeonTest(unittest.TestCase):
+    def test_panel_substitutions(self):
+        self.assertEqual(panel_modes.substitutions(["3840x2160", "3440x1440"]), [])
+        panels = ["3200x2000", "3440x1440", "2160x2160"]
+        pairs = panel_modes.substitutions(panels)
+        self.assertEqual(panel_modes.substitutions(panels[::-1]), pairs)
+        self.assertEqual(len(pairs), 3)
+        for win in ("95", "98"):
+            modes = prepare.desktop_modes(win, pairs, display_9138=win == "98", scaled_modes=True)
+            self.assertEqual(len(modes), 74)
+            self.assertTrue(set(prepare.MODES) <= set(modes))
+            self.assertTrue({(1720, 720), (1144, 480), (1064, 666), (720, 720),
+                             (1080, 1080)} <= set(modes))
+        for bad in [[""], ["640x0"], ["1440x2560"], [f"{x}x704" for x in range(792, 1096, 8)]]:
+            with self.assertRaises(ValueError):
+                panel_modes.substitutions(bad)
+
     def test_generated_timings(self):
         for win, (count, flags) in prepare.PROFILES.items():
             original = synthetic(win)
@@ -39,6 +56,54 @@ class RadeonTest(unittest.TestCase):
                 self.assertLess(r[8], 26500)
                 self.assertAlmostEqual(r[8] * 10000 / r[0] / r[4], 60, delta=0.03)
             self.assertIn((800, 600, 0, 60), by_key)
+
+    def test_scaled_profile(self):
+        for win in ("95", "98"):
+            profile = dict(scaled_modes=True, display_9138=win == "98")
+            modes = prepare.driver_modes(win, (), **profile)
+            self.assertEqual(modes, prepare.MODES + prepare.SCALED_MODES)
+            self.assertEqual(len(set(modes) | set(prepare.STANDARD)), 83)
+            reg = prepare.registry("0001", win, **profile)
+            blocks = [line.split(b"hex:")[1] for line in reg.splitlines()
+                      if line.startswith(b'"DALNonStandardModesBCD')]
+            self.assertEqual(len(blocks), 18)
+            self.assertEqual(blocks[:9], blocks[9:])
+            self.assertTrue(all(len(line.split(b",")) == 64 for line in blocks))
+            entries = bytes.fromhex(b",".join(blocks[:9]).replace(b",", b"").decode())
+            decoded = {(int(entries[i:i+2].hex()), int(entries[i+2:i+4].hex()))
+                       for i in range(0, len(entries), 8)}
+            self.assertEqual(decoded, set(modes) - prepare.NATIVE_LIMITED)
+            for x, y in modes:
+                for depth in (8, 16, 32):
+                    self.assertIn(rf"\MODES\{depth}\{x},{y}]".encode(), reg)
+            custom = prepare.driver_modes(win, ["1720x720=1472x928"], **profile)
+            self.assertIn((1472, 928), custom)
+            self.assertNotIn((1720, 720), custom)
+            with self.assertRaises(ValueError):
+                prepare.desktop_modes(win, ["896x1440=1720x720"], **profile)
+        with self.assertRaises(ValueError):
+            prepare.registry("0001", "98", scaled_modes=True)
+
+    def test_scaled_profile_preserves_lower_rates(self):
+        for win, (count, _) in prepare.PROFILES.items():
+            table = prepare.TIMING
+            original = bytearray(synthetic(win))
+            end = 7 + count * table.size
+            # Reclaim 90 Hz entries only when the scaled profile requests it.
+            for i in range(2, count):
+                pos = 7 + i * table.size
+                vals = list(table.unpack_from(original, pos))
+                vals[20] = 85 if i < 12 else 90
+                table.pack_into(original, pos, *vals)
+            modes = prepare.MODES + prepare.SCALED_MODES
+            with self.assertRaises(ValueError):
+                prepare.add_modes(bytes(original), win, modes)
+            result = prepare.add_modes(bytes(original), win, modes, scaled_modes=True)
+            self.assertEqual(len(original), len(result))
+            rows = list(table.iter_unpack(result[7:end]))
+            self.assertEqual(sum(r[20] == 85 for r in rows), 10)
+            self.assertTrue(set(modes) <= {r[17:19] for r in rows if r[20] == 60})
+            self.assertEqual(result[end:], original[end:])
 
     def test_structure_and_bounds(self):
         table = synthetic("95")
@@ -155,6 +220,11 @@ class RadeonTest(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<H", original, p)[0], 320)
         for i, off in enumerate(offsets):
             self.assertEqual(struct.unpack_from("<h", result, start + 4 * i)[0], off + 64)
+        scaled = stage._partition_9031(bytes(original), scaled_modes=True)
+        for p, size in zip(limits, (64, 64, 576, 576)):
+            self.assertEqual(struct.unpack_from("<H", scaled, p)[0], size)
+        for i, off in enumerate(offsets):
+            self.assertEqual(struct.unpack_from("<h", scaled, start + 4 * i)[0], off + 256)
         for pos in (*limits, start):
             wrong = original.copy()
             wrong[pos] ^= 1
@@ -180,6 +250,12 @@ class RadeonTest(unittest.TestCase):
             self.assertEqual(offset - (8 + 48 * 8), 0x6D5E - (8 + 40 * 8))
         self.assertEqual(len(result), len(original))
         self.assertEqual(sum(a != b for a, b in zip(result, original)), 5)
+        scaled = stage._partition_modes(bytes(original), scaled_modes=True)
+        self.assertEqual((scaled[0x489A3], scaled[0x489C2]), (8, 72))
+        for pos in positions:
+            offset = struct.unpack_from("<H", scaled, pos)[0]
+            self.assertEqual(0x6EA6 - offset, 8 + 8 * 8)
+            self.assertEqual(offset - (8 + 72 * 8), 0x6D5E - (8 + 40 * 8))
         for pos in (*positions, 0x489A3, 0x489C2):
             wrong = original.copy()
             wrong[pos] ^= 1

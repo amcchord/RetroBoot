@@ -34,8 +34,21 @@ MODES = (
 )
 
 
-# 9031 and 9138 accept only forty additional entries across the DAL lists. Leave
-# native modes out of those slots and reserve the rest for desktop sizes.
+# Pixel grids for common panels at the integer scales offered by RetroBoot.
+# Windows uses the horizontal dimension rounded down to eight pixels.
+SCALED_MODES = (
+    (1720, 720), (1144, 480), (840, 525), (640, 512), (848, 533),
+    (1064, 600), (1496, 1000), (1000, 666), (744, 500), (960, 640),
+    (1920, 1280), (720, 480), (1080, 720), (2160, 1440), (912, 608),
+    (1280, 850), (848, 566), (752, 501), (2560, 720), (1704, 480),
+    (1280, 540), (1704, 720), (1920, 800), (1280, 533), (1024, 576),
+    (800, 500),
+)
+SCALED_SLOTS = 72
+
+
+# Unmodified 9031 and 9138 lists accept forty custom entries. The driver
+# supplies these two sizes even when omitted from the custom list.
 NATIVE_LIMITED = {(1920, 1080), (1920, 1200)}
 EXTRA_98 = {(1280, 854), (1600, 1000), (1600, 1024), (1280, 600), (1024, 480), (856, 480)}
 
@@ -47,14 +60,19 @@ RESERVED = NATIVE_LIMITED | {(1152, 870), (1024, 1280), (768, 1024), (2048, 1536
 GAME_MODES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 400))
 
 
-def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False):
+def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False,
+                  scaled_modes=False):
     """Assign scarce DAL slots explicitly on machines with unusual displays."""
     if display_9138 and windows != "98":
         raise ValueError("The 9138 display files require the Windows 98 profile")
+    if scaled_modes and windows != "95" and not display_9138:
+        raise ValueError("Use --scaled-modes with Windows 95 or the Windows 98 9138 display files")
     if expand_modes and windows != "95" and not display_9138:
         raise ValueError("Use --expand-modes with Windows 95 or the Windows 98 9138 display files")
-    full = expand_modes or (windows == "98" and not display_9138)
+    full = scaled_modes or expand_modes or (windows == "98" and not display_9138)
     modes = [m for m in MODES if full or m not in EXTRA_98]
+    if scaled_modes:
+        modes.extend(SCALED_MODES)
     original = set(modes)
     for pair in replace_mode:
         match = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})=([0-9]{3,4})x([0-9]{3,4})", pair)
@@ -116,7 +134,7 @@ def find_table(data, count):
     return found[0]
 
 
-def add_modes(data, windows, modes=MODES):
+def add_modes(data, windows, modes=MODES, *, scaled_modes=False):
     count, flags = PROFILES[windows]
     start = find_table(data, count)
     end = start + count * TIMING.size
@@ -130,9 +148,11 @@ def add_modes(data, windows, modes=MODES):
         elif (w, h) == (2048, 1536):
             # The original 2048x1536 timing exceeds the emulated DAC limit.
             records[keys.index((w, h, 0, 60))] = row
-    # Preserve all existing dimensions and every rate through 100 Hz.
-    ordinary = {key[:2] for key in keys if key[3] <= 100}
-    candidates = [i for i, key in enumerate(keys) if key[3] > 100 and key[:2] in ordinary]
+    # Keep each dimension and its common rates. Only the scaled profile
+    # needs to reclaim some of the duplicate 90 and 100 Hz rows.
+    preserve_hz = 85 if scaled_modes else 100
+    ordinary = {key[:2] for key in keys if key[3] <= preserve_hz}
+    candidates = [i for i, key in enumerate(keys) if key[3] > preserve_hz and key[:2] in ordinary]
     if len(extra) > len(candidates):
         raise ValueError("Not enough spare refresh timings")
     drop = set(sorted(candidates, key=lambda i: -keys[i][3])[:len(extra)])
@@ -143,17 +163,20 @@ def add_modes(data, windows, modes=MODES):
     return data[:start] + b"".join(row for _, row in keep) + data[end:]
 
 
-def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_modes=False):
+def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_modes=False,
+             scaled_modes=False):
     """Return REGEDIT4 data for the selected newly installed ATI adapter."""
     if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
         raise ValueError("Expected a four-digit adapter and a Windows profile")
     display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
     modes = desktop_modes(windows, replace_mode, display_9138=display_9138,
-                          expand_modes=expand_modes)
-    limited = (windows == "95" or display_9138) and not expand_modes
-    dal = [m for m in modes if not limited or m not in NATIVE_LIMITED]
-    if len(dal) > (40 if limited else 48):
+                          expand_modes=expand_modes, scaled_modes=scaled_modes)
+    limited = (windows == "95" or display_9138) and not (expand_modes or scaled_modes)
+    # Both drivers supply these two native timings without DAL entries.
+    dal = [m for m in modes if not (limited or scaled_modes) or m not in NATIVE_LIMITED]
+    capacity = SCALED_SLOTS if scaled_modes else (40 if limited else 48)
+    if len(dal) > capacity:
         raise ValueError("Too many nonstandard modes for this profile")
     if display_9138:
         # Game sizes have native timings. Give them MODES keys at all
@@ -186,12 +209,13 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def driver_modes(windows, replace_mode, *, display_9138=False, expand_modes=False):
+def driver_modes(windows, replace_mode, *, display_9138=False, expand_modes=False,
+                 scaled_modes=False):
     # Preserve 9031's extra table rows outside the configured DAL list on
     # the standard image. A selected profile needs only its listed rows.
-    if replace_mode or expand_modes:
+    if replace_mode or expand_modes or scaled_modes:
         return desktop_modes(windows, replace_mode, display_9138=display_9138,
-                             expand_modes=expand_modes)
+                             expand_modes=expand_modes, scaled_modes=scaled_modes)
     return MODES
 
 

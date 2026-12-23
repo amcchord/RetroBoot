@@ -158,6 +158,21 @@ class RadeonModesTests(unittest.TestCase):
         self.assertEqual(modes[-1], "1024x768")
         self.assertTrue({"960x540", "1080x1920", "2048x1536", "2560x1600"} <= set(modes))
 
+    def test_scaled_matrix(self):
+        modes = capture_modes.radeon_modes("95", scaled_modes=True)
+        self.assertEqual(modes, capture_modes.radeon_modes(
+            "98", display_9138=True, scaled_modes=True))
+        self.assertEqual(len(set(modes)), 83)
+        self.assertEqual(len(modes), 84)
+        self.assertEqual(modes[-1], "1024x768")
+        self.assertTrue(set(capture_modes.radeon_modes("98")) <= set(modes))
+        for panel, scale in [((1280, 1024), 2), ((1680, 1050), 2), ((2560, 1600), 3),
+                             ((3200, 1800), 3), ((3440, 1440), 2), ((3440, 1440), 3),
+                             ((3000, 2000), 2), ((3000, 2000), 4), ((5120, 1440), 3)]:
+            self.assertIn(f"{panel[0] // scale // 8 * 8}x{panel[1] // scale}", modes)
+        with self.assertRaises(ValueError):
+            capture_modes.radeon_modes("98", scaled_modes=True)
+
     def test_custom_matrix(self):
         for windows in ("95", "98"):
             modes = capture_modes.radeon_modes(windows, ["1128x752=1720x720"])
