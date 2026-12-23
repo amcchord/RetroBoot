@@ -12,7 +12,8 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import PROFILES, SCALED_SLOTS, add_modes, driver_modes, mode_option, registry
+from prepare import (COMBINED_SLOTS, PROFILES, SCALED_SLOTS, add_modes, driver_modes,
+                     mode_option, registry)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
@@ -173,52 +174,95 @@ def display_files(windows, folder, expected):
     return files
 
 
-def expand_9031(data, *, scaled_modes=False):
-    """Resize the two adjacent mode lists in the Windows 95 driver."""
+def expand_9031(data, *, scaled_modes=False, combined_modes=False):
+    """Resize the adjacent mode lists in the Windows 95 driver."""
     # Pin all 33 code segments, including the registry readers and every
     # reference to the lists. The timing table follows them in the data.
     layout = hashlib.sha256(data[:0xA9B80]).hexdigest()
     if layout != "0c941b755f56ede19eddf7bcad41c3923f01d5a8080d55ccde2420ac75bd029a":
         raise ValueError("Unrecognized 9031 display driver layout")
-    return _partition_9031(data, scaled_modes=scaled_modes)
+    return _partition_9031(data, scaled_modes=scaled_modes, combined_modes=combined_modes)
 
 
-def _partition_9031(data, *, scaled_modes=False):
-    # Move the restricted header up by exactly the bytes added to the
-    # custom table. Both formats must still end at frame offset -0x160.
+def _partition_9031(data, *, scaled_modes=False, combined_modes=False):
+    # Three lists share the stack frame, each with an eight-byte header.
+    # Grow into the cleared restriction list first, keeping eight entries.
+    # For 97 sizes also take 14 slots from the unused large-desktop list.
     capacity = SCALED_SLOTS if scaled_modes else 48
-    shift = (capacity - 40) * 8
+    if combined_modes:
+        capacity = COMBINED_SLOTS
+    right = min(capacity, SCALED_SLOTS) - 40
+    left = capacity - 40 - right
     begin, end = 0x3E14E, 0x3EBED
     restricted = (0x3E159, 0x3E18E)
     custom = (0x3E267, 0x3E2A8)
-    if len(data) < end or any(struct.unpack_from("<H", data, p)[0] != 320 for p in restricted + custom):
+    large = (0x3E2F0,) if left else ()
+    limits = restricted + custom + large
+    if len(data) < end or any(struct.unpack_from("<H", data, p)[0] != 320 for p in limits):
         raise ValueError("Unexpected 9031 mode list limits")
     updated = bytearray(data)
-    # Check counts against the pinned layout. Read all offsets from
-    # the original so a change cannot affect a later search.
-    for index, count in enumerate((7, 10, 12, 8, 8)):
-        offset = -0x2A0 - 2 * index
-        refs = [p for p in range(begin, end - 1) if struct.unpack_from("<h", data, p)[0] == offset]
-        if len(refs) != count:
-            raise ValueError("Unexpected 9031 restricted list references")
-        for p in refs:
-            struct.pack_into("<h", updated, p, offset + shift)
-    for p in restricted:
-        struct.pack_into("<H", updated, p, (80 - capacity) * 8)
-    for p in custom:
-        struct.pack_into("<H", updated, p, capacity * 8)
+
+    def move_list(base, counts, slots):
+        # Use the original offsets for every search, including the header.
+        for index, count in enumerate(counts):
+            offset = base - 2 * index
+            refs = [p for p in range(begin, end - 1) if struct.unpack_from("<h", data, p)[0] == offset]
+            if len(refs) != count:
+                raise ValueError("Unexpected 9031 mode list references")
+            for p in refs:
+                struct.pack_into("<h", updated, p, offset + slots * 8)
+
+    move_list(-0x2A0, (7, 10, 12, 8, 8), right)
+    if left:
+        move_list(-0x3E8, (3, 2, 3, 6, 8), -left)
+    for positions, slots in ((restricted, 40 - right), (custom, capacity), (large, 40 - left)):
+        for p in positions:
+            struct.pack_into("<H", updated, p, slots * 8)
     return bytes(updated)
 
 
-def expand_9138(data, *, scaled_modes=False):
-    """Repartition the existing DAL lists on the tested private 9138 build."""
+def expand_9138(data, *, scaled_modes=False, combined_modes=False):
+    """Resize the DAL lists on the tested private 9138 build."""
     # The operator also pins the complete driver set. Independently match
     # all 62 code segments up to the first data segment, including all accesses
     # to the custom list. A version string alone cannot identify this layout.
     layout = hashlib.sha256(data[:0xE7E00]).hexdigest()
     if layout != "019b0f398c52a25002372ea085ea8eb881b1589f8e185a2b6645c17aa12b1b75":
         raise ValueError("Unrecognized 9138 display driver layout")
+    if combined_modes:
+        return _combined_9138(data)
     return _partition_modes(data, scaled_modes=scaled_modes)
+
+
+def _combined_9138(data):
+    # The adapter has only 80 slots in total. For a single emulated RV100
+    # use fresh zero-filled storage at the end of the NE automatic data
+    # segment. Leave the adapter layout, file size and relocations alone.
+    ne = 0x80
+    segment = ne + 0x40 + 79 * 8
+    if (len(data) < 0xED200 + 0xA3ED or struct.unpack_from("<I", data, 60)[0] != ne
+            or data[ne:ne+2] != b"NE"
+            or struct.unpack_from("<3H", data, ne+14) != (80, 0, 0)
+            or struct.unpack_from("<H", data, ne+28)[0] != 80
+            or struct.unpack_from("<H", data, ne+34)[0] != 0x40
+            or struct.unpack_from("<H", data, ne+50)[0] != 9
+            or struct.unpack_from("<4H", data, segment) != (0xED200 >> 9, 0xA3ED, 0xD61, 0xE102)):
+        raise ValueError("Unexpected 9138 automatic data segment")
+    capacity = 0x489C2
+    uses = (0x489BA, 0x5E146, 0x5E401)
+    if data[capacity] != 40 or any(struct.unpack_from("<H", data, pos + 1)[0] != 0x6D5E
+                                   for pos in uses):
+        raise ValueError("Unexpected 9138 custom list references")
+    updated = bytearray(data)
+    start = 0xE104  # Align after the existing 0xE102 bytes of data and BSS.
+    struct.pack_into("<H", updated, segment + 6, start + 8 + COMBINED_SLOTS * 8)
+    updated[capacity] = COMBINED_SLOTS
+    # Registry load, lookup and enumeration must all pass the same far
+    # pointer. Keep DX intact for the next argument. No segment fixup.
+    for pos in uses:
+        # mov ax, start / push ds / push ax
+        struct.pack_into("<BHBB", updated, pos, 0xB8, start, 0x1E, 0x50)
+    return bytes(updated)
 
 
 def _partition_modes(data, *, scaled_modes=False):
@@ -267,7 +311,7 @@ def _pixel_format_limit(data):
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
-          scaled_modes=False, local_wide=None, wide_opengl=False):
+          scaled_modes=False, local_wide=None, wide_opengl=False, combined_modes=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -279,19 +323,21 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     if local_wide is not None and not local_play:
         raise ValueError("--local-wide requires --local-play")
     display = display_files(windows, display_9138, display_sha256)
-    profile = dict(display_9138=bool(display), expand_modes=expand_modes, scaled_modes=scaled_modes)
+    grids = dict(scaled_modes=scaled_modes, combined_modes=combined_modes)
+    expanded = expand_modes or scaled_modes or combined_modes
+    profile = dict(display_9138=bool(display), expand_modes=expand_modes, **grids)
     modes = driver_modes(windows, replace_mode, **profile)
-    if wide_opengl and not (windows == "98" and display and (expand_modes or scaled_modes)
+    if wide_opengl and not (windows == "98" and display and expanded
                             and any(w > 2048 for w, h in modes)):
         raise ValueError("--wide-opengl requires wide modes in an expanded Windows 98 9138 profile")
     wide = None
     if local_wide is not None:
         wide = next(((w, h) for w, h in modes if w > 2048 and f"{w}x{h}" == local_wide), None)
-        if not wide or not display or not (expand_modes or scaled_modes):
+        if not wide or not display or not expanded:
             raise ValueError("Use an installed mode wider than 2048 with the expanded 9138 profile")
     reg = registry(adapter, windows, replace_mode, **profile)
-    if (expand_modes or scaled_modes) and display:
-        display[DRIVER] = expand_9138(display[DRIVER], scaled_modes=scaled_modes)
+    if expanded and display:
+        display[DRIVER] = expand_9138(display[DRIVER], **grids)
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
         raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
@@ -317,9 +363,9 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             display[OPENGL] = wide_opengl_9165(read(OPENGL))
         files.update(display)
         driver = display.get(DRIVER, original)
-        if (expand_modes or scaled_modes) and windows == "95":
-            driver = expand_9031(driver, scaled_modes=scaled_modes)
-        files[DRIVER] = add_modes(driver, windows, modes, scaled_modes=scaled_modes)
+        if expanded and windows == "95":
+            driver = expand_9031(driver, **grids)
+        files[DRIVER] = add_modes(driver, windows, modes, **grids)
         files[HELPER] = exe
         if quake3:
             fat("mdir", "::" + GAME)
@@ -349,6 +395,8 @@ if __name__ == "__main__":
                         help="Enable 57 desktop sizes on Windows 95 (9031) or Windows 98 with --display-9138")
     parser.add_argument("--scaled-modes", action="store_true",
                         help="Enable 83 desktop sizes on Windows 95 or Windows 98 with --display-9138")
+    parser.add_argument("--combined-modes", action="store_true",
+                        help="Enable 97 desktop sizes on Windows 95 or Windows 98 with --display-9138")
     parser.add_argument("--wide-opengl", action="store_true",
                         help="Enable direct OpenGL startup above 2048 pixels on the tested 9165 ICD")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")

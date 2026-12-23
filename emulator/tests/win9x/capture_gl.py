@@ -44,13 +44,14 @@ def complete_frame(image, size):
     return False
 
 
-def verify(log, sizes, checks, *, fresh=False):
+def verify(log, sizes, checks, *, fresh=False, windows="98"):
+    renderer = {"95": "Radeon 7000 SDR x86", "98": "RADEON 7000 DDR x86"}[windows]
     lines = log.splitlines()
     expected = ["begin glmodes"]
     for index, size in enumerate(sizes, 1):
         if fresh:
             expected.append(f"fresh {index} 1024x768")
-        expected.extend([f"request {size}", f"renderer {size} RADEON 7000 DDR x86", f"shown {size}"])
+        expected.extend([f"request {size}", f"renderer {size} {renderer}", f"shown {size}"])
     expected.append("end glmodes")
     if lines.count(expected[0]) != 1 or lines[lines.index(expected[0]):] != expected:
         raise ValueError("Incomplete sequence, rejected mode or unexpected OpenGL renderer")
@@ -58,7 +59,7 @@ def verify(log, sizes, checks, *, fresh=False):
         raise ValueError("Incorrect or missing fullscreen pixels")
 
 
-def capture(session, sizes, *, fresh=False):
+def capture(session, sizes, *, fresh=False, windows="98"):
     ini(sizes)
     checks = {}
     with session.windows():
@@ -94,7 +95,7 @@ def capture(session, sizes, *, fresh=False):
                 menu, desktop).crop((0, 400, 220, 740)).getbbox():
             raise ValueError("Start menu did not respond after OpenGL")
         session.key("esc")
-    verify(log, sizes, checks, fresh=fresh)
+    verify(log, sizes, checks, fresh=fresh, windows=windows)
 
 
 if __name__ == "__main__":
@@ -114,4 +115,4 @@ if __name__ == "__main__":
         args = parser.parse_args()
         if not args.rom:
             parser.error("The Radeon test requires --rom")
-        capture(GameSession(args), args.sizes, fresh=args.fresh_process)
+        capture(GameSession(args), args.sizes, fresh=args.fresh_process, windows=args.windows)

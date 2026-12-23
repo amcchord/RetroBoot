@@ -44,7 +44,14 @@ SCALED_MODES = (
     (1280, 540), (1704, 720), (1920, 800), (1280, 533), (1024, 576),
     (800, 500),
 )
+# Additional grids that previously required swapping out scaled modes.
+EXTRA_GRIDS = (
+    (1064, 666), (848, 640), (1080, 675), (2160, 1350), (720, 720),
+    (1080, 1080), (2048, 1024), (1024, 512), (1536, 960), (1520, 960),
+    (1360, 720), (1280, 832), (1344, 756), (1440, 810),
+)
 SCALED_SLOTS = 72
+COMBINED_SLOTS = 86
 
 
 # Unmodified 9031 and 9138 lists accept forty custom entries. The driver
@@ -61,18 +68,22 @@ GAME_MODES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 400))
 
 
 def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False,
-                  scaled_modes=False):
+                  scaled_modes=False, combined_modes=False):
     """Assign scarce DAL slots explicitly on machines with unusual displays."""
     if display_9138 and windows != "98":
         raise ValueError("The 9138 display files require the Windows 98 profile")
-    if scaled_modes and windows != "95" and not display_9138:
-        raise ValueError("Use --scaled-modes with Windows 95 or the Windows 98 9138 display files")
+    if combined_modes and (scaled_modes or expand_modes):
+        raise ValueError("Use --combined-modes on its own")
+    if (combined_modes or scaled_modes) and windows != "95" and not display_9138:
+        raise ValueError("Use --scaled-modes or --combined-modes with Windows 95 or the Windows 98 9138 display files")
     if expand_modes and windows != "95" and not display_9138:
         raise ValueError("Use --expand-modes with Windows 95 or the Windows 98 9138 display files")
-    full = scaled_modes or expand_modes or (windows == "98" and not display_9138)
+    full = combined_modes or scaled_modes or expand_modes or (windows == "98" and not display_9138)
     modes = [m for m in MODES if full or m not in EXTRA_98]
-    if scaled_modes:
+    if scaled_modes or combined_modes:
         modes.extend(SCALED_MODES)
+    if combined_modes:
+        modes.extend(EXTRA_GRIDS)
     original = set(modes)
     for pair in replace_mode:
         match = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})=([0-9]{3,4})x([0-9]{3,4})", pair)
@@ -134,7 +145,7 @@ def find_table(data, count):
     return found[0]
 
 
-def add_modes(data, windows, modes=MODES, *, scaled_modes=False):
+def add_modes(data, windows, modes=MODES, *, scaled_modes=False, combined_modes=False):
     count, flags = PROFILES[windows]
     start = find_table(data, count)
     end = start + count * TIMING.size
@@ -148,9 +159,9 @@ def add_modes(data, windows, modes=MODES, *, scaled_modes=False):
         elif (w, h) == (2048, 1536):
             # The original 2048x1536 timing exceeds the emulated DAC limit.
             records[keys.index((w, h, 0, 60))] = row
-    # Keep each dimension and its common rates. Only the scaled profile
-    # needs to reclaim some of the duplicate 90 and 100 Hz rows.
-    preserve_hz = 85 if scaled_modes else 100
+    # Reclaim the highest refresh rates first. Keep at least one timing
+    # for each dimension and all the rates up to the profile's threshold.
+    preserve_hz = 80 if combined_modes else (85 if scaled_modes else 100)
     ordinary = {key[:2] for key in keys if key[3] <= preserve_hz}
     candidates = [i for i, key in enumerate(keys) if key[3] > preserve_hz and key[:2] in ordinary]
     if len(extra) > len(candidates):
@@ -164,18 +175,22 @@ def add_modes(data, windows, modes=MODES, *, scaled_modes=False):
 
 
 def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_modes=False,
-             scaled_modes=False):
+             scaled_modes=False, combined_modes=False):
     """Return REGEDIT4 data for the selected newly installed ATI adapter."""
     if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
         raise ValueError("Expected a four-digit adapter and a Windows profile")
     display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
     modes = desktop_modes(windows, replace_mode, display_9138=display_9138,
-                          expand_modes=expand_modes, scaled_modes=scaled_modes)
-    limited = (windows == "95" or display_9138) and not (expand_modes or scaled_modes)
+                          expand_modes=expand_modes, scaled_modes=scaled_modes,
+                          combined_modes=combined_modes)
+    scaled = scaled_modes or combined_modes
+    limited = (windows == "95" or display_9138) and not (expand_modes or scaled)
     # Both drivers supply these two native timings without DAL entries.
-    dal = [m for m in modes if not (limited or scaled_modes) or m not in NATIVE_LIMITED]
+    dal = [m for m in modes if not (limited or scaled) or m not in NATIVE_LIMITED]
     capacity = SCALED_SLOTS if scaled_modes else (40 if limited else 48)
+    if combined_modes:
+        capacity = COMBINED_SLOTS
     if len(dal) > capacity:
         raise ValueError("Too many nonstandard modes for this profile")
     if display_9138:
@@ -191,9 +206,11 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
         if display_9138:
             lines.extend(['"DALOPTION_MinResBCD"=hex:03,20,02,00',
                           '"DALRULE_ALLOWLOWRESAT60FORDDCCRT"=hex:01,00,00,00'])
-        for i in range(0, len(dal), 8):
-            values = b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060") for w, h in dal[i:i+8])
-            lines.append(f'"DALNonStandardModesBCD{i//8+1}"=hex:{values.hex(",")}')
+        # Both registry readers stop after the ninth numbered value.
+        per_key = 10 if combined_modes else 8
+        for i in range(0, len(dal), per_key):
+            values = b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060") for w, h in dal[i:i+per_key])
+            lines.append(f'"DALNonStandardModesBCD{i//per_key+1}"=hex:{values.hex(",")}')
         lines.extend([
             '"DALRULE_ADDNATIVEMODESTOMODETABLE"=hex:01,00,00,00',
             '"DALRULE_CRTSUPPORTSALLMODES"=hex:01,00,00,00',
@@ -210,12 +227,13 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
 
 
 def driver_modes(windows, replace_mode, *, display_9138=False, expand_modes=False,
-                 scaled_modes=False):
+                 scaled_modes=False, combined_modes=False):
     # Preserve 9031's extra table rows outside the configured DAL list on
     # the standard image. A selected profile needs only its listed rows.
-    if replace_mode or expand_modes or scaled_modes:
+    if replace_mode or expand_modes or scaled_modes or combined_modes:
         return desktop_modes(windows, replace_mode, display_9138=display_9138,
-                             expand_modes=expand_modes, scaled_modes=scaled_modes)
+                             expand_modes=expand_modes, scaled_modes=scaled_modes,
+                             combined_modes=combined_modes)
     return MODES
 
 

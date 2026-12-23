@@ -245,6 +245,11 @@ class RadeonModesTests(unittest.TestCase):
         capture_gl.verify(log, [size], {size: True})
         fresh = log.replace("request", "fresh 1 1024x768\nrequest")
         capture_gl.verify(fresh, [size], {size: True}, fresh=True)
+        sdr = fresh.replace("RADEON 7000 DDR", "Radeon 7000 SDR")
+        capture_gl.verify(sdr, [size], {size: True}, fresh=True, windows="95")
+        for wrong, win in ((sdr, "98"), (fresh, "95")):
+            with self.assertRaisesRegex(ValueError, "unexpected OpenGL renderer"):
+                capture_gl.verify(wrong, [size], {size: True}, fresh=True, windows=win)
         with self.assertRaises(ValueError):
             capture_gl.verify(fresh, [size], {size: True})
         for bad in (log, fresh.replace("fresh 1", "fresh 2"), fresh.replace("1024", "1280")):
@@ -315,6 +320,16 @@ class RadeonModesTests(unittest.TestCase):
             self.assertIn(f"{panel[0] // scale // 8 * 8}x{panel[1] // scale}", modes)
         with self.assertRaises(ValueError):
             capture_modes.radeon_modes("98", scaled_modes=True)
+
+    def test_combined_matrix(self):
+        modes = capture_modes.radeon_modes("95", combined_modes=True)
+        self.assertEqual(modes, capture_modes.radeon_modes(
+            "98", display_9138=True, combined_modes=True))
+        self.assertEqual((len(set(modes)), len(modes), modes[-1]), (97, 98, "1024x768"))
+        self.assertTrue(set(capture_modes.radeon_modes("95", scaled_modes=True)) < set(modes))
+        self.assertTrue({"1064x666", "720x720", "2160x1350", "1440x810"} <= set(modes))
+        with self.assertRaises(ValueError):
+            capture_modes.radeon_modes("98", combined_modes=True)
 
     def test_custom_matrix(self):
         for windows in ("95", "98"):

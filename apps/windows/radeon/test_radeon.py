@@ -103,6 +103,57 @@ class RadeonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.registry("0001", "98", scaled_modes=True)
 
+    def test_combined_profile(self):
+        panels = ["3200x2000", "3440x1440", "2160x2160"]
+        self.assertEqual(panel_modes.substitutions(panels, combined_modes=True), [])
+        for win in ("95", "98"):
+            profile = dict(combined_modes=True, display_9138=win == "98")
+            modes = prepare.driver_modes(win, (), **profile)
+            self.assertEqual(modes, prepare.MODES + prepare.SCALED_MODES + prepare.EXTRA_GRIDS)
+            self.assertEqual(len(set(modes + prepare.STANDARD)), 97)
+            reg = prepare.registry("0001", win, **profile)
+            blocks = [line for line in reg.splitlines() if line.startswith(b'"DALNonStandardModesBCD')]
+            self.assertEqual(len(blocks), 18)
+            self.assertEqual(blocks[:9], blocks[9:])
+            entries = []
+            for i, block in enumerate(blocks[:9], 1):
+                key, values = block.split(b"=hex:")
+                self.assertEqual(key, f'"DALNonStandardModesBCD{i}"'.encode())
+                data = bytes.fromhex(values.replace(b",", b"").decode())
+                self.assertEqual(len(data), 80 if i < 9 else 48)
+                entries.extend(struct.iter_unpack(">HHI", data))
+            self.assertEqual(entries, [(int(str(w), 16), int(str(h), 16), 0x60)
+                                       for w, h in modes if (w, h) not in prepare.NATIVE_LIMITED])
+            for w, h in prepare.EXTRA_GRIDS:
+                for depth in (8, 16, 32):
+                    self.assertIn(fr"\MODES\{depth}\{w},{h}]".encode(), reg)
+            custom = prepare.desktop_modes(win, ["1440x810=1472x928"], **profile)
+            self.assertIn((1472, 928), custom)
+            self.assertNotIn((1440, 810), custom)
+            for flag in ("expand_modes", "scaled_modes"):
+                with self.assertRaises(ValueError):
+                    prepare.registry("0001", win, **profile, **{flag: True})
+        with self.assertRaises(ValueError):
+            prepare.registry("0001", "98", combined_modes=True)
+
+    def test_combined_refresh_budget(self):
+        for win, (count, _) in prepare.PROFILES.items():
+            table = prepare.TIMING
+            original = bytearray(synthetic(win))
+            for i in range(2, count):
+                pos = 7 + i * table.size
+                vals = list(table.unpack_from(original, pos))
+                vals[20] = 80 if i < 12 else 85
+                table.pack_into(original, pos, *vals)
+            modes = prepare.MODES + prepare.SCALED_MODES + prepare.EXTRA_GRIDS
+            with self.assertRaisesRegex(ValueError, "spare refresh"):
+                prepare.add_modes(bytes(original), win, modes, scaled_modes=True)
+            result = prepare.add_modes(bytes(original), win, modes, combined_modes=True)
+            self.assertEqual(len(result), len(original))
+            rows = list(table.iter_unpack(result[7:7+count*table.size]))
+            self.assertEqual(sum(r[20] == 80 for r in rows), 10)
+            self.assertTrue(set(modes) <= {r[17:19] for r in rows if r[20] == 60})
+
     def test_scaled_profile_preserves_lower_rates(self):
         for win, (count, _) in prepare.PROFILES.items():
             table = prepare.TIMING
@@ -244,6 +295,24 @@ class RadeonTest(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<H", scaled, p)[0], size)
         for i, off in enumerate(offsets):
             self.assertEqual(struct.unpack_from("<h", scaled, start + 4 * i)[0], off + 256)
+        extra = 0x3E700
+        custom = [-(0x3E8 + 2 * i) for i, n in enumerate((3, 2, 3, 6, 8)) for _ in range(n)]
+        for i, off in enumerate(custom):
+            struct.pack_into("<h", original, extra + 4 * i, off)
+        struct.pack_into("<H", original, 0x3E2F0, 320)
+        combined = stage._partition_9031(bytes(original), combined_modes=True)
+        self.assertEqual(len(combined), len(original))
+        for pos, slots in zip((*limits, 0x3E2F0), (8, 8, 86, 86, 26)):
+            self.assertEqual(struct.unpack_from("<H", combined, pos)[0], slots * 8)
+        for i, off in enumerate(offsets):
+            self.assertEqual(struct.unpack_from("<h", combined, start + 4 * i)[0], off + 256)
+        for i, off in enumerate(custom):
+            self.assertEqual(struct.unpack_from("<h", combined, extra + 4 * i)[0], off - 112)
+        for pos in (0x3E2F0, extra):
+            wrong = original.copy()
+            wrong[pos] ^= 1
+            with self.assertRaises(ValueError):
+                stage._partition_9031(wrong, combined_modes=True)
         for pos in (*limits, start):
             wrong = original.copy()
             wrong[pos] ^= 1
@@ -282,6 +351,38 @@ class RadeonTest(unittest.TestCase):
                 stage._partition_modes(wrong)
         with self.assertRaises(ValueError):
             stage._partition_modes(result)
+
+    def test_combined_9138(self):
+        ne, last = 0x80, 0x338
+        original = bytearray(0x100000)
+        struct.pack_into("<I", original, 60, ne)
+        original[ne:ne+2] = b"NE"
+        for field, value in ((14, 80), (28, 80), (34, 0x40), (50, 9)):
+            struct.pack_into("<H", original, ne + field, value)
+        struct.pack_into("<4H", original, last, 0xED200 >> 9, 0xA3ED, 0xD61, 0xE102)
+        original[0x489A3] = original[0x489C2] = 40
+        positions = (0x489BB, 0x5E147, 0x5E402)
+        for pos in positions:
+            struct.pack_into("<H", original, pos, 0x6D5E)
+        with self.assertRaisesRegex(ValueError, "driver layout"):
+            stage.expand_9138(original, combined_modes=True)
+        result = stage._combined_9138(original)
+        self.assertEqual(len(result), len(original))
+        self.assertEqual((result[0x489A3], result[0x489C2]), (40, 86))
+        self.assertEqual(struct.unpack_from("<H", result, last+6)[0], 0xE104 + 8 + 86 * 8)
+        self.assertEqual(result[0x5E406:], original[0x5E406:])
+        for pos in positions:
+            self.assertEqual(struct.unpack_from("<H", result, pos)[0], 0xE104)
+        for pos in (60, ne, ne+14, ne+16, ne+18, ne+28, ne+34, ne+50,
+                    last, last+6, 0x489C2, *positions):
+            wrong = original.copy()
+            wrong[pos] ^= 1
+            with self.assertRaises(ValueError):
+                stage._combined_9138(wrong)
+        with self.assertRaises(ValueError):
+            stage._combined_9138(original[:last])
+        with self.assertRaises(ValueError):
+            stage._combined_9138(result)
 
     def test_9138_files(self):
         self.assertEqual(stage.display_files("98", None, None), {})

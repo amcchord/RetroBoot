@@ -26,7 +26,9 @@ For an expanded Windows 95 image, build the 95 helper and use `--windows 95 --ad
 
 For more integer scaling choices, use `--scaled-modes` in place of `--expand-modes` on Windows 95 (9031) or Windows 98 SE (9138). This profile keeps the 57 desktop sizes and adds 26, including 1720 × 720 for a 3440 × 1440 monitor at 2×. It assigns eight entries to restrictions and 72 to custom sizes. The driver supplies 1920 × 1080 and 1920 × 1200 without custom entries. The profile depends on the cleared restriction list in the new image. Do not apply the DLL by itself to an existing disk.
 
-The builder updates timing records in a private copy of ATI2I9AG.DLL. It replaces redundant refresh rates above 100 Hz (above 85 Hz for `--scaled-modes`) and reduces blanking on the original 2048 × 1536 timing. The virtual display uses the CRT connection. The output is for the emulator only. Do not install these timings on a physical CRT. The script adds the ATI mode keys on first boot, then Windows removes the one-time registry file. The helper requests a 32-bit desktop and acknowledges only the live requested GDI size. Windows 98 needs a global mode update so Explorer follows the screen edge.
+Use `--combined-modes` on a fresh image to keep all 83 sizes and the 14 previously tested substitutions together. This gives 97 desktop sizes, including 2160 × 1350, 1080 × 1080 and 1440 × 810. Select one mode profile. On Windows 98 SE supply the 9138 display files and add `--wide-opengl` for direct OpenGL startup above 2048 pixels. Use a single Radeon adapter. The combined 9138 profile stores the custom list in the driver's automatic data segment. Windows 95 uses the existing space for restrictions and large desktops.
+
+The builder updates timing records in a private copy of ATI2I9AG.DLL. It replaces redundant refresh rates above 100 Hz (85 Hz for `--scaled-modes` and 80 Hz for `--combined-modes`) and reduces blanking on the original 2048 × 1536 timing. The virtual display uses the CRT connection. The output is for the emulator only. Do not install these timings on a physical CRT. The script adds the ATI mode keys on first boot, then Windows removes the one-time registry file. The helper requests a 32-bit desktop and acknowledges only the live requested GDI size. Windows 98 needs a global mode update so Explorer follows the screen edge.
 
 The table includes common widescreen, portrait and scaled sizes. It cannot encode arbitrary widths, native 4K or a 2560-line portrait desktop. Host scaling is independent of the Windows mode. The driver does not change a game's built-in mode list.
 
@@ -63,20 +65,22 @@ Match the capture options to the new disk.
 | 95 | 9031 | None | 51 |
 | 95 | Expanded 9031 | `--expand-modes` | 57 |
 | 95 | Scaled 9031 | `--scaled-modes` | 83 |
+| 95 | Combined 9031 | `--combined-modes` | 97 |
 | 98 SE | 9165 | None | 57 |
 | 98 SE | 9138 | `--display-9138` | 51 |
 | 98 SE | Expanded 9138 | `--display-9138 --expand-modes` | 57 |
 | 98 SE | Scaled 9138 | `--display-9138 --scaled-modes` | 83 |
+| 98 SE | Combined 9138 | `--display-9138 --combined-modes` | 97 |
 
 The two 51-size profiles omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. Both expanded profiles retain the original sizes. The probe also returns to 1024 × 768 after the last size.
 
 To plan a new scaled image, supply one or more physical panel sizes in the orientation you use. From the source root run the following command.
 
 ```sh
-python3 apps/windows/radeon/panel_modes.py 3440x1440 3200x2000 2160x2160
+python3 apps/windows/radeon/panel_modes.py --combined-modes 3440x1440 3200x2000 2160x2160
 ```
 
-The planner uses RetroBoot’s Windows geometry for Automatic and 1× through 4×. It prints `--scaled-modes` and any `--replace-mode` options needed by both the builder and the probe. Review the substitutions before building. The planner preserves the original 57 sizes and all the requested panels’ grids. It rejects combinations that exceed the 26 extra slots or the driver limits. An untested timing still needs a live check.
+The planner uses RetroBoot’s Windows geometry for Automatic and 1× through 4×. It prints the selected profile and any `--replace-mode` options needed by both the builder and the probe. Review the substitutions before building. The planner preserves the original 57 sizes and all the requested panels’ grids. It allows 40 extra sizes with `--combined-modes` or 26 when invoked without that flag. It rejects requests beyond the profile or driver limits. An untested timing still needs a live check.
 
 For a specific display, pass the same `--replace-mode OLD=NEW` option to the builder and the probe. On a 57-size image, `--replace-mode 1128x752=1720x720` reuses one custom timing for a 3440 × 1440 monitor at 2×. Repeat the option for additional displays. The builder keeps the standard desktop sizes and does not silently remove any other configured size. The private lab also tested `896x1440=1472x928` and `640x960=832x1280` on the same disk. Use a fresh disk for each profile.
 
@@ -90,7 +94,7 @@ On a separate unexpanded 9138 disk we tested these six substitutions together. E
 
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 1920 in portrait. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 
-For [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) at 1920 × 1080 or 2048 × 1152, use the saved Quake III custom mode. Above 2048 pixels, choose an installed timing on a fresh Windows 98 SE image with the expanded or scaled 9138 profile.
+For [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) at 1920 × 1080 or 2048 × 1152, use the saved Quake III custom mode. Above 2048 pixels, choose an installed timing on a fresh Windows 98 SE image with an expanded, scaled or combined 9138 profile.
 
 * Add `--wide-opengl` to let a new OpenGL process start directly at the wide size. This changes the pixel format size limit in the installed 9165 `ATIO9XXX.DLL` on the output copy only. The builder checks the library size and the digest of the headers and executable sections. Use it with the matching RV100 emulator that handles compact back buffers and eight-row alignment. Keep `--quake3 --local-play` to use the saved resolution.
 * For an image with the original OpenGL library, `--quake3 --local-play --local-wide 2560x1600` reserves `rb3wide.cfg`. This shortcut starts at 1024 × 768 and switches to the configured size on each launch. It overrides the saved resolution. The regular and Bot Match shortcuts keep their settings.

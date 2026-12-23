@@ -613,6 +613,33 @@ images for each OS, with 83 on either image. Use the
 [panel planner](../../apps/windows/radeon/README.md) to reserve the
 grids required for a particular set of monitors.
 
+### All 97 desktop sizes on one image
+
+Pass `--combined-modes` to the image builder and to the
+`--radeon-matrix` probe. Include `--display-9138` on Windows 98 SE.
+The [panel planner](../../apps/windows/radeon/README.md) accepts the
+same profile. Nine registry values hold 86 custom timings, ten per
+value except the last six. The driver supplies two more and Windows
+supplies the nine standard sizes.
+
+On Windows 95 the 9031 driver keeps the three lists in the same stack
+frame. The combined profile reserves eight restrictions, 86 custom
+entries and 26 large-desktop entries. The 9138 driver on Windows 98 SE
+has only 80 adjacent slots. It keeps the restriction table and uses
+696 new bytes of zero-initialized memory in the NE automatic data
+segment for the custom list. Registry loading, lookup and enumeration
+share that list. Use this profile only with one emulated Radeon.
+Both builds check the code layout before making changes.
+
+Both systems accepted all 97 desktop sizes and the five smaller game
+sizes under `CDS_TEST`. Each TCG visit switched the 32-bit desktop
+through the 97 sizes and back to 1024 × 768. Every size passed the
+acknowledgment, framebuffer and Start button checks. The Start menu
+responded afterward and Windows shut down. A separate RetroBoot
+visit on each OS switched through ten sizes. The Windows 98 SE KVM
+visit saved 2160 × 1350 in Quake III, reopened Local Play at that size,
+loaded q3dm7 and returned to the desktop.
+
 ### Fullscreen OpenGL mode changes
 
 Build the [Win9x probes](../../emulator/tests/win9x/build-probes.sh)
@@ -653,8 +680,8 @@ This measures the settled image after each change.
 
 The original 9165 OpenGL driver failed its first format query above
 2048 pixels even with a second program holding a Radeon context.
-Use `--wide-opengl` on the Windows 98 SE image builder with the expanded
-or scaled 9138 profile. The tested library checks both dimensions at
+Use `--wide-opengl` on the Windows 98 SE image builder with the expanded,
+scaled or combined 9138 profile. The tested library checks both dimensions at
 format discovery. The builder changes this limit from 2048 to 2560.
 Desktop timings still constrain height. Texture sizes and guest
 allocation limits stay unchanged.
@@ -681,6 +708,22 @@ all 83 scaled sizes. Twelve boundary tests passed, including 2160 × 1350,
 which had failed before the row alignment change. These results cover
 settled frames. We retried six samples in the fresh runs, three in the
 sequential run and one in the boundary tests.
+
+On the combined Windows 98 SE profile with `--wide-opengl`, separate
+fresh-process runs checked all 97 desktop sizes and five smaller
+game sizes on the same disk configuration. All 102 launches reported
+the Radeon renderer and passed the settled pixel checks. Ten desktop
+samples needed a retry during the switch. These TCG results cover
+fullscreen rendering. Use physical display timing for game performance.
+
+For Windows 95, pass `--windows 95`. Verify the 9031 renderer string
+`Radeon 7000 SDR x86` separately from the Windows 98 SE
+`RADEON 7000 DDR x86` string. The combined Windows 95 disk passed all
+90 desktop sizes up to 2048 pixels wide and the five smaller game sizes.
+One sample needed a retry. The seven wider modes worked on the desktop
+but rejected the first OpenGL pixel format. A trial increase to the 9031
+format limit allowed context creation but failed all seven pixel checks.
+Keep the original Windows 95 OpenGL library.
 
 ### Ring and game checks
 
