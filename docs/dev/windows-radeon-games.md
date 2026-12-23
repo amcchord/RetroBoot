@@ -136,9 +136,16 @@ done
 
 Verify the selected card's counters advance in that same interval
 and run the [physical display check](#count-visible-changes-during-play)
-from the first forward key through the final release. The tool checks
-the console and server settings. Only the display trace measures
-visible changes. A capped tie does not establish spare capacity.
+from the first forward key through the final release. For automated
+matches add `--play-events "$OUT/$card/phases.jsonl"` to `--check`.
+This checks ten alternating 5.98 second cycles, starting with a right
+turn. Each input must fall within 100 ms of its scheduled time. The
+trace uses host microseconds and records the two device counters in
+Voodoo2, Radeon order. The checker verifies only the selected device
+advanced, computes its update rate and reports the two timestamps
+for the display check. The counters measure guest activity. Only
+the display trace measures visible changes. A capped tie does not
+establish spare capacity.
 
 ### Matched 16-bit results on the X1 and SER9
 
@@ -163,6 +170,27 @@ Radeon showed about 2 ms less time between the presenter receiving a
 guest update and the kernel completing the flip. This interval excludes
 the input path and rendering before the presenter received the update.
 The tests show a tie in visible cadence on both PCs.
+
+#### Reversed order with the timer queue enabled
+
+We repeated these matches with the combined desktop profile and
+[deferred timer interrupts](#keeping-windows-time-during-play).
+Radeon ran first on SER9 and Voodoo2 first on X1. Both tests used
+the same Windows 98 SE installation on each PC. All four runs passed
+the input and counter checks, as did the four earlier traces.
+
+| PC | Card | Updates/s | Changed / flips | Longest gap | Median update to flip |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SER9 | Radeon | 125.00 | 3590 / 3590 | 16.678 ms | 19.09 ms |
+| SER9 | Voodoo2 | 125.00 | 3590 / 3590 | 16.678 ms | 21.17 ms |
+| X1 | Radeon | 123.51 | 3593 / 3593 | 16.675 ms | 19.12 ms |
+| X1 | Voodoo2 | 124.89 | 3593 / 3593 | 16.668 ms | 21.06 ms |
+
+No refreshes were missed in these 59.82 second intervals. Bot
+behavior can vary even with matching inputs. The player died five
+times on the SER9 Radeon run and once on its Voodoo2 control. Both
+cards again reached the display limit. The shorter time after
+receipt of a Radeon update does not measure input latency.
 
 ### X1 power settings
 
@@ -955,6 +983,49 @@ On q3dm7, 6463 of 6467 flips changed with no missed refreshes. A
 1028 µs grid read disabled observation before q3tourney2. Exclude
 that map from visible change counts. The clock records are separate.
 
+#### Keeping Windows time during play
+
+On the same X1 we tested the [split interrupt controller](windows-radeon.md#reproduce)
+with and without its optional queue for delayed timer interrupts.
+Both runs used the same emulator, compact frame reuse, guest image and
+900 MHz minimum on AC power. We tested the queue first.
+
+| Map | Queue | Host seconds | timeGetTime seconds | QPC seconds | Server interval | Updates/s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| q3dm7 | Off | 106.563 | 80.325 | 80.313 | 55 s | 85.20 |
+| q3tourney2 | Off | 106.614 | 80.195 | 80.183 | 54 s | 88.06 |
+| q3dm7 | On | 106.991 | 106.999 | 106.983 | 72 s | 95.02 |
+| q3tourney2 | On | 107.389 | 107.392 | 107.375 | 72 s | 93.54 |
+
+With the queue enabled, Windows elapsed time matched host time within
+the 25 ms polling interval. The server logged whole seconds between
+the first and third bot arrivals. The commands were 71.8 seconds apart.
+Keeping time did not guarantee a new image at each refresh. The X1
+still repeated 5 and 20 samples across the two maps with the queue on.
+
+The presenter received 19,790 and 19,861 update messages for 10,233
+and 10,074 guest frames. After each full repaint the emulator marked
+the partial page at the end of the buffer dirty again. Leave its
+existing dirty bits alone. Keep checking the visible tail of the
+frame for guest writes.
+
+With this change and the queue enabled, we replayed both maps without
+the clock probe. The server logged 72 seconds across 71.8 seconds of
+host input in all four intervals. Each map lasted about 107.7 seconds.
+
+| PC | Map | Guest updates/s | Display messages / updates | Physical flips | Missed refreshes | Changed samples |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| SER9 | q3dm7 | 125.01 | 13462 / 13463 | 6461 | 0 | 6461 |
+| SER9 | q3tourney2 | 124.99 | 13459 / 13460 | 6461 | 0 | 6461 |
+| X1 | q3dm7 | 93.53 | 10072 / 10073 | 6467 | 0 | Incomplete |
+| X1 | q3tourney2 | 97.93 | 10546 / 10547 | 6467 | 0 | Incomplete |
+
+On the SER9 the longest interval between changed samples was
+16.679 ms. On the X1 a 1033 µs read about 20 seconds into q3dm7
+disabled pixel sampling for the rest of the visit. The kernel flip
+sequence remained available. It cannot tell us whether an image
+repeated. Exclude both X1 maps from the visible frame rate result.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
@@ -1166,6 +1237,15 @@ The Windows 98 SE KVM check with the expanded 9138 display driver,
 wide OpenGL support and the row alignment correction also produced
 12 distinct DOS Quake frames. After quitting, all 1024 × 768 pixels
 remained black when the desktop check timed out.
+
+We repeated the KVM check with the combined mode list and deferred
+timer interrupts. One run lost its QMP connection after 12 distinct
+frames. A second run paused on shutdown so we could inspect the
+result. After 12 distinct frames and a black 1024 × 768 screen, QMP
+reported a shutdown with reason `guest-reset` and stopped the VM.
+The last image showed a DOS window on a black background. This
+identifies the stop reason in that run. The cause of the reset is
+still unknown.
 
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.
