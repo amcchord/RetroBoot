@@ -722,8 +722,23 @@ For Windows 95, pass `--windows 95`. Verify the 9031 renderer string
 90 desktop sizes up to 2048 pixels wide and the five smaller game sizes.
 One sample needed a retry. The seven wider modes worked on the desktop
 but rejected the first OpenGL pixel format. A trial increase to the 9031
-format limit allowed context creation but failed all seven pixel checks.
-Keep the original Windows 95 OpenGL library.
+format limit allowed context creation but failed all seven pixel checks
+with the earlier emulator.
+
+Use `--wide-opengl` with the matching emulator. The 9031 driver flips
+between two full-stride surfaces spaced by the height rounded up to
+eight rows. The inclusive clip edge wraps at 2048 columns. Eight
+textured strips on each page showed the viewport ending at 2047.625
+with evenly spaced intermediate positions. Restore the clip and
+scale X by the visible width divided by 2047.625 only on a matching
+pair of full-screen pages. The 9165 compact copy retains its divisor
+of 2048. A texture or unrelated surface with the same clip must retain
+the original scissor.
+
+The seven 9031 wide launches then passed with the 95 renderer. The
+device test draws the right quarter of the first and second pages
+at 2160, 2256 and 2560 pixels. It checks both edges, the next pixel
+and an unrelated target.
 
 ### Ring and game checks
 

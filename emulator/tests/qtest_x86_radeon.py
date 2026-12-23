@@ -733,6 +733,49 @@ def store_program(directory, address, value):
     return str(path)
 
 
+def check_wide_pages(qemu, support, width):
+    """9031 swaps two full-stride surfaces and wraps its right clip edge."""
+    pitch = (width + 63) & ~63
+    height = 62
+    size = pitch * 4 * height
+    front = 0x400000
+    back = front + pitch * 4 * 64
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100', accel='tcg')
+        try:
+            card.init_card()
+            card.reg(0x208, ((height - 1) << 16) | (height + 32))
+            card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x54, 0)
+            card.reg(0x1c48, (1 << 16) | pitch)
+            card.reg(0x1c44, (height - 1) << 16 | ((width - 1) & 0x7ff))
+            color = 0xff339922
+            card.set_tex_argb(0, color)
+            # Fill the right quarter. An unrelated surface with the same
+            # clip retains the narrow scissor, even at the same pitch.
+            left, right = 2047.625 * .75, 2047.625
+            quad = [(left, 0., .5, .5), (right, 0., .5, .5), (right, 60., .5, .5),
+                    (left, 0., .5, .5), (right, 60., .5, .5), (left, 60., .5, .5)]
+            for scanout, addr, expected in ((front, back + 0x180000, 0),
+                                            (front, back, color), (back, front, color)):
+                card.reg(0x224, scanout)
+                card.reg(0xb04, addr)
+                card.reg(0xb08, addr + size - 1)
+                card.reg(0xb0c, pitch // 4)
+                card.reg(0x1c40, addr)
+                card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(0)]) +
+                             card.pkt3_draw_immd(1 << 7, 4, quad))
+                card.rreg(0x0e40)
+                row = card.BAR0 + addr + pitch * 4
+                for x in (3 * width // 4 - 1, 3 * width // 4, width - 1, width):
+                    want = expected if 3 * width // 4 <= x < width else 0
+                    got = card.rword(row + x * 4)
+                    assert got == want, (width, hex(addr), x, hex(got), hex(want))
+        finally:
+            card.close()
+
+
 def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
                       expect_readback=None):
     """Win9x can submit a 2048-column viewport for a wider front buffer."""
@@ -1048,6 +1091,8 @@ if __name__ == '__main__':
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
+    for width in (2160, 2256, 2560):
+        check_wide_pages(args.qemu, args.support, width)
     for width in (2160, 2304, 2560):
         check_wide_target(args.qemu, args.support, width)
     check_wide_target(args.qemu, args.support, 2160, unused_rows=2,

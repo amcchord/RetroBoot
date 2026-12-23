@@ -299,10 +299,19 @@ def wide_opengl_9165(data):
     return _pixel_format_limit(data)
 
 
-def _pixel_format_limit(data):
-    offset = 0xDBB4B
+def wide_opengl_9031(data):
+    """Allow wide formats with the 9031 full-stride page-flip path."""
+    # Pin the PE headers and complete code section. The 9031 viewport
+    # and 11-bit clip require separate handling in the emulator.
+    layout = hashlib.sha256(data[:0x247000]).hexdigest()
+    if len(data) != 2568272 or layout != "3b4f4a54724cb31fa7a9b9c79fe7f555918c33189a7bae75f228961e595aacc0":
+        raise ValueError("Unrecognized 9031 OpenGL driver layout")
+    return _pixel_format_limit(data, 0x16094D)
+
+
+def _pixel_format_limit(data, offset=0xDBB4B):
     if len(data) < offset + 4 or struct.unpack_from("<I", data, offset)[0] != 2048:
-        raise ValueError("Unexpected 9165 pixel format limit")
+        raise ValueError("Unexpected Radeon pixel format limit")
     updated = bytearray(data)
     struct.pack_into("<I", updated, offset, 2560)
     return bytes(updated)
@@ -327,9 +336,9 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     expanded = expand_modes or scaled_modes or combined_modes
     profile = dict(display_9138=bool(display), expand_modes=expand_modes, **grids)
     modes = driver_modes(windows, replace_mode, **profile)
-    if wide_opengl and not (windows == "98" and display and expanded
+    if wide_opengl and not (expanded and (windows == "95" or display)
                             and any(w > 2048 for w, h in modes)):
-        raise ValueError("--wide-opengl requires wide modes in an expanded Windows 98 9138 profile")
+        raise ValueError("--wide-opengl requires an expanded 9031 or 9138 profile with wide modes")
     wide = None
     if local_wide is not None:
         wide = next(((w, h) for w, h in modes if w > 2048 and f"{w}x{h}" == local_wide), None)
@@ -360,7 +369,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             raise ValueError("Unexpected installed driver")
         files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
         if wide_opengl:
-            display[OPENGL] = wide_opengl_9165(read(OPENGL))
+            update_icd = wide_opengl_9031 if windows == "95" else wide_opengl_9165
+            display[OPENGL] = update_icd(read(OPENGL))
         files.update(display)
         driver = display.get(DRIVER, original)
         if expanded and windows == "95":
@@ -398,7 +408,7 @@ if __name__ == "__main__":
     parser.add_argument("--combined-modes", action="store_true",
                         help="Enable 97 desktop sizes on Windows 95 or Windows 98 with --display-9138")
     parser.add_argument("--wide-opengl", action="store_true",
-                        help="Enable direct OpenGL startup above 2048 pixels on the tested 9165 ICD")
+                        help="Enable direct OpenGL startup above 2048 pixels on the 9031 or 9165 ICD")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

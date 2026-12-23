@@ -37,12 +37,23 @@ class RadeonTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "OpenGL driver layout"):
                 stage.wide_opengl_9165(unknown)
 
+    def test_opengl_9031_limit(self):
+        pos = 0x16094D
+        data = bytes(pos) + struct.pack("<II", 2048, 2048)
+        result = stage._pixel_format_limit(data, pos)
+        self.assertEqual(result, bytes(pos) + struct.pack("<II", 2560, 2048))
+        for bad in (result, data[:pos+3]):
+            with self.assertRaisesRegex(ValueError, "pixel format limit"):
+                stage._pixel_format_limit(bad, pos)
+        with self.assertRaisesRegex(ValueError, "9031 OpenGL driver layout"):
+            stage.wide_opengl_9031(data.ljust(2568272, b"\0"))
+
     def test_opengl_profile(self):
         here = Path(__file__)
-        for version, scaled in (("95", True), ("98", False)):
+        for version in ("95", "98"):
             with self.assertRaisesRegex(ValueError, "--wide-opengl"):
                 stage.stage(here, "", "", here, version, "0001", here.with_suffix(".img"),
-                            scaled_modes=scaled, wide_opengl=True)
+                            wide_opengl=True)
 
     def test_panel_substitutions(self):
         self.assertEqual(panel_modes.substitutions(["3840x2160", "3440x1440"]), [])
