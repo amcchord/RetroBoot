@@ -1,0 +1,5 @@
+# Only probe HID nodes attached to the Intel Precise Touch MEI driver.
+SUBSYSTEM=="hidraw", ACTION!="remove", DRIVERS=="ipts", TAG+="systemd", \
+  PROGRAM="/usr/bin/iptsd-check-device --quiet $env{DEVNAME}", \
+  PROGRAM="/bin/systemd-escape --path $env{DEVNAME}", \
+  ENV{SYSTEMD_WANTS}+="iptsd@$result.service"

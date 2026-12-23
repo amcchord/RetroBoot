@@ -356,6 +356,8 @@ If the brightness keys don't work, open **Display & Input → Current Display** 
 
 ### Touchpad, Touchscreens & Stylus Pens
 
+On a PC with an Intel IPTS touchscreen, the same input device serves the local panel and the guest. To test it, switch between **Monitor** and **Sound** in **Display & Sound** several times. In Mac OS, tap a menu, tap the desktop to dismiss it, then drag a window by its title bar. Lift your finger to drop the window.
+
 - **Laptop Trackpad (`presenter/src/input.c`):** Built-in laptop trackpads work smoothly right out of the box with:
   - **Smooth accelerated cursor tracking:** Trackpads use libinput's accelerated pointer curve rather than raw unaccelerated sensor counts, so small precision edits and fast across-screen swipes both feel natural.
   - **Tap to click (`input.tap_to_click`, default `true`):** Lightly tap with 1 finger to left-click, 2 fingers to right-click, or 3 fingers to middle-click (plus tap-and-drag). Turn **Tap to click** off in **Keyboard & Mouse** or Web **Display & Input** if you prefer pressing the pad down physically.

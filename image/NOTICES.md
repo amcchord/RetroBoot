@@ -16,6 +16,14 @@ Packages from outside Debian `main`:
 
 RetroBoot-built components:
 
+- Intel Precise Touch and Stylus on PC images uses the
+  [linux-surface IPTS driver](https://github.com/linux-surface/linux-surface/tree/b9c7ea762c1c4932ca804525447bc571eb88ce90/patches/7.3)
+  and [iptsd](https://github.com/linux-surface/iptsd/tree/86ac2dec6080d74196cf3bf4090f3c1a53df5ccd)
+  (GPL-2.0-or-later). The pinned sources, build instructions and local changes are
+  specified in `image/scripts/ipts/`. Keep the cached sources, Meson dependencies,
+  Debian kernel sources and local patches with the corresponding source for the image.
+  The daemon license and dependency notices are installed under `/usr/share/doc/iptsd`.
+
 - GRUB 2.12 (GPL-3.0-or-later), rebuilt from Debian source package grub2
   2.12-9+deb13u2 with `--enable-quiet-boot` and the patch in
   `image/grub/patches/` (cursor hidden at start, optional screen preservation).
