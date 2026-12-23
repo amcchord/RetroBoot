@@ -3125,9 +3125,10 @@ class DisplaySound(Screen):
             if v["input.recovery_chord"] in schema.RECOVERY_KEY_NOTES else None,
             ui.slider(speed.key, "Pointer speed:", float(v[speed.key]), *speed.range, speed.step, unit="×"),
             ui.popup("input.gamepad_mode", "Game controller:", gamepad_opts, str(v.get("input.gamepad_mode", "arrows"))),
+            # Leave room for Tap to click even when touch controls add a scrollbar.
             ui.columns(
-                dict(ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]), width=180),
-                dict(ui.checkbox("input.natural_scroll", "Natural scrolling", bool(v.get("input.natural_scroll"))), width=145),
+                dict(ui.checkbox("input.legacy_mouse", "Legacy mouse tracking", v["input.legacy_mouse"]), width=168),
+                dict(ui.checkbox("input.natural_scroll", "Natural scrolling", bool(v.get("input.natural_scroll"))), width=133),
                 ui.checkbox("input.tap_to_click", "Tap to click", bool(v.get("input.tap_to_click", True))),
             ),
             ui.columns(
