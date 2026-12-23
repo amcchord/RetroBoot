@@ -764,9 +764,16 @@ previous pixels must wait for the transfer and reload them from VRAM.
 At 2160 × 1350 the display has 8640 visible bytes per row at a stride
 of 8704 bytes. The GPU produces 8640 bytes per row. The device compares
 and merges these bytes with the guest snapshot one row at a time and
-leaves the remaining 64 bytes untouched. Whole-frame reuse still requires
-a tightly packed display. The full guest span remains in use for address
-checks, dirty tracking and trapping CPU writes.
+leaves the remaining 64 bytes untouched. The full guest span remains in
+use for address checks, texture invalidation and trapping CPU writes.
+
+On KVM, `padded_reuses` counts copies that reuse the previous compact
+frame as the reference for CPU writes. The VGA dirty log must cover
+the complete pages with no other clients. If the display ends in a
+partial page, leave that page dirty and check the last visible row
+separately at submission and completion. A change before submission
+requires a fresh snapshot at guest pitch. A change during the copy
+requires a merge against the saved pixels.
 
 Compare changes in `direct_presents` with `gl_presents` over the same
 interval. The first counts submissions that skipped the blit. Both
@@ -786,8 +793,8 @@ On hosts with [GL_EXT_buffer_storage](https://registry.khronos.org/OpenGL/extens
 the renderer can keep two coherent pack buffers mapped for direct
 transfers of at least 1 MiB. It issues the read before the next draw
 and waits for a fence before publishing the pixels. The device copies
-them straight into guest VRAM. When the dirty log confirms the last
-tightly packed frame is unchanged, the device can keep that mapping as the reference
+them straight into guest VRAM. When the last frame is unchanged,
+the device can keep that mapping as the reference
 for merging any CPU writes during the next read. It releases the slot
 after the merge or when it discards that surface.
 
@@ -802,7 +809,10 @@ renderer before the fence signaled. This measures queue timing. It
 cannot establish that the GPU executed both operations at once.
 On Mesa with the extension, run the device tests with
 `--expect-wide-readback persistent` to require four mapped copies
-on each large target, including 2160 columns with row padding. Repeat with the environment variable
+on each large target. With `--kvm-flips`, both padded 2160-column
+targets require nine mapped copies. The extra copies exercise reuse
+and a write to the last visible pixel at heights of 510 and 512 rows.
+Repeat with the environment variable
 `MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
 `--expect-wide-readback fallback` to require both counters to be zero.
 The tests check a redraw submitted with the copy, the previous image

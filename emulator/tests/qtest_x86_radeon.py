@@ -908,6 +908,34 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
                     assert card.rword(gap) == guard
                     assert card.rword(card.BAR0 + back - 4) == guard
                 assert card.rword(card.BAR0 + back + 8192 * height) == guard
+            copies = 4
+            if kvm and width < pitch:
+                # Consecutive clean copies must reuse a compact snapshot.
+                # Exercise both a page-aligned end and a partial last page.
+                for _ in range(4):
+                    card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) +
+                                 card.pkt3_draw_immd(1 << 7, 4, tri))
+                    card.reg(0x1434, 0)
+                    card.reg(0x1438, 0)
+                    card.reg(0x143c, (height << 16) | width)
+                packet(card, 0x26, [0x11111111])
+                assert card.stats()['padded_reuses'] >= 2, card.stats_raw()
+                assert card.rword(right) == 0xff33cc77
+                # Change the last visible pixel before a new copy. It must
+                # be replaced even if this page lies outside the dirty log.
+                tail = gap - 4 * (pitch - width + 1)
+                card.word(tail, guard)
+                assert card.rword(tail) == guard
+                card.reg(0x1434, 0)
+                card.reg(0x1438, 0)
+                card.reg(0x143c, (height << 16) | width)
+                packet(card, 0x26, [0x11111111])
+                assert card.rword(tail) == 0
+                for address in padding:
+                    assert card.rword(address) == guard
+                if unused_rows:
+                    assert card.rword(gap) == guard
+                copies += 5
             # Present once more, then switch away and fill part of the
             # former front buffer. There may be no GL copy of these rows.
             card.set_tex_argb(4, edit)
@@ -923,8 +951,8 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
             card.reg(0x143c, (1 << 16) | 2)
             packet(card, 0x26, [0x11111111])
             stats = card.stats()
-            assert stats['gl_presents'] == 4, card.stats_raw()
-            assert stats['direct_presents'] == 4, card.stats_raw()
+            assert stats['gl_presents'] == copies, card.stats_raw()
+            assert stats['direct_presents'] == copies, card.stats_raw()
             assert card.rword(row + 4) == guard and card.rword(row + 8) == guard
             assert card.rword(row + 12) == 0
             assert card.rword(right) == edit
@@ -934,8 +962,8 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
             if pitch * height * 4 < 1024 * 1024 or expect_readback == 'fallback':
                 assert persistent == 0, card.stats_raw()
             elif expect_readback == 'persistent':
-                # Four copies to the same scanout must reuse the two slots.
-                assert persistent == 4, card.stats_raw()
+                # Repeated copies to the same scanout must reuse the two slots.
+                assert persistent == copies, card.stats_raw()
             if expect_readback:
                 print(f'RV100 {width}x{height} persistent reads {persistent}, '
                       f'overlapped draws on {overlap}')
@@ -1102,7 +1130,7 @@ if __name__ == '__main__':
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
-        for width, unused in ((2560, 0), (2560, 2), (2160, 2)):
+        for width, unused in ((2560, 0), (2560, 2), (2160, 2), (2160, 0)):
             check_wide_target(args.qemu, args.support, width, kvm=True, unused_rows=unused,
                               expect_readback=args.expect_wide_readback)
         for refresh in (False, True):
