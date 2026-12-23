@@ -804,6 +804,24 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
                 card.reg(0x1434, 0)
                 card.reg(0x1438, 0)
                 card.reg(0x143c, (height << 16) | width)
+                if index == 1 and width == pitch:
+                    # Paused guest. No next swap or virtual vblank will
+                    # publish this frame. Only the display poll can.
+                    shot = Path(path) / 'wide.ppm'
+                    deadline = time.monotonic() + 3
+                    while True:
+                        card.qmp.cmd('screendump', filename=str(shot))
+                        magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
+                        expected = (b'P6', f'{width} {height}'.encode(), b'255')
+                        assert (magic, size, depth) == expected, size
+                        pos = 3 * (2 * width - 1)
+                        pixel = int.from_bytes(rgb[pos:pos + 3], 'big')
+                        if pixel == value & 0xffffff:
+                            break
+                        if time.monotonic() >= deadline:
+                            raise AssertionError((hex(pixel), hex(value), card.stats_raw()))
+                        time.sleep(.01)
+                    assert card.stats()['refresh_presents'] == 1, card.stats_raw()
                 if kvm and index == 2:
                     # The store follows the copy. It must survive readback
                     # and then be replaced by the third presentation.

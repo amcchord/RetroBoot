@@ -704,6 +704,13 @@ changes. The synthetic checks cover 2304 and 2560 packed columns,
 2160 columns with padding, and a partial fill after switching away
 from the displayed surface.
 
+The Windows driver can copy a frame without changing the scanout
+address. At a display poll, the RV100 checks for a finished direct
+transfer even if there was no page flip. It never waits for the GPU
+at this check. `refresh_presents` counts the frames published this way.
+The test pauses the guest after the copy and checks the rightmost
+pixel on the display before any further guest command or vblank.
+
 Test the guest as well. Start a Quake III bot match at
 1024 × 768, quit to the desktop, open Start, then run the game again
 at 320 × 240 and 2048 × 1536 without rebooting. Check the actual
