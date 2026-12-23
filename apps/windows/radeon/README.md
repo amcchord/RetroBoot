@@ -16,6 +16,10 @@ Omit `--quake3` unless the demo is already installed at C:\Q3ADEMO on the matchi
 
 Use `--single-model` with `--quake3` to limit pauses when new opponents join. This adds `+set cg_forceModel 1` to the shortcut. All players use the same model. The game can save this setting. Use `/cg_forceModel 0` in the console to restore different player models and remove the option from the shortcut to keep them on the next launch.
 
+Use `--quake3 --bot-match` on a fresh demo installation to add **Quake III Bot Match (Radeon)** alongside the regular launcher. This starts a local free-for-all on q3dm7 with individual player models, system OpenGL and 1024 × 768. The game loads six appearances before filling the match with bots. Expect a longer start. The match lasts ten minutes or 50 frags. This option sets `cg_forceModel 0` even if the regular launcher specifies `--single-model`.
+
+The builder reserves `rb3bots.cfg`, `rb3warm.cfg` and `rb3prefs.cfg` under `C:\Q3ADEMO\DEMOQ3`. During startup the game saves its current settings to `rb3prefs.cfg` and reads them back after cycling player appearances. This file can include player information and key bindings. Keep it private. The game may save match settings in its normal configuration. See the [join tests](../../../docs/dev/windows-radeon-games.md#quake-iii-player-preloading).
+
 The builder updates timing records in a private copy of ATI2I9AG.DLL. It replaces redundant refresh rates above 100 Hz and reduces blanking on the original 2048 × 1536 timing. The virtual display uses the CRT connection. The output is for the emulator only. Do not install these timings on a physical CRT. The script adds the ATI mode keys on first boot, then Windows removes the one-time registry file. The helper requests a 32-bit desktop and acknowledges only the live requested GDI size. Windows 98 needs a global mode update so Explorer follows the screen edge.
 
 The table includes common widescreen, portrait and scaled sizes. It cannot encode arbitrary widths, native 4K or a 2560-line portrait desktop. Host scaling is independent of the Windows mode. The driver does not change a game's built-in mode list.

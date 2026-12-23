@@ -123,6 +123,36 @@ class RadeonTest(unittest.TestCase):
         self.assertIn("opengl32", stage.QUAKE3)
         self.assertNotIn("timedemo", stage.QUAKE3)
 
+    def test_local_bot_match(self):
+        files = stage.bot_match_files(b"::/Q3ADEMO/DEMOQ3/PAK0.PK3\r\n")
+        self.assertLess(len(stage.BOT_ARGS), 128)
+        self.assertIn("+set net_ip 127.0.0.1 +exec rb3bots.cfg", stage.BOT_ARGS)
+        self.assertNotIn("rb3bots", stage.quake3_args(False))
+        for contents in files.values():
+            self.assertLess(len(contents), 2048)
+            self.assertEqual(contents, b"\r\n".join(contents.splitlines()) + b"\r\n")
+            self.assertNotIn(b"logfile", contents)
+        match = files[stage.DEMO + "rb3bots.cfg"].decode().splitlines()
+        self.assertEqual(match[-2:], ['set activeAction "exec rb3warm.cfg"', "map q3dm7"])
+        for setting in ("cg_deferPlayers", "cg_forceModel", "timedemo", "bot_minplayers"):
+            self.assertIn("set " + setting + " 0", match)
+        warm = files[stage.DEMO + "rb3warm.cfg"].decode().splitlines()
+        expected = ["writeconfig rb3prefs.cfg", "wait"]
+        for name in ("grunt", "grunt/stripe", "major", "major/daemia", "visor", "sarge"):
+            expected += ["set model " + name] + ["wait"] * 20
+        self.assertEqual(warm, expected + ["exec rb3prefs.cfg"] + ["wait"] * 20
+                         + ["set bot_minplayers 4"])
+
+    def test_bot_match_requires_unused_paths(self):
+        for name in (b"rb3prefs.cfg", b"RB3BOTS.CFG", b"Rb3Warm.cfg"):
+            with self.assertRaises(ValueError):
+                stage.bot_match_files(b"pak0.pk3\n::/demoq3/" + name + b"\n")
+        with self.assertRaises(ValueError):
+            stage.bot_match_files(b"pak1.pk3\n")
+        here = Path(__file__)
+        with self.assertRaisesRegex(ValueError, "requires --quake3"):
+            stage.stage(here, "", "", here, "98", "0001", here.with_suffix(".img"), bot_match=True)
+
 
 if __name__ == "__main__":
     unittest.main()

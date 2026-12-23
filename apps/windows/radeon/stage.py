@@ -22,12 +22,48 @@ HELPER = "/WINDOWS/RBDISP9X.EXE"
 GAMES = PROGRAMS + "/Games"
 QUAKE3 = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
           "+set com_maxfps 125 +set cg_deferPlayers 0 +set s_volume 0.5")
+DEMO = "/Q3ADEMO/DEMOQ3/"
+BOT_ARGS = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
+            "+set net_ip 127.0.0.1 +exec rb3bots.cfg")
+APPEARANCES = ("grunt", "grunt/stripe", "major", "major/daemia", "visor", "sarge")
 
 
 def quake3_args(single_model):
     # A single player model avoids loading a new mesh and skins mid-match.
     # Keep the original art choices unless the image explicitly requests it.
     return QUAKE3 + (" +set cg_forceModel 1" if single_model else "")
+
+
+def match_settings():
+    return [
+        "set cg_forceModel 0", "set cg_deferPlayers 0", "set s_volume 0.5",
+        "set com_maxfps 125", "set timedemo 0", "set g_gametype 0",
+        "set bot_minplayers 0", "set fraglimit 50", "set timelimit 10",
+        'set activeAction "exec rb3warm.cfg"', "map q3dm7",
+    ]
+
+
+def warm_settings():
+    # The demo loads a model on a player change. Allow game frames for each
+    # change, then restore the archived player settings before admitting bots.
+    warm = ["writeconfig rb3prefs.cfg", "wait"]
+    for model in APPEARANCES:
+        warm += ["set model " + model] + ["wait"] * 20
+    warm += ["exec rb3prefs.cfg"] + ["wait"] * 20
+    return warm
+
+
+def bot_match_files(listing):
+    names = {line.rsplit(b"/", 1)[-1].lower() for line in listing.splitlines()}
+    if b"pak0.pk3" not in names or names & {b"rb3bots.cfg", b"rb3warm.cfg", b"rb3prefs.cfg"}:
+        raise ValueError("Expected a fresh Quake III demo installation")
+
+    def config(lines):
+        return ("\r\n".join(lines) + "\r\n").encode("ascii")
+
+    match = match_settings()
+    warm = warm_settings() + ["set bot_minplayers 4"]
+    return {DEMO + "rb3bots.cfg": config(match), DEMO + "rb3warm.cfg": config(warm)}
 
 
 def boot_files(windows, autoexec, reg, dma):
@@ -51,11 +87,13 @@ def boot_files(windows, autoexec, reg, dma):
 
 
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
-          dma=False, quake3=False, single_model=False, replace_mode=()):
+          dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
         raise ValueError("--single-model requires --quake3")
+    if bot_match and not quake3:
+        raise ValueError("--bot-match requires --quake3")
     modes = driver_modes(windows, replace_mode)
     reg = registry(adapter, windows, replace_mode)
     exe = helper.read_bytes()
@@ -86,6 +124,10 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             fat("mdir", "::" + game)
             files[GAMES + "/Quake III Arena Demo (Radeon).lnk"] = link(
                 game, GAMES, arguments=quake3_args(single_model))
+            if bot_match:
+                files.update(bot_match_files(fat("mdir", "-b", "::" + DEMO)))
+                files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
+                    game, GAMES, arguments=BOT_ARGS)
         for name, data in files.items():
             replace = name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
@@ -106,5 +148,7 @@ if __name__ == "__main__":
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",
                         help="Use the same player model to reduce pauses when opponents join")
+    parser.add_argument("--bot-match", action="store_true",
+                        help="Add a local Quake III match that preloads distinct player models")
     mode_option(parser)
     stage(**vars(parser.parse_args()))
