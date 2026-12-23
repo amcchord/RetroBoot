@@ -352,7 +352,9 @@ The interval from the desktop probe through entering the Run command,
 loading the map and taking a reference capture to the first movement
 was 12.82 seconds on the X1 and 11.14 seconds on the SER9.
 
-To reproduce the matched pair, prepare six command files on the host.
+For new input measurements use the [keyed arrival test](#local-play-across-maps).
+The original pair queued movement commands behind the scripted waits.
+To reproduce that earlier pair, prepare six command files on the host.
 
 ```sh
 python3 emulator/tests/win9x/quake3_joins.py --prepare "$WORK/joins"
@@ -470,7 +472,7 @@ cycles through six free-for-all appearances on each map. These can be
 visible while the game restores the original player. It adds no bots.
 The fixed Bot Match shortcut is a separate option.
 
-To reproduce the automatic arrivals, generate test files outside the
+To measure arrivals during play, generate test files outside the
 image. Use a fresh copy with no saved settings. These files include a
 test `q3config.cfg` and must stay off user disks.
 
@@ -478,48 +480,77 @@ test `q3config.cfg` and must stay off user disks.
 python3 emulator/tests/win9x/quake3_joins.py --r-mode 10 --prepare-local "$NEW_DIR"
 ```
 
-Copy the four test files into `C:\Q3ADEMO\DEMOQ3` on the disposable
-disk. Launch **Quake III Local Play (Radeon)** once. Enter `/map q3dm7`
-in the console. Wait for the original player to return, enter
-`/exec rbtest.cfg` and close the console. Check the game view before
-starting input. Play through the three joins. Enter `/disconnect` and
-repeat from the menu with q3dm1, q3dm17 and q3tourney2. Quit the game
-after the last match and shut down Windows. Check both logs together.
+Copy the two test files into `C:\Q3ADEMO\DEMOQ3` on the disposable
+disk. Launch **Quake III Local Play (Radeon)** once. Enter
+`/map q3tourney2` in the console. Wait for the original player to
+return, enter `/exec rbtest.cfg` and close the console. Turn for about
+half a second, release the key and press F5. This logs the new angle.
+Wait three seconds and start measuring. Move, turn, jump and fire.
+Press F6, F7 and F8 about 8, 14 and 20 seconds into play to bring in
+Stripe, Visor and Daemia. Stop measuring after 30 seconds. Enter
+`/disconnect` and repeat from the menu on q3dm7, q3dm1 and q3dm17.
+Quit and shut down Windows. Check both logs together.
 
 ```sh
 python3 emulator/tests/win9x/quake3_joins.py --r-mode 10 \
   --check-local "$DIR/qconsole.log" "$DIR/rbmatch.log"
 ```
 
-The checker pairs the map sequence, verifies the Radeon renderer and
-mode, checks all six model changes and the restored player, and requires
-the three named arrivals in each match. The game reports an error on
-each intentional disconnect. The checker accepts one such message
-between maps after the last join. Review the returned map list and the
-[physical display trace](#count-visible-changes-during-play) separately.
+The checker pairs the maps, verifies the Radeon renderer and mode,
+checks six appearance changes and the restored player, and requires
+a changed angle before the first of three named arrivals. It accepts
+the intentional disconnect between maps after the last join. Review
+the map list and [display trace](#count-visible-changes-during-play)
+separately.
 
-On December 23, 2026 UTC we used the expanded 9138 Windows 98 SE profile,
-KVM, 128 MiB, audio, the 125 FPS cap and 2048 × 1536 fullscreen on both
-PCs. The output was 1920 × 1080 near 60 Hz. Each row covers about 30
-seconds of moving, turning, jumping and firing with normal game time.
-It includes the delayed arrivals. Map loading and the player changes
-happened before these windows.
+For a control, use another fresh copy. Add `--on-demand` to both
+commands and copy all three generated files. This replaces
+`rb3load.cfg` only on that copy, retaining setup waits and removing
+the model changes. Run the same maps in the same order.
 
-| Map | X1 changes / flips | X1 max gap | SER9 changes / flips | SER9 max gap |
+**Timing correction.** The earlier `--prepare` pair and the original
+four-file local test scheduled arrivals with `wait`. In a lab replay
+Quake queued two input checks until after all three arrival commands.
+Both returned the original position and angle. The earlier display
+counts stand, but those runs cannot show when movement began. The
+keyed test keeps delays out of the game command queue during play.
+
+On December 23, 2026 UTC both PCs ran the scaled 9138 Windows 98 SE
+image with KVM, 128 MiB, audio, a 125 FPS cap and 2048 × 1536 fullscreen.
+The output was 1920 × 1080 near 60 Hz. Each row covers 29.91–29.92 s of
+normal game time after map loading and model setup. We confirmed a
+turn before the first arrival on every map.
+
+| Map with preload | X1 changes / flips | X1 max gap | SER9 changes / flips | SER9 max gap |
 | --- | ---: | ---: | ---: | ---: |
+| q3tourney2 | 1,796 / 1,796 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
 | q3dm7 | 1,796 / 1,796 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
-| q3dm1 | 1,797 / 1,797 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
-| q3tourney2 | 1,790 / 1,796 | 33.32 ms | 1,793 / 1,795 | 33.33 ms |
-| q3dm17 | 1,737 / 1,796 | 999.20 ms | 1,566 / 1,794 | 1,316.63 ms |
+| q3dm1 | 1,796 / 1,796 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
+| q3dm17 | 1,654 / 1,797 | 1,215.69 ms | 1,480 / 1,794 | 1,216.63 ms |
 
-No refresh sequence numbers were skipped in these eight samples. The
-X1 had 65 repeated grids and the SER9 had 230. Every repeat had fresh
-guest damage. A separate X1 diagnostic captured the death scoreboard
-during three long holds on q3dm17. Keep the repeats in the results.
-The screenshots from that diagnostic cannot identify every repeat in
-other games. On the first SER9 visit sampling disabled itself after a
-1.073 ms observation exceeded its 1 ms limit. We repeated the whole
-sequence with the same limit and report the complete run above.
+Neither display skipped a refresh between flips. All six runs on the
+first three maps had at least 60 changes in every rolling second.
+On q3dm17 the game logged two falls on the X1 and five on the SER9.
+Keep all repeated views in the counts, including death screens.
+Both machines had rolling seconds with no change on this map.
+
+In separate 42-second q3dm17 diagnostics, the presenter saved a small
+sample of the displayed buffer when the pixel grid repeated. All 474
+repeats on the X1 and 456 on the SER9 matched samples showing a death
+scoreboard. Each had a new guest update. Neither display skipped a
+refresh. This identifies the views in those diagnostics only. Capturing
+a sample took up to 3.33 ms. We excluded those runs from the tables.
+
+| Control without preload | X1 skips | X1 max gap | SER9 skips | SER9 max gap |
+| --- | ---: | ---: | ---: | ---: |
+| q3tourney2 | 54 | 349.71 ms | 35 | 233.33 ms |
+| q3dm7 | 8 | 66.62 ms | 7 | 100.00 ms |
+
+Gaps clustered at all three arrivals. On the first map both systems
+made 7,922 disk reads during the control and nine during preload play.
+On q3dm7 the X1 missed eight refreshes even with no reads, so disk
+traffic alone cannot explain the difference. Map startup costs are
+outside these windows. The tests cover a known local roster.
 
 In a separate X1 test, loading Stripe, Visor and Daemia on demand
 caused 7,922 guest disk reads and 52 missed refreshes. The paired

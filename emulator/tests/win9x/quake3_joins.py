@@ -11,7 +11,7 @@ import sys
 from quake3_modes import QUAKE3_MODES
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/windows/radeon"))
-from stage import APPEARANCES, match_settings, warm_settings
+from stage import APPEARANCES, local_play_scripts, match_settings, warm_settings
 
 
 def fixtures():
@@ -36,7 +36,7 @@ def fixtures():
             for name, lines in scripts.items()}
 
 
-def local_fixtures(r_mode):
+def local_fixtures(r_mode, *, on_demand=False):
     """For a fresh disposable installation with the Local Play shortcut."""
     if r_mode not in range(len(QUAKE3_MODES)):
         raise ValueError("Unknown Quake III preset")
@@ -44,11 +44,19 @@ def local_fixtures(r_mode):
                 "seta cg_forceModel 0", "seta cg_deferPlayers 0", "seta g_log rbmatch.log",
                 "seta logfile 1", "seta g_gametype 0", "seta bot_minplayers 0",
                 "seta fraglimit 50", "seta timelimit 10"]
+    # Engine waits also delay input commands, including turning and firing.
+    # Trigger each arrival with a key while the game is accepting movement.
     commands = ["echo RB_END", "model", "modellist", "cg_forceModel", "cg_deferPlayers",
-                "echo RB_BOTS", "exec rbdelay.cfg"]
-    return {"q3config.cfg": ("\r\n".join(settings) + "\r\n").encode("ascii"),
-            "rbtest.cfg": ("\r\n".join(commands) + "\r\n").encode("ascii"),
-            "pause.cfg": b"wait\r\n" * 60, "rbdelay.cfg": fixtures()["rbdelay.cfg"]}
+                "echo RB_BOTS", "viewpos", 'bind F5 "echo RB_TURN;viewpos"']
+    for i, bot in enumerate(("Stripe", "Visor", "Daemia"), 1):
+        commands.append(f'bind F{5+i} "echo RB_ARRIVE{i};addbot {bot} 3"')
+    scripts = {"q3config.cfg": settings, "rbtest.cfg": commands}
+    if on_demand:
+        # Retain the same setup waits and map rearming in the control.
+        scripts["rb3load.cfg"] = [line for line in local_play_scripts()["rb3load.cfg"]
+                                  if not line.startswith("set model ")]
+    return {name: ("\r\n".join(lines) + "\r\n").encode("ascii")
+            for name, lines in scripts.items()}
 
 
 def check_graphics(log, r_mode):
@@ -69,10 +77,11 @@ def check_graphics(log, r_mode):
     return lines
 
 
-def check_roster(log, preloaded, commands):
+def check_roster(log, preloaded, commands, *, keyed=False):
     lines = [line.strip() for line in log.splitlines()]
     checks = commands + ["RB_END", '"model" is:"sarge/krusade^7"', '"cg_forceModel" is:"0^7"',
-                         '"cg_deferPlayers" is:"0^7"', "RB_BOTS", "execing rbdelay.cfg",
+                         '"cg_deferPlayers" is:"0^7"', "RB_BOTS",
+                         "RB_TURN" if keyed else "execing rbdelay.cfg",
                          "RB_ARRIVE1", "Stripe^7 entered the game", "RB_ARRIVE2",
                          "Visor^7 entered the game", "RB_ARRIVE3", "Daemia^7 entered the game"]
     pos = 0
@@ -103,7 +112,7 @@ def verify(log, mode, r_mode=6):
         "Writing rb3prefs.cfg.", "execing rb3prefs.cfg"])
 
 
-def verify_local(log, server, r_mode):
+def verify_local(log, server, r_mode, *, on_demand=False):
     """Pair each local map with its server log. Reject carried or missing bots."""
     matches = re.split(r"^Server: ", log, flags=re.M)
     rounds = server.split("InitGame: ")[1:]
@@ -119,7 +128,7 @@ def verify_local(log, server, r_mode):
             raise ValueError("Server and console map names differ")
         names.append(name)
         # The demo reports the deliberate /disconnect between games as an error.
-        lines = game.splitlines()
+        lines = [line.strip() for line in game.splitlines() if line.strip()]
         disconnect = "ERROR: Disconnected from server"
         if lines.count(disconnect) != int(number < len(rounds)):
             raise ValueError("Expected a disconnect only between maps")
@@ -133,15 +142,29 @@ def verify_local(log, server, r_mode):
                     "execing rbtest.cfg"]
         if any(lines.count(command) != 1 for command in commands):
             raise ValueError("Missing or repeated map script")
-        check_roster(game, True, commands)
+        check_roster(game, not on_demand, commands, keyed=True)
+        if "execing rbdelay.cfg" in lines:
+            raise ValueError("Queued waits can delay movement input")
+        # A death or another server message can appear between samples.
+        before = lines[lines.index("RB_BOTS") + 1:lines.index("RB_ARRIVE1")]
+        poses = []
+        for line in before:
+            if line == "RB_TURN":
+                poses.append(None)
+            elif match := re.fullmatch(r"\(-?\d+ -?\d+ -?\d+\) : (-?\d+)", line):
+                poses.append(int(match[1]) % 360)
+        if len(poses) != 3 or poses[1] is not None or poses.count(None) != 1 or poses[0] == poses[2]:
+            raise ValueError("Turn the player and press F5 before the first arrival")
         if (re.findall(r"ClientBegin: (\d+)", events) != ["0", "1", "2", "3"]
                 or events.count("ShutdownGame:") != 1):
             raise ValueError("Incomplete server roster")
         models = re.findall(r"ClientUserinfoChanged: 0 [^\n]*?\\model\\([^\\\n]+)", events)
         player = "sarge/krusade"
-        if models != [player, *APPEARANCES, player] or (
+        # Restoring rb3prefs.cfg sends a second player update even in the control.
+        expected = [player, player] if on_demand else [player, *APPEARANCES, player]
+        if models != expected or (
                 events.rindex("ClientUserinfoChanged: 0 ") > events.index("ClientBegin: 1")):
-            raise ValueError("Expected all appearances and the original player before joins")
+            raise ValueError("Unexpected player appearance history before joins")
     return names
 
 
@@ -152,19 +175,23 @@ if __name__ == "__main__":
     action.add_argument("--prepare-local", type=Path, metavar="NEW_DIRECTORY")
     action.add_argument("--check-local", type=Path, nargs=2, metavar=("CONSOLE_LOG", "SERVER_LOG"))
     action.add_argument("--check", type=Path, nargs=2, metavar=("ON_DEMAND_LOG", "PRELOAD_LOG"))
+    parser.add_argument("--on-demand", action="store_true",
+                        help="Use a disposable Local Play control without model preloading")
     parser.add_argument("--r-mode", type=int, default=6, choices=range(len(QUAKE3_MODES)),
                         help="fullscreen preset for local fixtures and log checks (default 6)")
     args = parser.parse_args()
+    if args.on_demand and not (args.prepare_local or args.check_local):
+        parser.error("--on-demand requires --prepare-local or --check-local")
     if args.prepare or args.prepare_local:
         folder = args.prepare or args.prepare_local
-        files = fixtures() if args.prepare else local_fixtures(args.r_mode)
+        files = fixtures() if args.prepare else local_fixtures(args.r_mode, on_demand=args.on_demand)
         folder.mkdir(mode=0o700)
         for name, data in files.items():
             (folder / name).write_bytes(data)
     elif args.check_local:
         console, server = (p.read_text(encoding="latin1") for p in args.check_local)
         print("Local roster and model checks passed for", ", ".join(
-            verify_local(console, server, args.r_mode)))
+            verify_local(console, server, args.r_mode, on_demand=args.on_demand)))
     else:
         for path, mode in zip(args.check, ("6a", "6b")):
             verify(path.read_text(encoding="latin1"), mode, args.r_mode)

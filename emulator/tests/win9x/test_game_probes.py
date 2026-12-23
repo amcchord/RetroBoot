@@ -35,14 +35,24 @@ class Quake3JoinTests(unittest.TestCase):
 
     def test_local_join_scripts(self):
         files = quake3_joins.local_fixtures(10)
-        self.assertEqual(set(files), {"q3config.cfg", "rbtest.cfg", "pause.cfg", "rbdelay.cfg"})
+        self.assertEqual(set(files), {"q3config.cfg", "rbtest.cfg"})
         self.assertIn(b"seta r_mode 10\r\n", files["q3config.cfg"])
-        self.assertEqual(files["pause.cfg"], b"wait\r\n" * 60)
-        self.assertEqual(files["rbdelay.cfg"], quake3_joins.fixtures()["rbdelay.cfg"])
-        self.assertTrue(files["rbtest.cfg"].endswith(b"exec rbdelay.cfg\r\n"))
+        self.assertNotIn(b"wait", files["rbtest.cfg"])
+        self.assertIn(b'viewpos\r\nbind F5 "echo RB_TURN;viewpos"', files["rbtest.cfg"])
+        for i, bot in enumerate(("Stripe", "Visor", "Daemia"), 1):
+            command = f'bind F{5+i} "echo RB_ARRIVE{i};addbot {bot} 3"'
+            self.assertIn(command.encode(), files["rbtest.cfg"])
         self.assertLess(max(map(len, files.values())), 2048)
         with self.assertRaises(ValueError):
             quake3_joins.local_fixtures(12)
+
+    def test_local_on_demand(self):
+        files = quake3_joins.local_fixtures(10, on_demand=True)
+        control = files.pop("rb3load.cfg").splitlines()
+        self.assertEqual(files, quake3_joins.local_fixtures(10))
+        self.assertEqual(control.count(b"wait"), quake3_joins.warm_settings().count("wait"))
+        self.assertFalse(any(line.startswith(b"set model ") for line in control))
+        self.assertEqual(control[-1], b'set activeAction "exec rb3load.cfg"')
 
     def test_local_map_changes(self):
         graphics = ("GL_RENDERER: RADEON 7000 DDR x86\nMODE: 10, 2048 x 1536 fullscreen\n"
@@ -53,7 +63,8 @@ class Quake3JoinTests(unittest.TestCase):
                           "Writing rb3prefs.cfg.", "execing rb3prefs.cfg", "execing rbtest.cfg",
                           "RB_END", '"model" is:"sarge/krusade^7"', *meshes,
                           '"cg_forceModel" is:"0^7"', '"cg_deferPlayers" is:"0^7"',
-                          "RB_BOTS", "execing rbdelay.cfg", "RB_ARRIVE1",
+                          "RB_BOTS", "(12 20 4) : -180", "RB_TURN ", "(12 20 4) : 120",
+                          "UnnamedPlayer^7 was in the wrong place.", "RB_ARRIVE1",
                           "Stripe^7 entered the game", "RB_ARRIVE2", "Visor^7 entered the game",
                           "RB_ARRIVE3", "Daemia^7 entered the game", ""])
         log = (graphics + "execing rb3local.cfg\nServer: q3dm7\n" + body
@@ -66,8 +77,17 @@ class Quake3JoinTests(unittest.TestCase):
                          for m in ("q3dm7", "q3dm1"))
         verify = quake3_joins.verify_local
         self.assertEqual(verify(log, events, 10), ["q3dm7", "q3dm1"])
+        cold_log = log.replace("\n".join(meshes), "\n".join(meshes[:3]))
+        cold_events = events.replace(changes, changes.splitlines(keepends=True)[0] * 2)
+        self.assertEqual(verify(cold_log, cold_events, 10, on_demand=True), ["q3dm7", "q3dm1"])
+        with self.assertRaises(ValueError):
+            verify(cold_log, events, 10, on_demand=True)
+        with self.assertRaises(ValueError):
+            verify(log, cold_events, 10, on_demand=True)
         for bad in [log.replace("execing rb3load.cfg", "", 1), log.replace("q3dm1", "q3dm7"),
                     log.replace("2048", "640", 1), log.replace("Daemia", "Stripe", 1),
+                    log.replace(" : 120", " : 180", 1), log.replace("RB_TURN", "", 1),
+                    log.replace("RB_TURN", "execing rbdelay.cfg\nRB_TURN", 1),
                     log + "ERROR: Disconnected from server\n", log + "ERROR: failed\n"]:
             with self.assertRaises(ValueError):
                 verify(bad, events, 10)

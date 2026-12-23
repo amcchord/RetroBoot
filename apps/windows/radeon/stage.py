@@ -81,15 +81,19 @@ def bot_match_files(listing):
     })
 
 
-def local_play_files(listing):
+def local_play_scripts():
     # Quake clears activeAction when a map starts. Arm it again after
     # restoring the player so the next map works without restarting.
     arm = 'set activeAction "exec rb3load.cfg"'
-    return demo_configs(listing, {
+    return {
         "rb3local.cfg": ["set cg_forceModel 0", "set cg_deferPlayers 0",
                          "set com_maxfps 125", "set timedemo 0", arm],
         "rb3load.cfg": warm_settings() + [arm],
-    })
+    }
+
+
+def local_play_files(listing):
+    return demo_configs(listing, local_play_scripts())
 
 
 def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False):
