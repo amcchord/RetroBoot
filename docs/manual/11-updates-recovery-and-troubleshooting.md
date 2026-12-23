@@ -288,6 +288,12 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 - **No matching city** means the current search has no result. Clear Search and choose a region, or enter a nearby city in your time zone.
 - If a transfer stops after erasing a disk, keep the installer open. Reconnect and choose **Try Again** or **Skip**. Skipping leaves completed systems in place. When none finished, choose a system after restart. See [installation](03-installation.md) and [first start](04-first-start-and-mac-library.md).
 
+### Touch stops after a few taps
+
+Test several taps and a drag in both **Display & Sound** and the guest. If both stop responding, leave **Touchscreen orientation** unchanged. It only corrects a rotated or reversed pointer.
+
+On a Surface Laptop 3 with Intel IPTS, the controller can stop providing finger positions even though it remains listed. RetroBoot releases a stuck contact on the 045E:0984 model. It cannot reconstruct missing positions. Use the trackpad or a USB mouse while testing. [Microsoft’s Surface touch test](https://support.microsoft.com/en-us/surface/screen/how-to-fix-touch-issues-on-your-surface-touchscreen) checks the screen in UEFI independently of the operating system.
+
 ### Platform & Hardware Caveats
 
 - **Verification boundary (Proxmox VMs vs. physical hardware):** Boot timings, A/B update power-cut tests, and virtual touch/tilt checks were validated in the Proxmox VM lab; physical hardware caveats below reflect testing on specific laptops, Raspberry Pi boards, and the Gemini PDA.
