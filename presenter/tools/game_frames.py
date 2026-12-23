@@ -16,6 +16,7 @@ def measure(lines, start, end):
         raise ValueError("Invalid play interval")
     grid = submit = previous = identity = None
     flips, changed, costs, ticks = [], [], [], []
+    repeated_with_damage = 0
     for line in lines:
         if not line.startswith("RBPRESENT "):
             continue
@@ -56,6 +57,9 @@ def measure(lines, start, end):
             costs.append(grid["hash_us"])
             if grid["hash"] != previous["hash"]:
                 changed.append(stamp)
+            elif grid["seq"] != previous["seq"]:
+                # More guest damage messages do not guarantee new pixels.
+                repeated_with_damage += 1
             previous, grid, submit = grid, None, None
     if not flips:
         raise ValueError("No completed flips")
@@ -66,6 +70,8 @@ def measure(lines, start, end):
     seconds = (end - start) / 1e6
     return dict(output=identity[0], size=identity[3], seconds=seconds, flips=len(flips),
                 skipped_between_flips=sum(skipped), changed=len(changed),
+                repeated_with_damage=repeated_with_damage,
+                repeated_without_damage=len(flips) - len(changed) - repeated_with_damage,
                 changed_per_second=round(len(changed) / seconds, 3),
                 median_gap_ms=median(gaps) / 1000,
                 p99_gap_ms=gaps[(len(gaps)-1)*99//100] / 1000,

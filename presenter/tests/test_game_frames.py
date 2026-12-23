@@ -35,9 +35,18 @@ class GameFramesTest(unittest.TestCase):
             result = replay(events)
             self.assertEqual(result["flips"], 5)
             self.assertEqual(result["changed"], 3)
+            self.assertEqual(result["repeated_with_damage"], 2)
+            self.assertEqual(result["repeated_without_damage"], 0)
             self.assertEqual(result["changed_per_second"], 30)
             self.assertEqual(result["skipped_between_flips"], 1)
             self.assertEqual(result["max_gap_ms"], 33.332)
+
+    def test_repeated_frame_with_no_new_damage_message(self):
+        events = frame(1, 990000, "A") + frame(2, 1006666, "A")
+        events[3]["seq"] = events[4]["seq"] = 1
+        result = replay(events)
+        self.assertEqual(result["repeated_without_damage"], 1)
+        self.assertEqual(result["repeated_with_damage"], 0)
 
     def test_reject_missing_or_different_pixels(self):
         for change in [{"guest_pid": 42}, {"seq": 8}, {"guest": [800, 600]}, {"crtc": 6}]:
