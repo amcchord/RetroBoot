@@ -997,6 +997,8 @@ class Hostd:
                 disp["guest_size"] = list(pippin.display_geometry(m, applied))
             elif sup.active and self.graphics.running == "ati-radeon" and surface:
                 disp["guest_size"] = list(surface)
+                if not getattr(m, "osx", False) and disp.get("scaling", "integer") == "integer":
+                    disp["scale"] = dpolicy.integer_factor(w, h, *surface, applied["display.pixel_scale"]) or 1
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
             disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, scale_family)
             note = winpc.resize_note(m) or schema.fixed_size_note(applied, (w, h), family=family)

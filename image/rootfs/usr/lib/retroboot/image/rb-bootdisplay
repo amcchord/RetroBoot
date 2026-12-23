@@ -36,7 +36,7 @@ retroboot.progress, retroboot.guest_size, retroboot.checker_scale and the
 learned kernel time of the cut-over (retroboot.startup_ms, from hostd's
 state/startup-timing.json, rewritten only when it moved by more than
 max(1.5 s, 15 %)) to Linux.  With the ATI Radeon (hostd's state/graphics.json says
-the next launch uses it) the guest layout is ATI's startup size, 640x480, the size
+the next launch uses it) the guest layout follows the firmware size, the size
 Mac OS's startup screen has with that card (ARCHITECTURE 4.9). The icon is Mac OS's own (captured by the
 presenter from the guest's startup screen into state/startup-icon.rbi, else
 the Platinum bundle's identical icon; both private, D012), and the same icon
@@ -73,7 +73,7 @@ MACHINES = '/var/lib/retroboot/machines'
 DISPLAY = '/run/retroboot/display.json'
 TIMING = '/var/lib/retroboot/state/startup-timing.json'
 # hostd's graphics.py: the card of the next launch.  With the ATI Radeon Mac OS starts
-# at ATI's own 640x480, so the startup indicator and the anchor use that size.
+# at the chosen firmware size, including custom EDID modes.
 GRAPHICS = '/var/lib/retroboot/state/graphics.json'
 # Mac OS's own Happy Mac (captured by the presenter), else the Platinum bundle's.
 ARTS = (
@@ -258,7 +258,7 @@ def configured_bios(path=SETTINGS, machines=MACHINES):
 
 
 def startup_card_size(path=GRAPHICS, settings=SETTINGS):
-    """ATI's startup size ('640x480') when hostd recorded the ATI Radeon for the next
+    """ATI's firmware size when hostd recorded the ATI Radeon for the next
     launch and the applied settings still ask for it; None otherwise."""
     try:
         with open(path) as f:
@@ -272,7 +272,12 @@ def startup_card_size(path=GRAPHICS, settings=SETTINGS):
             values.get('display.graphics') != 'ati-radeon':
         return None
     size = hint.get('startup_guest_size')
-    return size if size in GUEST_SIZES and size != 'auto' else None
+    # This value reaches both GRUB and the kernel command line. Only accept
+    # canonical, bounded Radeon sizes, including custom monitor timings.
+    if not isinstance(size, str) or not re.fullmatch(r'[1-9][0-9]{2,3}x[1-9][0-9]{2,3}', size):
+        return None
+    w, h = map(int, size.split('x'))
+    return size if 640 <= w <= 1920 and 480 <= h <= min(w, 1440) and w % 8 == 0 else None
 
 
 def presenter_display(path, fb):

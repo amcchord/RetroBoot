@@ -2888,7 +2888,8 @@ class DisplaySound(Screen):
         # Monitors' Color Depth group: Sharp/Smooth beside the pixel sizes (each with the Mac
         # screen it gives on this display; sizes the display can't use are dimmed, and the
         # note under them says why).
-        scale_ctx = schema.ValidationContext(display_mode=mode, display_family=family, values=v,
+        gfx = app.graphics.ui_context()
+        scale_ctx = schema.ValidationContext(display_mode=mode, display_family=family, values=v, graphics=gfx,
                                              win311_native=winpc.native_311(pc))
         choices = schema.pixel_scale_choices(scale_ctx)
         match = scale_ctx.win311_native and v.get("display.win311_size", "auto") == "auto"
@@ -2946,7 +2947,6 @@ class DisplaySound(Screen):
         # 3D acceleration (ARCHITECTURE 4.9): offered only when this computer, the emulator and
         # this Mac's disk can use it; otherwise disabled with the reason.  A 68k startup Mac
         # (quadra.py) never has the card: the choice is left out.
-        gfx = app.graphics.ui_context()
         quadra = startup_mac is not None and startup_mac.quadra
         is_winpc = startup_mac is not None and getattr(startup_mac, "winpc", False)
         is_g5 = startup_mac is not None and getattr(startup_mac, "family", None) == "powermac-g5"

@@ -63,6 +63,7 @@ class ApplyEngine:
     def display_depends_on_mode(self) -> bool:
         machine = self._display_machine()
         return (dpolicy.is_68k(getattr(machine, "family", None))
+                or self.settings.applied.get("display.graphics") == "ati-radeon"
                 or winpc.native_311(machine)
                 or dpolicy.osx_target(machine, None, self.settings.applied) is not None)
 
@@ -82,8 +83,7 @@ class ApplyEngine:
         # resize. Use the same timing as firmware, even with a 2x panel.
         osx = dpolicy.osx_target(machine, display, a)
         gs = osx or gs
-        # With the ATI Radeon Mac OS starts at ATI's own 640 x 480 (graphics.py): the
-        # startup indicator and the checkerboard anchor follow that size.
+        # Anchor the checkerboard and indicator to the Radeon firmware mode.
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
         # The presenter normally sends a resize at connect. Win16 must keep
         # the startup mailbox intact until its display driver reads it.
@@ -260,6 +260,10 @@ class ApplyEngine:
             self.app.lifecycle.event("boot_display_update", pixel_scale=scale, why=why, dev_hook=True)
             return False
         from .util import run as run_cmd
+        # A display setting or a new monitor can change Radeon geometry
+        # without a card change or another Mac launch.
+        if why != "display.graphics" and getattr(self.app, "graphics", None) is not None:
+            self.app.graphics.write_startup_hint()
         rc, _, err = await run_cmd(cmd, timeout=30)
         self.app.lifecycle.event("boot_display_update", pixel_scale=scale, why=why, ok=rc == 0,
                                  error=err.strip()[:120] if rc else None)

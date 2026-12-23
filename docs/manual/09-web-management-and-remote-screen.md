@@ -69,6 +69,8 @@ On laptops, **Battery** lets you turn off automatic shutdown for a [faulty batte
 
 5. **Display & Input (`#/display`)** — Pixel size (`Automatic`, `1×`–`4×`), screen size, scaling (**Sharp** vs **Fill the screen**), main display, rotation, **Graphics card** (G4 **Standard** / **3D acceleration (ATI Radeon)** + **Install ATI Software…**, G5 **ATI Radeon 9800** Full GL / Fast / Software, **ATI Radeon 7000**, **Standard VGA** + **Download / Upload Radeon ROM…**, or **3dfx Voodoo2 3D** `display.winpc_3d` Auto / On / Off for Windows 95 & 98), display resolution, keyboard swaps, **Game controller** (`Arrow keys` / `WASD` / `Apple Pippin (AppleJack)` / `Off`), **AppleJack Pippin Controller** stick/keyboard/button remapping (`#/display`), natural scrolling, mouse DPI (`legacy_mouse`), live outer-screen preview, and **Current Display** status.
 
+   For classic Radeon guests, **Mac screen with it** shows the target resolution. The startup size appears separately only when it differs.
+
 Under **Current Display**, drag **Built-in display brightness** or use the arrow keys. The change takes effect when you release the slider or press an arrow key. This control appears only when RetroBoot detects a backlight.
 
 On Mac OS X, compare **Guest screen** with the physical display. **RetroBoot scale** applies to the local controls. When the desktop differs from the requested size, **OS X startup request** shows the original size. To change the desktop, use **System Preferences → Displays** inside OS X.

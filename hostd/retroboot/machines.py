@@ -1601,9 +1601,8 @@ def build_argv(machine: Machine, settings: dict, paths: Paths, display: dict | N
     card = graphics.STANDARD if boot_cd else graphics.effective(eff_settings, machine, paths.qemu_package)
     if card != graphics.STANDARD:
         accelerated = False      # the accelerated boot's hand-off is a std-VGA feature
-    # With the card Mac OS starts at ATI's own startup mode (-g) and RetroBoot Display
-    # sets the Mac screen hostd chose (-prom-env retroboot-display=WxH) before the Finder;
-    # with a package that has ati-edid-modes the card's monitor (EDID) offers exactly it.
+    # OpenBIOS, the Radeon monitor timing and RetroBoot Display share a size.
+    # The helper restores it if ATI resets the card while loading its driver.
     exact = card == graphics.ATI and graphics.edid_modes(paths.qemu_package)
     startup, card_args = graphics.launch_args(card, display, eff_settings, exact)
     if startup:

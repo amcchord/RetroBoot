@@ -17,7 +17,7 @@ flowchart LR
     STD["Standard VGA (qemu_vga.ndrv or G5 VGA.host-resize=on)"]
     ATI["G4 ATI Radeon R100 (Host Surfaceless EGL / GLES 3)"]
     G5["G5 ATI Radeon 9800 / 7000 (Host EGL OpenGL 3.3 Core + 128 KB FCode ROM)"]
-    RBD["RetroBoot Display Startup (Sets Target Size from 640x480 Boot)"]
+    RBD["RetroBoot Display Startup (restores the firmware resolution after ATI initializes)"]
     PRES["rb-presenter (Hardware Cursor, 1x-4x Integer Scale or Sharp-Bilinear Fit)"]
     OUT["Physical Display (DRM/KMS Scanout + Primary, Mirrored or Extended Outputs)"]
 
@@ -74,7 +74,7 @@ Sizes your display can't use are dimmed, and both the local panel (a note under 
 
 **68k Macs (Quadra 800: System 7.5.5, Mac OS 8.1):** the smallest Mac screen is **`512 × 384`**, the size of Apple's Macintosh 12" RGB Display (as on the LC and Color Classic). For a 68k startup Mac the pixel sizes are judged against `512 × 384` instead of `640 × 480`, so a `1024 × 768` display offers **`2×` (`512 × 384`)** and `3×` needs `1536 × 1152`. The checkerboard and the RetroBoot panel keep their own `640 × 480`-or-larger grid (the panel's windows need it); only Mac OS's pixels are doubled. PowerPC Macs, Mac OS X and the Pippin keep `640 × 480`: if you switch the startup Mac to one of them, a stored `2×` that its display can't use falls back to the nearest size it can (`1×` on `1024 × 768`).
 
-For classic Mac OS, **`Automatic`** picks the largest whole factor `s` that keeps the Mac screen at least **`720 × 540`**:
+For classic Mac OS, **Automatic** starts with the largest whole factor that keeps the Mac screen at least **720 × 540**. With **Best for this display** and a Radeon that supports custom timings, it prefers a factor of 2× or higher that fills both axes exactly. On a 2496 × 1664 panel, this gives **1248 × 832 at 2×**. Choosing **3×** manually gives 832 × 554, leaving two physical rows unused.
 
 | Physical Display | `Automatic` Scale | Resulting Mac Screen (`Best for this display`) | Math Check (`long / s >= 720` and `short / s >= 540`) |
 | --- | --- | --- | --- |
@@ -197,7 +197,7 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
 
 ### Mac OS 9 vs. Mac OS X Support
 
-- **Mac OS 9 (`RAVE` & `OpenGL`):** Uses Apple/ATI's own Mac OS 9 software (`ATI Driver Update` 1.9.5, `ATI Radeon 3D Accelerator`, `ATI Resource Manager`, and `OpenGLRendererATI`) plus RetroBoot's `RetroBoot Display` (`rbdisplay`) helper and ` RetroBoot Display Startup` extension (`guestprep/rbguestprep/ati.py`). Because ATI's driver always initializes at `640 × 480` on an empty NVRAM, RetroBoot's startup extension switches to your configured screen size during the extension parade.
+- **Mac OS 9 (RAVE and OpenGL)** uses the ATI drivers installed in the guest. Firmware draws the Happy Mac at the selected resolution. The driver may switch briefly to 640 × 480 as it loads. RetroBoot keeps the last full-size frame visible for up to 12 seconds while **RetroBoot Display Startup** restores the selected size. A click or key press reveals the live screen. Disks without the startup extension may switch later at the Finder or stay at 640 × 480.
   - *Missing ATI software on older disks:* Clean `os922-full-v5` and later curated editions already include ATI's software. On older OS 9 disks (such as 9.2.1), add your Mac OS 9.2.1 CD image in **Storage & Media** and click **Install ATI Software…** on Web **Display & Input**.
 - **G4 with Jaguar 10.2.8** uses **Standard VGA**. Jaguar has no qualified ATI profile.
 - **G4 with Panther 10.3.9 (`7W98`) or Tiger 10.4.11 (`8S165`)** can use **ATI Radeon** for Quartz Extreme and OpenGL on a compatible x86-64 PC. Select ATI Radeon for a Period disk. Tiger Deluxe selects it automatically when available. On these builds, the Radeon can share depth data between drawing surfaces. This lets Panther draw the pieces as well as the board in Chess. The Radeon also handles Panther’s video byte order so a paused QuickTime frame keeps its colors.
@@ -225,7 +225,7 @@ At startup, `hostd` probes the host GPU as the unprivileged `rbguest` user (`gra
 ### Supported ATI Resolutions & 162 MHz Pixel-Clock Cap
 
 - With emulator packages supporting `ati-edid-modes`, RetroBoot embeds your exact Mac screen size (`640 × 480` through `1920 × 1440`, landscape, width divisible by 8) into the emulated monitor's EDID detailed timing (`hostd/retroboot/graphics.py`).
-- Because ATI's Mac OS 9 driver ignores the EDID when the pixel clock exceeds ~165 MHz, RetroBoot tries **`75 Hz`**, **`60 Hz`**, and **`50 Hz`** in order and selects the highest refresh keeping the pixel clock **`<= 162,000 kHz` (`162 MHz`)**.
+- RetroBoot tries 75, 60 and 50 Hz for the emulated monitor, with a pixel clock limit of 162 MHz. For custom modes below 50 MHz it also tries 85, 100 and 120 Hz so the Mac driver can recognize the timing. This does not change the physical display's refresh rate.
 - **Fallbacks:** Portrait modes, resolutions above `1920 × 1440` (such as `3840 × 2160` at `1×`), or modes exceeding 162 MHz even at 50 Hz automatically select the largest fitting fixed ATI mode (`640×480`, `800×600`, `832×624`, `1024×768`, `1152×870`, `1280×800`, `1280×960`, `1280×1024`, `1600×1200`, `1792×1344`, `1856×1392`, `1920×1080`, `1920×1200`, or `1920×1440`).
 
 ### Why 2D Drawing Stays in Software & `directFramebuffer` Compatibility

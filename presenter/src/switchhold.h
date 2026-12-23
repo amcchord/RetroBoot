@@ -64,3 +64,10 @@ void rb_switch_hold_begin(struct rb_switch_hold *s, const uint32_t *px, int w, i
  * new value counts as one draw. */
 int rb_switch_hold_check(struct rb_switch_hold *s, const uint32_t *px, int w, int h, int stride_px,
                          uint64_t now_ms, uint64_t last_damage_ms);
+
+/* Classic ATI resets the CRTC once between OpenBIOS and RetroBoot Display.
+ * Keep the firmware frame through that reset only. Never hide a later game
+ * or Monitors switch. Returning to the target starts a fresh repaint check. */
+#define RB_RADEON_RESET_MS 12000
+bool rb_radeon_boot_reset(int from_w, int from_h, int to_w, int to_h, int target_w, int target_h,
+                          uint64_t since_content_ms);
