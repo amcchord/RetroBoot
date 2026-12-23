@@ -13,9 +13,64 @@ import capture_game
 import capture_modes
 import capture_vga
 import check_boards
+import quake3_joins
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
+
+
+class Quake3JoinTests(unittest.TestCase):
+    def test_same_match_and_waits(self):
+        files = quake3_joins.fixtures()
+        self.assertEqual(len(files), 6)
+        self.assertLess(max(map(len, files.values())), 2048)
+        self.assertEqual(files["rbplay6b.cfg"].replace(b"6b", b"6a"), files["rbplay6a.cfg"])
+        warm = files["rbwarm6b.cfg"].splitlines()
+        self.assertEqual([s for s in warm if not s.startswith(b"set model ")],
+                         files["rbwarm6a.cfg"].splitlines())
+        self.assertEqual(files["pause.cfg"], b"wait\r\n" * 100)
+        self.assertEqual(files["rbdelay.cfg"].count(b"exec pause.cfg"), 26)
+        self.assertEqual(files["rbdelay.cfg"].count(b"addbot "), 3)
+
+    def test_roster_and_appearance(self):
+        log = """Server: q3dm7
+GL_RENDERER: RADEON 7000 DDR x86
+MODE: 6, 1024 x 768 fullscreen
+PIXELFORMAT: color(32-bits)
+UnnamedPlayer^7 entered the game
+execing rbwarm6b.cfg
+RB_START
+"model" is:"sarge/krusade^7"
+Writing rb3prefs.cfg.
+execing rb3prefs.cfg
+RB_END
+"model" is:"sarge/krusade^7"
+{meshes}
+"cg_forceModel" is:"0^7"
+"cg_deferPlayers" is:"0^7"
+RB_BOTS
+execing rbdelay.cfg
+RB_ARRIVE1
+Stripe^7 entered the game
+RB_ARRIVE2
+Visor^7 entered the game
+RB_ARRIVE3
+Daemia^7 entered the game
+"""
+        meshes = ["\n".join(f"models/players/{model}/{part}.md3"
+                            for part in ("head", "upper", "lower"))
+                  for model in ("sarge", "grunt", "major", "visor")]
+        good = log.format(meshes="\n".join(meshes))
+        control = log.replace("6b", "6a").format(meshes=meshes[0])
+        quake3_joins.verify(good, "6b")
+        quake3_joins.verify(control, "6a")
+        for bad in (good + "Cbuf_InsertText overflowed", good.replace("Visor", "Sarge"),
+                    good.replace("krusade", "default"), good.replace("0^7", "1^7"),
+                    good.replace("visor/head", "grunt/head"), good.replace("1024", "640"),
+                    good + "MODE: 3, 640 x 480 fullscreen", good + "GL_RENDERER: Other",
+                    good.replace("RB_ARRIVE3", ""), control.replace("6a", "6b")):
+            with self.assertRaises(ValueError):
+                quake3_joins.verify(bad, "6b")
 
 
 class RadeonModesTests(unittest.TestCase):

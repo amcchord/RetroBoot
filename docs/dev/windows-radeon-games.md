@@ -194,6 +194,67 @@ output changed on all 3,592 flips. This setting changes opponent models.
 It remains optional. This comparison does not establish a general
 performance advantage over Voodoo2.
 
+### Quake III player preloading
+
+The optional `--quake3 --bot-match` [image switches](../../apps/windows/radeon/README.md)
+add a local q3dm7 match. The demo cycles through six player appearances on
+map startup, restores the saved settings and lets the game fill three
+bot slots. This moves model loading to the start of this match. It can
+still pause before play or when loading assets outside this set.
+
+We used Windows 98 SE, ATI 9165, the PC frame slots and system OpenGL at
+1024 × 768, 32-bit color. The two physical displays ran at 1080p near
+60 Hz. We measured the changed RGB grid on completed flips while moving,
+turning, jumping and firing at normal game speed. The X1 used a 600 MHz
+GPU minimum on AC. The SER9 used its normal power settings.
+
+| PC and test | Seconds | Changes/s | Fewest in 1 s | Skipped | Repeated | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| X1, named bots, load on join | 41.88 | 59.460 | 48 | 24 | 0 | 216.50 ms |
+| X1, named bots, preload | 41.88 | 60.057 | 60 | 0 | 0 | 16.67 ms |
+| X1, bot match shortcut | 59.82 | 60.043 | 60 | 0 | 0 | 16.67 ms |
+| SER9, bot match shortcut | 59.83 | 60.007 | 60 | 0 | 0 | 16.68 ms |
+
+For the named pair, Stripe, Visor and Daemia joined at skill 3 in that
+order. Preloading ran first. Both runs used identical wait commands.
+In the shortcut tests, the game chose different bots. On both PCs the
+game saved and restored the Krusade skin and kept individual models.
+Audio samples were present in the recording throughout each run.
+We did not measure speakers or audio latency. The table excludes startup.
+The interval from the desktop probe through entering the Run command,
+loading the map and taking a reference capture to the first movement
+was 12.82 seconds on the X1 and 11.14 seconds on the SER9.
+
+To reproduce the matched pair, prepare six command files on the host.
+
+```sh
+python3 emulator/tests/win9x/quake3_joins.py --prepare "$WORK/joins"
+```
+
+Use a disposable demo installation. Copy the six files to
+`C:\Q3ADEMO\DEMOQ3`. From `C:\Q3ADEMO`, run the following commands
+one at a time. After each launch, start moving as soon as the map loads,
+continue for at least 42 seconds, then quit normally. Copy
+`DEMOQ3\qconsole.log` out after each game before the next run overwrites it.
+
+```bat
+quake3.exe +set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 +exec rbplay6b.cfg
+quake3.exe +set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 +exec rbplay6a.cfg
+```
+
+Check the on-demand log first and the preload log second. The check
+requires the default player name, the correct renderer and mode, the
+test skin before and after preloading, the expected player meshes and
+the three arrivals. A console buffer overflow invalidates the run.
+
+```sh
+python3 emulator/tests/win9x/quake3_joins.py --check "$WORK/game6a.log" "$WORK/game6b.log"
+```
+
+Check [physical display changes](#count-visible-changes-during-play)
+separately. This result covers the tested map and rosters. It leaves
+general multiplayer, the highest modes and the Voodoo2 comparison open.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
