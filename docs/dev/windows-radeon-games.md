@@ -610,6 +610,15 @@ Set the expected size to the game preset. Use `--every-refresh` for
 continuous motion on a 60 Hz output. It rejects repeated samples, skipped
 refreshes and gaps longer than 17 ms, including at the window edges.
 
+To compare the longest gap with recorded input, add `max_gap_start_ms`
+to the start of play in milliseconds. If several gaps tie, the tool
+reports the first. `max_gap_repeats` counts completed flips with the
+same sampled image during that gap. `max_gap_repeats_with_damage`
+counts the subset with a new guest update. Compare these with
+`max_gap_skipped_between_flips`, which counts missing refreshes between
+recorded flips up to and including the flip that ends the gap. The
+first and last gaps include time up to the requested window boundaries.
+
 The report pairs each submitted buffer with its completed page flip.
 On a physical output it uses the DRM timestamp and sequence. A virtual
 output reports the scheduled refresh after its timer fires. Compare

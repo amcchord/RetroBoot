@@ -57,6 +57,23 @@ class GameFramesTest(unittest.TestCase):
             self.assertEqual(result["changed_per_second"], 30)
             self.assertEqual(result["skipped_between_flips"], 1)
             self.assertEqual(result["max_gap_ms"], 33.332)
+            self.assertEqual(result["max_gap_start_ms"], 23.332)
+            self.assertEqual(result["max_gap_skipped_between_flips"], 1)
+            self.assertEqual(result["max_gap_repeats"], 0)
+
+    def test_longest_hold_is_separate_from_earlier_repeats(self):
+        for virtual in [False, True]:
+            events = [event for i, color in enumerate("AABBBBC")
+                      for event in frame(i, 990000 + i * 16666, color, virtual)]
+            # The first B after the change received no guest update.
+            events[9]["seq"] = events[10]["seq"] = 2
+            result = replay(events)
+            self.assertEqual(result["max_gap_start_ms"], 23.332)
+            self.assertEqual(result["max_gap_ms"], 66.664)
+            self.assertEqual(result["max_gap_skipped_between_flips"], 0)
+            self.assertEqual(result["max_gap_repeats"], 3)
+            self.assertEqual(result["max_gap_repeats_with_damage"], 2)
+            self.assertEqual(result["repeated_with_damage"], 3)
 
     def test_repeated_frame_with_no_new_damage_message(self):
         events = frame(1, 990000, "A") + frame(2, 1006666, "A")
@@ -78,6 +95,8 @@ class GameFramesTest(unittest.TestCase):
         result = replay(frame(1, 990000, "A") + frame(2, 1006666, "A"))
         self.assertEqual(result["changed"], 0)
         self.assertEqual(result["max_gap_ms"], 100)
+        self.assertEqual(result["max_gap_start_ms"], 0)
+        self.assertEqual(result["max_gap_repeats_with_damage"], 1)
 
     def test_reject_unmatched_clocks(self):
         events = frame(1, 990000, "A") + frame(2, 1006666, "B")

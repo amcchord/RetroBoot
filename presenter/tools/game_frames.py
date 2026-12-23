@@ -16,7 +16,7 @@ def measure(lines, start, end):
         raise ValueError("Invalid play interval")
     grid = submit = previous = identity = None
     flips, changed, costs, ticks = [], [], [], []
-    repeated_with_damage = 0
+    repeats = []
     for line in lines:
         if not line.startswith("RBPRESENT "):
             continue
@@ -57,13 +57,18 @@ def measure(lines, start, end):
             costs.append(grid["hash_us"])
             if grid["hash"] != previous["hash"]:
                 changed.append(stamp)
-            elif grid["seq"] != previous["seq"]:
+            else:
                 # More guest damage messages do not guarantee new pixels.
-                repeated_with_damage += 1
+                repeats.append((stamp, grid["seq"] != previous["seq"]))
             previous, grid, submit = grid, None, None
     if not flips:
         raise ValueError("No completed flips")
-    gaps = sorted(b - a for a, b in zip([start, *changed], [*changed, end]))
+    boundaries = [start, *changed, end]
+    intervals = list(zip(boundaries, boundaries[1:]))
+    gaps = sorted(b - a for a, b in intervals)
+    first, last = max(intervals, key=lambda pair: pair[1] - pair[0])
+    held = [new for stamp, new in repeats if first <= stamp < last]
+    repeated_with_damage = sum(new for _, new in repeats)
     skipped = [(b - a) % (1 << 32) - 1 for a, b in zip(ticks, ticks[1:])]
     if any(n < 0 or n > 60000 for n in skipped):
         raise ValueError("Invalid refresh sequence")
@@ -76,6 +81,10 @@ def measure(lines, start, end):
                 median_gap_ms=median(gaps) / 1000,
                 p99_gap_ms=gaps[(len(gaps)-1)*99//100] / 1000,
                 max_gap_ms=gaps[-1] / 1000, gaps_over_25ms=sum(g > 25000 for g in gaps),
+                max_gap_start_ms=(first - start) / 1000,
+                max_gap_repeats=len(held), max_gap_repeats_with_damage=sum(held),
+                max_gap_skipped_between_flips=sum(n for t, n in zip(flips[1:], skipped)
+                                                  if first < t <= last),
                 max_sample_us=max(costs))
 
 
