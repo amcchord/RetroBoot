@@ -28,7 +28,7 @@ the battery code, its codec card and speaker amplifiers for the sound
 and the recovery chord's default (Control-Alt-Backspace: Delete is Fn+Backspace
 on its keyboard; the presenter's Gemini layer maps the keys).
 
-On a PC every answer is the old default, so x86 behaviour does not change.
+A tested laptop can override the two lid defaults without affecting other PCs.
 """
 from __future__ import annotations
 
@@ -249,8 +249,9 @@ class Platform:
 
     @property
     def profile(self) -> dict:
-        """Board-specific knobs (GEMINI_PROFILE on a Gemini PDA, ZERO2W_PROFILE on a
-        Raspberry Pi Zero 2 W); {} elsewhere, so every consumer keeps its PC behaviour."""
+        """Board-specific defaults and hardware controls."""
+        if self.family == "pc" and self.features.get("lid_suspend_default"):
+            return {"setting_defaults": {"system.lid_battery": "suspend", "system.lid_ac": "suspend"}}
         if self.is_gemini:
             return GEMINI_PROFILE
         if self.board == "zero2w":
@@ -481,8 +482,13 @@ def detect(device_tree: str | Path = DEVICE_TREE, dmi: str | Path = DMI, proc: s
                             soc=soc, machine=mach, ram_mb=_mem_total_mb(proc), source="device-tree",
                             features=gemini_features())
         if (dmi / "sys_vendor").exists() or (dmi / "product_name").exists():
+            features = {"dmi": True, "grub": True}
+            # Other PCs stay opt-in until the lid and hardware sleep path are tested.
+            if _text(dmi / "sys_vendor") == "Microsoft Corporation" and \
+                    _text(dmi / "product_sku") == "Surface_Laptop_3_1872":
+                features["lid_suspend_default"] = True
             return Platform(family="pc", model=_dmi_model(dmi), machine=mach, ram_mb=_mem_total_mb(proc),
-                            source="dmi", features={"dmi": True, "grub": True})
+                            source="dmi", features=features)
         if model:
             # Another device-tree board (QEMU's arm64 "virt" says "linux,dummy-virt"): not a
             # supported target; hostd keeps the PC defaults for everything.

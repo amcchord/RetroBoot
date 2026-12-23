@@ -294,6 +294,8 @@ class Setting:
         if self.families is not None:
             d["families"] = list(self.families)
         choices = self.dynamic_choices(ctx)
+        if self.key in LID_POWER_KEYS and ctx is not None:
+            choices = lid_choices(ctx.capabilities, (ctx.values or {}).get(self.key))
         if self.type == "pixel_scale":
             d["choices"] = pixel_scale_choices(ctx)
         elif choices is not None:
@@ -337,6 +339,8 @@ class Setting:
             d["available"] = bool(ctx.capabilities.get(self.capability))
         else:
             d["available"] = True
+        if self.key == "system.lid_ac" and "sleep" in (choices or ()):
+            d["help"] += " Sleep Mac OS only requires a classic PowerBook guest and leaves the computer awake."
         if (self.key in EXTENDED_KEYS and ctx and ctx.extend_machines is not None
                 and (ctx.values or {}).get("machine.active") not in ctx.extend_machines):
             d["available"] = False
@@ -957,6 +961,16 @@ OSX_CONTROL_NOTES = {
 }
 
 
+LID_ACTIONS = {"suspend": "Sleep computer", "blank": "Keep running", "sleep": "Sleep Mac OS only"}
+LID_POWER_KEYS = ("system.lid_battery", "system.lid_ac")
+LID_EXTERNAL = "system.lid_external"
+
+
+def lid_choices(caps: dict, current) -> tuple:
+    # Preserve an existing preference when switching startup disks.
+    return tuple(k for k in LID_ACTIONS if k != "sleep" or caps.get("lid_mac_sleep") or current == k)
+
+
 SETTINGS: tuple[Setting, ...] = (
     _s(key="machine.active", type="machine", default=None, nullable=True, apply=GUEST_RESTART,
        group="machine", label="Startup machine",
@@ -1042,6 +1056,15 @@ SETTINGS: tuple[Setting, ...] = (
        capability="host_battery", group="power", label="Shut down automatically when the battery is critically low",
        help="Turn this off only for a faulty gauge. The system will show at least 20%. "
             "If the battery runs out, you could lose unsaved work."),
+    _s(key="system.lid_battery", type="enum", default="blank", choices=tuple(LID_ACTIONS),
+       choice_labels=LID_ACTIONS, capability="lid_suspend", apply=LIVE, group="power",
+       label="Close lid on battery", help="Sleep keeps your session in memory. Keep running turns off only the built-in display."),
+    _s(key="system.lid_ac", type="enum", default="blank", choices=tuple(LID_ACTIONS),
+       choice_labels=LID_ACTIONS, capability="lid_suspend", apply=LIVE, group="power",
+       label="Close lid when plugged in", help="Sleep disconnects web access until the computer wakes."),
+    _s(key=LID_EXTERNAL, type="bool", default=True, apply=LIVE, capability="lid_suspend", group="power",
+       label="Keep running with an external display",
+       help="Turn this off to use the lid settings above even when an external display is connected."),
     # Battery passthrough (retroboot/battery.py): needs a host battery and a capable package.
     _s(key="system.battery_passthrough", type="bool", default=True, apply=GUEST_RESTART,
        capability="battery", group="power", label="Show the battery in Mac OS", families=POWERMAC_ONLY,
@@ -1351,6 +1374,10 @@ def validate_changes(current: dict, changes: Any, ctx: ValidationContext | None)
         if ctx is not None and ctx.check_capabilities and setting.capability \
                 and not ctx.capabilities.get(setting.capability):
             errors[key] = "Not available on this computer."
+            continue
+        if (key in LID_POWER_KEYS and value == "sleep" and current.get(key) != value and ctx
+                and ctx.check_capabilities and not ctx.capabilities.get("lid_mac_sleep")):
+            errors[key] = "Sleep Mac OS only requires a running classic PowerBook guest."
             continue
         if (key == "display.desktop" and value == "extend" and ctx and ctx.check_capabilities
                 and ctx.extend_machines is not None and ctx.values.get("machine.active") not in ctx.extend_machines):

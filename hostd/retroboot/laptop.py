@@ -12,7 +12,7 @@ keys and the lid (``host_key``, ``lid`` events) and hostd decides:
 * Volume keys step ``audio.volume`` (the same setting the web page shows) and
   mute toggles the host mixer.
 * Lid closed blanks the internal panel (DPMS off) and opening restores it.
-  Nothing is suspended (HW-02 is later work); the guest keeps running.
+  On supported laptops Battery settings can also put the whole computer to sleep.
 * Battery state is read from ``/sys/class/power_supply`` and reported in
   ``GET /api/v1/status`` (``power``). Turning off system.battery_shutdown
   keeps a single warning and the raw reading, but stops all automatic power
@@ -333,7 +333,8 @@ class Laptop:
         self.floor_pct = cfg.battery_floor_percent
         self.poll_s = cfg.battery_poll_s
         self.lid_open: bool | None = _lid_open(root)
-        if self.lid_open is None and prof.get("lid_evdev"):
+        if self.lid_open is None and (prof.get("lid_evdev") or getattr(getattr(app, "platform", None),
+                                                                     "family", None) == "pc"):
             self.lid_open = _lid_evdev(root)
         self.muted = False
         self.power: dict = {"ac": None, "battery": None, "batteries": 0}
@@ -387,8 +388,8 @@ class Laptop:
                "thresholds": {"warn": self.warn_pct, "critical": self.critical_pct, "floor": self.floor_pct}}
         ls = getattr(self.app, "lidsleep", None)
         lp = getattr(self.app, "lidpower", None)
-        if ls is not None and (ls.action == "sleep" or (lp is not None and lp.enabled)):
-            out["lid_sleep"] = ls.public()       # lidsleep.py (the Gemini PDA; PCs blank only)
+        if ls is not None and (ls.action != "blank" or self.can_suspend_on_lid() or (lp is not None and lp.enabled)):
+            out["lid_sleep"] = ls.public()
         return out
 
     # -- presenter events --------------------------------------------------------------
@@ -490,6 +491,18 @@ class Laptop:
         if await mixer.set_mute(mute):
             self.muted = mute
 
+    def can_suspend_on_lid(self) -> bool:
+        """Only offer the PC settings when hostd owns a lid and memory suspend is available."""
+        app = self.app
+        return (app.mode == "normal" and app.platform.family == "pc" and app.cfg.lid_action == "auto"
+                and self.lid_open is not None and bool(self.power.get("batteries"))
+                and "mem" in (_read(Path(app.cfg.sysfs_path) / "power/state") or "").split())
+
+    def physical_lid(self) -> bool | None:
+        root = Path(self.app.cfg.root)
+        state = _lid_open(root)
+        return state if state is not None else _lid_evdev(root)
+
     async def on_lid(self, open_: bool) -> None:
         self.lid_open = open_
         self.app.lifecycle.event("lid", open=open_)
@@ -498,8 +511,11 @@ class Laptop:
             return       # Mac OS slept and was woken: its wake turns the displays on (battery.py)
         # Blank only the internal panel; an external display keeps showing Mac OS.
         await self.app.presenter.try_request("display_power", output="internal", on=bool(open_))
-        if not open_ and ls is not None:
-            ls.on_close()      # lid_action "sleep": put Mac OS to sleep (lidsleep.py)
+        # An open event can arrive while the display request is in flight.
+        if not open_ and self.lid_open is False and ls is not None:
+            if self.can_suspend_on_lid():
+                self._read_power()  # unplugging and closing often happen together
+            ls.on_close()
 
     def battery_reading(self) -> dict:
         bat = (self.power or {}).get("battery") or {}

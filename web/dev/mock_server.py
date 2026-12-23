@@ -876,7 +876,7 @@ class Mock:
             "audio": not args.no_audio, "audio_output": not args.no_audio,
             "share": True, "wifi": laptop, "guest_prep": True, "emulator": True, "web": True,
             "checkpoints": True, "airport": True, "ati_radeon": True,
-            "host_battery": laptop, "battery": laptop, "bluetooth": False, "mac_os_keys": laptop,
+            "host_battery": laptop, "lid_suspend": laptop, "lid_mac_sleep": False, "battery": laptop, "bluetooth": False, "mac_os_keys": laptop,
             "pippin": True, "powermac_g5": True, "winpc": True,
             "web_proxy": True, "media_install": True, "remote_screen": True,
             "internal_display": laptop, "touch": False, "accelerometer": False,

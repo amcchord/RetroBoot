@@ -572,7 +572,7 @@ class Config:
     cpu_poll_s: float = 2.0         # re-check (late CPUs, new threads, drifted masks)
     proc_path: str = "/proc"        # tests: a fake /proc for cpuplace.py
     # Closing the lid (retroboot/lidsleep.py): "auto" (the board profile: "sleep" on the
-    # Gemini PDA, "blank" elsewhere), "sleep" (Mac OS's own Sleep through its power-key
+    # Gemini PDA, Battery preferences on capable PCs, "blank" elsewhere), "sleep" (Mac OS through its power-key
     # dialog; the lid opening wakes it) or "blank" (the internal panel only, as before).
     # lid_sleep_delay_s: a bounce shorter than this is not a close; lid_sleep_wait_s: the
     # bridge's sleep after S; lid_busy_wait_s: how long a busy Mac OS is waited for before
