@@ -40,6 +40,7 @@ def measure(lines, start, end):
         raise ValueError("Invalid play interval")
     grid = submit = previous = identity = None
     damage = submitted_damage = last_flip = None
+    damage_counts = {}
     first_frame = None
     ready_to_submit, damage_to_flip = [], []
     flips, changed, costs, ticks = [], [], [], []
@@ -51,6 +52,10 @@ def measure(lines, start, end):
         stage = r["stage"]
         if stage == "damage":
             damage = r
+            # Count every notification, even if the presenter coalesces it.
+            if start <= r["us"] < end:
+                pid = r["guest_pid"]
+                damage_counts[pid] = damage_counts.get(pid, 0) + 1
         elif stage == "game-grid":
             grid = r
         elif stage == "submit":
@@ -130,6 +135,7 @@ def measure(lines, start, end):
         refresh_hz = round((len(skipped) + sum(skipped)) * 1e6 / (flips[-1] - flips[0]), 3)
     seconds = (end - start) / 1e6
     return dict(output=identity[0], size=identity[3], seconds=seconds, flips=len(flips),
+                damage_messages=damage_counts.get(identity[2], 0),
                 first_frame=first_frame,
                 ready_to_submit_ms=timing_ms(ready_to_submit),
                 damage_to_flip_ms=timing_ms(damage_to_flip),

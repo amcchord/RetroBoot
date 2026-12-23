@@ -791,10 +791,16 @@ use for address checks, texture invalidation and trapping CPU writes.
 On KVM, `padded_reuses` counts copies that reuse the previous compact
 frame as the reference for CPU writes. The VGA dirty log must cover
 the complete pages with no other clients. If the display ends in a
-partial page, leave that page dirty and check the last visible row
+partial page, preserve its dirty bit and check the last visible row
 separately at submission and completion. A change before submission
 requires a fresh snapshot at guest pitch. A change during the copy
 requires a merge against the saved pixels.
+
+The full repaint already covers the last visible row. Setting its
+dirty bit again can trigger a second display update for the same frame.
+Check `damage_messages` in the physical display report against the
+change in `gl_presents` over the same interval. The presenter can
+combine several updates into one flip. Count visible changes separately.
 
 Compare changes in `direct_presents` with `gl_presents` over the same
 interval. The first counts submissions that skipped the blit. Both

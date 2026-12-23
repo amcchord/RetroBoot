@@ -27,6 +27,17 @@ def replay(events):
 
 
 class GameFramesTest(unittest.TestCase):
+    def test_damage_messages_include_coalesced_updates_from_this_guest(self):
+        events = frame(0, 990000, "A")
+        for seq, (us, pid) in enumerate(((999999, 90), (1000000, 90), (1000001, 89),
+                                          (1002000, 90), (1003300, 90))):
+            events.append(dict(stage="damage", us=us, guest_pid=pid, seq=seq))
+        events += frame(4, 1006666, "B")
+        events.append(dict(stage="damage", us=1100000, guest_pid=90, seq=5))
+        result = replay(events)
+        self.assertEqual(result["damage_messages"], 3)
+        self.assertEqual(result["flips"], 1)
+
     def test_refresh_estimate_counts_skipped_ticks(self):
         events = [e for n in (0, 1, 3, 4) for e in frame(n, 990000 + n * 16666, str(n))]
         result = replay(events)

@@ -85,7 +85,7 @@
     },
     {
       "path": "emulator/patches/retroboot-win9x-radeon.patch",
-      "sha256": "e33534e3d3d85c276234ced5e3e6dfe36f380f435ef2a825b8814a8454c4549d"
+      "sha256": "6f88cbb3f40177bba676af5228b1ea1a4cad6a89a0460942851ff1693c5ad110"
     }
   ],
   "retroboot_patches": [
