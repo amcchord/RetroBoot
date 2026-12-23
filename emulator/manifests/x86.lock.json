@@ -287,6 +287,15 @@
         "target/i386/tcg/emit.c.inc",
         "target/i386/tcg/system/misc_helper.c"
       ]
+    },
+    {
+      "path": "emulator/patches/retroboot-x86-pit.patch",
+      "sha256": "5c6f6e965a02dd3dfb6dc28c0355a64a8fa13469f175001d2aef792d7cf07a4c",
+      "shared_with_ppc": false,
+      "purpose": "Optional bounded IRQ0 queue for Win9x on the userspace PIC",
+      "files": [
+        "hw/intc/i8259.c"
+      ]
     }
   ],
   "firmware": {
@@ -355,6 +364,7 @@
     "rb-display-1",
     "x86-es1370-subword-1",
     "rb-wheel-1",
-    "x86-irq-poll-1"
+    "x86-irq-poll-1",
+    "x86-defer-ticks-1"
   ]
 }

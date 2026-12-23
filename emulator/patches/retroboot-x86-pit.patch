@@ -1,0 +1,105 @@
+diff --git a/hw/intc/i8259.c b/hw/intc/i8259.c
+index 8f2aa1f..3fdfa36 100644
+--- a/hw/intc/i8259.c
++++ b/hw/intc/i8259.c
+@@ -24,6 +24,7 @@
+
+ #include "qemu/osdep.h"
+ #include "hw/intc/i8259.h"
++#include "hw/core/qdev-properties.h"
+ #include "hw/core/irq.h"
+ #include "hw/isa/isa.h"
+ #include "qemu/timer.h"
+@@ -35,6 +36,16 @@
+ /*#define DEBUG_IRQ_LATENCY*/
+
+ #define TYPE_I8259 "isa-i8259"
++/* Only the userspace PIC can retain delayed timer edges. Keep at most
++ * 16 additional ticks (about one refresh at the Win98 1 kHz rate). */
++#define PIT_DEFER_LIMIT 16
++typedef struct PICState {
++    PICCommonState parent;
++    bool defer_ticks;
++    unsigned pending_ticks;
++} PICState;
++DECLARE_INSTANCE_CHECKER(PICState, PIC, TYPE_I8259)
++
+ typedef struct PICClass PICClass;
+ DECLARE_CLASS_CHECKERS(PICClass, PIC,
+                        TYPE_I8259)
+@@ -143,6 +154,16 @@ static void pic_set_irq(void *opaque, int irq, int level)
+         /* edge triggered */
+         if (level) {
+             if ((s->last_irr & mask) == 0) {
++                /*
++                 * A long MMIO exit can span several PIT periods. Retain
++                 * only actual rising edges while IRQ0 is still pending.
++                 */
++                PICState *pic = PIC(s);
++
++                if (irq_index == 0 && pic->defer_ticks && (s->irr & mask) &&
++                    pic->pending_ticks < PIT_DEFER_LIMIT) {
++                    pic->pending_ticks++;
++                }
+                 s->irr |= mask;
+             }
+             s->last_irr |= mask;
+@@ -165,7 +186,14 @@ static void pic_intack(PICCommonState *s, int irq)
+     }
+     /* We don't clear a level sensitive interrupt here */
+     if (!s->ltim && !(s->elcr & (1 << irq))) {
+-        s->irr &= ~(1 << irq);
++        PICState *pic = PIC(s);
++
++        /* Leave the next edge latched. IMR and ISR still gate delivery. */
++        if (s->master && irq == 0 && pic->pending_ticks) {
++            pic->pending_ticks--;
++        } else {
++            s->irr &= ~(1 << irq);
++        }
+     }
+     pic_update_irq(s);
+ }
+@@ -210,8 +238,16 @@ int pic_read_irq(PICCommonState *s)
+     return intno;
+ }
+
++static void pic_clear_ticks(PICCommonState *s)
++{
++    /* Host scheduling backlog is local to one run. On load the migrated
++     * IRR supplies the pending interrupt, never a previous run's ticks. */
++    PIC(s)->pending_ticks = 0;
++}
++
+ static void pic_init_reset(PICCommonState *s)
+ {
++    pic_clear_ticks(s);
+     pic_reset_common(s);
+     pic_update_irq(s);
+ }
+@@ -433,6 +469,10 @@ qemu_irq *i8259_init(ISABus *bus, qemu_irq parent_irq_in)
+     return irq_set;
+ }
+
++static const Property pic_properties[] = {
++    DEFINE_PROP_BOOL("x-rb-defer-ticks", PICState, defer_ticks, false),
++};
++
+ static void i8259_class_init(ObjectClass *klass, const void *data)
+ {
+     PICClass *k = PIC_CLASS(klass);
+@@ -440,11 +480,13 @@ static void i8259_class_init(ObjectClass *klass, const void *data)
+
+     device_class_set_parent_realize(dc, pic_realize, &k->parent_realize);
+     device_class_set_legacy_reset(dc, pic_reset);
++    device_class_set_props(dc, pic_properties);
++    k->parent_class.post_load = pic_clear_ticks;
+ }
+
+ static const TypeInfo i8259_info = {
+     .name       = TYPE_I8259,
+-    .instance_size = sizeof(PICCommonState),
++    .instance_size = sizeof(PICState),
+     .parent     = TYPE_PIC_COMMON,
+     .class_init = i8259_class_init,
+     .class_size = sizeof(PICClass),

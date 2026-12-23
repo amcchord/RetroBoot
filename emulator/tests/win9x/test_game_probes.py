@@ -451,6 +451,17 @@ class RateTests(unittest.TestCase):
             cmd = graphics_guest(args, trace=False).cmd
             self.assertIn("voodoo2,id=v2,gl=on,addr=3,x-ordered-fifo=on", cmd)
             self.assertIn("pentium2,x-rb-irq-poll=on,vendor=GenuineIntel", cmd)
+            self.assertEqual(cmd[1:3], ["-accel", "kvm"])
+            deferred = "isa-i8259.x-rb-defer-ticks=on"
+            self.assertNotIn(deferred, cmd)
+            for timer in ("split", "deferred"):
+                args.kvm_timer = timer
+                cmd = graphics_guest(args, trace=False).cmd
+                self.assertEqual(cmd[1:3], ["-accel", "kvm,kernel-irqchip=split"])
+                self.assertEqual(deferred in cmd, timer == "deferred")
+            args.kvm = False
+            with self.assertRaises(ValueError):
+                graphics_guest(args, trace=False)
 
 
 class LibraryTests(unittest.TestCase):

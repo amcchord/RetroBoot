@@ -22,6 +22,9 @@ def guest(args, trace=True):
     kvm = getattr(args, "kvm", False)
     if kvm and not win98:
         raise ValueError("The KVM probe requires a prepared Windows 98 SE disk")
+    timer = getattr(args, "kvm_timer", None)
+    if timer and (not kvm or timer not in ("split", "deferred")):
+        raise ValueError("Use --kvm with the split or deferred timer")
     cpu = "pentium2" if win98 else "pentium"
     if win98 and getattr(args, "irq_poll", False):
         cpu += ",x-rb-irq-poll=on"
@@ -32,7 +35,12 @@ def guest(args, trace=True):
     fifo = ",x-ordered-fifo=on" if kvm and gl == "on" else ""
     out = args.output
     q = QemuSession(args.disk, out)
-    q.cmd = [str(args.qemu.resolve()), "-accel", "kvm" if kvm else "tcg,tb-size=512",
+    accel = ["-accel", "kvm" if kvm else "tcg,tb-size=512"]
+    if timer:
+        accel[1] = "kvm,kernel-irqchip=split"
+        if timer == "deferred":
+            accel += ["-global", "isa-i8259.x-rb-defer-ticks=on"]
+    q.cmd = [str(args.qemu.resolve()), *accel,
              "-M", "pc,acpi=on,vmport=off" if win98 else "pc,acpi=off",
              "-cpu", cpu, "-m", "128" if win98 else "64",
              "-L", str(args.support), "-bios", str(args.support / "bios-256k.bin")]
@@ -126,6 +134,8 @@ def arguments(description):
     parser.add_argument("--windows", choices=["95", "98"], required=True)
     parser.add_argument("--kvm", action="store_true",
                         help="use KVM on a prepared Windows 98 SE image (default TCG)")
+    parser.add_argument("--kvm-timer", choices=("split", "deferred"),
+                        help="test the userspace PIC with or without a bounded IRQ0 queue")
     parser.add_argument("--rom", type=Path, help="use the experimental RV100 with this private PC ROM")
     return parser
 

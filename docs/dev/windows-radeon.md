@@ -522,6 +522,27 @@ with the Intel vendor ID and retains snapshot mode. The headless probe
 measures image content and transitions. Physical timing also needs a
 presenter and a monitored display.
 
+For a [Windows clock check](windows-radeon-games.md#windows-clock-check)
+repeat the same KVM run with `--kvm-timer split` and then
+`--kvm-timer deferred`. Both move the legacy timer and interrupt
+controller into QEMU using `kernel-irqchip=split`. Only the latter
+enables `isa-i8259.x-rb-defer-ticks=on`. Standard KVM stays available
+by omitting the timer option.
+
+The Windows 98 SE lab guest programmed PIT channel zero in mode 2
+with a divisor of 1193 during Quake III. Several timer periods can
+pass while the CPU waits for a video operation. The optional controller
+retains up to 16 extra rising edges on IRQ0. Acknowledging one leaves
+the next request pending. The interrupt mask and in-service register
+still govern delivery. Reset and state loading drop the local backlog.
+Long stalls can still lose ticks.
+
+Run `emulator/tests/qtest_x86_pit.py --qemu "$QEMU" --support "$SUPPORT"`
+to advance the virtual timer by fixed intervals and poll the controller.
+The checks cover the ordinary and deferred paths, the queue limit,
+masking, end of interrupt and reset. Use a separate physical run to
+measure whether Windows keeps time during play.
+
 For a manual game check launch
 `C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set vid_fullscreen 1 +set s_volume 0.5`
 from Run. After gameplay begins, capture 16 QMP screendumps about 450 ms
