@@ -1585,7 +1585,7 @@ index 7731814..9abb8f8 100644
          /*
           * CSQ_CNT_PRIMARY (bits 7:0) counts free primary-queue entries; the
 diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
-index fec3a4f..693e50d 100644
+index fec3a4f..a46b4f4 100644
 --- a/hw/display/ati_glr.c
 +++ b/hw/display/ati_glr.c
 @@ -12,6 +12,9 @@
@@ -1656,7 +1656,7 @@ index fec3a4f..693e50d 100644
      QemuThread thread;
      QemuMutex lock;
 -    QemuCond cond;
-+    QemuCond cond, space;
++    QemuCond cond, space, read_complete;
 +    size_t draw_bytes;
      GLRCmd *head, *tail;
 +    GLRBatch *pending;          /* producer only, under the BQL */
@@ -2169,15 +2169,21 @@ index fec3a4f..693e50d 100644
              break;
          case CMD_TEX:
              glr_tex(r, c);
-@@ -1156,7 +1398,6 @@ static void *glr_thread(void *opaque)
+@@ -1156,8 +1398,12 @@ static void *glr_thread(void *opaque)
              break;
          case CMD_READ_ASYNC:
              glr_read(r, c);
 -            c->job->hash = c->hash;
++            qemu_mutex_lock(&r->lock);
              qatomic_store_release(&c->job->done, 1);
++            /* Polling consumers may now free the job. Only use the
++             * renderer's condition variable after publishing it. */
++            qemu_cond_broadcast(&r->read_complete);
++            qemu_mutex_unlock(&r->lock);
              break;
          case CMD_CLEARZ:
-@@ -1178,7 +1419,6 @@ static void *glr_thread(void *opaque)
+             glr_clearz(r, c);
+@@ -1178,7 +1424,6 @@ static void *glr_thread(void *opaque)
          if (c->done) {
              qemu_event_set(c->done);
          } else {
@@ -2185,7 +2191,7 @@ index fec3a4f..693e50d 100644
              if (c->kind != CMD_READ && c->kind != CMD_READ_ASYNC) {
                  g_free(c->data);
              }
-@@ -1188,9 +1428,18 @@ static void *glr_thread(void *opaque)
+@@ -1188,9 +1433,18 @@ static void *glr_thread(void *opaque)
      return NULL;
  }
 
@@ -2205,7 +2211,7 @@ index fec3a4f..693e50d 100644
      c->next = NULL;
      if (r->tail) {
          r->tail->next = c;
-@@ -1202,6 +1451,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
+@@ -1202,6 +1456,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
      qemu_mutex_unlock(&r->lock);
  }
 
@@ -2232,15 +2238,16 @@ index fec3a4f..693e50d 100644
  /*
   * Wait for the render thread.  The vCPU calls this from MMIO with the BQL
   * held; waiting for a frame at 1920x1080 took ~10 ms, during which the main
-@@ -1263,6 +1532,7 @@ ATIRenderer *ati_glr_new(char *info, size_t infolen)
+@@ -1263,6 +1537,8 @@ ATIRenderer *ati_glr_new(char *info, size_t infolen)
 
      qemu_mutex_init(&r->lock);
      qemu_cond_init(&r->cond);
 +    qemu_cond_init(&r->space);
++    qemu_cond_init(&r->read_complete);
      qemu_event_init(&r->ready, false);
      qemu_thread_create(&r->thread, "ati-gl", glr_thread, r,
                         QEMU_THREAD_DETACHED);
-@@ -1282,14 +1552,48 @@ const char *ati_glr_info(ATIRenderer *r)
+@@ -1282,14 +1558,48 @@ const char *ati_glr_info(ATIRenderer *r)
  void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
                    const ATIVertex *v, unsigned nv)
  {
@@ -2297,7 +2304,7 @@ index fec3a4f..693e50d 100644
  }
 
  void ati_glr_texture(ATIRenderer *r, uint16_t slot, uint64_t key, uint32_t gen,
-@@ -1398,7 +1702,7 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
+@@ -1398,7 +1708,7 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
   * wait for the host GPU or llvmpipe at the vblank).
   */
  ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
@@ -2306,7 +2313,7 @@ index fec3a4f..693e50d 100644
  {
      ATIReadJob *j = g_new0(ATIReadJob, 1);
      GLRCmd *c = g_new0(GLRCmd, 1);
-@@ -1406,7 +1710,8 @@ ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
+@@ -1406,7 +1716,8 @@ ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
      j->img = *img;
      j->len = (size_t)img->pitch * img->h;
      /* RetroBoot: bytes past w in each row are init's (else zero) */
@@ -2316,6 +2323,38 @@ index fec3a4f..693e50d 100644
      c->kind = CMD_READ_ASYNC;
      c->img = *img;
      c->data = j->buf;
+@@ -1422,8 +1733,29 @@ bool ati_glr_read_done(ATIReadJob *j)
+
+ void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j)
+ {
+-    if (!ati_glr_read_done(j)) {
+-        ati_glr_finish(r);          /* commands run in order: j is done after it */
++    bool unlock = current_cpu && bql_locked();
++
++    if (ati_glr_read_done(j)) {
++        return;
++    }
++    /*
++     * The queued read already orders all earlier commands. Wait for its
++     * pixels, not a glFinish after the next frame's draws. As with
++     * glr_push_wait, keep the device busy while a vCPU drops the BQL.
++     * Release the queue lock before reacquiring the BQL.
++     */
++    if (unlock) {
++        r->waiting = true;
++        bql_unlock();
++    }
++    qemu_mutex_lock(&r->lock);
++    while (!ati_glr_read_done(j)) {
++        qemu_cond_wait(&r->read_complete, &r->lock);
++    }
++    qemu_mutex_unlock(&r->lock);
++    if (unlock) {
++        bql_lock();
++        r->waiting = false;
+     }
+ }
+
 diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
 index c2fd659..4986095 100644
 --- a/hw/display/ati_int.h
@@ -2368,7 +2407,7 @@ index e3a26d2..8bb2446 100644
  #define CP_ME_CNTL                              0x07d0
  #define CP_ME_RAM_ADDR                          0x07d4
 diff --git a/hw/display/vga.c b/hw/display/vga.c
-index ee7d97b..5074246 100644
+index ee7d97b..a17014c 100644
 --- a/hw/display/vga.c
 +++ b/hw/display/vga.c
 @@ -460,6 +460,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
@@ -2381,7 +2420,27 @@ index ee7d97b..5074246 100644
          s->msr = val & ~0x10;
          s->update_retrace_info(s);
          break;
-@@ -1791,6 +1794,9 @@ static void vga_update_display(void *opaque)
+@@ -1643,6 +1646,19 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+     }
+
+     if (full_update) {
++        /*
++         * On a PC Radeon flip the GL readback has dirtied the entire
++         * new front buffer. This update already paints all those rows.
++         * Consume their VGA dirty bits before reading any pixels so a
++         * later write still generates damage at the next refresh. Keep
++         * legacy modes, wrapping, and split screens on the ordinary path.
++         */
++        if (s->before_refresh && depth == 32 && !force_shadow &&
++            s->params.line_compare >= height && region_end > region_start) {
++            memory_region_reset_dirty(&s->vram, region_start,
++                                      region_end - region_start,
++                                      DIRTY_MEMORY_VGA);
++        }
+         if (!allocate_surface) {
+             surface = qemu_create_displaysurface_from(disp_width,
+                     height, format, s->params.line_offset,
+@@ -1791,6 +1807,9 @@ static void vga_update_display(void *opaque)
 
      qemu_flush_coalesced_mmio_buffer();
 

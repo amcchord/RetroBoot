@@ -513,6 +513,51 @@ def check_indexed(card):
     assert card.read(addr, 128) == expected
 
 
+def check_pc_flips(qemu, support):
+    """Alternate two targets, then check a CPU edit after a full refresh."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        shot = Path(path) / 'front.ppm'
+        sample = 8 * 64 + 8
+
+        def pixel():
+            card.qmp.cmd('screendump', filename=str(shot))
+            magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
+            assert (magic, size, depth) == (b'P6', b'64 64', b'255'), (magic, size, depth)
+            return int.from_bytes(rgb[3 * sample:3 * sample + 3], 'big')
+
+        try:
+            card.init_card()
+            card.reg(0x54, 0)  # CRTC_EXT_CNTL enables the VGA output after reset.
+            colors = (0xff33bb44, 0xff8822cc, 0xff1982cf)
+            for i, color in enumerate(colors):
+                card.set_tex_argb(i, color)
+            before = card.stats()
+            for i in range(48):
+                target = card.FB_MC + (i % 2) * 0x4000
+                card.reg(0x1c40, target)
+                card.draw_one(i % 3, sync=False)
+                card.reg(0x224, target)
+            # Drain the previous read by drawing and flipping the other
+            # page. Both completed images must survive the next CPU edit.
+            card.reg(0x1c40, card.FB_MC)
+            card.draw_one(0, sync=False)
+            card.reg(0x224, card.FB_MC)
+            card.rreg(0x0e40)
+            color = card.rword(card.BAR0 + card.FB_MC + 4 * sample)
+            assert color == colors[0], (hex(color), card.stats_raw())
+            assert pixel() == colors[0] & 0xffffff
+            card.write(card.BAR0 + card.FB_MC + 4 * sample, struct.pack('<I', 0xffee1133))
+            assert pixel() == 0xee1133
+            card.reg(0x224, card.FB_MC + 0x4000)
+            assert pixel() == colors[2] & 0xffffff
+            after = card.stats()
+            assert after['rb_scanout'] >= before['rb_scanout'] + 49, after
+            assert after['flips'] >= before['flips'] + 49, after
+        finally:
+            card.close()
+
+
 def exercise(qemu, support, model):
     with TemporaryDirectory() as path:
         card = PCRadeon(qemu, support, Path(path), model)
@@ -571,5 +616,6 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
+    check_pc_flips(args.qemu, args.support)
     for variant in ('rv100', 'r100'):
         exercise(args.qemu, args.support, variant)
