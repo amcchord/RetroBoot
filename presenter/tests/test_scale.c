@@ -766,6 +766,10 @@ int main(void)
     check_fit_pixels(47, 29, 121, 81);
     /* Two partly overlapping 8-pixel windows, including the right edge. */
     check_fit_pixels(144, 108, 160, 120);
+    /* Exercise every skip position, partial groups and padded edges. */
+    for (int extra = 1; extra <= 20; extra++)
+        check_fit_pixels(127, 99, 127 + extra, 90);
+    check_fit_pixels(1024, 75, 1025, 73);
     check_fit_pixels(113, 85, 224, 164);
     check_fit_pixels(13, 9, 16, 12);
     check_fit_pixels(192, 108, 128, 80);

@@ -507,7 +507,21 @@ RB_SCALE_AVX2 static void hline8(const rb_layout *l, uint32_t *out, const uint32
         if (base > l->src_w - 8)
             base = l->src_w - 8;
         __m256i a, b;
-        if (base >= 0 && l->x1[x + i + 7] - base < 8) {
+        if (l->src_w > l->dst.w && l->k == 1 && base + 9 < l->src_w &&
+            l->x0[x + i + 7] - base <= 8) {
+            /* Downsampling advances the left tap by at least one pixel
+             * per lane. When eight lanes span at most nine pixels there
+             * is at most one skip, so three overlapping loads suffice.
+             * A rounded or clamped tap has weight zero. */
+            __m256i expected = _mm256_add_epi32(_mm256_set1_epi32(base),
+                                                 _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7));
+            __m256i skip = _mm256_cmpgt_epi32(ai, expected);
+            __m256i first = _mm256_loadu_si256((const __m256i *)(row + base));
+            __m256i middle = _mm256_loadu_si256((const __m256i *)(row + base + 1));
+            __m256i last = _mm256_loadu_si256((const __m256i *)(row + base + 2));
+            a = _mm256_blendv_epi8(first, middle, skip);
+            b = _mm256_blendv_epi8(middle, last, skip);
+        } else if (base >= 0 && l->x1[x + i + 7] - base < 8) {
             __m256i pixels = _mm256_loadu_si256((const __m256i *)(row + base));
             __m256i origin = _mm256_set1_epi32(base);
             a = _mm256_permutevar8x32_epi32(pixels, _mm256_sub_epi32(ai, origin));
