@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "checker.h"
+#include "frame_scale.h"
 #include "rbtest.h"
 #include "rbui.h"
 #include "region.h"
@@ -751,12 +752,43 @@ static void test_panel_layout(void)
     free(dst);
 }
 
+/* Alternate large and small damage, change input buffers and resize with
+ * the same worker. Compare the whole shadow including untouched padding. */
+static void test_frame_rows(void)
+{
+    enum { W = 1920, H = 1080, DS = W + 9 };
+    const rb_rect rects[] = {{0, 0, W, H}, {259, 5, 1353, 1031}, {-7, -1, 11, 3},
+                             {540, 50, 4, 11}, {137, 3, W, H}};
+    struct rb_frame_scale *worker = NULL;
+    uint32_t *ref = calloc(DS * H, 4), *out = calloc(DS * H, 4);
+    for (int pass = 0; pass < 3; pass++) {
+        int width = pass == 0 ? 2048 : pass == 1 ? 1600 : 1280;
+        int height = width * 3 / 4, stride = width + 7;
+        rb_layout l = {0};
+        CHECK_EQ(rb_layout_compute(&l, W, H, width, height, RB_SCALING_FIT), 0);
+        for (size_t i = 0; i < sizeof rects / sizeof rects[0]; i++) {
+            uint32_t *src = malloc((size_t)stride * height * 4);
+            fill_random(src, stride * height);
+            rb_layout_render(&l, ref, DS, src, stride, rects[i]);
+            rb_frame_render(&worker, &l, out, DS, src, stride, rects[i]);
+            free(src);
+            CHECK(memcmp(ref, out, (size_t)DS * H * 4) == 0);
+        }
+        rb_layout_free(&l);
+    }
+    rb_frame_scale_free(worker);
+    rb_frame_scale_free(NULL);
+    free(ref);
+    free(out);
+}
+
 int main(void)
 {
     test_policy();
     test_winpc_targets();
     test_layout_geometry();
     test_render();
+    test_frame_rows();
     check_fit_pixels(29, 19, 1, 2);
     check_fit_pixels(20, 13, 7, 5);
     check_fit_pixels(31, 23, 29, 19);

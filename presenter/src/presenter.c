@@ -29,6 +29,7 @@
 #include "diagview.h"
 #include "drm.h"
 #include "framelog.h"
+#include "frame_scale.h"
 #include "gamepad.h"
 #include "guest.h"
 #include "input.h"
@@ -171,6 +172,7 @@ struct presenter {
     int second_mode[3];
     struct rb_watch *virtual_watch;
     rb_layout layout;
+    struct rb_frame_scale *frame_scale;
     bool layout_ok;
     /* A pixel-scale change that sent a RESIZE keeps the current surface's
      * layout until Mac OS's new surface arrives (or RELAYOUT_WAIT_MS), so the
@@ -1096,7 +1098,10 @@ static void compose_guest(struct presenter *p, rb_rect r)
                 fill_solid(p, b, band_px);
         }
     }
-    rb_layout_render(&p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
+    if (p->guest.frame_slot)
+        rb_frame_render(&p->frame_scale, &p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
+    else
+        rb_layout_render(&p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
     compose_crt_bezel(p, r, d);
     rb_cursor_compose(&p->layout, p->shadow, p->W, &p->guest, r);
 }
@@ -5484,6 +5489,10 @@ static const char *start_screenshot(struct presenter *p, const cJSON *id, const 
         }
     if (!s)
         return "too many screenshots in progress";
+    /* The screenshot child uses the PNG encoder before exiting. Keep
+     * fork single-threaded and restart scaling lazily on the next frame. */
+    rb_frame_scale_free(p->frame_scale);
+    p->frame_scale = NULL;
     pid_t pid = fork();
     if (pid < 0)
         return "fork failed";
@@ -6777,6 +6786,7 @@ int rb_presenter_main(const struct rb_opts *opts)
     }
 
     /* Debug exit path; production never gets here except on SIGTERM. */
+    rb_frame_scale_free(p->frame_scale);
     release_guest_input(p, "exit");
     if (p->remote.loop)
         rb_remote_shutdown(&p->remote);

@@ -48,13 +48,14 @@ core_lib = static_library('rbcore',
 core_dep = declare_dependency(link_with : core_lib, include_directories : src_inc,
   dependencies : [libdrm, libudev, libm])
 
+threads = dependency('threads')
 app_lib = static_library('rbapp',
   'src/content.c', 'src/switchhold.c', 'src/keymap.c', 'src/gemkbd.c', 'src/gamepad.c', 'src/guest.c',
   'src/ctl.c', 'src/input.c', 'src/pen.c', 'src/proto.c', 'src/pointer.c', 'src/desktop.c', 'src/sample.c',
-  'src/png.c', 'src/remote.c', 'src/badge.c', 'src/osd.c', 'src/touch.c', 'src/presenter.c',
-  dependencies : [core_dep, ui_dep, libinput, xkbcommon, libm])
+  'src/png.c', 'src/remote.c', 'src/badge.c', 'src/osd.c', 'src/touch.c', 'src/frame_scale.c', 'src/presenter.c',
+  dependencies : [core_dep, ui_dep, libinput, xkbcommon, libm, threads])
 app_dep = declare_dependency(link_with : app_lib,
-  dependencies : [core_dep, ui_dep, libinput, xkbcommon, libm])
+  dependencies : [core_dep, ui_dep, libinput, xkbcommon, libm, threads])
 
 bindir = get_option('prefix') / 'lib/retroboot/bin'
 
