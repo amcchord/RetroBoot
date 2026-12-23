@@ -29,13 +29,17 @@ void rb_gesture_init(struct rb_gesture *g, const struct rb_gesture_cb *cb, void 
     g->data = data;
     g->enabled = true;
     g->slop = 8;
+    g->long_ms = RB_TOUCH_LONG_MS;
     g->primary = -1;
 }
 
-void rb_gesture_configure(struct rb_gesture *g, bool enabled, double slop)
+void rb_gesture_configure(struct rb_gesture *g, bool enabled, double slop, unsigned vendor, unsigned product)
 {
     if (enabled != g->enabled)
         rb_gesture_cancel(g);
+    /* The SL3 can take ~770 ms to cross the motion threshold on a slow
+     * title-bar drag. Give that device more time before a secondary click. */
+    g->long_ms = vendor == 0x045e && product == 0x0984 ? RB_TOUCH_SL3_LONG_MS : RB_TOUCH_LONG_MS;
     g->enabled = enabled;
     g->slop = slop > 1 ? slop : 1;
 }
@@ -118,7 +122,7 @@ void rb_gesture_down(struct rb_gesture *g, int slot, double x, double y, uint64_
         }
         point(g, g->px, g->py);
         g->st = RB_G_PENDING;
-        g->long_at = t + RB_TOUCH_LONG_MS;
+        g->long_at = t + g->long_ms;
         break;
     case RB_G_PENDING:
         g->st = RB_G_TWO;

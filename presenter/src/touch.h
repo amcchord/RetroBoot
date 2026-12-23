@@ -11,7 +11,7 @@
  *     presses there and drags. The press waits until the finger has moved
  *     beyond `slop` or lifted, so the touch can still become a long press or
  *     a two-finger gesture;
- *   - a long press (still for RB_TOUCH_LONG_MS): the secondary button goes
+ *   - a long press (still for the device hold interval): the secondary button goes
  *     down (right-click: Control-click in Mac OS, a contextual menu) and is
  *     released when the finger lifts, so sliding to a menu item and lifting
  *     chooses it;
@@ -33,6 +33,7 @@
 
 #define RB_TOUCH_SLOTS 16
 #define RB_TOUCH_LONG_MS 650
+#define RB_TOUCH_SL3_LONG_MS 900
 #define RB_TOUCH_TAP_MS 450
 #define RB_TOUCH_DOUBLE_MS 500
 #define RB_TOUCH_TAP_RELEASE_MS 50
@@ -72,6 +73,7 @@ struct rb_gesture {
     int ndown;
     int primary;         /* slot of the first finger */
     uint64_t t0;         /* first finger down */
+    unsigned long_ms;    /* delay before a stationary touch becomes a secondary click */
     uint64_t long_at;    /* long-press deadline (PENDING), 0 = none */
     uint64_t release_at; /* pending tap-release deadline, 0 = none */
     int release_btn;     /* button held for timed tap release (0 or 2) */
@@ -84,7 +86,7 @@ struct rb_gesture {
 };
 
 void rb_gesture_init(struct rb_gesture *g, const struct rb_gesture_cb *cb, void *data);
-void rb_gesture_configure(struct rb_gesture *g, bool enabled, double slop);
+void rb_gesture_configure(struct rb_gesture *g, bool enabled, double slop, unsigned vendor, unsigned product);
 void rb_gesture_down(struct rb_gesture *g, int slot, double x, double y, uint64_t t_ms);
 void rb_gesture_motion(struct rb_gesture *g, int slot, double x, double y, uint64_t t_ms);
 void rb_gesture_up(struct rb_gesture *g, int slot, uint64_t t_ms);

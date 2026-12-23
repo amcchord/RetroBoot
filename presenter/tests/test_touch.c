@@ -300,7 +300,7 @@ static void gesture_new(struct rb_gesture *g, struct rec *r, bool enabled)
     memset(r, 0, sizeof *r);
     struct rb_gesture_cb cb = {r_point, r_button, r_pan, r_menu};
     rb_gesture_init(g, &cb, r);
-    rb_gesture_configure(g, enabled, 10);
+    rb_gesture_configure(g, enabled, 10, 0, 0);
 }
 
 static void test_gestures(void)
@@ -375,6 +375,26 @@ static void test_gestures(void)
     rb_gesture_motion(&g, 0, 230, 160, t + 900);
     rb_gesture_up(&g, 0, t + 1000);
     CHECK(logged(&r, (const char *const[]){"+R@200,100", "-R@230,160"}, 2));
+
+    /* A measured SL3 drag first crossed the threshold at 770 ms. */
+    gesture_new(&g, &r, true);
+    rb_gesture_configure(&g, true, 10, 0x045e, 0x0984);
+    rb_gesture_down(&g, 0, 10, 10, t);
+    CHECK_EQ(rb_gesture_tick(&g, t + 770), 130);
+    rb_gesture_motion(&g, 0, 40, 10, t + 770);
+    CHECK_EQ(rb_gesture_tick(&g, t + 901), -1);
+    rb_gesture_up(&g, 0, t + 1700);
+    CHECK(logged(&r, (const char *const[]){"+L@10,10", "-L@40,10"}, 2));
+
+    gesture_new(&g, &r, true);
+    rb_gesture_configure(&g, true, 10, 0x045e, 0x0984);
+    rb_gesture_down(&g, 0, 10, 10, t);
+    CHECK_EQ(rb_gesture_tick(&g, t + 900), -1);
+    CHECK_EQ(g.st, RB_G_LONG);
+    rb_gesture_up(&g, 0, t + 950);
+    CHECK(logged(&r, (const char *const[]){"+R@10,10", "-R@10,10"}, 2));
+    rb_gesture_configure(&g, true, 10, 0x045e, 0x0985);
+    CHECK_EQ(g.long_ms, RB_TOUCH_LONG_MS);
 
     /* two-finger tap = secondary click where the first finger was, timed release */
     gesture_new(&g, &r, true);
@@ -602,7 +622,7 @@ static void test_gemini_touch(void)
     uint64_t t = 5000;
     double slop = 3.0 * 1080.0 / 68.0;
     gesture_new(&g, &r, true);
-    rb_gesture_configure(&g, true, slop);
+    rb_gesture_configure(&g, true, slop, 0, 0);
     rb_gesture_down(&g, 0, 600, 300, t);
     rb_gesture_motion(&g, 0, 630, 320, t + 50); /* a finger's wobble: still a tap */
     rb_gesture_up(&g, 0, t + 120);
@@ -610,14 +630,14 @@ static void test_gemini_touch(void)
     CHECK_EQ(rb_gesture_tick(&g, t + 120 + RB_TOUCH_TAP_RELEASE_MS), -1);
     CHECK(logged(&r, (const char *const[]){"+L@600,300", "-L@600,300"}, 2));
     gesture_new(&g, &r, true);
-    rb_gesture_configure(&g, true, slop);
+    rb_gesture_configure(&g, true, slop, 0, 0);
     rb_gesture_down(&g, 0, 100, 100, t);
     rb_gesture_motion(&g, 0, 300, 120, t + 80); /* press and drag a window */
     rb_gesture_motion(&g, 0, 500, 140, t + 160);
     rb_gesture_up(&g, 0, t + 200);
     CHECK(logged(&r, (const char *const[]){"+L@100,100", "-L@500,140"}, 2));
     gesture_new(&g, &r, true);
-    rb_gesture_configure(&g, true, slop);
+    rb_gesture_configure(&g, true, slop, 0, 0);
     rb_gesture_down(&g, 0, 800, 400, t);
     rb_gesture_tick(&g, t + RB_TOUCH_LONG_MS + 1); /* touch and hold: secondary button */
     rb_gesture_up(&g, 0, t + RB_TOUCH_LONG_MS + 300);

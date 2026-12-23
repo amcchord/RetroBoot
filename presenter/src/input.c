@@ -207,6 +207,8 @@ static void add_touch_device(struct rb_input *in, struct libinput_device *dev)
     in->tdev[in->ntdev].dev = dev;
     snprintf(i->name, sizeof i->name, "%s", libinput_device_get_name(dev));
     i->identity = (uintptr_t)dev;
+    i->vendor = libinput_device_get_id_vendor(dev);
+    i->product = libinput_device_get_id_product(dev);
     i->touch = touch;
     i->tablet = tablet;
     /* touchscreens are direct; tablets are when they map onto a display

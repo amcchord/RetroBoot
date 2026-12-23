@@ -297,7 +297,9 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 
 Test several taps and a drag in both **Display & Sound** and the guest. If both stop responding, leave **Touchscreen orientation** unchanged. It only corrects a rotated or reversed pointer.
 
-On a Surface Laptop 3 with Intel IPTS, the controller can stop providing finger positions even though it remains listed. RetroBoot releases a stuck contact on the 045E:0984 model. It cannot reconstruct missing positions. Use the trackpad or a USB mouse while testing. [Microsoft’s Surface touch test](https://support.microsoft.com/en-us/surface/screen/how-to-fix-touch-issues-on-your-surface-touchscreen) checks the screen in UEFI independently of the operating system.
+On the Intel Surface Laptop 3 with controller `045E:0984`, touch can stop after a few taps on older installations. The controller sometimes switches from full scans to short reports that also contain finger positions. The updated touch service reads both formats for one finger and releases a stuck contact if reports stop.
+
+To check recovery after idle, wait 30 seconds, then tap and drag again. If a slow drag opens a shortcut menu, start moving sooner or turn off **Touch gestures** in **Keyboard & Mouse** for direct single-button input. Use the trackpad or a USB mouse if touch remains unreliable. [Microsoft’s Surface touch test](https://support.microsoft.com/en-us/surface/screen/how-to-fix-touch-issues-on-your-surface-touchscreen) checks the screen in UEFI independently of the operating system.
 
 ### Platform & Hardware Caveats
 

@@ -370,7 +370,9 @@ You can also control sleep and displays within the running system.
 
 ### Touchpad, Touchscreens & Stylus Pens
 
-On a PC with an Intel IPTS touchscreen, the same input device serves the local panel and the guest. To test it, switch between **Monitor** and **Sound** in **Display & Sound** several times. In Mac OS, tap a menu, tap the desktop to dismiss it, then drag a window by its title bar. Lift your finger to drop the window.
+On a PC with an Intel IPTS touchscreen, the same input device serves the local panel and the guest. To test it, switch between **Monitor** and **Sound** in **Display & Sound** several times. In Mac OS, tap a menu, tap the desktop to dismiss it, then drag a window by its title bar. Lift your finger to drop the window. Wait 30 seconds without touching the screen and repeat the test.
+
+With **Touch gestures** on, start moving before the secondary click. A stationary hold triggers it after 900 ms on the Intel Surface Laptop 3 with controller `045E:0984`, or 650 ms on other touchscreens. When this controller sends only short reports, use one finger. Two- and three-finger gestures need full scans.
 
 - **Laptop Trackpad (`presenter/src/input.c`):** Built-in laptop trackpads work smoothly right out of the box with:
   - **Smooth accelerated cursor tracking:** Trackpads use libinput's accelerated pointer curve rather than raw unaccelerated sensor counts, so small precision edits and fast across-screen swipes both feel natural.
