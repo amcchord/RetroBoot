@@ -65,6 +65,7 @@ The update removes **Stand by** from the Windows shutdown dialog. You can still 
 
 - If the fan runs while a classic Mac is idle, move the pointer to dismiss the animated screen saver. Compare fan noise after a minute at the Finder. To reduce sustained CPU use, change the screen saver in the guest.
 - For a slow TrackPoint, use **Keyboard & Mouse → Pointer speed**. Adjust **Mouse DPI** only for a separate mouse.
+- If a trackpad works in Finder but cannot move through Mac OS 9 game menus, enable **Keyboard & Mouse → Legacy mouse tracking**, then restart Mac OS. Check that USB Overdrive is installed on the startup disk.
 - If an older Pi stops at startup with HDMI unplugged, connect an audio-capable display or a USB audio device. Update to 7.1.3 or later. The guest can then start without a local audio device. Listen through **Screen** in the paired browser.
 - On a Pi Zero 2 W, select **Automatic** in Sound and use **Test Sound**. Check the display volume and that the mini-HDMI cable reaches a display that supports audio. If the display has no speakers, try USB audio.
 

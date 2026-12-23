@@ -77,7 +77,7 @@ The Power Mac G5 uses the built-in USB controller for the keyboard and pointer. 
 | `input.swap_command_option` | Swap Command and Option | `false` | `true`, `false` | Live | Swaps Alt/Meta (`Option`/`Command`) across local keyboards and non-Mac browsers. |
 | `input.recovery_chord` | Recovery keys | `"ctrl+alt+delete"` | `"ctrl+alt+delete"`, `"ctrl+alt+backspace"`, `"ctrl+alt+escape"`, `"ctrl+shift+delete"`, `"f12"`, `"f13"` (also Print Screen), `"pause"` (Pause/Break) | Live | Keys intercepted by `rb-presenter` to open the RetroBoot window (never forwarded to Mac OS). A single-key choice (`f12`, `f13`, `pause`) takes that key away from Mac OS entirely. Control-Shift-Delete and the single keys suit VM windows and desktops that keep Control-Alt. Gemini PDA defaults to `"ctrl+alt+backspace"`. An older RetroBoot reads a choice it lacks as its default. |
 | `input.pointer_speed` | Pointer speed | `1.0` | `0.25` to `4.0` (step `0.25`) | Live | Multiplier for local mouse and trackpad motion. Relative input retains fractional movement. |
-| `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse via classic pointer scaling/acceleration. |
+| `input.legacy_mouse` | Legacy mouse tracking | `true` | `true`, `false` | Mac OS Restart | Lets Mac OS 7/8/9 track the local mouse. With USB Overdrive, trackpads and pointing sticks also send relative movement for games. |
 | `input.pen_pressure` | Drawing tablet pressure | `false` | `true`, `false` | Mac OS Restart | Experimental on the classic Power Mac. Requires a compatible Wacom PenPartner driver and a pressure-aware app in Mac OS 9. [Setup](05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9) |
 | `input.mouse_dpi` | Mouse DPI | `0` | `0` (automatic) or `100` to `100000` | Live | Sets the physical mouse DPI for Legacy mouse tracking. Trackpads and pointing sticks use Pointer speed. |
 | `input.touch_gestures` | Touch gestures | `true` | `true`, `false` | Live | Requires `touch` capability; enables tap (50 ms release), drag, long-press/two-finger right-click, two-finger scroll, and three-finger tap to open the RetroBoot menu. |
@@ -98,7 +98,7 @@ The Power Mac G5 uses the built-in USB controller for the keyboard and pointer. 
 | --- | --- | --- | --- | --- | --- |
 | `audio.enabled` | Sound | `true` | `true`, `false` | Guest Restart | Enables guest audio output. Windows keeps the SB16 or ES1370 device when output is disabled. |
 | `audio.volume` | Volume | `70` | `0` to `100` (%) | Live | Requires `audio` capability; sets host mixer output level. |
-| `audio.startup_chime` | Startup chime | `"auto"` | `"auto"`, `"os9"`, `"quadra"`, `"powermac"`, `"macii"`, `"se"`, `"off"` | Live | Selects the Macintosh startup chime. Hidden for Windows PCs. |
+| `audio.startup_chime` | Startup chime | `"auto"` | `"auto"`, `"os9"`, `"quadra"`, `"powermac"`, `"macii"`, `"se"`, `"off"` | Live | Selects the next Macintosh startup chime. Off silences only the chime and preserves the output volume. Hidden for Windows PCs. |
 | `audio.output` | Sound output | `"auto"` | `"auto"` or detected output ID (e.g., `speakers`, `analog`, `hdmi`, `usb`, `bluetooth`; `^[A-Za-z0-9._:-]{1,64}$`) | Guest Restart | Applies to Test Sound right away and to the running guest after restart. |
 
 ### Networking & Modern Web Helper (`network`)

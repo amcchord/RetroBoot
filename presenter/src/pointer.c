@@ -212,6 +212,8 @@ void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative)
     r->rel_pending = r->rel_frac = (struct rb_pointer_delta){0};
     if (relative)
         r->rel_at = (struct rb_pointer_delta){r->gx, r->gy};
+    else
+        r->native_cursor = false;
 }
 
 bool rb_pointer_router_report(const struct rb_pointer_router *r, struct rb_pointer_delta *pending,
@@ -295,11 +297,17 @@ void rb_pointer_router_motion(struct rb_pointer_router *r, struct rb_guest *gues
         r->mouse_remainder = (struct rb_pointer_delta){0};
     }
     bool g = guest_active && has_surface && guest;
-    bool native = g && mouse && r->legacy_mouse && r->classic_guest && r->relative_supported;
-    if (native) {
+    /* Mac OS 9 can poll a USB mouse alongside its absolute tablet. Send
+     * trackpad and pointing-stick movement to that mouse so InputSprocket
+     * games receive deltas even at the desktop edge. Keep libinput's
+     * acceleration and scaling for these devices, independent of mouse DPI. */
+    bool dual = r->relative_pointer && !r->relative_only && !r->extended;
+    if (g && r->legacy_mouse && r->classic_guest && r->relative_supported && (mouse || dual)) {
         rb_pointer_router_send(r, guest, g, guest_w, guest_h, need_rel_report);
         int32_t x, y;
-        if (rb_pointer_native(&r->mouse_remainder, mouse, r->mouse_dpi, r->speed, &x, &y)) {
+        bool moved = mouse ? rb_pointer_native(&r->mouse_remainder, mouse, r->mouse_dpi, r->speed, &x, &y)
+                           : rb_pointer_relative(&r->relative_remainder, dx, dy, r->speed, ratio, &x, &y);
+        if (moved) {
             r->native_cursor = true;
             r->pointer_sent = false;
             rb_guest_send_relative(guest, x, y);

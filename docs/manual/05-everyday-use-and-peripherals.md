@@ -10,7 +10,9 @@ In day-to-day use, RetroBoot behaves like a dedicated classic Macintosh: press p
 
 ### Startup Chimes
 
-When the boot checkerboard appears, RetroBoot plays a Macintosh power-on chime (when `.wav` chime assets are staged in `/usr/share/retroboot/chimes/` or `RB_CHIMES_DIR`, and host audio is neither muted nor set to `0`). You can choose your favorite chime in **Ctrl+Alt+Delete → Display & Sound → Sound** (or Web **Sound**) via `audio.startup_chime` (`hostd/retroboot/audio.py`):
+To silence startup and keep Mac OS sound on, open **Ctrl+Alt+Delete → Display & Sound → Sound** or **Sound** in the paired browser. Choose **Startup chime → Off** and apply the change. Leave **Sound** checked. The choice takes effect the next time the Mac starts.
+
+When a chime is selected, RetroBoot plays it during the checkerboard at RetroBoot’s output volume. Muting the output or setting the volume to zero also silences the chime. The volume control inside Mac OS becomes available later in startup.
 
 | Setting | Behavior |
 | --- | --- |
@@ -99,7 +101,9 @@ During [first start](04-first-start-and-mac-library.md), **Tab** and **Shift+Tab
 
 On x86 PCs, RetroBoot checks for Windows screen changes more often while you move the pointer, click or type. Scrolling uses the normal display interval. This works with existing disks.
 
-For games that take over the mouse, move a mouse or trackpad to aim. A tap supplies a screen position. Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
+For Mac OS 9 games such as Quake III Arena, leave **Legacy mouse tracking** enabled. On disks with USB Overdrive, the built-in trackpad and pointing stick send movement through the emulated USB mouse. This lets you move through game menus and keep turning past the edge of the desktop. **Pointer speed** adjusts trackpad sensitivity. Touchscreens and the browser’s **Screen** page still send screen positions.
+
+Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
 
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
 
