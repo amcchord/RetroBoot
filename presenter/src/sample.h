@@ -17,3 +17,19 @@ bool rb_sample_row_translate(const struct rb_sample_row *native, rb_rect viewpor
 bool rb_sample_row_read(const uint8_t *map, uint64_t size, uint32_t pitch, uint32_t offset,
                         int width, int height, const struct rb_sample_row *row,
                         uint32_t pixels[RB_SAMPLE_MAX]);
+
+struct rb_sample_buffer {
+    const uint8_t *map;
+    uint64_t size;
+    uint32_t pitch, offset;
+};
+
+struct rb_grid_comparison {
+    unsigned pairs;
+    uint32_t before, after;
+};
+
+/* Compare the outgoing and incoming XRGB buffers. An equal result requires
+ * all 32 x 16 positions. A difference includes the first unequal pair. */
+bool rb_compare_grid(struct rb_sample_buffer front, struct rb_sample_buffer pending,
+                     int width, int height, rb_rect view, struct rb_grid_comparison *result);

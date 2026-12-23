@@ -1,6 +1,44 @@
 #include "sample.h"
 #include <errno.h>
 #include <stdlib.h>
+#include <string.h>
+
+static bool buffer_valid(struct rb_sample_buffer b, int width, int height)
+{
+    uint64_t row = (uint64_t)width * 4;
+    return b.map && row <= b.pitch &&
+        b.offset + (uint64_t)(height - 1) * b.pitch + row <= b.size;
+}
+
+static uint32_t read_rgb(struct rb_sample_buffer b, uint64_t x, uint64_t y)
+{
+    uint32_t color;
+    memcpy(&color, b.map + b.offset + y * b.pitch + x * 4, sizeof color);
+    return color & 0xffffffu;
+}
+
+bool rb_compare_grid(struct rb_sample_buffer front, struct rb_sample_buffer pending,
+                     int width, int height, rb_rect view, struct rb_grid_comparison *result)
+{
+    if (!result || view.x < 0 || view.y < 0 || view.w < 128 || view.h < 128 ||
+        (int64_t)view.x + view.w > width || (int64_t)view.y + view.h > height ||
+        !buffer_valid(front, width, height) || !buffer_valid(pending, width, height))
+        return false;
+
+    for (unsigned j = 0; j < 16; j++) {
+        uint64_t y = view.y + (uint64_t)view.h * (8 + 3 * j) / 64;
+        for (unsigned i = 0; i < 32; i++) {
+            uint64_t x = view.x + (uint64_t)view.w * (16 + 3 * i) / 128;
+            uint32_t a = read_rgb(front, x, y), b = read_rgb(pending, x, y);
+            unsigned pairs = j * 32 + i + 1;
+            if (a != b || pairs == 512) {
+                *result = (struct rb_grid_comparison){pairs, a, b};
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 static bool row_valid(const struct rb_sample_row *r, int width, int height)
 {

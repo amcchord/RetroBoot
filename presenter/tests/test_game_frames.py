@@ -26,7 +26,41 @@ def replay(events):
     return measure(["RBPRESENT " + json.dumps(e) for e in events], 1000000, 1100000)
 
 
+def comparison(n, before, after, pairs, virtual=False):
+    grid, submit, flip = frame(n, 990000 + n * 16666, None, virtual)
+    del grid["hash"], grid["hash_us"]
+    submit["pending"] = n % 2
+    grid.update(stage="game-compare", before=before, after=after, pairs=pairs,
+                compare_us=4, front=1 - n % 2, pending=n % 2)
+    return [grid, submit, flip]
+
+
 class GameFramesTest(unittest.TestCase):
+    def test_compared_buffers_keep_repeats_and_last_pixel_changes(self):
+        for virtual in (False, True):
+            events = (comparison(0, 4, 5, 1, virtual) + comparison(1, 5, 5, 512, virtual)
+                      + comparison(2, 5, 3, 1, virtual) + comparison(3, 3, 4, 512, virtual))
+            report = replay(events)
+            self.assertTrue(report["first_frame"]["repeated"])
+            self.assertEqual(report["changed"], 2)
+            self.assertEqual(report["repeated_with_damage"], 1)
+            self.assertEqual(report["sample_method"], "compare")
+            self.assertEqual(report["median_pairs"], 512)
+            self.assertEqual(report["max_sample_us"], 4)
+
+    def test_incomplete_or_unrelated_comparisons_fail(self):
+        for index, change in ((3, {"pairs": 511}), (3, {"pairs": 513}), (3, {"before": -1}),
+                              (3, {"after": 1 << 24}), (3, {"compare_us": 1001}),
+                              (3, {"front": 1}), (4, {"pending": 0}), (1, {"pending": 1}),
+                              (2, {"output_epoch_ms": 7}), (2, {"crtc": 8})):
+            events = comparison(0, 4, 5, 1) + comparison(1, 5, 5, 512)
+            events[index].update(change)
+            with self.assertRaises(ValueError):
+                replay(events)
+        for prior in (frame(0, 990000, "hash"), comparison(0, 1, 2, 2)):
+            with self.assertRaises(ValueError):
+                replay(prior + comparison(3, 2, 3, 1))
+
     def test_damage_messages_include_coalesced_updates_from_this_guest(self):
         events = frame(0, 990000, "A")
         for seq, (us, pid) in enumerate(((999999, 90), (1000000, 90), (1000001, 89),

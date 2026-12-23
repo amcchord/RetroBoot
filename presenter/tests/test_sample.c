@@ -4,8 +4,45 @@
 #include <stdio.h>
 #include <string.h>
 
+static void check_grid(void)
+{
+    /* Different pitches and offsets. Visible XRGB data starts at (2, 1).
+     * The grid on this 128 x 128 view runs from (18, 17) to (111, 107). */
+    static uint8_t a[7 + 540 * 129], b[12 + 528 * 129];
+    struct rb_sample_buffer old = {a, sizeof a, 540, 7};
+    struct rb_sample_buffer next = {b, sizeof b, 528, 12};
+    struct rb_grid_comparison c;
+    rb_rect view = {2, 1, 128, 128};
+    a[7 + 17 * 540 + 18 * 4 + 3] = 0xff;  /* unused byte */
+    b[12 + 17 * 528 + 17 * 4] = 0xff;     /* outside the grid */
+    assert(rb_compare_grid(old, next, 130, 129, view, &c));
+    assert(c.pairs == 512 && c.before == c.after);
+    /* Check all positions individually, including a change on the last
+     * pair. Restore each one before moving to the next. */
+    for (int y = 17, n = 1; y <= 107; y += 6) {
+        for (int x = 18; x <= 111; x += 3, n++) {
+            b[12 + y * 528 + x * 4 + 2] = 0x82;
+            assert(rb_compare_grid(old, next, 130, 129, view, &c));
+            assert(c.pairs == (unsigned)n && !c.before && c.after == 0x820000);
+            b[12 + y * 528 + x * 4 + 2] = 0;
+        }
+    }
+    assert(!rb_compare_grid(old, next, 129, 129, view, &c));
+    assert(!rb_compare_grid(old, next, 130, 128, view, &c));
+    view.x = INT32_MAX;
+    assert(!rb_compare_grid(old, next, 130, 129, view, &c));
+    view.x = 2;
+    next.size = 12 + 528 * 128 + 520 - 1;
+    assert(!rb_compare_grid(old, next, 130, 129, view, &c));
+    assert(!rb_compare_grid(next, old, 130, 129, view, &c));
+    next.pitch = 519;
+    assert(!rb_compare_grid(old, next, 130, 129, view, &c));
+    puts("submitted buffer grid comparisons: OK");
+}
+
 int main(void)
 {
+    check_grid();
     struct rb_sample_row r, f;
     assert(rb_sample_row_parse("27,63,8,28", &r));
     assert(r.x == 27 && r.y == 63 && r.step == 8 && r.count == 28);

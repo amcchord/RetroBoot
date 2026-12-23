@@ -1502,8 +1502,20 @@ a WAV backend. Neither verifies the speaker path.
 ## Count visible changes during play
 
 Use a disposable machine on a single display. Enable `RB_PRESENT_TRACE=1`
-and `RB_PRESENT_TRACE_GRID=1` on the presenter. Keep its standard error
+and `RB_PRESENT_TRACE_GRID=compare` on the presenter. Keep its standard error
 log private. The extra reads stop if a sample costs more than 1 ms.
+
+The presenter compares the outgoing and pending display buffers before
+the flip callback can release the old buffer. It records the first unequal
+RGB pair or checks all 512 positions to establish a repeated grid. It
+ignores the unused X byte. A mode change, a gap in submissions or a
+change of display invalidates the comparison. The report includes
+`median_pairs` and `max_sample_us`. A still image can cost more to check
+than a moving one. Keep the full interval, including any stalls.
+
+The earlier `RB_PRESENT_TRACE_GRID=1` computes a separate hash of all
+512 positions on each submitted buffer. The analyzer reads both formats.
+Use the same method on both cards throughout a comparison.
 
 Use the regular game clock with sound and the usual desktop launch path.
 For Quake III use `timedemo 0`. Record the renderer, pixel format, mode,

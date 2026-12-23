@@ -1504,7 +1504,7 @@ static void present_heads(struct presenter *p)
  * not the concurrently mutable guest SHM. Hashing cost is part of the record. */
 static void trace_submitted_buffer(struct presenter *p)
 {
-    bool grid = getenv("RB_PRESENT_TRACE_GRID") != NULL;
+    const char *grid = getenv("RB_PRESENT_TRACE_GRID");
     if ((!grid && !getenv("RB_PRESENT_TRACE_HASH")) || p->trace_hash_disabled)
         return;
     struct rb_output *o = &p->out;
@@ -1524,9 +1524,34 @@ static void trace_submitted_buffer(struct presenter *p)
     if (grid) {
         if (p->view != VIEW_GUEST || p->scene != RB_SCENE_GUEST ||
             !p->layout_ok || !o->xf.identity || viewport.x < 0 || viewport.y < 0 ||
-            viewport.w < 128 || viewport.h < 128 || viewport.x + viewport.w > o->w ||
-            viewport.y + viewport.h > o->h)
+            viewport.w < 128 || viewport.h < 128 || (int64_t)viewport.x + viewport.w > o->w ||
+            (int64_t)viewport.y + viewport.h > o->h)
             return;
+        if (strcmp(grid, "compare") == 0) {
+            /* Both buffers stay immutable until the flip callback retires
+             * the front. A modeset or single-buffer update has no pair. */
+            if (o->pending < 0 || o->front < 0 || o->front >= o->nfb || o->front == index)
+                return;
+            struct rb_fb *prev = &o->fb[o->front];
+            struct rb_grid_comparison cmp;
+            if (!rb_compare_grid((struct rb_sample_buffer){prev->map, prev->size, prev->pitch, prev->offset},
+                                 (struct rb_sample_buffer){fb->map, fb->size, fb->pitch, fb->offset},
+                                 o->w, o->h, viewport, &cmp))
+                return;
+            uint64_t cost = rb_mono_us() - started;
+            fprintf(stderr, "RBPRESENT {\"stage\":\"game-compare\",\"us\":%llu,\"present\":%llu,"
+                    "\"guest_pid\":%u,\"seq\":%u,\"crtc\":%u,\"guest\":[%u,%u],\"viewport\":[%d,%d,%d,%d],"
+                    "\"front\":%d,\"pending\":%d,\"pairs\":%u,\"before\":%u,\"after\":%u,\"compare_us\":%llu}\n",
+                    (unsigned long long)started, (unsigned long long)o->presents,
+                    p->guest.pid, p->guest.last_seq, o->crtc_id, p->guest.width, p->guest.height,
+                    viewport.x, viewport.y, viewport.w, viewport.h, o->front, index,
+                    cmp.pairs, cmp.before, cmp.after, (unsigned long long)cost);
+            if (cost > 1000) {
+                p->trace_hash_disabled = true;
+                rb_log("game comparison disabled after exceeding its 1ms safety budget");
+            }
+            return;
+        }
         for (int j = 0; j < 16; j++) {
             int y = viewport.y + viewport.h * (8 + 3 * j) / 64;
             const uint8_t *row = fb->map + fb->offset + (uint64_t)y * fb->pitch;

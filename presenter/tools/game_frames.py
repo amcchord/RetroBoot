@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Measure completed refreshes with changed RGB samples during active play.
 
-Use RB_PRESENT_TRACE=1 and RB_PRESENT_TRACE_GRID=1 on a single output. Pass
+Use RB_PRESENT_TRACE=1 and RB_PRESENT_TRACE_GRID=compare on one output.
+The older RB_PRESENT_TRACE_GRID=1 hash records are also supported. Pass
 CLOCK_MONOTONIC times in microseconds from the same machine. A static camera,
 a hidden view or a paused game cannot be used to measure animation throughput.
 """
@@ -35,6 +36,26 @@ def timing_ms(samples):
                 p99=samples[(len(samples)-1)*99//100] / 1000, maximum=samples[-1] / 1000)
 
 
+def compared_pixels(grid, previous, submit, last_flip, flip):
+    """Check that the outgoing buffer was the last completed submission."""
+    if (previous["present"] + 1 != grid["present"] or
+            previous["pending"] != grid["front"] or
+            grid["pending"] != submit["pending"] or
+            (grid["front"], grid["pending"]) not in ((0, 1), (1, 0)) or
+            last_flip is None or last_flip["stage"] != flip["stage"]):
+        raise ValueError("Missing consecutive display buffers")
+    keys = ("period_us",) if flip["stage"] == "virtual-flip" else (
+        "presenter_epoch_ms", "output_epoch_ms", "crtc")
+    if any(last_flip[k] != flip[k] for k in keys):
+        raise ValueError("Display changed between buffers")
+    a, b, pairs = grid["before"], grid["after"], grid["pairs"]
+    if (any(type(x) is not int or not 0 <= x <= 0xffffff for x in (a, b)) or
+            type(pairs) is not int or not 1 <= pairs <= 512 or
+            (a == b and pairs != 512) or not 0 <= grid["compare_us"] <= 1000):
+        raise ValueError("Incomplete RGB comparison")
+    return a != b
+
+
 def measure(lines, start, end):
     if end <= start:
         raise ValueError("Invalid play interval")
@@ -44,6 +65,7 @@ def measure(lines, start, end):
     first_frame = None
     ready_to_submit, damage_to_flip = [], []
     flips, changed, costs, ticks = [], [], [], []
+    pairs = []
     repeats = []
     for line in lines:
         if not line.startswith("RBPRESENT "):
@@ -56,7 +78,7 @@ def measure(lines, start, end):
             if start <= r["us"] < end:
                 pid = r["guest_pid"]
                 damage_counts[pid] = damage_counts.get(pid, 0) + 1
-        elif stage == "game-grid":
+        elif stage in ("game-grid", "game-compare"):
             grid = r
         elif stage == "submit":
             submit = r
@@ -70,10 +92,14 @@ def measure(lines, start, end):
             valid = (grid and submit and submit["pending"] >= 0 and submit["scene"] == 1
                      and grid["present"] == submit["present"] == r["present"]
                      and grid["guest_pid"] == submit["guest_pid"] == r["guest_pid"] != 0
-                     and grid["seq"] == submit["seq"])
+                     and grid["seq"] == submit["seq"]
+                     and (grid["stage"] != "game-compare" or
+                          (grid["pending"] == submit["pending"] and
+                           (virtual or grid["crtc"] == r["crtc"]))))
             if stamp < start:
                 previous = grid if valid else None
-                last_flip = r if valid and not virtual else None
+                last_flip = r if valid else None
+                grid = submit = None
                 continue
             if not valid:
                 raise ValueError("Incomplete guest pixel trace")
@@ -89,7 +115,16 @@ def measure(lines, start, end):
                 raise ValueError("Check display clock and callback delays")
             if not previous or any(previous[k] != grid[k] for k in ("guest_pid", "guest", "viewport")):
                 raise ValueError("Include a preceding frame with the same geometry")
-            if (not virtual and submitted_damage and last_flip
+            if previous["stage"] != grid["stage"]:
+                raise ValueError("Pixel sampling changed during play")
+            if grid["stage"] == "game-compare":
+                different = compared_pixels(grid, previous, submit, last_flip, r)
+                pairs.append(grid["pairs"])
+                costs.append(grid["compare_us"])
+            else:
+                different = grid["hash"] != previous["hash"]
+                costs.append(grid["hash_us"])
+            if (not virtual and submitted_damage and last_flip and last_flip["stage"] == "flip"
                     and submitted_damage["guest_pid"] == submit["guest_pid"]
                     and submitted_damage["seq"] == submit["seq"] != previous["seq"]
                     and all(last_flip[k] == r[k] for k in
@@ -101,17 +136,16 @@ def measure(lines, start, end):
                 if ready <= submit["us"] and received <= stamp:
                     ready_to_submit.append(submit["us"] - ready)
                     damage_to_flip.append(stamp - received)
-            last_flip = None if virtual else r
+            last_flip = r
             if first_frame is None:
                 # Input can start while a previously submitted flip is pending.
                 # Keep that flip in every cadence check, including repeats.
                 first_frame = dict(submit_offset_us=submit["us"] - start,
                                    flip_offset_us=stamp - start,
-                                   repeated=grid["hash"] == previous["hash"])
+                                   repeated=not different)
             flips.append(stamp)
             ticks.append(stamp // r["period_us"] if virtual else r["kernel_seq"])
-            costs.append(grid["hash_us"])
-            if grid["hash"] != previous["hash"]:
+            if different:
                 changed.append(stamp)
             else:
                 # More guest damage messages do not guarantee new pixels.
@@ -153,6 +187,8 @@ def measure(lines, start, end):
                 max_gap_repeats=len(held), max_gap_repeats_with_damage=sum(held),
                 max_gap_skipped_between_flips=sum(n for t, n in zip(flips[1:], skipped)
                                                   if first < t <= last),
+                sample_method="compare" if pairs else "hash",
+                median_pairs=median(pairs) if pairs else None,
                 max_sample_us=max(costs))
 
 
