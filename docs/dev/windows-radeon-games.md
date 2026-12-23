@@ -1247,6 +1247,14 @@ The last image showed a DOS window on a black background. This
 identifies the stop reason in that run. The cause of the reset is
 still unknown.
 
+An additional KVM snapshot with 256 MiB of guest RAM instead of 128 MiB
+produced six distinct fullscreen frames. After `quit`, the DOS caption
+and frame appeared over a black desktop. Ctrl+Esc produced no visible
+change. The DOS and VGA return checks now wait for two consecutive
+frames with detail in the Start button area on the prepared images.
+The menu must then respond, both resizes must work and Windows must shut
+down. Keep the original RAM setting.
+
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.
 Four runs of `capture_dos.py --windowed-exit` on two builds each showed

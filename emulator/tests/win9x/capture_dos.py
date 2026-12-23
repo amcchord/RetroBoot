@@ -60,7 +60,7 @@ def capture(args):
         if session.shot("exit").size == (640, 400):
             session.key("grave_accent")
             q.send_text("quit\n", 0.15)
-        desktop = session.wait_desktop("restored", (1024, 768))
+        desktop = session.wait_desktop("restored", (1024, 768), require_start=True)
         session.key("ctrl", "esc")
         menu = session.shot("menu")
         if menu.size != desktop.size or not ImageChops.difference(

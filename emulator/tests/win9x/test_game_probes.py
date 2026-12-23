@@ -708,6 +708,22 @@ class VGATests(unittest.TestCase):
 
 class DesktopTests(unittest.TestCase):
     @patch("game_session.time.sleep")
+    def test_dos_frame_without_start_is_not_the_restored_desktop(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.out = Path(tmp)
+            blank = Image.new("RGB", (1024, 768))
+            blank.paste("gray", (160, 160, 800, 520))
+            blank.paste("blue", (162, 162, 798, 180))
+            desktop = blank.copy()
+            desktop.paste("gray", (0, 740, 1024, 768))
+            desktop.paste("white", (6, 746, 12, 762))
+            desktop.paste("black", (14, 746, 30, 762))
+            session.shot = Mock(side_effect=[blank, blank, desktop, blank, desktop, desktop])
+            self.assertIs(session.wait_desktop("restored", blank.size, require_start=True), desktop)
+            self.assertEqual(session.shot.call_count, 6)
+
+    @patch("game_session.time.sleep")
     def test_resize_waits_past_black_and_reverted_frames(self, sleep):
         with TemporaryDirectory() as tmp:
             session = GameSession.__new__(GameSession)

@@ -52,7 +52,7 @@ def capture(args):
         session.wait_desktop("text", (1024, 768))
         session.key("spc")
         marker(session, b"GTE")
-        desktop = session.wait_desktop("finished", (1024, 768))
+        desktop = session.wait_desktop("finished", (1024, 768), require_start=True)
         session.key("ctrl", "esc")
         menu = session.shot("menu")
         if menu.size != desktop.size or not ImageChops.difference(

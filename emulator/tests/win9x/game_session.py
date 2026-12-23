@@ -43,7 +43,7 @@ class GameSession:
                 return
         raise TimeoutError(f"{name} did not reach {size}")
 
-    def wait_desktop(self, name, size):
+    def wait_desktop(self, name, size, *, require_start=False):
         # The CRTC can report the requested size before Windows repaints
         # the screen. Keep the first matching image for transition review.
         first = True
@@ -57,6 +57,14 @@ class GameSession:
             if image.size != size or image.getcolors(2) is not None:
                 visible = False
                 continue
+            # The prepared 95/98 images keep Start at bottom left. Win98
+            # can paint a DOS caption and frame over a black desktop long
+            # before the shell returns. Don't send Ctrl+Esc in that state.
+            if require_start:
+                button = image.crop((4, size[1] - 20, 56, size[1] - 5))
+                if button.getcolors(2) is not None:
+                    visible = False
+                    continue
             if visible:
                 return image
             visible = True
