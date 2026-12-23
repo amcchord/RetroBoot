@@ -23,8 +23,13 @@ def guest(args, trace=True):
     if kvm and not win98:
         raise ValueError("The KVM probe requires a prepared Windows 98 SE disk")
     cpu = "pentium2" if win98 else "pentium"
+    if win98 and getattr(args, "irq_poll", False):
+        cpu += ",x-rb-irq-poll=on"
     if kvm:
         cpu += ",vendor=GenuineIntel"
+    gl = "on" if getattr(args, "voodoo_gl", False) else "off"
+    # Match the release launcher when exercising the hardware Voodoo path.
+    fifo = ",x-ordered-fifo=on" if kvm and gl == "on" else ""
     out = args.output
     q = QemuSession(args.disk, out)
     q.cmd = [str(args.qemu.resolve()), "-accel", "kvm" if kvm else "tcg,tb-size=512",
@@ -42,7 +47,7 @@ def guest(args, trace=True):
     if getattr(args, "cd", None):
         cdrom += f",format=raw,file={filename(args.cd)}"
     q.cmd += ["-device", "rb-display,id=rbdisp,width=1024,height=768,trace=on",
-              "-device", "voodoo2,id=v2,gl=off,addr=3",
+              "-device", f"voodoo2,id=v2,gl={gl},addr=3{fifo}",
               "-drive", f"file={filename(args.disk)},snapshot=on,format=raw,if=ide,index=0",
               "-drive", cdrom,
               "-boot", "order=cd", "-audiodev", "none,id=snd0"]

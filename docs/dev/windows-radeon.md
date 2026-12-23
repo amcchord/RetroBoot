@@ -421,6 +421,21 @@ do
 done
 ```
 
+For a submission rate sample, add `--rate 20 --voodoo-gl` to each
+`capture_game.py` command. On Windows 98 SE with the release x86 r6
+package, also add `--irq-poll`. Use the same driver-prepared disk for
+each snapshot. Omit `--rom` on the 3dfx run to test the standard VGA
+configuration. Keep it to compare drivers with both devices present.
+With `--kvm --voodoo-gl` the probe requests the ordered FIFO used on
+supported PCs. Inspect the host renderer in `qemu.log` for each run.
+
+The probe saves both device samples, two screenshots outside the timed
+window and `rate.json` after game exit, resize and shutdown. It divides
+Radeon scanout readbacks or Voodoo2 swaps by the elapsed monotonic
+time. These counters estimate submission rates. Use the game's own
+timedemo to compare identical frame counts. Measure visible changes at
+the presenter separately.
+
 Use a disk with the Quake III demo installed. For the 125 fps run add
 `--maxfps125`. For DOS Quake, copy the installed Quake shortcut to
 `C:\RBTEST.PIF` on the stopped disposable disk and run the following.

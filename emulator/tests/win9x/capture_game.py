@@ -13,6 +13,39 @@ from capture_graphics import arguments
 from game_session import GameSession
 
 
+def sample_rate(session, device, seconds, require_gl=False):
+    """Measure submission counters with no screenshot I/O in the timed interval."""
+    def sample(name):
+        raw = session.device_stats(name)
+        now = time.monotonic()
+        if require_gl and not re.search(r"\bgl=on\b", raw[device]):
+            raise ValueError(f"GL unavailable on {device}")
+        values = {}
+        for dev, data in raw.items():
+            keys = ("swaps", "tris", "drawn", "fallback") if dev == "v2" else ("rb_scanout", "draws3d")
+            fields = dict(re.findall(r"\b(\w+)=(\d+)", data))
+            if not set(keys).issubset(fields):
+                raise ValueError(f"Missing {dev} counters")
+            values[dev] = {key: int(fields[key]) for key in keys}
+        return now, values
+
+    field = "rb_scanout" if device == "rv" else "swaps"
+    start, first = sample("rate-start")
+    time.sleep(seconds)
+    end, last = sample("rate-end")
+    elapsed = end - start
+    delta = {dev: {k: v - first[dev][k] for k, v in counts.items()}
+             for dev, counts in last.items()}
+    count = delta[device][field]
+    draws = delta["rv"]["draws3d"] if device == "rv" else delta["v2"]["tris"]
+    other = delta["v2"]["swaps"] if device == "rv" else delta.get("rv", {}).get("draws3d", 0)
+    if count <= 0 or draws <= 0 or other or any(n < 0 for v in delta.values() for n in v.values()):
+        raise ValueError(f"Unexpected game activity on {device}: {delta}")
+    result = dict(device=device, counter=field, seconds=elapsed,
+                  per_second=count / elapsed, delta=delta)
+    return result
+
+
 def capture(args):
     session = GameSession(args)
     q = session.q
@@ -52,6 +85,13 @@ def capture(args):
         else:
             session.shot("failed")
             raise TimeoutError(f"No gameplay activity on {device}")
+        if args.rate:
+            time.sleep(2)
+            first = session.shot("rate-start")
+            rate = sample_rate(session, device, args.rate, device == "rv" or args.voodoo_gl)
+            last = session.shot("rate-end")
+            if first.size != (640, 480) or last.size != first.size or first == last:
+                raise ValueError("No distinct 640x480 images across the sample")
         frames = []
         for i in range(16):
             if i == 4:
@@ -76,6 +116,9 @@ def capture(args):
         time.sleep(3)
     if len(set(frames)) < 8 or after[device] <= before[device]:
         raise ValueError("Insufficient distinct frames or device activity")
+    if args.rate:
+        (session.out / "rate.json").write_text(json.dumps(rate, indent=2) + "\n")
+        print(rate["counter"], round(rate["per_second"], 2), "/s")
     print(args.driver, len(set(frames)), "distinct frames", before, after)
 
 
@@ -85,7 +128,13 @@ if __name__ == "__main__":
     parser.add_argument("--driver", choices=["opengl32", "3dfxgl", "3dfxvgl"], required=True)
     parser.add_argument("--maxfps125", action="store_true",
                         help="repeat the Quake III high frame rate test on the disposable copy")
+    parser.add_argument("--voodoo-gl", action="store_true", help="request host GL for Voodoo2")
+    parser.add_argument("--irq-poll", action="store_true", help="enable Windows 98 TCG IRQ polling")
+    parser.add_argument("--rate", type=int, choices=range(1, 61), metavar="SECONDS",
+                        help="measure scanout readbacks or swaps over 1 to 60 seconds")
     args = parser.parse_args()
+    if args.irq_poll and args.windows != "98":
+        parser.error("--irq-poll requires Windows 98")
     if args.maxfps125 and args.game != "quake3":
         parser.error("--maxfps125 applies only to Quake III")
     if args.driver == "opengl32" and not args.rom:

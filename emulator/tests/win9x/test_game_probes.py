@@ -9,12 +9,60 @@ from unittest.mock import Mock, patch
 from PIL import Image
 
 import capture_dos
+import capture_game
 import capture_modes
 import capture_vga
 import check_boards
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
+
+
+class RateTests(unittest.TestCase):
+    def rate(self, before, after, device="v2"):
+        session = Mock()
+        session.device_stats.side_effect = [before, after]
+        with patch.object(capture_game, "time") as clock:
+            clock.monotonic.side_effect = [10.0, 12.5]
+            result = capture_game.sample_rate(session, device, 2, require_gl=True)
+            clock.sleep.assert_called_once_with(2)
+        return result
+
+    def test_measure_elapsed_not_requested_time(self):
+        before = {"v2": "gl=on swaps=7 tris=20 drawn=20 fallback=0"}
+        after = {"v2": "gl=on swaps=157 tris=999 drawn=999 fallback=0"}
+        self.assertEqual(self.rate(before, after)["per_second"], 60)
+        rv = {"rv": "gl=on rb_scanout=100 draws3d=10", **before}
+        end = {"rv": "gl=on rb_scanout=150 draws3d=9000", **before}
+        self.assertEqual(self.rate(rv, end, "rv")["per_second"], 20)
+        with self.assertRaises(ValueError):
+            self.rate(rv, {**end, **after}, "rv")
+
+    def test_reject_stall_counter_reset_missing_field_and_fallback(self):
+        before = {"v2": "gl=on swaps=7 tris=20 drawn=20 fallback=0"}
+        for text in ("gl=on swaps=7 tris=25 drawn=25 fallback=0",
+                     "gl=on swaps=9 tris=25 drawn=12 fallback=0",
+                     "gl=on swaps=9 drawn=25 fallback=0",
+                     "gl=off swaps=9 tris=25 drawn=25 fallback=0"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.rate(before, {"v2": text})
+
+    def test_release_probe_flags_are_optional(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            args = argparse.Namespace(windows="98", disk=root / "disk.img", output=root,
+                                      qemu=root / "qemu", support=root, rom=None)
+            cmd = graphics_guest(args, trace=False).cmd
+            self.assertIn("voodoo2,id=v2,gl=off,addr=3", cmd)
+            self.assertIn("pentium2", cmd)
+            args.voodoo_gl = args.irq_poll = True
+            cmd = graphics_guest(args, trace=False).cmd
+            self.assertIn("voodoo2,id=v2,gl=on,addr=3", cmd)
+            self.assertIn("pentium2,x-rb-irq-poll=on", cmd)
+            args.kvm = True
+            cmd = graphics_guest(args, trace=False).cmd
+            self.assertIn("voodoo2,id=v2,gl=on,addr=3,x-ordered-fifo=on", cmd)
+            self.assertIn("pentium2,x-rb-irq-poll=on,vendor=GenuineIntel", cmd)
 
 
 class LibraryTests(unittest.TestCase):
