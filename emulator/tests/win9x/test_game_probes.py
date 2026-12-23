@@ -18,6 +18,23 @@ from capture_graphics import guest as graphics_guest
 from game_session import GameSession
 
 
+class RadeonModesTests(unittest.TestCase):
+    def test_matrix(self):
+        modes = capture_modes.radeon_modes("98")
+        self.assertEqual(len(set(capture_modes.radeon_modes("95"))), 51)
+        self.assertEqual(len(set(modes)), 57)
+        self.assertEqual(modes[-1], "1024x768")
+        self.assertTrue({"960x540", "1080x1920", "2048x1536", "2560x1600"} <= set(modes))
+
+    def test_taskbar_at_old_height(self):
+        icon = Image.new("RGB", (50, 26), "silver")
+        desktop = Image.new("RGB", (1280, 1024), "teal")
+        desktop.paste(icon, (0, 768 - 26))
+        self.assertFalse(capture_modes.taskbar_matches(icon, desktop))
+        desktop.paste(icon, (0, 1024 - 26))
+        self.assertTrue(capture_modes.taskbar_matches(icon, desktop))
+
+
 class RateTests(unittest.TestCase):
     def rate(self, before, after, device="v2"):
         session = Mock()

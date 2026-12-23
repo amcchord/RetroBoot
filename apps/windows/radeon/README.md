@@ -1,0 +1,38 @@
+# Private Windows 95 and 98 SE Radeon images
+
+Use a new offline copy with the ATI driver already installed and the PC Radeon 7000 primary in slot 2. The tested Windows 95 OSR2.5 profile used driver 9031 and adapter 0002. Windows 98 SE used 9165 and 0001. Verify the adapter number in the private image's Display registry branch. These are separate profiles from the stock Windows VGA catalog. Keep the original disk, PC video BIOS and installed driver private.
+
+On Linux, install mtools and the i686 MinGW cross compiler. Set the input disk and driver SHA-256 values from your private fixture records. The disk uses a FAT partition at byte 1048576. The output must be new. Use an absolute private work directory.
+
+```sh
+mkdir -m 700 "$WORK/helper"
+OUT="$WORK/helper" sh apps/windows/radeon/build-helper.sh 98
+python3 apps/windows/radeon/stage.py --windows 98 --adapter 0001 \
+  --source "$SOURCE" --disk-sha256 "$DISK_SHA" --driver-sha256 "$DRIVER_SHA" \
+  --helper "$WORK/helper/RBDISP9X.EXE" --output "$WORK/test.img" --quake3
+```
+
+Omit `--quake3` unless the demo is already installed at C:\Q3ADEMO on the matching Windows 98 factory volume. The additional Games shortcut uses system OpenGL at 1024 × 768. The 3dfx shortcuts remain unchanged. The optional `--dma` flag applies only to the pre-DMA Windows 98 factory layout with its original first-boot registry importer. For Windows 95 select 95 in both steps, select the actual adapter and omit the optional switches.
+
+Use `--single-model` with `--quake3` to limit pauses when new opponents join. This adds `+set cg_forceModel 1` to the shortcut. All players use the same model. The game can save this setting. Use `/cg_forceModel 0` in the console to restore different player models and remove the option from the shortcut to keep them on the next launch.
+
+The builder updates timing records in a private copy of ATI2I9AG.DLL. It replaces redundant refresh rates above 100 Hz and reduces blanking on the original 2048 × 1536 timing. The virtual display uses the CRT connection. The output is for the emulator only. Do not install these timings on a physical CRT. The script adds the ATI mode keys on first boot, then Windows removes the one-time registry file. The helper requests a 32-bit desktop and acknowledges only the live requested GDI size. Windows 98 needs a global mode update so Explorer follows the screen edge.
+
+The table includes common widescreen, portrait and scaled sizes. It cannot encode arbitrary widths, native 4K or a 2560-line portrait desktop. Host scaling is independent of the Windows mode. The driver does not change a game's built-in mode list.
+
+## Validation
+
+Use the matching x86 emulator build and PC video BIOS. Include the READY startup helper on the disposable test fixture. Start with an unobscured factory taskbar at the bottom of a 1024 × 768 desktop. Run from the source root with Pillow installed.
+
+```sh
+python3 -B -m unittest discover -s apps/windows/radeon
+python3 emulator/tests/win9x/capture_modes.py --radeon-matrix --windows 98 \
+  --qemu "$QEMU" --support "$SUPPORT" --rom "$PC_ROM" \
+  --disk "$WORK/test.img" --output "$WORK/modes"
+```
+
+The test lists cover 51 distinct Windows 95 sizes and 57 Windows 98 SE sizes. The 9031 driver accepts 40 additional registry entries. Its list omits 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
+
+The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
+
+Windows 98 SE can hang when a fullscreen DOS program exits. Keep the standard VGA configuration on machines that need reliable DOS switching.

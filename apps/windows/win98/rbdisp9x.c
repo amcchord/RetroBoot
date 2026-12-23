@@ -178,10 +178,12 @@ static BOOL apply_display_mode(DWORD target_w, DWORD target_h) {
     int cur_w, cur_h, cur_bpp;
     DEVMODEA dm;
     LONG res;
+#ifndef RB_RADEON
     DWORD idx;
     DEVMODEA best;
     BOOL have_best = FALSE;
     unsigned long best_area = 0;
+#endif
 
     cur_w = GetSystemMetrics(SM_CXSCREEN);
     cur_h = GetSystemMetrics(SM_CYSCREEN);
@@ -202,6 +204,27 @@ static BOOL apply_display_mode(DWORD target_w, DWORD target_h) {
     dm.dmPelsHeight = target_h;
     dm.dmBitsPerPel = 32;
 
+#ifdef RB_RADEON
+    /* Windows 98 needs a global registry update to reposition Explorer's
+     * taskbar. OSR2 supports a temporary change. A pending restart cannot
+     * acknowledge the requested live desktop on either version. */
+#ifdef RB_WINDOWS95
+    res = ChangeDisplaySettingsA(&dm, 0);
+#else
+    res = ChangeDisplaySettingsA(&dm, RB_MODE_FLAGS);
+#endif
+    if (res != DISP_CHANGE_SUCCESSFUL) {
+        return FALSE;
+    }
+    hdc = GetDC(NULL);
+    cur_bpp = hdc ? GetDeviceCaps(hdc, BITSPIXEL) : 0;
+    if (hdc) {
+        ReleaseDC(NULL, hdc);
+    }
+    return cur_bpp == 32 &&
+           (DWORD)GetSystemMetrics(SM_CXSCREEN) == target_w &&
+           (DWORD)GetSystemMetrics(SM_CYSCREEN) == target_h;
+#else
     res = ChangeDisplaySettingsA(&dm, RB_MODE_FLAGS);
     if (res == DISP_CHANGE_SUCCESSFUL || res == DISP_CHANGE_RESTART) {
         return TRUE;
@@ -245,6 +268,7 @@ static BOOL apply_display_mode(DWORD target_w, DWORD target_h) {
     best.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
     res = ChangeDisplaySettingsA(&best, RB_MODE_FLAGS);
     return (res == DISP_CHANGE_SUCCESSFUL || res == DISP_CHANGE_RESTART);
+#endif
 }
 
 static void poll_rb_display(void) {
@@ -276,6 +300,18 @@ static void poll_rb_display(void) {
         return;
     }
 
+#ifdef RB_RADEON
+    /* A rejected mode stays pending. Avoid retrying every 400 ms while
+     * the guest is painting or the requested timing is unavailable. */
+    static UINT16 last_serial;
+    static DWORD last_attempt;
+    DWORD now = GetTickCount();
+    if (last_serial == serial && now - last_attempt < 5000) {
+        return;
+    }
+    last_serial = serial;
+    last_attempt = now;
+#endif
     if (apply_display_mode((DWORD)target_w, (DWORD)target_h)) {
         io_outw(RB_PORT_ACK, serial);
         g_last_ack = serial;
@@ -372,7 +408,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     return (int)msg.wParam;
 }
 
-#ifdef RB_WINDOWS95
+#if defined(RB_WINDOWS95) || defined(RB_RADEON)
 /* A raw Win32 entry point avoids dependencies on newer C runtimes. */
 void start(void) {
     ExitProcess(WinMain(GetModuleHandleA(NULL), NULL, NULL, SW_HIDE));

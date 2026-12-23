@@ -1,0 +1,102 @@
+"""Synthetic timing tables only. These tests require no Windows or ATI files."""
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+import prepare
+import stage
+
+
+def synthetic(windows):
+    count, flags = prepare.PROFILES[windows]
+    rows = []
+    for i in range(count):
+        # Enough redundant high-rate entries for both table sizes.
+        w, h = (2048, 1536) if i == 1 else (800, 600)
+        values = list(prepare.TIMING.unpack(prepare.timing(w, h, flags)))
+        values[20] = 60 if i < 2 else 120
+        if i == 1:
+            values[8] = 27000
+        rows.append(prepare.TIMING.pack(*values))
+    return b"MZ-test" + b"".join(rows) + bytes(prepare.TIMING.size) + b"end"
+
+
+class RadeonTest(unittest.TestCase):
+    def test_generated_timings(self):
+        for win, (count, flags) in prepare.PROFILES.items():
+            original = synthetic(win)
+            result = prepare.add_modes(original, win)
+            self.assertEqual(len(result), len(original))
+            self.assertEqual(result[:7], original[:7])
+            self.assertEqual(result[-55:], original[-55:])
+            rows = list(prepare.TIMING.iter_unpack(result[7:7 + count * prepare.TIMING.size]))
+            by_key = {r[17:21]: r for r in rows}
+            for w, h in prepare.MODES:
+                r = by_key[w, h, 0, 60]
+                self.assertEqual((r[1], r[5], r[16]), (w, h, flags))
+                self.assertLess(r[8], 26500)
+                self.assertAlmostEqual(r[8] * 10000 / r[0] / r[4], 60, delta=0.03)
+            self.assertIn((800, 600, 0, 60), by_key)
+
+    def test_structure_and_bounds(self):
+        table = synthetic("95")
+        for invalid in (table[:-55], table + table, table.replace(b"\x20\x03", b"\0\0")):
+            with self.assertRaises(ValueError):
+                prepare.add_modes(invalid, "95")
+        for size in ((1366, 768), (320, 200), (2560, 1800), (1440, 2560)):
+            with self.assertRaises(ValueError):
+                prepare.timing(*size, 0)
+        with self.assertRaises(ValueError):
+            prepare.add_modes(table, "98")
+
+    def test_fail_closed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            driver = Path(temp) / "input.dll"
+            out = Path(temp) / "private"
+            original = synthetic("98")
+            driver.write_bytes(original)
+            with self.assertRaises(ValueError):
+                prepare.prepare(driver, "wrong", "98", "0001", out)
+            self.assertFalse(out.exists())
+            digest = hashlib.sha256(original).hexdigest()
+            prepare.prepare(driver, digest, "98", "0001", out)
+            self.assertEqual(driver.read_bytes(), original)
+            self.assertNotEqual((out / "ATI2I9AG.DLL").read_bytes(), original)
+            with self.assertRaises(ValueError):
+                prepare.prepare(driver, digest, "98", "0001", out)
+
+    def test_registry(self):
+        self.assertEqual(len(set(prepare.MODES)), 48)
+        reg = prepare.registry("0002", "95")
+        self.assertEqual(reg.count(b"DALNonStandardModesBCD"), 10)
+        self.assertIn(b"25,60,16,00,00,00,00,60", reg)
+        self.assertIn(br"Display\0002\MODES\32\1152,870", reg)
+        self.assertEqual(reg.count(b"DALRestrictedModesBCD1"), 1)
+        reg98 = prepare.registry("0001", "98")
+        self.assertNotIn(b"DALRestricted", reg98)
+        self.assertEqual(reg98.count(b"DALNonStandardModesBCD"), 12)
+        self.assertNotIn(b"1600,1024", reg)
+        self.assertIn(b"1600,1024", reg98)
+        with self.assertRaises(ValueError):
+            prepare.registry("0001\n", "95")
+
+    def test_boot_import(self):
+        auto = b"@ECHO OFF\r\nSET EXAMPLE=1\r\n"
+        reg = prepare.registry("0002", "95")
+        files = stage.boot_files("95", auto, reg, False)
+        self.assertEqual(files["/RBATI.REG"], reg)
+        self.assertIn(b"IF EXIST", files["/AUTOEXEC.BAT"])
+        self.assertTrue(files["/AUTOEXEC.BAT"].endswith(b"SET EXAMPLE=1\r\n"))
+        with self.assertRaises(ValueError):
+            stage.boot_files("98", auto, reg, False)
+        with self.assertRaises(ValueError):
+            stage.boot_files("95", auto, reg, True)
+        self.assertIn("cg_forceModel 1", stage.quake3_args(True))
+        self.assertNotIn("cg_forceModel", stage.quake3_args(False))
+        self.assertIn("opengl32", stage.QUAKE3)
+        self.assertNotIn("timedemo", stage.QUAKE3)
+
+
+if __name__ == "__main__":
+    unittest.main()

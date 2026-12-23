@@ -56,7 +56,7 @@ static inline RECT rectangle(void)
     return r;
 }
 
-static void open_test(const char *name)
+static inline void open_test(const char *name)
 {
     line("begin %s", name);
     Sleep(7500);
@@ -70,7 +70,7 @@ static void open_test(const char *name)
     ReleaseDC(window, dc);
 }
 
-static void finish(void)
+static inline void finish(void)
 {
     DestroyWindow(window);
     line("end");

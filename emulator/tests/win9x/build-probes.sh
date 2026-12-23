@@ -15,3 +15,4 @@ build_probe ATIQA -DTEST_RADEON -DGL_LAST graphics.c
 build_probe RB2D stress2d.c
 build_probe RB3D stress3d.c
 build_probe READY ready.c
+build_probe MODEINFO modeinfo.c

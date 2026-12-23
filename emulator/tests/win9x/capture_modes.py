@@ -52,13 +52,42 @@ def measure(session, mode):
             "visible": visible, "passed": ack and visible and sizes == [mode, mode]}
 
 
+def bottom_start(image):
+    # Compare the left end of the taskbar to a known, idle factory desktop.
+    # A correct CRTC size can still leave Explorer at the old Y coordinate.
+    return image.crop((0, image.height - 26, 50, image.height)).convert("RGB")
+
+
+def taskbar_matches(reference, image):
+    diff = ImageChops.difference(reference, bottom_start(image))
+    return sum(diff.convert("L").histogram()[1:]) <= 100
+
+
+def radeon_modes(windows):
+    from radeon.prepare import desktop_modes
+    standard = ((1280, 1024), (1024, 768), (800, 600), (1152, 864),
+                (1600, 1200), (1792, 1344), (1800, 1440), (1920, 1440))
+    sizes = dict.fromkeys(((640, 480), *desktop_modes(windows), *standard))
+    return [f"{w}x{h}" for w, h in sizes] + ["1024x768"]
+
+
 def capture(args):
     session = GameSession(args)
     results = []
     with session.windows():
         session.device_stats("before")
-        for mode in MODES:
+        if args.radeon_matrix:
+            start = bottom_start(session.shot("taskbar"))
+            if start.getcolors(2) is not None:
+                raise ValueError("Expected a visible Start button on the initial desktop")
+        for mode in radeon_modes(args.windows) if args.radeon_matrix else MODES:
             result = measure(session, mode)
+            if args.radeon_matrix:
+                time.sleep(0.5)
+                later = session.shot(f"{mode}-settled")
+                match = taskbar_matches(start, later)
+                result["taskbar"] = match
+                result["passed"] &= match and f"{later.width}x{later.height}" == mode
             results.append(result)
             print(result, flush=True)
             (session.out / "modes.json").write_text(json.dumps(results, indent=2) + "\n")
@@ -76,4 +105,7 @@ def capture(args):
 
 
 if __name__ == "__main__":
-    capture(arguments(__doc__).parse_args())
+    parser = arguments(__doc__)
+    parser.add_argument("--radeon-matrix", action="store_true",
+                        help="Check the extended driver sizes and the factory bottom taskbar")
+    capture(parser.parse_args())

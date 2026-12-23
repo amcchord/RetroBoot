@@ -12,6 +12,20 @@ results on two PCs. No ARM hardware was tested.
 See the [desktop latency and resolution comparison](windows-radeon-desktop.md)
 for the physical input tests and the Windows 98 SE widescreen fallbacks.
 
+## Extended desktop and game tests
+
+The [private image builder](../../apps/windows/radeon/README.md) pairs the RV100 CRT changes with a Windows display helper and updated timings. This work follows the 7.6.2 comparison. Older results below describe their original builds. The changes are experimental and do not migrate existing profiles.
+
+Measure play on the physical display with `RB_PRESENT_TRACE=1` and `RB_PRESENT_TRACE_GRID=1` on one connected output. Keep the clock and display unchanged. Record the interval using `CLOCK_MONOTONIC` on the presenter host. Analyze the completed flips with the command below.
+
+```sh
+python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US"
+```
+
+The diagnostic samples a 32 × 16 grid of RGB pixels inside the submitted game viewport. It pairs the samples with the kernel's completed flips. A repeated image can mean a stationary view, so use continuous motion. Check gaps, repeated samples and missed flips alongside the average. A game counter, a timedemo, the virtual display or a recorded audio file cannot establish physical display and speaker performance.
+
+For a reproducible Quake III comparison, use the installed Arena Demo 1.11, sound enabled, 640 × 480, the same Windows disk and first-boot IDE settings. Use `opengl32` for Radeon and `3dfxvgl` for Voodoo2. Run `q3dm7` in free-for-all mode with `timedemo 0`, `com_maxfps 125`, `cg_deferPlayers 0` and `bot_minplayers 0`. Add Daemia, Visor and Major at skill 3 after map load. Once the players join, move forward, alternate turn directions, fire and jump for at least 29 seconds. Record load and join interruptions separately. For the [late-join comparison](windows-radeon-games.md#december-23-physical-play) start with an empty map at 1024 × 768, set `bot_minplayers 4` and record the first minute with `cg_forceModel 0`. Repeat on a fresh boot with `cg_forceModel 1`. Repeat at increasing resolutions, verify the actual game size and renderer, quit, open Start and shut down Windows normally.
+
 ## What the guest actually uses
 
 * [The launcher](../../hostd/retroboot/winpc.py) pairs standard VGA

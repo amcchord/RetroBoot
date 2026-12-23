@@ -1,0 +1,107 @@
+"""Install the Radeon timings and resize helper on a new private Win9x disk.
+
+Use a pinned, offline image that already contains the matching ATI driver.
+Keep the input and any published images intact.
+"""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from prepare import PROFILES, add_modes, registry
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
+from win98.mega.build import PROGRAMS, link, sha
+
+DRIVER = "/WINDOWS/SYSTEM/ATI2I9AG.DLL"
+HELPER = "/WINDOWS/RBDISP9X.EXE"
+GAMES = PROGRAMS + "/Games"
+QUAKE3 = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
+          "+set com_maxfps 125 +set cg_deferPlayers 0 +set s_volume 0.5")
+
+
+def quake3_args(single_model):
+    # A single player model avoids loading a new mesh and skins mid-match.
+    # Keep the original art choices unless the image explicitly requests it.
+    return QUAKE3 + (" +set cg_forceModel 1" if single_model else "")
+
+
+def boot_files(windows, autoexec, reg, dma):
+    if not reg.startswith(b"REGEDIT4\r\n\r\n"):
+        raise ValueError("Expected Windows 9x registry data")
+    if windows == "98":
+        if hashlib.sha256(autoexec).hexdigest() != AUTOEXEC_SHA:
+            raise ValueError("Expected the factory Windows 98 PRE.REG import")
+        if dma:
+            reg = PRE_REG + b"\r\n" + reg.split(b"\r\n", 2)[2]
+        return {"/RBQA/PRE.REG": reg}
+    if dma or not autoexec.upper().startswith(b"@ECHO OFF\r\n"):
+        raise ValueError("Expected the Windows 95 factory AUTOEXEC without DMA")
+    # DOS reopens the batch file between commands. Leave a guarded one-time
+    # import in place instead of replacing a batch file while DOS executes it.
+    pre = (b"IF EXIST C:\\RBATI.REG C:\\WINDOWS\\REGEDIT.EXE /L:C:\\WINDOWS\\SYSTEM.DAT "
+           b"/R:C:\\WINDOWS\\USER.DAT C:\\RBATI.REG\r\n"
+           b"IF EXIST C:\\RBATI.REG DEL C:\\RBATI.REG\r\n")
+    first, rest = autoexec.split(b"\r\n", 1)
+    return {"/RBATI.REG": reg, "/AUTOEXEC.BAT": first + b"\r\n" + pre + rest}
+
+
+def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
+          dma=False, quake3=False, single_model=False):
+    if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
+        raise ValueError("Use a regular input and a new output disk")
+    if single_model and not quake3:
+        raise ValueError("--single-model requires --quake3")
+    exe = helper.read_bytes()
+    if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
+        raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
+    with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+        disk = Path(folder) / "copy.img"
+        subprocess.run(["cp", "--reflink=auto", "--sparse=always", "--", source, disk], check=True)
+        disk.chmod(0o600)
+        if sha(disk) != disk_sha256:
+            raise ValueError("Unexpected source image")
+
+        def fat(command, *args, data=None):
+            return subprocess.check_output([command, "-i", str(disk) + "@@1048576", *args],
+                                           input=data)
+
+        def read(path):
+            return fat("mtype", "::" + path)
+
+        original = read(DRIVER)
+        if not original.startswith(b"MZ") or hashlib.sha256(original).hexdigest() != driver_sha256:
+            raise ValueError("Unexpected installed driver")
+        files = boot_files(windows, read("/AUTOEXEC.BAT"), registry(adapter, windows), dma)
+        files[DRIVER] = add_modes(original, windows)
+        files[HELPER] = exe
+        if quake3:
+            game = "/Q3ADEMO/quake3.exe"
+            fat("mdir", "::" + game)
+            files[GAMES + "/Quake III Arena Demo (Radeon).lnk"] = link(
+                game, GAMES, arguments=quake3_args(single_model))
+        for name, data in files.items():
+            replace = name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
+            fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
+            if read(name) != data:
+                raise ValueError(f"Readback failed for {name}")
+        os.link(disk, output)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    for option in ("source", "helper", "output"):
+        parser.add_argument("--" + option, type=Path, required=True)
+    for option in ("disk-sha256", "driver-sha256", "adapter"):
+        parser.add_argument("--" + option, required=True)
+    parser.add_argument("--windows", choices=PROFILES, required=True)
+    parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
+    parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
+    parser.add_argument("--single-model", action="store_true",
+                        help="Use the same player model to reduce pauses when opponents join")
+    stage(**vars(parser.parse_args()))

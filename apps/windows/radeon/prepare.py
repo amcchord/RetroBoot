@@ -1,0 +1,167 @@
+"""Prepare timing data for a new private Win9x Radeon image.
+
+Accept an operator-pinned ATI2I9AG.DLL. Replace surplus high refresh timings
+and shorten blanking at 2048x1536 in the existing data table. Never modify
+the input or ship a DLL.
+"""
+import argparse
+import hashlib
+from pathlib import Path
+import re
+import struct
+
+# X/Y totals, visible dimensions, sync parameters, pixel clock in 10 kHz,
+# timing properties and the associated width, height, depth and rate.
+TIMING = struct.Struct("<17H4IH")
+KEY = struct.Struct("<4I")
+KEY_OFFSET = TIMING.size - KEY.size - 2
+PROFILES = {"95": (165, 0), "98": (200, 4)}
+# The controller addresses horizontal positions in units of eight pixels.
+# The presenter resolves 1366-wide panels to 1360 guest pixels.
+MODES = (
+    (960, 540), (1440, 900), (1152, 870), (1680, 1050),
+    (2560, 1440), (2560, 1600), (960, 600), (1600, 900),
+    (1280, 720), (1280, 800), (1360, 768), (1400, 1050),
+    (1920, 1080), (1920, 1200), (1280, 960), (1360, 1024),
+    (960, 720), (1024, 600), (768, 1024), (1080, 1920),
+    (1280, 768), (848, 480), (1152, 720), (720, 1280),
+    (800, 1280), (1024, 1280), (1200, 1920), (896, 1440),
+    (640, 960), (2048, 1536), (832, 624), (1856, 1392),
+    (2560, 1080), (2256, 1504), (1128, 752), (1368, 912),
+    (1440, 960), (1536, 1024), (1200, 800), (1280, 854),
+    (2048, 1152), (1536, 864), (1600, 1000), (1600, 1024),
+    (2048, 1280), (1280, 600), (1024, 480), (856, 480),
+)
+
+
+# 9031 accepts only forty additional entries across the DAL lists. Leave
+# native modes out of those slots and reserve the rest for desktop sizes.
+NATIVE_95 = {(1920, 1080), (1920, 1200)}
+EXTRA_98 = {(1280, 854), (1600, 1000), (1600, 1024), (1280, 600), (1024, 480), (856, 480)}
+
+
+def desktop_modes(windows):
+    return tuple(m for m in MODES if windows == "98" or m not in EXTRA_98)
+
+
+def timing(width, height, flags):
+    # Short horizontal blanking keeps 2560x1600 below the CRT clock limit.
+    total_x = width + 80
+    total_y = height + max(24, (height * 29 + 999) // 1000)
+    if (width % 8 or width < 640 or height < 480 or width > 2560 or
+            width * height > 2560 * 1600 or total_y > 2048):
+        raise ValueError(f"Invalid RV100 timing {width}x{height}")
+    clock = (total_x * total_y * 60 + 5000) // 10000
+    return TIMING.pack(total_x, width, width + 8, 32, total_y, height,
+                       height + 3, 5, clock, 0, 0, 0, 0, 0, 0, 128, flags,
+                       width, height, 0, 60, 4)
+
+
+def find_table(data, count):
+    """Identify one complete timing table by its geometry and terminator."""
+    found = []
+    offset = 0
+    while True:
+        pos = data.find(KEY.pack(800, 600, 0, 60), offset)
+        if pos == -1:
+            break
+        offset = pos + 1
+        start = pos - KEY_OFFSET
+        if start < 0 or pos + count * TIMING.size + KEY.size > len(data):
+            continue
+        if KEY.unpack_from(data, pos + count * TIMING.size) != (0, 0, 0, 0):
+            continue
+        for i in range(count):
+            r = TIMING.unpack_from(data, start + i * TIMING.size)
+            if r[17:20] != (r[1], r[5], 0) or not 1 <= r[20] <= 240:
+                break
+        else:
+            found.append(start)
+    if len(found) != 1:
+        raise ValueError("Expected one intact ATI timing table for this driver")
+    return found[0]
+
+
+def add_modes(data, windows, modes=MODES):
+    count, flags = PROFILES[windows]
+    start = find_table(data, count)
+    end = start + count * TIMING.size
+    records = [data[i:i + TIMING.size] for i in range(start, end, TIMING.size)]
+    keys = [KEY.unpack_from(row, KEY_OFFSET) for row in records]
+    extra = {}
+    for w, h in modes:
+        row = timing(w, h, flags)
+        if (w, h, 0, 60) not in keys:
+            extra[w, h] = row
+        elif (w, h) == (2048, 1536):
+            # The original 2048x1536 timing exceeds the emulated DAC limit.
+            records[keys.index((w, h, 0, 60))] = row
+    # Preserve all existing dimensions and every rate through 100 Hz.
+    ordinary = {key[:2] for key in keys if key[3] <= 100}
+    candidates = [i for i, key in enumerate(keys) if key[3] > 100 and key[:2] in ordinary]
+    if len(extra) > len(candidates):
+        raise ValueError("Not enough spare refresh timings")
+    drop = set(sorted(candidates, key=lambda i: -keys[i][3])[:len(extra)])
+    keep = [(key[:2], row) for i, (key, row) in enumerate(zip(keys, records)) if i not in drop]
+    for size, row in sorted(extra.items()):
+        at = next((i for i, (key, _) in enumerate(keep) if key > size), len(keep))
+        keep.insert(at, (size, row))
+    return data[:start] + b"".join(row for _, row in keep) + data[end:]
+
+
+def registry(adapter, windows):
+    """Return REGEDIT4 data for the selected newly installed ATI adapter."""
+    if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
+        raise ValueError("Expected a four-digit adapter and a Windows profile")
+    display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
+    driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
+    modes = desktop_modes(windows)
+    dal = [m for m in modes if windows == "98" or m not in NATIVE_95]
+    if len(dal) > (40 if windows == "95" else 48):
+        raise ValueError("Too many nonstandard modes for this profile")
+    lines = ["REGEDIT4", ""]
+    for key in (driver + r"\DAL", display + r"\INFO\INFO\DAL"):
+        lines.append(f"[{key}]")
+        if windows == "95" and key == driver + r"\DAL":
+            # The 9031 factory profile restricts 1280x960 at every depth.
+            lines.append('"DALRestrictedModesBCD1"=hex:00,00,00,00,00,00,00,00')
+        for i in range(0, len(dal), 8):
+            values = b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060") for w, h in dal[i:i+8])
+            lines.append(f'"DALNonStandardModesBCD{i//8+1}"=hex:{values.hex(",")}')
+        lines.extend([
+            '"DALRULE_ADDNATIVEMODESTOMODETABLE"=hex:01,00,00,00',
+            '"DALRULE_CRTSUPPORTSALLMODES"=hex:01,00,00,00',
+            '"DALRULE_DONOTUSEEDIDMAXPIXCLK"=hex:01,00,00,00',
+            '"DALRULE_DISPLAYSRESTRICTMODES"=hex:00,00,00,00',
+            '"DALRULE_ENUMDISPLAYSRESTRICTMODES"=hex:00,00,00,00',
+            '"DALOPTION_MaxResBCD"=hex:25,60,19,20',
+            '"DALRULE_BANDWIDTHMODEENUM"=hex:00,00,00,00', "",
+        ])
+    for depth in (8, 16, 32):
+        for w, h in modes:
+            lines.extend([rf"[{display}\MODES\{depth}\{w},{h}]", '@="60"', ""])
+    return ("\r\n".join(lines) + "\r\n").encode("ascii")
+
+
+def prepare(driver, expected, windows, adapter, out):
+    if driver.is_symlink() or not driver.is_file() or out.exists():
+        raise ValueError("Expected a regular driver file and a new output directory")
+    data = driver.read_bytes()
+    if not data.startswith(b"MZ") or hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError("Input driver does not match the private fixture")
+    updated = add_modes(data, windows)
+    reg = registry(adapter, windows)
+    out.mkdir(mode=0o700)
+    (out / "ATI2I9AG.DLL").write_bytes(updated)
+    (out / "MODES.REG").write_bytes(reg)
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--windows", choices=PROFILES, required=True)
+    p.add_argument("--adapter", required=True, help="Number of the installed Radeon display key")
+    p.add_argument("--driver", type=Path, required=True)
+    p.add_argument("--sha256", required=True, help="Expected input digest from the private registry")
+    p.add_argument("--out", type=Path, required=True)
+    args = p.parse_args()
+    prepare(args.driver, args.sha256, args.windows, args.adapter, args.out)

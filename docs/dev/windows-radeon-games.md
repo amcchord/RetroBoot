@@ -6,6 +6,38 @@ Glide and existing 3dfx launchers. Installing the PC firmware does not
 switch any existing machine. See the [build, firmware, driver and pixel
 tests](windows-radeon.md) before preparing a new test disk.
 
+## December 23 physical play
+
+The [game procedure](windows-radeon.md#extended-desktop-and-game-tests)
+measures changes on the connected display. With the candidate emulator,
+presenter and a private Windows 98 SE disk, we ran Quake III Arena Demo
+1.11 in ordinary game time with sound routed to a WAV file. We sent
+movement, turning, firing and jump keys through the presenter during a
+three-bot match. Each sample covered about 30 seconds after loading.
+The table shows changed RGB samples per second on one 1080p output
+near 60 Hz. A repeated sample can also occur in a still scene.
+
+| Radeon game size | SER9 | ThinkPad X1 | Gaps over 25 ms on SER9 / X1 |
+| --- | ---: | ---: | ---: |
+| 640 × 480 | 60.01 | 60.05 | 0 / 0 |
+| 1024 × 768 | 59.98 | 60.07 | 0 / 0 |
+| 1280 × 1024 | 60.01 | 58.07 | 0 / 59 |
+| 1600 × 1200 | 60.01 | 57.83 | 0 / 66 |
+
+Both PCs also changed on every measured refresh in Quake II at 640 × 480
+and in the Quake III Voodoo2 comparison at that size. Voodoo2 failed to
+launch at 800 × 600 on the tested disk. These visits do not establish an
+overall speed advantage for Radeon.
+
+With new bots joining at 1024 × 768, the longest gaps reached 217 ms
+on the SER9 and 283 ms on the X1. The optional single-model shortcut
+setting cut the longest gap to 33 ms on both systems. One sample repeated
+in about 42 seconds on the SER9 and one in 60 seconds on the X1. This
+changes how opponents look. The [image builder](../../apps/windows/radeon/README.md)
+leaves it off unless requested. The tests used temporary diagnostic launches.
+They do not establish speaker quality, end-to-end input latency, or
+continuous 60 FPS across maps, game types and resolutions.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
