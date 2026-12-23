@@ -79,11 +79,37 @@ def measure(lines, start, end):
                 max_sample_us=max(costs))
 
 
+def check_play(report, expect_size=None, every_refresh=False):
+    """Reject guest mode fallbacks and gaps during continuous motion on 60 Hz output."""
+    if expect_size is not None and tuple(report["size"]) != tuple(expect_size):
+        w, h = report["size"]
+        raise ValueError(f"Guest displayed {w}x{h}, expected {expect_size[0]}x{expect_size[1]}")
+    if every_refresh:
+        skipped = report["skipped_between_flips"]
+        repeated = report["flips"] - report["changed"]
+        # Include the start and end of the measurement. A missing first or
+        # last flip may leave no sequence discontinuity inside the window.
+        # 17 ms allows both 59.94 and 60 Hz panels and timestamp jitter.
+        longest = report["max_gap_ms"]
+        if skipped or repeated or longest > 17:
+            raise ValueError(f"Skipped refreshes {skipped}, repeated samples {repeated}, "
+                             f"longest gap {longest:.3f} ms")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("trace", type=Path)
     parser.add_argument("start_us", type=int)
     parser.add_argument("end_us", type=int)
+    parser.add_argument("--expect-size", nargs=2, type=int, metavar=("WIDTH", "HEIGHT"),
+                        help="Fail if the displayed guest size differs from the requested game mode")
+    parser.add_argument("--every-refresh", action="store_true",
+                        help="For continuous motion on a 60 Hz output, reject skips, repeats and gaps over 17 ms")
     args = parser.parse_args()
     with args.trace.open() as trace:
-        print(json.dumps(measure(trace, args.start_us, args.end_us), indent=2))
+        report = measure(trace, args.start_us, args.end_us)
+    print(json.dumps(report, indent=2))
+    try:
+        check_play(report, args.expect_size, args.every_refresh)
+    except ValueError as exc:
+        parser.exit(1, f"{exc}\n")

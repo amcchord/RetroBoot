@@ -1,6 +1,30 @@
-/* Report the GDI driver's 32-bit modes and test the RetroBoot desktop sizes.
+/* Report the GDI driver's 32-bit modes and test desktop and game sizes.
  * Run after READY. CDS_TEST does not change the live desktop. */
 #include "stress.h"
+
+static void check_fullscreen(void)
+{
+    static const unsigned short sizes[][2] = {
+        {320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 480}
+    };
+    static const unsigned short depths[] = {0, 8, 16, 32};
+    for (DWORD i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
+        for (DWORD j = 0; j < sizeof(depths) / sizeof(depths[0]); ++j) {
+            DEVMODEA mode = {0};
+            mode.dmSize = sizeof(mode);
+            mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+            mode.dmPelsWidth = sizes[i][0];
+            mode.dmPelsHeight = sizes[i][1];
+            if (depths[j]) {
+                mode.dmFields |= DM_BITSPERPEL;
+                mode.dmBitsPerPel = depths[j];
+            }
+            LONG result = ChangeDisplaySettingsA(&mode, CDS_TEST | CDS_FULLSCREEN);
+            line("fullscreen %ux%u depth %u result %ld",
+                 sizes[i][0], sizes[i][1], depths[j], result);
+        }
+    }
+}
 
 void start(void)
 {
@@ -31,6 +55,7 @@ void start(void)
         LONG result = ChangeDisplaySettingsA(&mode, CDS_TEST);
         line("test %ux%u %ld", sizes[i][0], sizes[i][1], result);
     }
+    check_fullscreen();
     line("end modes");
     ExitProcess(0);
 }

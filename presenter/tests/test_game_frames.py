@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from game_frames import measure
+from game_frames import check_play, measure
 
 
 def frame(n, stamp, color, virtual=False):
@@ -27,6 +27,23 @@ def replay(events):
 
 
 class GameFramesTest(unittest.TestCase):
+    def test_reject_fallback_despite_smooth_play(self):
+        events = [event for i in range(7) for event in frame(i, 990000 + i * 16666, str(i))]
+        report = replay(events)
+        check_play(report, (640, 480), True)
+        with self.assertRaisesRegex(ValueError, "640x480, expected 320x240"):
+            check_play(report, (320, 240))
+
+    def test_require_every_refresh(self):
+        events = [event for i in range(7) for event in frame(i, 990000 + i * 16666, str(i))]
+        for missing in (1, 4, 6):
+            truncated = events[:missing * 3] + events[(missing + 1) * 3:]
+            with self.assertRaisesRegex(ValueError, "longest gap"):
+                check_play(replay(truncated), every_refresh=True)
+        events[6]["hash"] = events[3]["hash"]
+        with self.assertRaisesRegex(ValueError, "repeated samples 1"):
+            check_play(replay(events), every_refresh=True)
+
     def test_repeats_and_missed_refreshes(self):
         for virtual in [False, True]:
             events = (frame(1, 990000, "A", virtual) + frame(2, 1006666, "A", virtual)

@@ -22,6 +22,26 @@ Measure play on the physical display with `RB_PRESENT_TRACE=1` and `RB_PRESENT_T
 python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US"
 ```
 
+Pass `--expect-size 1024 768` to check a requested 1024 × 768 mode. Use the
+expected guest dimensions even when the monitor runs at a different size.
+Add `--every-refresh` for continuous motion on a 60 Hz panel. This rejects
+missed refreshes, repeated samples and gaps over 17 ms, including at the
+edges of the interval. The command prints the report before returning
+failure. Check the actual game view as well. A game can report fullscreen
+after Windows has silently selected a larger desktop.
+
+The RV100 renderer stages packed BGRA scanout reads of at least 1 MiB in
+a reusable pixel buffer when the host supports the format. The
+`packed_reads` counter records completed transfers. It is independent of
+presentation rate. Other layouts and failed transfers use the direct path.
+The synthetic PC checks include a 1600 × 1200 page flip, a CPU edit and
+a 400 × 300 double-scan mode with a padded pitch.
+
+Run `MODEINFO.EXE` to test small fullscreen modes through
+`ChangeDisplaySettingsA`. Depth zero leaves the color depth unspecified.
+Check the game's console for failed mode requests and compare the captured
+framebuffer size with the requested size.
+
 The diagnostic samples a 32 × 16 grid of RGB pixels inside the submitted game viewport. It pairs the samples with the kernel's completed flips. A repeated image can mean a stationary view, so use continuous motion. Check gaps, repeated samples and missed flips alongside the average. `repeated_with_damage` counts unchanged samples when the guest display update sequence advanced. `repeated_without_damage` counts the remaining repeats. A new update can contain the same pixels. A game counter, a timedemo, the virtual display or a recorded audio file cannot establish physical display and speaker performance.
 
 For a reproducible Quake III comparison, use the installed Arena Demo 1.11, sound enabled, 640 × 480, the same Windows disk and first-boot IDE settings. Use `opengl32` for Radeon and `3dfxvgl` for Voodoo2. Run `q3dm7` in free-for-all mode with `timedemo 0`, `com_maxfps 125`, `cg_deferPlayers 0` and `bot_minplayers 0`. Add Daemia, Visor and Major at skill 3 after map load. Once the players join, move forward, alternate turn directions, fire and jump for at least 29 seconds. Record load and join interruptions separately. For the [late-join comparison](windows-radeon-games.md#december-23-physical-play) start with an empty map at 1024 × 768, set `bot_minplayers 4` and record the first minute with `cg_forceModel 0`. Repeat on a fresh boot with `cg_forceModel 1`. Repeat at increasing resolutions, verify the actual game size and renderer, quit, open Start and shut down Windows normally.
