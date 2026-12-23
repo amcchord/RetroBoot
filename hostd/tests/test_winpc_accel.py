@@ -41,6 +41,48 @@ class WindowsAcceleration(unittest.TestCase):
             self.assertIn("voodoo2,gl=on,addr=0x3", argv)
 
     @patch.object(accel, "kvm_group", return_value=992)
+    def test_radeon_timer_with_factory_launch_spec(self, probe):
+        from retroboot import roms, winpc
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        features = [accel.FEATURE, "voodoo2", winpc.RADEON_FEATURE,
+                    winpc.RB_DISPLAY_FEATURE, accel.RADEON_TIMER]
+        _make_x86_pkg(root, features=features)
+        paths = Paths(root)
+        paths.ensure()
+        roms.RomManager(paths.roms_dir).add_bytes(helpers.pc_radeon_rom(), roms.RADEON_PC_KIND)
+        machine = _make_win_machine(root)
+        machine.meta["source"]["template_id"] = "win-98-mega-deluxe-v5"
+        machine.meta["template"]["win9xDisplay"] = "radeon7000"
+        argv = machines.build_argv(machine, {}, paths, None, machines.LaunchOptions())
+        spec = machines.launch_spec(machine, argv, paths, "test", {}, "rbguest", "retroboot")
+        original = argv.copy()
+        timer = "isa-i8259.x-rb-defer-ticks=on"
+        for setting in ("auto", "kvm"):
+            result, gid = accel.select(dict(spec, winpc_accel=setting))
+            self.assertEqual(gid, 992)
+            self.assertEqual(result[1:7], ["-accel", "kvm,kernel-irqchip=split",
+                                          "-global", timer, "-accel", argv[2]])
+            self.assertIn(accel.VOODOO_GL + ",x-ordered-fifo=on", result)
+        self.assertEqual(argv, original)
+        self.assertEqual(accel.select(dict(spec, winpc_accel="tcg")), (argv, None))
+        with patch.object(accel, "kvm_group", return_value=None):
+            self.assertEqual(accel.select(spec), (argv, None))
+        older = dict(spec, winpc_template="win-98-mega-deluxe-v4", winpc_accel="kvm")
+        chosen, _ = accel.select(older)
+        self.assertEqual(chosen[1:3], ["-accel", "kvm"])
+        self.assertNotIn(timer, chosen)
+        with patch.object(winpc, "package_features", return_value=set(features)):
+            # A standard VGA machine must keep standard KVM on a new package.
+            self.assertEqual(accel.select(self.spec)[0][1:3], ["-accel", "kvm"])
+        for missing in (winpc.RADEON_FEATURE, winpc.RB_DISPLAY_FEATURE, accel.RADEON_TIMER):
+            old = (set(features) - {missing}) | {"x86-defer-ticks-1"}
+            with patch.object(winpc, "package_features", return_value=old):
+                chosen, _ = accel.select(spec)
+                self.assertEqual(chosen[1:3], ["-accel", "kvm"])
+                self.assertNotIn(timer, chosen)
+
+    @patch.object(accel, "kvm_group", return_value=992)
     def test_other_guests_and_nonstandard_modes_keep_original_argv(self, probe):
         for override in (
             dict(guest_os="win95"), dict(guest_os="win311"), dict(family="powermac"),

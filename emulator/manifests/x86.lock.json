@@ -290,9 +290,9 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-pit.patch",
-      "sha256": "5c6f6e965a02dd3dfb6dc28c0355a64a8fa13469f175001d2aef792d7cf07a4c",
+      "sha256": "42f0e0cae60ead711723a0fe7aaa2b6eb978eb1bfb1fc484e48a5b1d46fed02d",
       "shared_with_ppc": false,
-      "purpose": "Optional bounded IRQ0 queue for Win9x on the userspace PIC",
+      "purpose": "Optional bounded Win9x timer queue on split KVM with unmodified TCG fallback",
       "files": [
         "hw/intc/i8259.c"
       ]
@@ -365,6 +365,6 @@
     "x86-es1370-subword-1",
     "rb-wheel-1",
     "x86-irq-poll-1",
-    "x86-defer-ticks-1"
+    "x86-defer-ticks-2"
   ]
 }

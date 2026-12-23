@@ -529,6 +529,14 @@ controller into QEMU using `kernel-irqchip=split`. Only the latter
 enables `isa-i8259.x-rb-defer-ticks=on`. Standard KVM stays available
 by omitting the timer option.
 
+The launcher selects deferred delivery on a driver-prepared Windows 98 SE
+Base v4, Deluxe v9 or Mega Deluxe v5 PC when it selects KVM and finds the
+RV100 device, desktop resize, ordered FIFO and `x86-defer-ticks-2` package
+features. The stored launch command retains TCG. Global device settings
+survive an accelerator fallback, so the PIC checks the active accelerator
+when it starts. Only split KVM and the deterministic device test can
+enable the queue. Earlier packages keep their previous launch options.
+
 The Windows 98 SE lab guest programmed PIT channel zero in mode 2
 with a divisor of 1193 during Quake III. Several timer periods can
 pass while the CPU waits for a video operation. The optional controller
@@ -540,8 +548,10 @@ Long stalls can still lose ticks.
 Run `emulator/tests/qtest_x86_pit.py --qemu "$QEMU" --support "$SUPPORT"`
 to advance the virtual timer by fixed intervals and poll the controller.
 The checks cover the ordinary and deferred paths, the queue limit,
-masking, end of interrupt and reset. Use a separate physical run to
-measure whether Windows keeps time during play.
+masking, end of interrupt and reset. They also inspect both PICs with the
+option set under TCG. Add `--kvm` on a capable host to check split KVM too.
+These checks need no Windows disk. Reserve a physical clock comparison
+for a change that affects timing during play.
 
 For a manual game check launch
 `C:\GAMES\QUAKE2\Q2TEST.EXE +set vid_ref gl +set gl_driver 3dfxgl +set vid_fullscreen 1 +set s_volume 0.5`

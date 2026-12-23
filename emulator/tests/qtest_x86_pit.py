@@ -4,7 +4,29 @@ import argparse
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from qtest_radeon_texture_eviction import QMP
 from qtest_x86_radeon import PCRadeon
+
+
+def check_accelerator(qemu, support, kvm):
+    # Global properties are still present if the first accelerator fails.
+    # Inspect the realized PICs without booting firmware or the guest.
+    primary = ['-accel', 'kvm,kernel-irqchip=split'] if kvm else []
+    monitor = QMP([
+        str(qemu), '-M', 'pc', *primary, '-accel', 'tcg', '-S', '-nodefaults',
+        '-L', str(support), '-display', 'none', '-vga', 'none', '-qmp', 'stdio',
+        '-global', 'isa-i8259.x-rb-defer-ticks=on',
+    ])
+    try:
+        assert monitor.cmd('query-kvm')['enabled'] == kvm
+        path = '/machine/unattached'
+        values = [monitor.cmd('qom-get', path=path + '/' + child['name'],
+                              property='x-rb-defer-ticks')
+                  for child in monitor.cmd('qom-list', path=path)
+                  if child['type'] == 'child<isa-i8259>']
+        assert values == [kvm, kvm], values
+    finally:
+        monitor.close()
 
 
 def check(qemu, support, enabled):
@@ -64,7 +86,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', type=Path, required=True)
     parser.add_argument('--support', type=Path, required=True)
+    parser.add_argument('--kvm', action='store_true', help='also require split KVM')
     args = parser.parse_args()
+    for kvm in (False, True) if args.kvm else (False,):
+        check_accelerator(args.qemu, args.support, kvm)
+        print('Win9x PIC option checked on', 'split KVM' if kvm else 'TCG')
     for enabled in (False, True):
         check(args.qemu, args.support, enabled)
         print('Win9x PIT checks passed, deferred IRQ0', enabled)

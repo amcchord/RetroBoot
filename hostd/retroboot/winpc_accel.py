@@ -7,7 +7,7 @@ import platform
 import stat
 from pathlib import Path
 
-from . import winpc
+from . import winpc, winpc_gpu
 from .machines import WINPC
 
 # These images have the tested Intel IDE and Voodoo drivers. Do not infer
@@ -21,6 +21,7 @@ WIN98_IMAGES = AUTOMATIC + (
     "win-98-deluxe-v8", "win-98-mega-deluxe-v4",
 )
 FEATURE = "x86-kvm-ordered-fifo-1"
+RADEON_TIMER = "x86-defer-ticks-2"
 VOODOO_GL = "voodoo2,gl=on,addr=0x3"
 
 
@@ -65,8 +66,10 @@ def select(spec: dict) -> tuple[list[str], int | None]:
             len(argv) < 7 or winpc.PACKAGE_BIN not in package["verify"] or argv[0] != str(root / winpc.PACKAGE_BIN) or
             argv[1:2] != ["-accel"] or not argv[2].startswith("tcg,") or
             argv.count("-accel") != 1 or "-smp" in argv or "-vnc" in argv or
-            "order=cd" not in argv or "-cpu" not in argv or
-            FEATURE not in winpc.package_features(root)):
+            "order=cd" not in argv or "-cpu" not in argv):
+        return argv, None
+    features = winpc.package_features(root)
+    if FEATURE not in features:
         return argv, None
     # KVM with the ordinary Voodoo MMIO path can stall games during
     # loading. A PC with no 3D card can still accelerate its desktop.
@@ -84,6 +87,12 @@ def select(spec: dict) -> tuple[list[str], int | None]:
     result[index] += ",vendor=GenuineIntel"
     if VOODOO_GL in result:
         result[result.index(VOODOO_GL)] += ",x-ordered-fifo=on"
-    # QEMU tries these in order. The FIFO property is inert under TCG.
-    result[1:1] = ["-accel", "kvm"]
+    # Keep the portable accelerator as QEMU's second choice. Both the
+    # ordered FIFO and the version 2 timer option are inert under TCG.
+    if (template in AUTOMATIC and winpc_gpu.radeon(argv) and
+            {winpc.RADEON_FEATURE, winpc.RB_DISPLAY_FEATURE, RADEON_TIMER} <= features):
+        result[1:1] = ["-accel", "kvm,kernel-irqchip=split",
+                       "-global", "isa-i8259.x-rb-defer-ticks=on"]
+    else:
+        result[1:1] = ["-accel", "kvm"]
     return result, gid

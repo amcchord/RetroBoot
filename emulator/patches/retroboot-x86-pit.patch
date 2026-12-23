@@ -1,8 +1,8 @@
 diff --git a/hw/intc/i8259.c b/hw/intc/i8259.c
-index 8f2aa1f..3fdfa36 100644
+index 8f2aa1f..f41be2e 100644
 --- a/hw/intc/i8259.c
 +++ b/hw/intc/i8259.c
-@@ -24,6 +24,7 @@
+@@ -24,9 +24,12 @@
 
  #include "qemu/osdep.h"
  #include "hw/intc/i8259.h"
@@ -10,7 +10,12 @@ index 8f2aa1f..3fdfa36 100644
  #include "hw/core/irq.h"
  #include "hw/isa/isa.h"
  #include "qemu/timer.h"
-@@ -35,6 +36,16 @@
++#include "system/kvm.h"
++#include "system/qtest.h"
+ #include "qemu/log.h"
+ #include "hw/isa/i8259_internal.h"
+ #include "trace.h"
+@@ -35,6 +38,16 @@
  /*#define DEBUG_IRQ_LATENCY*/
 
  #define TYPE_I8259 "isa-i8259"
@@ -27,7 +32,7 @@ index 8f2aa1f..3fdfa36 100644
  typedef struct PICClass PICClass;
  DECLARE_CLASS_CHECKERS(PICClass, PIC,
                         TYPE_I8259)
-@@ -143,6 +154,16 @@ static void pic_set_irq(void *opaque, int irq, int level)
+@@ -143,6 +156,16 @@ static void pic_set_irq(void *opaque, int irq, int level)
          /* edge triggered */
          if (level) {
              if ((s->last_irr & mask) == 0) {
@@ -44,7 +49,7 @@ index 8f2aa1f..3fdfa36 100644
                  s->irr |= mask;
              }
              s->last_irr |= mask;
-@@ -165,7 +186,14 @@ static void pic_intack(PICCommonState *s, int irq)
+@@ -165,7 +188,14 @@ static void pic_intack(PICCommonState *s, int irq)
      }
      /* We don't clear a level sensitive interrupt here */
      if (!s->ltim && !(s->elcr & (1 << irq))) {
@@ -60,7 +65,7 @@ index 8f2aa1f..3fdfa36 100644
      }
      pic_update_irq(s);
  }
-@@ -210,8 +238,16 @@ int pic_read_irq(PICCommonState *s)
+@@ -210,8 +240,16 @@ int pic_read_irq(PICCommonState *s)
      return intno;
  }
 
@@ -77,7 +82,19 @@ index 8f2aa1f..3fdfa36 100644
      pic_reset_common(s);
      pic_update_irq(s);
  }
-@@ -433,6 +469,10 @@ qemu_irq *i8259_init(ISABus *bus, qemu_irq parent_irq_in)
+@@ -390,6 +428,11 @@ static void pic_realize(DeviceState *dev, Error **errp)
+     PICCommonState *s = PIC_COMMON(dev);
+     PICClass *pc = PIC_GET_CLASS(dev);
+
++    /* Global device options survive -accel fallback. Enable the queue
++     * only on split KVM or the deterministic device test accelerator. */
++    if (!(kvm_enabled() && kvm_irqchip_is_split()) && !qtest_enabled()) {
++        PIC(s)->defer_ticks = false;
++    }
+     memory_region_init_io(&s->base_io, OBJECT(s), &pic_base_ioport_ops, s,
+                           "pic", 2);
+     memory_region_init_io(&s->elcr_io, OBJECT(s), &pic_elcr_ioport_ops, s,
+@@ -433,6 +476,10 @@ qemu_irq *i8259_init(ISABus *bus, qemu_irq parent_irq_in)
      return irq_set;
  }
 
@@ -88,7 +105,7 @@ index 8f2aa1f..3fdfa36 100644
  static void i8259_class_init(ObjectClass *klass, const void *data)
  {
      PICClass *k = PIC_CLASS(klass);
-@@ -440,11 +480,13 @@ static void i8259_class_init(ObjectClass *klass, const void *data)
+@@ -440,11 +487,13 @@ static void i8259_class_init(ObjectClass *klass, const void *data)
 
      device_class_set_parent_realize(dc, pic_realize, &k->parent_realize);
      device_class_set_legacy_reset(dc, pic_reset);

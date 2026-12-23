@@ -174,6 +174,8 @@ The experimental [combined Windows image](../../apps/windows/radeon/README.md) i
 
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
+On prepared Windows 98 SE Base v4, Deluxe v9 and Mega Deluxe v5 Radeon test images, the matching emulator retains delayed timer interrupts when hardware virtualization is active. This helps the game clock keep up during rendering. **Compatibility** mode keeps its usual timer behavior.
+
 If your test image calls for the PC BIOS, use these steps in Web Management.
 
 1. Open **Storage & Media** and scroll to **Mac & Hardware ROMs**.
