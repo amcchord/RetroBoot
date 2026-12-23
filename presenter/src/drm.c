@@ -1534,6 +1534,11 @@ void rb_output_dispatch(struct rb_output *o)
     if (o->virt) { /* the refresh at which the pending frame shows */
         uint64_t expirations;
         if (read(o->fd, &expirations, sizeof expirations) == (ssize_t)sizeof expirations && o->pending >= 0) {
+            if (getenv("RB_PRESENT_TRACE"))
+                fprintf(stderr, "RBPRESENT {\"stage\":\"virtual-flip\",\"us\":%llu,\"due_us\":%llu,\"period_us\":%llu,\"present\":%llu,\"guest_pid\":%u}\n",
+                        (unsigned long long)rb_mono_us(), (unsigned long long)o->virt_due_us,
+                        (unsigned long long)o->virt_period_us, (unsigned long long)o->presents,
+                        o->trace_guest_pid);
             o->front = o->pending;
             o->pending = -1;
         }
@@ -1588,6 +1593,7 @@ static int virt_flush(struct rb_output *o, const uint32_t *shadow, int stride_px
     } else {
         o->pending = back;
     }
+    o->virt_due_us = due;
     virt_record(o, back, due, &done, full);
     o->presents++;
     return 1;

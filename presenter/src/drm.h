@@ -91,7 +91,7 @@ struct rb_output {
      * each page flip at the next refresh, and with rb_virtual_record set every
      * presented frame goes to a frame log (framelog.h). */
     bool virt;
-    uint64_t virt_epoch_us, virt_period_us;
+    uint64_t virt_epoch_us, virt_period_us, virt_due_us;
     struct rb_framelog *virt_log;
 };
 

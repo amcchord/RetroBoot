@@ -456,3 +456,30 @@ python3 "$t/capture_library.py" --windows 95 --qemu "$qemu" \
 
 The library tests use a silent host audio backend. The separate PCM check used
 a WAV backend. Neither verifies the speaker path.
+
+## Count visible changes during play
+
+Use a disposable machine on a single display. Enable `RB_PRESENT_TRACE=1`
+and `RB_PRESENT_TRACE_GRID=1` on the presenter. Keep its standard error
+log private. The extra reads stop if a sample costs more than 1 ms.
+
+Use the regular game clock with sound and the usual desktop launch path.
+For Quake III use `timedemo 0`. Record the renderer, pixel format, mode,
+map, bot names and join times, movement, firing, deaths and respawns.
+Keep separate runs for demo playback and a controlled match. Mark the
+start and end of play in microseconds with the same host's monotonic
+clock. Keep a preceding frame at the same size. Include stalls after
+play begins. Check return to Windows, Start menu input and shutdown.
+
+```sh
+python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US"
+```
+
+The report pairs each submitted buffer with its completed page flip.
+On a physical output it uses the DRM timestamp and sequence. A virtual
+output reports the scheduled refresh after its timer fires. Compare
+skipped refreshes with the number of flips where a 32 by 16 grid of RGB
+samples changed inside the game view. A still scene, an obscured view
+or motion between samples can produce the same grid on consecutive
+frames. This measure cannot establish panel response time. Keep game
+FPS, device counters, virtual output and physical display results separate.

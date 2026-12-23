@@ -1499,7 +1499,8 @@ static void present_heads(struct presenter *p)
  * not the concurrently mutable guest SHM. Hashing cost is part of the record. */
 static void trace_submitted_buffer(struct presenter *p)
 {
-    if (!getenv("RB_PRESENT_TRACE_HASH") || p->trace_hash_disabled)
+    bool grid = getenv("RB_PRESENT_TRACE_GRID") != NULL;
+    if ((!grid && !getenv("RB_PRESENT_TRACE_HASH")) || p->trace_hash_disabled)
         return;
     struct rb_output *o = &p->out;
     int index = o->pending >= 0 ? o->pending : o->front;
@@ -1512,6 +1513,37 @@ static void trace_submitted_buffer(struct presenter *p)
     uint64_t started = rb_mono_us();
     uint64_t full = 1469598103934665603ULL, content = full;
     rb_rect viewport = p->layout.dst;
+    /* Low-overhead game trace. Sample the central 3/4 of the visible
+     * viewport to avoid changes to borders and most of the HUD. A repeated
+     * sample is inconclusive for small or static scenes. */
+    if (grid) {
+        if (p->view != VIEW_GUEST || p->scene != RB_SCENE_GUEST ||
+            !p->layout_ok || !o->xf.identity || viewport.x < 0 || viewport.y < 0 ||
+            viewport.w < 128 || viewport.h < 128 || viewport.x + viewport.w > o->w ||
+            viewport.y + viewport.h > o->h)
+            return;
+        for (int j = 0; j < 16; j++) {
+            int y = viewport.y + viewport.h * (8 + 3 * j) / 64;
+            const uint8_t *row = fb->map + fb->offset + (uint64_t)y * fb->pitch;
+            for (int i = 0; i < 32; i++) {
+                int x = viewport.x + viewport.w * (16 + 3 * i) / 128;
+                uint32_t pixel;
+                memcpy(&pixel, row + x * 4, sizeof pixel);
+                content = (content ^ (pixel & 0xffffffu)) * 1099511628211ULL;
+            }
+        }
+        uint64_t cost = rb_mono_us() - started;
+        fprintf(stderr, "RBPRESENT {\"stage\":\"game-grid\",\"us\":%llu,\"present\":%llu,\"guest_pid\":%u,\"seq\":%u,\"crtc\":%u,\"guest\":[%u,%u],\"viewport\":[%d,%d,%d,%d],\"hash\":\"%016llx\",\"hash_us\":%llu}\n",
+                (unsigned long long)started, (unsigned long long)o->presents,
+                p->guest.pid, p->guest.last_seq, o->crtc_id, p->guest.width, p->guest.height,
+                viewport.x, viewport.y, viewport.w, viewport.h,
+                (unsigned long long)content, (unsigned long long)cost);
+        if (cost > 1000) {
+            p->trace_hash_disabled = true;
+            rb_log("game grid observation disabled after exceeding its 1ms safety budget");
+        }
+        return;
+    }
     rb_rect roi = {viewport.x + 64, viewport.y + 64, viewport.w - 128, viewport.h - 128};
     int cx = viewport.x + (int)p->ptr.gx, cy = viewport.y + (int)p->ptr.gy;
     bool qualified = p->view == VIEW_GUEST && p->scene == RB_SCENE_GUEST &&

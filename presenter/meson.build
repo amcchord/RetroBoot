@@ -113,6 +113,8 @@ test('test_dual', find_program('python3'),
 test('test_osx_display', find_program('python3'),
      args : ['-B', files('tests/test_osx_display.py'), presenter], suite : 'presenter')
 
+test('test_game_frames', find_program('python3'),
+     args : ['-B', files('tests/test_game_frames.py')], suite : 'presenter')
 test('test_windows_frames', find_program('python3'),
      args : ['-B', files('tests/test_windows_frames.py')], suite : 'presenter')
 
