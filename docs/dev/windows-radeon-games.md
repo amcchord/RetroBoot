@@ -214,6 +214,42 @@ without a changed sample was 416 ms. The guest continued to produce
 updates and reported three player deaths. Their timing was unavailable.
 This remains an unresolved pause.
 
+### Expanded 9138 image on the X1 and SER9
+
+On December 23 we tested the [57-size Windows 98 SE profile](../../apps/windows/radeon/README.md#windows-98-se-low-game-resolutions)
+with the same 9165 3D libraries. We played q3dm7 in normal time with
+Daemia, Visor and Major at skill 3, individual models, sound, repeated
+movement, turning, firing and jumps. The presenter used automatic
+scaling on physical 1080p outputs near 60 Hz. Each row covers 59.82
+to 59.83 seconds. The X1 used a 900 MHz minimum on AC.
+
+| PC | Graphics and color | Game size | Changes / flips | Changes/s | Missed | Longest gap |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| X1 | Voodoo2 16-bit | 640 × 480 | 3,592 / 3,592 | 60.044 | 0 | 16.67 ms |
+| X1 | Radeon 32-bit | 640 × 480 | 3,592 / 3,592 | 60.043 | 0 | 16.67 ms |
+| X1 | Radeon 32-bit | 1024 × 768 | 3,593 / 3,593 | 60.060 | 0 | 16.67 ms |
+| X1 | Radeon 32-bit | 2048 × 1536 | 3,588 / 3,588 | 59.967 | 5 | 33.31 ms |
+| SER9 | Voodoo2 16-bit | 640 × 480 | 3,582 / 3,589 | 59.877 | 0 | 100.00 ms |
+| SER9 | Radeon 32-bit | 640 × 480 | 3,589 / 3,589 | 59.994 | 0 | 16.68 ms |
+| SER9 | Radeon 32-bit | 1024 × 768 | 3,589 / 3,589 | 59.992 | 0 | 16.68 ms |
+| SER9 | Radeon 32-bit | 2048 × 1536 | 3,547 / 3,578 | 59.291 | 12 | 733.41 ms |
+
+Both cards reached the X1 display limit at 640 × 480. The SER9 Voodoo2
+run repeated seven samples. Earlier Voodoo2 runs changed every refresh.
+These tests do not show a consistent speed lead at the common size.
+
+At 2048 × 1536 a diagnostic captured the SER9 death scoreboard after
+eight repeated samples. The capture itself took 260 ms and overlapped
+all twelve missed refreshes. Keep that run separate from measurements
+with no screenshot during play.
+
+Fresh 2048 × 1536 matches of about 120 seconds each missed no refreshes
+on either PC. The X1 at a temporary 1100 MHz minimum repeated 3 of 7,186
+samples with a 33.32 ms maximum gap. The SER9 repeated 6 of 7,179 with
+a 100.01 ms maximum. Every repeat had a new guest update. The samples
+cannot distinguish identical game frames from a stale buffer on their
+own. Keep the 900 MHz policy until a matched comparison shows a benefit.
+
 ### Opponents joining at 1024 × 768
 
 The game filled a four-player match using `bot_minplayers 4`. In each
