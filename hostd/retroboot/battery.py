@@ -20,7 +20,7 @@ not sleep when idle) halts the emulated processor; QEMU says ``sleep`` and hostd
 displays off (the presenter keeps routing input).  A key or a click wakes Mac
 OS (QEMU's own wake input handler), and hostd wakes it for the host power button and
 before any clean shutdown or restart it asks for, then turns the displays on
-again.  The host itself never sleeps.
+again.  Host suspend on lid close is handled separately in lidsleep.py.
 
 Low battery, with passthrough active: Mac OS shows its own "reserve battery
 power" alert (at 15 %), so hostd shows none of its own at

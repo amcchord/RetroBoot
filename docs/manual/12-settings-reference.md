@@ -6,9 +6,9 @@ This chapter is a complete reference for every configuration key in RetroBoot's 
 
 ---
 
-## Settings Schema Reference (All 85 Keys)
+## Settings Schema Reference (All 88 Keys)
 
-The local panel and the Web UI share 85 settings keys. There are `81` standard settings and `4` hidden **Developer Tools** settings. Each setting has one of three apply policies.
+The local panel and the Web UI share 88 settings keys. There are `84` standard settings and `4` hidden **Developer Tools** settings. Each setting has one of three apply policies.
 
 - **Live:** Applies immediately with no interruption to Mac OS (`live`).
 - **Mac OS Restart:** Saved right away and takes effect the next time Mac OS starts (`guest_restart`).
@@ -30,6 +30,9 @@ The local panel and the Web UI share 85 settings keys. There are `81` standard s
 | `machine.cpu_limit` | CPU speed limit | `100` | `100` (Full speed (no limit)), `75` (`75% CPU`), `50` (`50% CPU`), `25` (`25% CPU`), `10` (`10% CPU`) | Live | Requires `cpu_limit` capability (systemd cgroup v2 `cpu` controller); applies to all families (`families=None`), engaging after Mac OS starts so startup stays at full speed. |
 | `system.timezone` | Time zone | `"UTC"` | Valid IANA tzdb zone name (e.g., `America/New_York`, `Europe/Berlin`, `UTC`) | Mac OS Restart | Sets Classic/68k Mac OS RTC zone; on Mac OS X, change guest time zone in System Preferences. |
 | `system.battery_shutdown` | Shut down automatically when the battery is critically low | `true` | `true`, `false` | Live | Requires `host_battery`. Applies to all startup disks. When off, RetroBoot warns without shutting down and reports at least 20% to guests with battery support. See [Faulty battery gauges](05-everyday-use-and-peripherals.md#faulty-battery-gauges). |
+| `system.lid_battery` | Close lid on battery | `blank` | `suspend`, `blank`, `sleep` | Live | Sleep computer, keep running or sleep Mac OS only. Requires `lid_suspend`. Model 1872 defaults to `suspend`. |
+| `system.lid_ac` | Close lid when plugged in | `blank` | `suspend`, `blank`, `sleep` | Live | Uses the same actions on external power. Model 1872 defaults to `suspend`. Guest-only sleep requires a running classic PowerBook guest. |
+| `system.lid_external` | Keep running with an external display | `true` | `true`, `false` | Live | Overrides both [lid settings](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) while an external display is connected. |
 | `system.battery_passthrough` | Show the battery in Mac OS | `true` | `true`, `false` | Mac OS Restart | Requires `battery` capability; PowerPC Classic (`powermac`, `classic`) only (runs Mac OS 9 as a PowerBook). |
 | `startup.autostart` | Start Mac OS automatically | `true` | `true`, `false` | Live | When `false`, opens Startup Options instead of auto-starting Mac OS at boot. |
 | `startup.progress_indicator` | Show startup progress | `true` | `true`, `false` | Live | Shows the Happy Mac progress bar for classic Macs or the BIOS splash for Windows until the first guest video. Applies at the next startup. |

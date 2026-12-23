@@ -205,7 +205,7 @@ class Hostd:
         self.supervisor = Supervisor(self)
         from .lidsleep import LidSleep
         from .lidpower import LidPower
-        self.lidsleep = LidSleep(self)      # lid_action "sleep": Mac OS sleeps with the lid closed
+        self.lidsleep = LidSleep(self)      # Host suspend and guest Sleep are separate actions.
         self.lidpower = LidPower(self)      # lid_low_power: slow clocks and keyboard poll meanwhile
         self.cpuplace.lid_hold = self.lidpower.hold
         self.startup = StartupProgress(self)   # the startup indicator's timing (4.4.1)
@@ -770,6 +770,8 @@ class Hostd:
                 "web": True, "checkpoints": True, "airport": self.airport.capable(),
                 "ati_radeon": self.graphics.capable(),
                 "host_battery": host_has_battery(self.laptop.power),
+                "lid_suspend": self.laptop.can_suspend_on_lid(),
+                "lid_mac_sleep": self.lidsleep.can_sleep_mac(),
                 "battery": self.battery.capable(),
                 "bluetooth": self.bluetooth.capable(),
                 "mac_os_keys": self.keys.capable(),

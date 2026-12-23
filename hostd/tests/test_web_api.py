@@ -228,6 +228,28 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.app.laptop.shutdown_enabled)
         self.assertTrue(self.app.settings.applied["system.battery_passthrough"])
 
+    async def test_lid_settings_require_capability_and_apply_without_guest_restart(self):
+        from unittest.mock import patch
+        await self.pair()
+        path = "/api/v1/settings"
+        snap = await (await self.client.get(path, headers=self.h())).json()
+        values = {"system.lid_battery": "suspend", "system.lid_ac": "blank", "system.lid_external": False}
+        body = {"revision": snap["revision"], "changes": values}
+        r = await self.client.patch(path, json=body, headers=self.h())
+        self.assertEqual(r.status, 422)
+        with patch.object(self.app.laptop, "can_suspend_on_lid", return_value=True):
+            r = await self.client.patch(path, json=body, headers=self.h())
+            self.assertEqual(r.status, 200, await r.text())
+            self.assertEqual(self.app.settings.applied["system.lid_battery"], "blank")
+            r = await self.client.post(path + "/apply", headers=self.h(),
+                                       json={"revision": (await r.json())["revision"], "restart": False})
+            job = await self.wait_job((await r.json())["job"]["id"])
+            self.assertEqual(job["state"], "succeeded", job)
+            self.assertEqual(job["result"]["pending_restart"], [])
+        self.app.settings.store.load()
+        self.assertEqual({k: self.app.settings.applied[k] for k in values}, values)
+        self.assertTrue(self.app.laptop.shutdown_enabled)
+
     async def test_battery_opt_out_does_not_block_manual_poweroff(self):
         from unittest.mock import AsyncMock, Mock, patch
 

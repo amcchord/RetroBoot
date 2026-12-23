@@ -298,7 +298,7 @@ GROUP_C_SHOTS = [
     ("web-overview.png", "/#/overview", (1280, 860), 1, True),
     ("web-screen.png", "/#/screen", (1280, 860), 1, True),
     ("web-files.png", "/#/files", (1280, 860), 1, True),
-    ("web-machine.png", "/#/machine", (1280, 860), 1, True),
+    ("web-machine.png", "/#/machine", (1280, 1010), 1, True),
     ("web-display.png", "/#/display", (1280, 1080), 1, True),
     ("web-drawing-tablet.png", "/#/display", (1120, 1376), 1, True),
     ("web-sound.png", "/#/sound", (1280, 760), 1, True),
@@ -313,7 +313,7 @@ GROUP_C_SHOTS = [
 ]
 
 GROUP_F_SHOTS = [
-    (f"web-win98-{page}.png", f"/#/{page}", (1280, 820), 2, True)
+    (f"web-win98-{page}.png", f"/#/{page}", (1280, 1080 if page == "machine" else 820), 2, True)
     for page in ("overview", "machine", "network", "storage", "display", "sound", "diagnostics")
 ] + [
     ("web-win98-options.png", "/win98-options.html#/storage", (1280, 820), 2, True),
@@ -955,6 +955,9 @@ def capture_web_group(platinum_bundle: Path | None = None, win98_bundle: Path | 
                     time.sleep(0.1)
 
             for out_name, route, size, scale, paired in shots:
+                if route == "/#/machine":
+                    for key in ("system.lid_battery", "system.lid_ac"):
+                        m.desired[key] = m.applied[key] = "suspend"
                 if not win98_bundle:
                     active = {"web-machine.png": "osx-tiger", "web-display.png": "os81-deluxe-v2"}.get(
                         out_name, "os922-mega-deluxe-v7")
@@ -1623,6 +1626,8 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
         pip_buttons_doc = pippin_oobe.PippinButtonsScreen(p, back=lambda: None).doc()
 
         app.laptop.power = {"batteries": 1, "ac": True, "battery": {"percent": 0}}
+        app.laptop.can_suspend_on_lid = lambda: True
+        app.settings.applied.update({"system.lid_ac": "suspend", "system.lid_battery": "suspend"})
         # Synthetic running Quadra with a local saved position.
         helpers.make_quadra_machine(root, "demo-755", "Mac OS 7.5.5 Deluxe", os_version="7.5.5")
         app.supervisor.machine = app.machines.get("demo-755")
@@ -1745,6 +1750,8 @@ async def generate_group_e_docs(doc_dir: Path) -> None:
     app.bluetooth.capable = lambda: True
     app.laptop = SimpleNamespace(can_mute=True, muted=False,
                                  power={"batteries": 1, "ac": True, "battery": {"percent": 0}})
+    app._caps["lid_suspend"] = True
+    app.settings.applied.update({"system.lid_ac": "suspend", "system.lid_battery": "suspend"})
     app.settings.set_desired_and_applied({"machine.active": machine.id, "printer.enabled": True})
     sup = app.supervisor
     sup.machine, sup.family, sup.active, sup.state = machine, machine.family, True, "running"

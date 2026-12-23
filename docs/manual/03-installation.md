@@ -270,6 +270,8 @@ Read the selected systems and destination. **Back** is the default. Choose **Era
 
 ### 7. Installation and restart
 
+Keep the lid open during installation. After startup, check **Ctrl+Alt+Delete → Battery** for [lid settings](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) on supported laptops.
+
 Keep the computer on. The progress window shows the current task and elapsed time. During a download, transfer speed and time remaining appear as data arrives. **Stop Download** stops the transfer only. It cannot undo an erase. If a transfer stops or fails, check the network and choose **Try Again**. The installer keeps systems that finished. **Skip** finishes without the failed systems.
 
 <img src="../images/manual/installer-progress.png" width="480" alt="Download progress with Stop Download">

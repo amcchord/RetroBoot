@@ -40,6 +40,7 @@ export const SUBGROUPS = {
   'network.web_proxy': { page: 'network', label: 'Modern Web Helper' },
   'system.battery_passthrough': { page: 'machine', label: 'Battery' },
   'system.battery_shutdown': { page: 'machine', label: 'Battery' },
+  'system.lid': { page: 'machine', label: 'Battery' },
 };
 
 function subgroup(key) {

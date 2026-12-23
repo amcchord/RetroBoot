@@ -1513,29 +1513,48 @@ class BatterySettings(Screen):
 
     def __init__(self, panel):
         super().__init__(panel)
-        self.enabled = self.app.settings.applied.get(SHUTDOWN_SETTING, True)
+        self.caps = self.app.capabilities()
+        self.values = {SHUTDOWN_SETTING: self.app.settings.applied.get(SHUTDOWN_SETTING, True)}
+        if self.caps.get("lid_suspend"):
+            for key in (*schema.LID_POWER_KEYS, schema.LID_EXTERNAL):
+                self.values[key] = self.app.settings.applied.get(key, schema.BY_KEY[key].default)
+        self.original = self.values.copy()
 
     def doc(self):
         setting = schema.BY_KEY[SHUTDOWN_SETTING]
         power = self.app.laptop.power
         pct = (power.get("battery") or {}).get("percent")
         reading = f"Battery gauge reads {pct}%." if pct is not None else "Battery level unavailable."
+        lid = []
+        if self.caps.get("lid_suspend"):
+            for key, label in zip(schema.LID_POWER_KEYS, ("On battery:", "Plugged in:")):
+                choices = schema.lid_choices(self.caps, self.original[key])
+                lid.append(ui.popup(key, label, [(k, schema.LID_ACTIONS[k]) for k in choices], self.values[key]))
+            ext = schema.LID_EXTERNAL
+            lid.append(ui.checkbox(ext, schema.BY_KEY[ext].label, self.values[ext]))
+            lid.append(ui.text("Sleep keeps your session in memory. Keep running turns off only the built-in display.", "small"))
+            if self.caps.get("lid_mac_sleep") or "sleep" in self.original.values():
+                lid.append(ui.text("Sleep Mac OS only leaves the computer awake. It requires a classic PowerBook guest.", "small"))
         return ui.window(self.doc_id, "Battery", [
             ui.text(reading),
-            ui.checkbox(SHUTDOWN_SETTING, setting.label, self.enabled),
+            ui.group("When I close the lid", lid) if lid else None,
+            ui.checkbox(SHUTDOWN_SETTING, setting.label, self.values[SHUTDOWN_SETTING]),
             ui.text(setting.help, "small"),
             ui.buttons(ui.btn("cancel", "Cancel"), ui.btn("save", "Save", default=True)),
         ], width=490)
 
     async def change(self, id, value):
-        if id == SHUTDOWN_SETTING and isinstance(value, bool):
-            self.enabled = value
+        if id in self.values:
+            self.values[id] = value
 
     async def action(self, id, values):
         if id == "save":
-            await self.change(SHUTDOWN_SETTING, values.get(SHUTDOWN_SETTING))
+            for key, value in values.items():
+                await self.change(key, value)
+            changes = {k: v for k, v in self.values.items() if v != self.original[k]}
             try:
-                await self.app.apply_engine.change_and_apply({SHUTDOWN_SETTING: self.enabled})
+                if changes:
+                    await self.app.apply_engine.change_and_apply(changes)
             except schema.ValidationError as exc:
                 await self.panel.message("caution", "Could not save battery settings.",
                                          " ".join(exc.fields.values()), then=self.panel.show_recovery)

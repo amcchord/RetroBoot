@@ -37,6 +37,8 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 
 ## x86 PC
 
+On the Intel Surface Laptop 3 model 1872, closing the lid now suspends the computer by default. Check **Battery** for separate [battery and adapter settings](../manual/05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays).
+
 1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.6.1` matching your installed flavor (`Product` or `Debug`).
 2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.6.1-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.

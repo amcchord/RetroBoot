@@ -1,7 +1,9 @@
-"""Closing the lid puts Mac OS to sleep (``lid_action`` "sleep"), as on a PowerBook.
+"""Lid policies for the whole computer and the emulated Mac.
 
-The host cannot sleep (on the Gemini PDA s2idle hangs; the image masks the suspend
-targets), but Mac OS can: on the PMU machine (battery.py) its own Sleep halts the
+PCs with a lid and a battery can suspend the computer through logind. The
+kernel freezes all processes together, retaining the guest in memory. Battery
+preferences are evaluated at lid close. The Gemini PDA must never suspend
+(s2idle hangs and its image masks suspend targets). It uses Mac OS Sleep: on the PMU machine (battery.py) its own Sleep halts the
 emulated processor, QEMU reports ``sleep`` on the power bridge and hostd turns the
 displays off (and cpuplace.py gives the A72 policy back to the kernel until the wake);
 ``{"type": "wake"}`` on the bridge wakes it, and Mac OS re-reads its clock.  The PMU
@@ -39,7 +41,7 @@ Shut Down) takes S for Sleep and Escape for Cancel (lab: tests/e2e/lidsleep_lab.
   (``Battery.ensure_awake`` in the supervisor's dialog path), as before.
 
 ``lid_action`` (hostd.json): "auto" (the board profile: "sleep" on the Gemini PDA,
-"blank" elsewhere, so PCs keep today's behaviour), "sleep" or "blank".  Lifecycle
+Battery preferences on capable PCs, otherwise "blank"), "sleep" or "blank". Lifecycle
 events: ``lid_sleep_request``, ``lid_sleep_done``, ``lid_sleep_skipped`` (reason),
 ``lid_wake``, ``lid_asleep_power``; the battery's ``current_now``/``voltage_now``
 (``battery_ma``, ``battery_mv``) ride along for comparing the draw.
@@ -48,10 +50,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import powerdlg
-from .util import mono
+from . import powerdlg, schema
+from .util import mono, run
 
 if TYPE_CHECKING:
     from .hostd import Hostd
@@ -85,6 +88,8 @@ class LidSleep:
         self.closed = False
         self.episode = 0                  # lid closes so far; a request belongs to one
         self.task: asyncio.Task | None = None
+        self.suspend_task: asyncio.Task | None = None
+        self.close_action: str | None = None
         self.sample_task: asyncio.Task | None = None
         self.power_task: asyncio.Task | None = None
         self.phase = "idle"               # idle | waiting | key | dialog | sleeping
@@ -96,10 +101,32 @@ class LidSleep:
         self._result = None
 
     # -- policy ------------------------------------------------------------------------------
+    def can_sleep_mac(self) -> bool:
+        sup = self.app.supervisor
+        return (self.app.battery.passthrough_active() and sup.family == "powermac"
+                and not getattr(sup.machine, "osx", False))
+
+    def _pc_settings(self) -> bool:
+        laptop = getattr(self.app, "laptop", None)
+        return bool(laptop and laptop.can_suspend_on_lid())
+
+    def _keep_external(self) -> bool:
+        return not self._pc_settings() or self.app.settings.applied.get(schema.LID_EXTERNAL, True)
+
     @property
     def action(self) -> str:
         a = str(getattr(self.app.cfg, "lid_action", "auto") or "auto").lower()
         if a == "auto":
+            if self._pc_settings():
+                power = self.app.laptop.power
+                ac = power.get("ac")
+                if ac is None:
+                    ac = (power.get("battery") or {}).get("status") in ("Charging", "Full", "Not charging")
+                key = "system.lid_ac" if ac else "system.lid_battery"
+                choice = self.app.settings.applied.get(key, "blank")
+                if choice == "suspend" or (choice == "sleep" and self.can_sleep_mac()):
+                    return choice
+                return "blank"
             a = (self.app.platform.profile or {}).get("lid_action", "blank")
         return a if a in ACTIONS else "blank"
 
@@ -116,7 +143,7 @@ class LidSleep:
             return "not running"
         if not bat.passthrough_active() or bat.writer is None:
             return "no pmu"               # Sleep needs the PMU machine and its bridge
-        if self._external_display():
+        if self._external_display() and self._keep_external():
             return "external display"
         if getattr(app.laptop, "battery_state", "ok") in ("critical", "forced"):
             return "low battery"
@@ -144,6 +171,8 @@ class LidSleep:
     # -- events --------------------------------------------------------------------------------
     def on_close(self) -> None:
         """laptop.py: the lid closed (the internal panel is already off)."""
+        if self.closed and self.close_action is not None:
+            return
         self.closed = True
         self.episode += 1
         if self.stopping:
@@ -152,7 +181,11 @@ class LidSleep:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        if self.action != "sleep":
+        self.close_action = self.action
+        if self.close_action == "suspend":
+            self.suspend_task = loop.create_task(self._suspend(self.episode), name="lid-suspend")
+            return
+        if self.close_action != "sleep":
             if self._lidpower() is not None and self._lidpower().enabled:
                 self.power_task = loop.create_task(self._blank_low_power(self.episode), name="lid-low-power")
             return
@@ -167,6 +200,7 @@ class LidSleep:
         """laptop.py: the lid opened.  True when a sleeping Mac OS was woken (its wake
         turns the displays on), False when the caller turns the panel on itself."""
         self.closed = False
+        action, self.close_action = self.close_action or self.action, None
         # the draw with the lid closed (asleep, slowed down), before anything wakes up
         reading = self.app.laptop.battery_reading() if self.app.battery.asleep else {}
         lp = self._lidpower()
@@ -176,7 +210,7 @@ class LidSleep:
                 await lp.leave("lid opened")
             except Exception:  # noqa: BLE001 -- never stop the wake
                 log.exception("lid low power")
-        if self.action != "sleep":
+        if action != "sleep":
             return False
         if self.sample_task is not None and not self.sample_task.done():
             self.sample_task.cancel()
@@ -202,13 +236,81 @@ class LidSleep:
 
     async def stop(self) -> None:
         self.stopping = True
-        for t in (self.sample_task, self.power_task, self.task):
+        for t in (self.sample_task, self.power_task, self.task, self.suspend_task):
             if t is not None and not t.done():
                 t.cancel()
                 try:
                     await asyncio.wait_for(asyncio.shield(t), 2)
                 except (asyncio.TimeoutError, asyncio.CancelledError, Exception):  # noqa: BLE001
                     pass
+
+    @staticmethod
+    def _counter(name: str) -> int | None:
+        try:
+            return int((Path("/sys/power/suspend_stats") / name).read_text())
+        except (OSError, ValueError):
+            return None
+
+    def _suspend_blocker(self, ep: int) -> str | None:
+        app = self.app
+        if self.stopping or app.stopping:
+            return "hostd stopping"
+        if not self.closed or ep != self.episode or app.laptop.lid_open is not False:
+            return "lid opened"
+        if app.cfg.dev or app.cfg.root != "/" or not self._pc_settings():
+            return "host suspend unavailable"
+        if self._keep_external() and self._external_display():
+            return "external display"
+        if app.laptop.battery_state in ("critical", "forced"):
+            return "low battery"
+        return None
+
+    async def _suspend(self, ep: int) -> None:
+        """One request per close. No guest keystrokes, including in a panel or dialog."""
+        app, lap, sup = self.app, self.app.laptop, self.app.supervisor
+        try:
+            await asyncio.sleep(app.cfg.lid_sleep_delay_s)
+            while True:
+                reason = self._suspend_blocker(ep)
+                if reason:
+                    self._done("lid_suspend_skipped", episode=ep, reason=reason)
+                    return
+                if not app.jobs.active() and not sup.intent and not sup.power_pending:
+                    break
+                await asyncio.sleep(self.POLL_S)
+            # Recheck the switch after waiting, even if the open event was missed.
+            if lap.physical_lid() is not False:
+                self._done("lid_suspend_skipped", episode=ep, reason="lid not closed")
+                return
+            pct = lap._read_power()
+            if lap.shutdown_enabled and lap.discharging() and pct is not None and lap._at_critical_level(pct):
+                self._done("lid_suspend_skipped", episode=ep, reason="low battery")
+                return
+            if self.action != "suspend":
+                self._done("lid_suspend_skipped", episode=ep, reason="power policy changed")
+                return
+            before = self._counter("success")
+            if before is None:
+                self._done("lid_suspend_skipped", episode=ep, reason="suspend counter unavailable")
+                return
+            app.lifecycle.event("lid_suspend_request", episode=ep, ac=lap.power.get("ac"), battery=pct)
+            # logind handles network preparation and inhibitors. systemctl returns
+            # when queued, so require a new completed kernel cycle for evidence.
+            rc, _, _ = await run(["systemctl", "--check-inhibitors=yes", "suspend"], timeout=15)
+            end = mono() + 12
+            while not rc and mono() < end:
+                if (self._counter("success") or 0) > before:
+                    hw = self._counter("last_hw_sleep")
+                    lap.drain.reset()  # never charge the time asleep to the active drain rate
+                    self._done("lid_resume", episode=ep, hardware_sleep_us=hw, battery=lap._read_power())
+                    if self.closed and self.episode == ep and lap.physical_lid() is True:
+                        await lap.on_lid(True)
+                    return
+                await asyncio.sleep(0.2)
+            self._done("lid_suspend_failed", episode=ep, reason="request refused" if rc else "no suspend", rc=rc)
+        except Exception as exc:
+            log.exception("lid suspend")
+            self._done("lid_suspend_failed", episode=ep, reason=type(exc).__name__)
 
     # -- the request -------------------------------------------------------------------------
     def _done(self, kind: str, episode: int | None = None, **kw) -> None:
