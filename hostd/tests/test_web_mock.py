@@ -43,6 +43,8 @@ class MockSettingsAreHostds(unittest.TestCase):
 
     def test_same_settings_defaults_choices_and_words(self):
         m = self.mock()
+        # The context-free schema includes the PowerBook choice and its help.
+        m.caps["lid_mac_sleep"] = True
         mock = m.settings_json()["schema"]
         # The Classic mock hides the independent OS X and Win16 controls.
         other_profiles = {"machine.osx_ram_mb", "display.win311_size"}
@@ -62,6 +64,22 @@ class MockSettingsAreHostds(unittest.TestCase):
                 with self.subTest(key=r["key"], field="choice values"):
                     self.assertEqual([c["value"] for c in d["choices"]], [c["value"] for c in r["choices"]])
                     self.assertEqual([c["label"] for c in d["choices"]], [c["label"] for c in r["choices"]])
+
+    def test_lid_choices_follow_guest_and_retain_saved_preference(self):
+        m = self.mock("--profile", "laptop")
+
+        def choices():
+            return {d["key"]: [c["value"] for c in d["choices"]]
+                    for d in m.settings_json()["schema"] if d["key"] in schema.LID_POWER_KEYS}
+
+        pc = ["suspend", "blank"]
+        powerbook = pc + ["sleep"]
+        self.assertEqual(choices(), {"system.lid_ac": pc, "system.lid_battery": pc})
+        m.caps["lid_mac_sleep"] = True
+        self.assertEqual(choices(), {"system.lid_ac": powerbook, "system.lid_battery": powerbook})
+        m.desired["system.lid_ac"] = "sleep"
+        m.caps["lid_mac_sleep"] = False
+        self.assertEqual(choices(), {"system.lid_ac": powerbook, "system.lid_battery": pc})
 
     def test_device_choices_are_the_mocks_own(self):
         m = self.mock()
