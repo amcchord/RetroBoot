@@ -644,6 +644,32 @@ match add `--single-map q3dm1` to `--check-local`. This verifies that
 exact match. Omit the option to require at least two maps and check
 the transitions.
 
+#### Saved 2560 × 1600 setting on the X1 and SER9
+
+Both PCs started directly at the saved size using the updated Windows
+98 SE driver and the eight-row alignment fix. Each match covers about
+35.9 seconds of movement, turns, firing and three opponent arrivals
+after map loading and local model preparation. The 32-bit game was
+scaled to 1728 × 1080 on a 1920 × 1080 output. We paired sampled
+image changes with physical display flips. The X1 used a temporary
+900 MHz GPU minimum on AC.
+
+| PC | Map | Guest updates/s | Changes / flips | Skipped refreshes | Longest flip interval | Minimum changes in 1 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| X1 | q3dm7 | 83.14 | 2,154 / 2,154 | 2 | 33.305 ms | 58 |
+| X1 | q3tourney2 | 80.35 | 2,156 / 2,156 | 0 | 16.668 ms | 60 |
+| X1 | q3dm1 | 80.38 | 2,156 / 2,156 | 0 | 16.668 ms | 60 |
+| SER9 | q3dm7 | 124.91 | 2,154 / 2,155 | 0 | 17.909 ms | 59 |
+| SER9 | q3tourney2 | 124.91 | 2,154 / 2,154 | 0 | 16.677 ms | 60 |
+| SER9 | q3dm1 | 124.89 | 2,154 / 2,154 | 0 | 16.677 ms | 60 |
+
+Both X1 misses came during the first turn on q3dm7, before the
+first bot joined. The SER9 repeated one sampled image just after
+the first key. The other four matches had at least 60 changes in
+each rolling second. These results describe short local matches on
+1080p displays. They exclude loading and do not cover new models
+arriving without preparation.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
