@@ -425,6 +425,21 @@ On the X1 the 99th percentile time between incoming updates fell from
 They clustered around 16.6 and 83.8 seconds. The matches varied. The
 higher guest rate alone cannot establish smoother play.
 
+Both PCs repeated the fixed match at 1152 × 864, 1280 × 1024 and
+1600 × 1200 for about 36 seconds each. The X1 changed on all 6,466
+physical flips and the SER9 on all 6,462. Each run had at least 60
+changes in every rolling second. Only the two larger sizes reach
+the 4 MiB threshold.
+
+A separate X1 diagnostic captured the guest when the sample repeated
+five times. At 154.54 seconds the screen showed the scoreboard after
+Major killed the player. Applying the presenter scaler and the recorded
+viewport to the screenshot reproduced the display sample for all 29
+consecutive updates, including the six before capture. The screenshot
+took 745 ms to save. All 38 missed refreshes in this diagnostic fell
+inside the capture. It cannot establish sustained performance or explain
+the different repeated samples in the two-minute match.
+
 ### Opponents joining at 2048 × 1536
 
 The same two PCs also ran the [named pair](#quake-iii-player-preloading)
