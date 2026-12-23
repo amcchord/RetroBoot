@@ -733,6 +733,92 @@ def store_program(directory, address, value):
     return str(path)
 
 
+def check_wide_target(qemu, support, width, *, kvm=False):
+    """Win9x can submit a 2048-column viewport for a wider front buffer."""
+    with TemporaryDirectory() as path:
+        front = 0x400000
+        pitch = (width + 63) & ~63
+        height = 512 if kvm else 64
+        back = front + pitch * height * 4
+        row = PCRadeon.BAR0 + front + 4 * pitch
+        right = row + 4 * (width - 1)
+        edit = 0xff3399ee
+        extra = ('-bios', store_program(Path(path), right, edit)) if kvm else ()
+        card = PCRadeon(qemu, support, Path(path), 'rv100',
+                        accel='kvm' if kvm else 'tcg', extra=extra)
+        try:
+            card.init_card()
+            card.reg(0x208, ((height - 1) << 16) | (height + 32))
+            card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x224, front)
+            card.reg(0x54, 0)
+            card.reg(0x1c48, (1 << 16) | 2048)
+            card.reg(0x1c44, (height - 1) << 16)
+            color = 0xff339922
+            card.set_tex_argb(0, color)
+            # Cover the right half of the first row. The same commands to
+            # an unrelated offscreen surface must retain the original clip.
+            tri = [(1024., 0., .5, .5), (2048., 0., .5, .5), (2048., 64., .5, .5)]
+            for addr, expected in ((back + 0x200000, 0), (back, color)):
+                # A surface descriptor exposes linear rows through BAR0.
+                card.reg(0xb04, addr)
+                card.reg(0xb08, addr + 8192 * height - 1)
+                card.reg(0xb0c, 8192 // 16)
+                card.reg(0x1c40, addr)
+                card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(0)]) +
+                             card.pkt3_draw_immd(1 << 7, 4, tri))
+                card.rreg(0x0e40)
+                # Only the first 2048 columns are backed by guest memory.
+                # The live OpenGL probe also checks the extended scanout.
+                src = card.BAR0 + addr + 8192
+                pixel = card.rword(src + 4 * 2047)
+                assert pixel == expected, (width, hex(addr), hex(pixel), hex(expected))
+                assert card.rword(src + 4 * (width // 2 - 1)) == 0
+                assert card.rword(src + 8192) == 0
+                assert card.rword(card.BAR0 + addr + 8192 * height) == 0
+            # SRCCOPY from the compact surface should present all columns
+            # without overwriting row padding or the following texture.
+            card.reg(0x16e8, (height << 16) | width)
+            card.reg(0x16c0, 3)
+            card.reg(0x16cc, 0xffffffff)
+            card.reg(0x142c, (pitch // 16 << 22) | (front >> 10))
+            card.reg(0x1428, (8192 // 64 << 22) | (back >> 10))
+            card.reg(0x146c, 0x70000003 | (6 << 8) | 0x3000 | 0x02000000 | 0xcc0000)
+            guard = 0xffdd7711
+            card.word(card.BAR0 + back + 8192 * height, guard)
+            if width < pitch:
+                card.word(row + 4 * width, guard)
+            for index, value in enumerate((0xff33cc77, 0xff667799, color), 1):
+                card.set_tex_argb(index, value)
+                card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(index)]) +
+                             card.pkt3_draw_immd(1 << 7, 4, tri))
+                card.reg(0x1434, 0)
+                card.reg(0x1438, 0)
+                card.reg(0x143c, (height << 16) | width)
+                if kvm and index == 2:
+                    # The store follows the copy. It must survive readback
+                    # and then be replaced by the third presentation.
+                    card.qmp.cmd('cont')
+                    deadline = time.monotonic() + 5
+                    while card.rword(0x6000) != 0xa5a5a5a5:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError("KVM store did not complete")
+                        time.sleep(.01)
+                    card.qmp.cmd('stop')
+                    value = edit
+                packet(card, 0x26, [0x11111111])
+                assert card.stats()['gl_presents'] == index, card.stats_raw()
+                actual = card.rword(right)
+                assert actual == value, (kvm, width, index, hex(actual), hex(value))
+                assert card.rword(row + 4 * (width // 2 - 1)) == 0
+                if width < pitch:
+                    assert card.rword(row + 4 * width) == guard
+                assert card.rword(card.BAR0 + back + 8192 * height) == guard
+        finally:
+            card.close()
+
+
 def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=False):
     """Alternate targets, then check display damage and render target reuse."""
     with TemporaryDirectory() as path:
@@ -879,9 +965,12 @@ if __name__ == '__main__':
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
+    for width in (2160, 2560):
+        check_wide_target(args.qemu, args.support, width)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
+        check_wide_target(args.qemu, args.support, 2560, kvm=True)
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
     for variant in ('rv100', 'r100'):
