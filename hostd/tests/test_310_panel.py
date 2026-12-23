@@ -652,21 +652,21 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(btns["cancel"].get("default"))
         self.assertFalse(btns["apply"].get("default", False))
         n = len(app.presenter.docs)
-        await ds.change("input.pointer_speed", "2.0")          # a popup that otherwise redraws nothing
+        await ds.change("input.pointer_speed", 2.0)
         self.assertEqual(len(app.presenter.docs), n + 1, "the window is redrawn when Close becomes Cancel")
         btns = _all_buttons(app.presenter.docs[-1])
         self.assertEqual(btns["cancel"]["label"], "Cancel")
         self.assertTrue(btns["apply"]["default"] and not btns["cancel"].get("default"))
         n = len(app.presenter.docs)
-        await ds.change("input.pointer_speed", "1.5")          # still changed: nothing to redraw
+        await ds.change("input.pointer_speed", 1.5)            # the slider updates the readout locally
         self.assertEqual(len(app.presenter.docs), n)
 
-        await ds.action("apply", {"input.pointer_speed": "2.0"})
+        await ds.action("apply", {"input.pointer_speed": 1.75})
         await self._settle(panel, DisplaySound)
         self.assertIs(panel.screen, ds)
         self.assertEqual(ds.page, "keyboard")
         self.assertEqual(app.started_jobs[-1], ("apply", {"restarting": False}))
-        self.assertEqual(app.settings.applied["input.pointer_speed"], 2.0)
+        self.assertEqual(app.settings.applied["input.pointer_speed"], 1.75)
         self.assertEqual(left, [])
         doc = app.presenter.docs[-1]
         self.assertEqual(doc["id"], "display-sound")
@@ -756,6 +756,9 @@ class TestPanel310(unittest.IsolatedAsyncioTestCase):
         await panel.show(ds)
         doc = ds.doc()
         dpi_field = _find_id(doc, "input.mouse_dpi")
+        speed = _find_id(doc, "input.pointer_speed")
+        self.assertEqual((speed["type"], speed["min"], speed["max"], speed["step"], speed["unit"]),
+                         ("slider", 0.25, 4.0, 0.25, "×"))
         self.assertEqual(dpi_field["width"], 80)
         self.assertIn("0 = automatic", _all_text(doc))
         self.assertIsNotNone(_find_id(doc, "input.gamepad_mode"))

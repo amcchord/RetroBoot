@@ -36,6 +36,12 @@ static double clamp_axis(double v, int extent)
     return v < 0 ? 0 : (v > max ? max : v);
 }
 
+void rb_pointer_panel_move(double *x, double *y, double dx, double dy, double speed, int w, int h)
+{
+    *x = clamp_axis(*x + dx * speed, w);
+    *y = clamp_axis(*y + dy * speed, h);
+}
+
 static double abs_axis(double *at, double target, int extent, double gain)
 {
     target = clamp_axis(target, extent);

@@ -110,6 +110,7 @@ void node_free(rb_node *n)
     free(n->id);
     free(n->text);
     free(n->placeholder);
+    free(n->unit);
     free(n->reveals);
     free(n->header);
     free(n->doc_value);
@@ -374,6 +375,7 @@ static int parse_item(pctx *p, const char *path, const cJSON *o, rb_node *parent
         return parse_value_sel(p, path, o, n);
     case N_SLIDER: {
         if (!n->id) return fail(p, path, "a slider needs an \"id\"");
+        if (get_str(p, path, o, "unit", 0, &n->unit)) return -1;
         if (get_str(p, path, o, "label", 0, &n->text)) return -1;
         const char *keys[3] = {"min", "max", "step"};
         double defs[3] = {0, 100, 1}, *dst[3] = {&n->vmin, &n->vmax, &n->vstep};

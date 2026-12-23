@@ -230,6 +230,7 @@ struct rb_node {
     int rule;              /* band: separator lines, RULE_TOP | RULE_BOTTOM */
     int pin;               /* band: kept at the window's bottom, above the buttons */
     double vmin, vmax, vstep, val;   /* slider */
+    char *unit;            /* slider: suffix for an optional value readout */
     int icon2;             /* slider: the icon after the track (n->icon before it), -1 none */
     char *header;          /* icon view: the Finder window header strip ("8 items, …") */
     int has_checks;        /* list: items say "checked", so rows keep a check-mark column */

@@ -7,6 +7,20 @@
 #include "pointer.h"
 #include "rbtest.h"
 
+static void test_panel_speed(void)
+{
+    double x = 100, y = 100;
+    rb_pointer_panel_move(&x, &y, 8, -6, 1.5, 2496, 1664);
+    CHECK(x == 112 && y == 91);
+    for (int i = 0; i < 4; ++i)
+        rb_pointer_panel_move(&x, &y, 1, -1, 0.25, 2496, 1664);
+    CHECK(x == 113 && y == 90);
+    rb_pointer_panel_move(&x, &y, -1000, 1000, 4, 2496, 1664);
+    CHECK(x == 0 && y == 1663);
+    rb_pointer_panel_move(&x, &y, 4, -4, 1, 2496, 1664);
+    CHECK(x == 4 && y == 1659);
+}
+
 static void test_native_mouse(void)
 {
     CHECK_EQ(rb_mouse_dpi(NULL), 1000);
@@ -494,6 +508,7 @@ static void test_win98_usb_tablet_routing(void)
 
 int main(void)
 {
+    test_panel_speed();
     test_native_mouse();
     test_absolute_to_relative();
     test_osx_reports();

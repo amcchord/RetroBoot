@@ -215,12 +215,14 @@ def bevels(id: str, items: list[tuple], value: str | None) -> dict:
 
 
 def slider(id: str, label: str, value: float, lo: float = 0, hi: float = 100, step: float = 1,
-           icons: tuple[str, str] | None = None, disabled: bool = False) -> dict:
-    """Sound's Main Volume: a label, the end icons and the track; each move is a ui_change."""
+           icons: tuple[str, str] | None = None, disabled: bool = False, *, unit: str | None = None) -> dict:
+    """A slider with optional end icons and a numeric readout when a unit is given."""
     d: dict[str, Any] = {"type": "slider", "id": id, "label": label, "value": value, "min": lo, "max": hi,
                          "step": step}
     if icons:
         d["icons"] = list(icons)
+    if unit is not None:
+        d["unit"] = unit
     if disabled:
         d["disabled"] = True
     return d
