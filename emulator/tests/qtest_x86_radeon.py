@@ -740,7 +740,8 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
         front = 0x400000
         pitch = (width + 63) & ~63
         # Exercise the large pixel buffer with software GL as well as KVM.
-        allocated = 512 if kvm or (width == 2560 and unused_rows == 7) else 64
+        large = kvm or (width, unused_rows) in ((2560, 7), (2160, 2))
+        allocated = 512 if large else 64
         assert 0 <= unused_rows < 8
         height = allocated - unused_rows
         back = front + pitch * allocated * 4
@@ -797,13 +798,18 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
             if unused_rows:
                 card.word(gap, guard)
                 card.word(card.BAR0 + back - 4, guard)
+            padding = ()
             if width < pitch:
-                card.word(row + 4 * width, guard)
+                # First and last bytes of padding in separate rows. A
+                # contiguous copy from a packed read would overwrite them.
+                padding = (row + 4 * width, gap - 4)
+                for address in padding:
+                    card.word(address, guard)
             for index, value in enumerate((0xff33cc77, 0xff667799, color), 1):
                 card.set_tex_argb(index, value)
                 card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(index)]) +
                              card.pkt3_draw_immd(1 << 7, 4, tri))
-                if index == 3 and pitch == width:
+                if index == 3:
                     # The same submission copies the third frame, then
                     # repaints its source. A batch over 384 vertices
                     # forces a draw before the synchronization below.
@@ -814,7 +820,7 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
                     card.reg(0x1434, 0)
                     card.reg(0x1438, 0)
                     card.reg(0x143c, (height << 16) | width)
-                if index == 1 and width == pitch:
+                if index == 1:
                     # Paused guest. No next swap or virtual vblank will
                     # publish this frame. Only the display poll can.
                     shot = Path(path) / 'wide.ppm'
@@ -846,16 +852,15 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
                 packet(card, 0x26, [0x11111111])
                 stats = card.stats()
                 assert stats['gl_presents'] == index, card.stats_raw()
-                expected_direct = index if pitch == width else 0
-                assert stats['direct_presents'] == expected_direct, card.stats_raw()
+                assert stats['direct_presents'] == index, card.stats_raw()
                 actual = card.rword(right)
                 assert actual == value, (kvm, width, index, hex(actual), hex(value))
-                if index == 3 and pitch == width:
+                if index == 3:
                     card.rreg(0x0e40)
                     assert card.rword(card.BAR0 + back + 8192 + 4 * 2047) == 0xff33cc77
                 assert card.rword(row + 4 * (width // 2 - 1)) == 0
-                if width < pitch:
-                    assert card.rword(row + 4 * width) == guard
+                for address in padding:
+                    assert card.rword(address) == guard
                 if unused_rows:
                     assert card.rword(gap) == guard
                     assert card.rword(card.BAR0 + back - 4) == guard
@@ -876,7 +881,7 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
             packet(card, 0x26, [0x11111111])
             stats = card.stats()
             assert stats['gl_presents'] == 4, card.stats_raw()
-            assert stats['direct_presents'] == (4 if pitch == width else 0), card.stats_raw()
+            assert stats['direct_presents'] == 4, card.stats_raw()
             assert card.rword(row + 4) == guard and card.rword(row + 8) == guard
             assert card.rword(row + 12) == 0
             assert card.rword(right) == edit
@@ -885,10 +890,10 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
             assert 0 <= overlap <= persistent <= stats['direct_presents'], card.stats_raw()
             if pitch * height * 4 < 1024 * 1024 or expect_readback == 'fallback':
                 assert persistent == 0, card.stats_raw()
-            elif expect_readback == 'persistent' and pitch == width:
+            elif expect_readback == 'persistent':
                 # Four copies to the same scanout must reuse the two slots.
                 assert persistent == 4, card.stats_raw()
-            if width == pitch:
+            if expect_readback:
                 print(f'RV100 {width}x{height} persistent reads {persistent}, '
                       f'overlapped draws on {overlap}')
         finally:
@@ -1038,21 +1043,22 @@ if __name__ == '__main__':
     parser.add_argument('--kvm-flips', action='store_true',
                         help='also check real CPU writes during packed flips on a KVM host')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
-                        help='require the selected readback path for large packed surfaces')
+                        help='require the selected readback path for large wide surfaces')
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
     for width in (2160, 2304, 2560):
         check_wide_target(args.qemu, args.support, width)
-    check_wide_target(args.qemu, args.support, 2160, unused_rows=2)
+    check_wide_target(args.qemu, args.support, 2160, unused_rows=2,
+                      expect_readback=args.expect_wide_readback)
     check_wide_target(args.qemu, args.support, 2560, unused_rows=7,
                       expect_readback=args.expect_wide_readback)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
-        for unused in (0, 2):
-            check_wide_target(args.qemu, args.support, 2560, kvm=True, unused_rows=unused,
+        for width, unused in ((2560, 0), (2560, 2), (2160, 2)):
+            check_wide_target(args.qemu, args.support, width, kvm=True, unused_rows=unused,
                               expect_readback=args.expect_wide_readback)
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)

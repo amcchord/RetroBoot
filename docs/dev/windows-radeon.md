@@ -734,11 +734,18 @@ right edge of a wide display during a copy. The test checks that the
 write survives completion and the next presentation replaces it.
 
 For a full RV100 copy from a compact 2048-column back buffer to a
-tightly packed 32-bit display wider than 2048, the emulator can read
-the back buffer directly into the pending frame. It uses the display
-pitch for the result and skips the intermediate OpenGL blit. The
+32-bit display wider than 2048, the emulator can read the back buffer
+directly into the pending frame. It packs visible pixels together
+regardless of the guest stride and skips the intermediate GL blit. The
 destination has no current OpenGL copy. A later draw that needs the
 previous pixels must wait for the transfer and reload them from VRAM.
+
+At 2160 × 1350 the display has 8640 visible bytes per row at a stride
+of 8704 bytes. The GPU produces 8640 bytes per row. The device compares
+and merges these bytes with the guest snapshot one row at a time and
+leaves the remaining 64 bytes untouched. Whole-frame reuse still requires
+a tightly packed display. The full guest span remains in use for address
+checks, dirty tracking and trapping CPU writes.
 
 Compare changes in `direct_presents` with `gl_presents` over the same
 interval. The first counts submissions that skipped the blit. Both
@@ -759,7 +766,7 @@ the renderer can keep two coherent pack buffers mapped for direct
 transfers of at least 1 MiB. It issues the read before the next draw
 and waits for a fence before publishing the pixels. The device copies
 them straight into guest VRAM. When the dirty log confirms the last
-frame is unchanged, the device can keep that mapping as the reference
+tightly packed frame is unchanged, the device can keep that mapping as the reference
 for merging any CPU writes during the next read. It releases the slot
 after the merge or when it discards that surface.
 
@@ -773,8 +780,8 @@ renderer finishes the original read and disables this path.
 renderer before the fence signaled. This measures queue timing. It
 cannot establish that the GPU executed both operations at once.
 On Mesa with the extension, run the device tests with
-`--expect-wide-readback persistent` to require all four large packed
-copies to use the mappings. Repeat with the environment variable
+`--expect-wide-readback persistent` to require four mapped copies
+on each large target, including 2160 columns with row padding. Repeat with the environment variable
 `MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
 `--expect-wide-readback fallback` to require both counters to be zero.
 The tests check a redraw submitted with the copy, the previous image

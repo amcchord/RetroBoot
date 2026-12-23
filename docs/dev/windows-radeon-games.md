@@ -859,6 +859,37 @@ The strict check rejected q3dm7. Both other maps passed. This run
 averaged 60.047 visible changes/s. It cannot establish uninterrupted
 60 FPS on unprepared maps or on other machines.
 
+#### Padded rows at 2160 × 1350
+
+This mode uses 2176 pixels of storage per row. Read the 2160 visible
+pixels directly and preserve the other 16 on the guest side. We tested
+the same Windows 98 SE Local Play image and 1080p outputs with and
+without the [padded copy](windows-radeon.md#ring-and-game-checks).
+We moved, turned and fired for about 107.7 seconds per map. Stripe,
+Visor and Daemia joined about 20, 56 and 92 seconds into each interval.
+The six appearances were loaded at map startup. The X1 used the same
+900 MHz GPU minimum on AC in both runs.
+
+| PC | Map | Guest updates/s before → after | Missed refreshes before → after | Changed / flips after | Longest gap after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| X1 | q3dm7 | 55.52 → 83.47 | 488 → 0 | 6465 / 6467 | 33.32 ms |
+| X1 | q3tourney2 | 58.22 → 88.58 | 198 → 0 | 6384 / 6467 | 699.43 ms |
+| SER9 | q3dm7 | 103.40 → 124.90 | 0 → 0 | 6461 / 6461 | 16.68 ms |
+| SER9 | q3tourney2 | 103.87 → 124.85 | 0 → 0 | 6463 / 6463 | 16.68 ms |
+
+All four runs with the change used direct reads for every game update.
+The X1 still repeated 85 samples with new guest updates. The server
+logged the local player's death in the same second as the third bot
+arrival on q3tourney2. The display samples alone cannot identify a
+scoreboard. Keep the full interval, including the hold.
+
+Compare game time with host time as well. The first and third join
+commands were about 71.8 seconds apart. The server logged 58 and 55
+seconds between those arrivals on the X1 with the change, and 71 and
+72 seconds on the SER9. The server's clock reports whole seconds and
+includes any difference in join delays. Test timing separately before
+claiming real-time gameplay on the X1.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
