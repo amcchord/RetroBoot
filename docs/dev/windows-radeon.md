@@ -712,21 +712,30 @@ The test pauses the guest after the copy and checks the rightmost
 pixel on the display before any further guest command or vblank.
 
 On hosts with [GL_EXT_buffer_storage](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_buffer_storage.txt),
-the renderer can keep one coherent pack buffer mapped for direct
+the renderer can keep two coherent pack buffers mapped for direct
 transfers of at least 1 MiB. It issues the read before the next draw
-and waits for a fence before reading the pixels on the CPU. A second
-read or a synchronous command drains the transfer. If setup fails,
-the ordinary pack buffer remains available. If the wait fails after a
-redraw, the renderer finishes the original read and disables this path.
+and waits for a fence before publishing the pixels. The device copies
+them straight into guest VRAM. When the dirty log confirms the last
+frame is unchanged, the device can keep that mapping as the reference
+for merging any CPU writes during the next read. It releases the slot
+after the merge or when it discards that surface.
+
+There is only one outstanding transfer. A second read or a synchronous
+command drains it. If both slots are held or setup fails, the ordinary
+pack buffer remains available. If the wait fails after a redraw, the
+renderer finishes the original read and disables this path.
 
 `persistent_reads` counts completed reads using the mapping.
 `overlapped_reads` counts those for which a later draw reached the
 renderer before the fence signaled. This measures queue timing. It
 cannot establish that the GPU executed both operations at once.
-Run the wide device tests again with
-`MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` on Mesa. Both
-counters should then be zero. The tests check a redraw submitted
-with the copy, the previous image on the front buffer and a CPU edit.
+On Mesa with the extension, run the device tests with
+`--expect-wide-readback persistent` to require all four large packed
+copies to use the mappings. Repeat with the environment variable
+`MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
+`--expect-wide-readback fallback` to require both counters to be zero.
+The tests check a redraw submitted with the copy, the previous image
+on the front buffer and a CPU edit.
 
 Test the guest as well. Start a Quake III bot match at
 1024 × 768, quit to the desktop, open Start, then run the game again

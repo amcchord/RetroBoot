@@ -733,7 +733,8 @@ def store_program(directory, address, value):
     return str(path)
 
 
-def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
+def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
+                      expect_readback=None):
     """Win9x can submit a 2048-column viewport for a wider front buffer."""
     with TemporaryDirectory() as path:
         front = 0x400000
@@ -882,8 +883,11 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
             persistent = stats['persistent_reads']
             overlap = stats['overlapped_reads']
             assert 0 <= overlap <= persistent <= stats['direct_presents'], card.stats_raw()
-            if pitch * height * 4 < 1024 * 1024:
+            if pitch * height * 4 < 1024 * 1024 or expect_readback == 'fallback':
                 assert persistent == 0, card.stats_raw()
+            elif expect_readback == 'persistent' and pitch == width:
+                # Four copies to the same scanout must reuse the two slots.
+                assert persistent == 4, card.stats_raw()
             if width == pitch:
                 print(f'RV100 {width}x{height} persistent reads {persistent}, '
                       f'overlapped draws on {overlap}')
@@ -1033,6 +1037,8 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     parser.add_argument('--kvm-flips', action='store_true',
                         help='also check real CPU writes during packed flips on a KVM host')
+    parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
+                        help='require the selected readback path for large packed surfaces')
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
@@ -1040,12 +1046,14 @@ if __name__ == '__main__':
     for width in (2160, 2304, 2560):
         check_wide_target(args.qemu, args.support, width)
     check_wide_target(args.qemu, args.support, 2160, unused_rows=2)
-    check_wide_target(args.qemu, args.support, 2560, unused_rows=7)
+    check_wide_target(args.qemu, args.support, 2560, unused_rows=7,
+                      expect_readback=args.expect_wide_readback)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
-        check_wide_target(args.qemu, args.support, 2560, kvm=True)
-        check_wide_target(args.qemu, args.support, 2560, kvm=True, unused_rows=2)
+        for unused in (0, 2):
+            check_wide_target(args.qemu, args.support, 2560, kvm=True, unused_rows=unused,
+                              expect_readback=args.expect_wide_readback)
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
     for variant in ('rv100', 'r100'):
