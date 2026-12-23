@@ -94,8 +94,8 @@ rb_live_rootfs()
 	fi
 }
 
-# Bind storage only to the physical USB disk containing this ISO. Never
-# search for data by label (the computer may already run RetroBoot).
+# Bind storage to the USB disk that supplied the ISO. Never look for a
+# filesystem by label, including when an internal installation is present.
 rb_usb_storage()
 {
 	disk=$(cat "$rb_live_dir/medium-device")
@@ -105,33 +105,55 @@ rb_usb_storage()
 	[ -r "$sys/diskseq" ] || return
 	cat "$sys/diskseq" > "$rb_live_dir/usb-diskseq"
 	printf '%s\n' "$marker" > "$rb_live_dir/iso-marker"
-	case " $(cat /proc/cmdline) " in *" rb.setup=1 "*) return ;; esac
 	[ -b "${disk}4" ] && grep -qx 'PARTNAME=RBUSB' "$sys/${disk##*/}4/uevent" || return
-	target="${rootmnt}/var/lib/retroboot"
+	target="$rb_live_dir/storage"
 	modprobe -q xfs || true
 	mkdir -p "$target"
 	mount -t xfs -o ro,norecovery,nosuid,nodev "${disk}4" "$target" || return
-	start=no
-	if [ -f "$target/.rb-start" ] && [ ! -L "$target/.rb-start" ] &&
-	   [ -f "$target/.rb-usb" ] && [ ! -L "$target/.rb-usb" ] &&
-	   grep -Fxq "$marker" "$target/.rb-usb"; then
-		start=yes
+	if [ ! -f "$target/.rb-start" ] || [ -L "$target/.rb-start" ] ||
+	   [ -L "$target/.rb-usb" ] || ! grep -Fxq "$marker" "$target/.rb-usb"; then
+		umount "$target" || rb_panic "USB storage is busy"
+		return
 	fi
+	# An explicit boot menu selection always wins. On EFI keyboards the
+	# firmware can consume Shift. Listen again after the HID drivers load.
+	case " $(cat /proc/cmdline) " in
+		*" rb.setup=1 "*) setup=yes ;;
+		*" retroboot.trial=1 "*) setup=no ;;
+		*) setup=no
+		   if [ -d /sys/firmware/efi ] && [ -x /bin/rb-usb-shift ]; then
+			for driver in usbhid hid_generic atkbd evdev; do modprobe -q "$driver" || true; done
+			/bin/rb-usb-shift && setup=yes
+		   fi ;;
+	esac
 	umount "$target" || rb_panic "USB storage is busy"
-	[ "$start" = yes ] || return
-	mount -t xfs -o noatime,nosuid,nodev "${disk}4" "$target" || return
-	touch "$rb_live_dir/portable"
-	if [ -f "$target/.rb-machine-id" ] && grep -Eq '^[0-9a-f]{32}$' "$target/.rb-machine-id"; then
-		cat "$target/.rb-machine-id" > "${rootmnt}/etc/machine-id"
+	if [ "$setup" = yes ] && [ -z "$usb_slot" ]; then
+		rb_note "stage USB installer requested"
+		return
 	fi
-	rb_note "stage portable-usb"
+	if [ "$setup" = yes ]; then
+		mount -t xfs -o ro,norecovery,nosuid,nodev "${disk}4" "$target" || return
+		touch "$rb_live_dir/usb-setup"
+	else
+		mount -t xfs -o noatime,nosuid,nodev "${disk}4" "$target" || return
+		touch "$rb_live_dir/portable"
+	fi
+	if [ -n "$usb_slot" ]; then
+		slot_dir="$target/.rb-system/$marker/$usb_slot"
+		[ -f "$slot_dir/ready" ] && [ -f "$slot_dir/root.sqfs" ] || rb_panic "USB system is missing"
+		rootimg="$slot_dir/root.sqfs"
+		echo "$usb_slot" >"$rb_live_dir/usb-slot"
+	fi
+	rb_note "stage portable-usb $usb_slot $setup"
 }
 
 mountroot()
 {
 	marker=
+	usb_slot=
 	for arg in $(cat /proc/cmdline); do
 		case "$arg" in
+			rb.usb=[ab]) usb_slot="${arg#rb.usb=}" ;;
 			rb.live=*) marker="${arg#rb.live=}" ;;
 		esac
 	done
@@ -158,6 +180,10 @@ mountroot()
 
 	rootimg=$(rb_live_rootfs "$rb_live_dir/medium")
 	[ -n "$rootimg" ] || rb_panic "no root squashfs for $(uname -m 2>/dev/null) on the medium"
+	rb_usb_storage || true
+	if [ -n "$usb_slot" ] && [ ! -f "$rb_live_dir/usb-slot" ]; then
+		rb_panic "Cannot find the matching USB update"
+	fi
 	mount -t squashfs -o ro,loop "$rootimg" "$rb_live_dir/rootfs" ||
 		rb_panic "cannot mount root squashfs"
 	rb_note "stage squashfs-mounted"
@@ -179,7 +205,14 @@ mountroot()
 		chmod 0644 "${rootmnt}/etc/machine-id" 2>/dev/null || true
 	fi
 	rm -f "${rootmnt}/var/lib/dbus/machine-id" 2>/dev/null || true
-	rb_usb_storage || true
+	if [ -f "$rb_live_dir/portable" ]; then
+		target="${rootmnt}/var/lib/retroboot"
+		mkdir -p "$target"
+		mount -o move "$rb_live_dir/storage" "$target" || rb_panic "Cannot attach USB data"
+		if [ -f "$target/.rb-machine-id" ] && grep -Eq '^[0-9a-f]{32}$' "$target/.rb-machine-id"; then
+			cat "$target/.rb-machine-id" > "${rootmnt}/etc/machine-id"
+		fi
+	fi
 	rb_note "stage root-mounted"
 	echo "RBMARK live-root-mounted" > /dev/ttyS0 2>/dev/null || true
 }

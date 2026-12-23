@@ -1489,8 +1489,8 @@ class Done(IScreen):
                             "You can also set up Run from USB.",
                             ui.buttons(ui.btn("shutdown", "Shut Down"), ui.btn("restart", "Restart", default=True)))
         if mode == "portable":
-            detail = ("Leave the stick connected. Choose Restart and boot from this USB stick. "
-                      "Shut down before removing it.")
+            detail = ("Leave this USB stick connected and choose Restart. To open the installer again, "
+                      "hold Shift when the checkerboard appears. Shut down before removing the stick.")
         elif self.panel.board == "rpi":
             detail, button, extra = self.pi_finish()
         if installed and self.panel.board != "rpi":

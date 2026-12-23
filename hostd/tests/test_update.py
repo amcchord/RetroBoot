@@ -1785,3 +1785,66 @@ class CleanUpdateTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PortableUpdateTests(unittest.TestCase):
+    def setUp(self):
+        from retroboot.update import portable
+        td, root = helpers.scratch()
+        self.addCleanup(td.cleanup)
+        self.root = root
+        self.base = root / "usb/.rb-system/test"
+        self.ops = FakeOps()
+        self.current = {"version": "0.2.0"}
+        self.writer = portable.PortableWriter(self.base, "a", self.current, self.ops, root / "mnt")
+        new = make_root(root / "new")
+        for item in ("boot/initrd.img", "boot/microcode.cpio", "usr/lib/retroboot/bin/rb-usb-shift"):
+            (new / item).parent.mkdir(exist_ok=True)
+            (new / item).write_text(item)
+        key, pem, kid = keypair()
+        (root / "keys").mkdir()
+        (root / "keys/dev.pub").write_bytes(pem)
+        self.bundle = B.Bundle(make_bundle(root / "update.rbu", new, key, kid))
+        self.bundle.verify(B.trusted_keys(root / "keys"))
+
+    def write(self, **kwargs):
+        return self.writer.write(self.bundle, lambda *_: None, **kwargs)
+
+    def test_signed_usb_update_and_second_slot(self):
+        result = self.write()
+        self.assertEqual(result["slot"], "b")
+        self.assertEqual(self.writer.slot_release("a"), self.current)
+        self.assertEqual(self.writer.slot_release("b", boot_entries=result["boot_entries"])["version"], "0.3.0")
+        self.assertEqual(slotenv.read_env(self.base, "slots.env")[0]["rb_active"], "a")
+        self.assertFalse(any(op[0] in ("mkfs", "mount") for op in self.ops.calls))
+        slotenv.update_env(self.base, "slots.env", rb_active="b")
+        self.writer.current = "b"
+        self.assertEqual(self.write()["slot"], "a")
+        self.assertEqual(self.writer.slot_release("b", boot_entries=result["boot_entries"])["version"], "0.3.0")
+
+    def test_reject_clean_wrong_slot_and_changed_files(self):
+        with self.assertRaises(WriteError):
+            self.write(clean=True)
+        result = self.write()
+        (self.base / "b/initrd.img").write_bytes(b"changed")
+        self.assertFalse(self.writer.slot_release("b", boot_entries=result["boot_entries"]))
+        slotenv.update_env(self.base, "slots.env", rb_next="b", rb_tries="1")
+        with self.assertRaises(WriteError):
+            self.write()
+
+    def test_interruption_keeps_active_and_previous(self):
+        self.write()
+        with patch.object(self.ops, "mount_squashfs", side_effect=OSError), self.assertRaises(OSError):
+            self.write()
+        self.assertEqual(self.writer.slot_release("a"), self.current)
+        self.assertEqual(self.writer.slot_release("b")["version"], "0.3.0")
+        self.assertFalse(list(self.base.glob(".writing-*")))
+
+    def test_wrong_disk_rejected_before_writing(self):
+        from retroboot.update import portable
+        (self.root / "iso-marker").write_text(".retroboot-installer-test")
+        for device in ("/dev/nvme0n1", "/dev/sda4", "/dev/sda"):
+            (self.root / "medium-device").write_text(device)
+            with self.assertRaises((ValueError, OSError)):
+                portable.storage(self.root, self.root)
+        self.assertFalse(self.base.exists())

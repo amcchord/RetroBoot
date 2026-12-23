@@ -96,6 +96,8 @@ def committed_gemini(initrd_state: dict, slot: str, sysfs: str = "/sys") -> bool
 
 
 def _is_committed(mode: str, esp: str, initrd_state: dict, slot: str, sysfs: str) -> bool:
+    if mode == "usb":
+        return False  # Only the health flag applies. No internal EFI partition.
     if mode == "gemini":
         return committed_gemini(initrd_state, slot, sysfs=sysfs)
     return committed(esp, slot)
@@ -140,6 +142,8 @@ def main(argv) -> int:
             return 0
         slot = cmd.get("retroboot.slot")
 
+    if cmd.get("rb.usb") in slotenv.SLOTS:
+        eff_mode = "usb"
     record("slot_guard_armed", slot=slot, mode=eff_mode, deadline_s=deadline, uptime_s=round(boottime(), 1))
     flag = slotenv.health_flag(run_dir)
     n = 0

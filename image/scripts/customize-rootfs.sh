@@ -443,6 +443,9 @@ for m in $kmods; do
   [ "$board" = rpi ] && grep -q "/${m//-/[-_]}\.ko\$" "$root/lib/modules/$kver/modules.builtin" 2>/dev/null && continue
   die "kernel module $m missing"
 done
+if [ "$board" = x86 ]; then
+  cc -Os -static -s -o "$root/usr/lib/retroboot/bin/rb-usb-shift" "$IMAGE_SRC/scripts/usb-shift.c"
+fi
 in_root update-initramfs -c -k "$kver" >/dev/null 2>"$root/../initramfs-$flavor.log" ||
   in_root update-initramfs -u -k "$kver" >/dev/null 2>>"$root/../initramfs-$flavor.log" ||
   { cat "$root/../initramfs-$flavor.log" >&2; die "update-initramfs failed"; }

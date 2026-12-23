@@ -107,6 +107,8 @@ class SoftwareUpdate(Screen):
             items.append(ui.text(p["reason"] or "Software Update isn't available."))
             items.append(ui.buttons(ui.btn("cancel", "Done", default=True)))
             return ui.window(self.doc_id, "Software Update", items, width=500)
+        if p.get("portable"):
+            items.append(ui.text("Keep this USB stick connected while updating.", "small"))
         job = self._job()
         last = p.get("last_result") or {}
         st = p.get("staged") or {}
@@ -136,7 +138,8 @@ class SoftwareUpdate(Screen):
                 _ERASE_WARNING if clean_mode else
                 f"{_guest_noun(self.app)} shuts down first. Your machines, documents and settings are kept.",
                 "small"))
-            items.append(ui.checkbox("clean", _CLEAN_LABEL, clean_mode))
+            if not p.get("portable"):
+                items.append(ui.checkbox("clean", _CLEAN_LABEL, clean_mode))
             discard = ui.btn("discard", "Don't Install", align="left")
             if clean_mode:
                 label = "Try Clean Update Again" if again else "Restart for Clean Update"
@@ -151,12 +154,14 @@ class SoftwareUpdate(Screen):
                 items.append(ui.text(_short(found["notes"], 300), "small"))
             items.append(ui.text(f"You can use {_guest_noun(self.app)} during the download "
                                  f"({ui.human_bytes(found.get('bytes'))}). RetroBoot then asks to restart.", "small"))
-            items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
+            if not p.get("portable"):
+                items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
             action = ui.btn("download", "Download Clean Update" if self.clean else "Download and Install", default=True)
         elif usb:
             b = usb[0]
             items.append(ui.text(f"RetroBoot {b['label']} is on {b.get('disk', 'a USB disk')}.", "emphasis"))
-            items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
+            if not p.get("portable"):
+                items.append(ui.checkbox("clean", _CLEAN_LABEL, self.clean))
             action = ui.btn("usb", "Clean Install from USB" if self.clean else "Install from USB Disk", default=True)
         elif p.get("url"):
             failed = self.check is not None and self.check.state == "failed"
@@ -170,7 +175,7 @@ class SoftwareUpdate(Screen):
             else:
                 items.append(ui.text("RetroBoot hasn't checked for updates yet.", "emphasis"))
             action = ui.btn("check", "Check Again" if check.get("at") or failed else "Check for Updates")
-            if not failed and latest:
+            if not failed and latest and not p.get("portable"):
                 items.append(ui.sep())
                 items.append(ui.text(_ERASE_WARNING, "small"))
                 items.append(ui.buttons(ui.btn("clean-reinstall", f"Clean Update ({latest['version']})…")))

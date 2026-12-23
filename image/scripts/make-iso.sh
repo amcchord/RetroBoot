@@ -52,7 +52,7 @@ mkdir -p "$tree/live" "$tree/boot/grub/fonts" "$tree/boot/grub/retroboot" "$tree
 touch "$tree/$marker"
 
 log "squashfs: root filesystem"
-mksquashfs "$root" "$tree/live/rootfs.squashfs" -comp zstd -Xcompression-level 15 -b 1M -noappend -xattrs -quiet -no-progress
+mksquashfs "$root" "$tree/live/rootfs.squashfs" -comp zstd -Xcompression-level 16 -b 1M -noappend -xattrs -quiet -no-progress
 cp -L "$root/boot/vmlinuz" "$tree/live/vmlinuz"
 cp -L "$root/boot/initrd.img" "$tree/live/initrd.img"
 cp "$root/boot/microcode.cpio" "$tree/live/microcode.cpio"   # early microcode, its own initrd
@@ -67,7 +67,7 @@ if [ ${#machines[@]} -gt 0 ]; then
   first_style=$(PYTHONPATH="$root/usr/lib/retroboot/hostd" python3 -c \
     'import sys; from pathlib import Path; from retroboot.startup import machine_directory_style; print(machine_directory_style(Path(sys.argv[1])))' \
     "$stage/usr/lib/retroboot/installer/embedded/machines/${machines[1]}")
-  mksquashfs "$stage" "$tree/live/embedded.squashfs" -comp zstd -Xcompression-level 15 -b 1M -noappend -quiet -no-progress
+  mksquashfs "$stage" "$tree/live/embedded.squashfs" -comp zstd -Xcompression-level 16 -b 1M -noappend -quiet -no-progress
   rm -rf "$stage"; stage=
 fi
 
@@ -127,6 +127,21 @@ sed -e "s|@CMDLINE@|$cmdline|" -e "s|@MARKER@|$marker|" -e "s|@STARTUP_INITRD@|$
   -e "s|@STARTUP_STYLE@|$startup_style|" \
   -e "s|@LIVE@|/live|g" -e "s|@MEDIUM_ARGS@||g" \
   "$IMAGE_SRC/grub/grub-iso.cfg.in" > "$tree/boot/grub/grub.cfg"
+# Only PC ISOs have the same-stick storage layout. Leave the universal
+# PC/Pi template and the read-only ISO recovery entries independent of it.
+python3 - "$tree/boot/grub/grub.cfg" "$IMAGE_SRC/grub/portable.cfg.in" "$marker" "$startup_initrd" <<'PYBOOT'
+import sys
+from pathlib import Path
+cfg, template, marker, splash = sys.argv[1:]
+p = Path(cfg)
+text = p.read_text()
+start = text.index('menuentry "Start RetroBoot"')
+end = text.index('# retroboot.diag=', start)
+entry = text[start:end]
+portable = Path(template).read_text().replace('@MARKER@', marker).replace('@STARTUP_INITRD@', splash)
+text = text[:start] + portable.replace('@ORIGINAL@', entry[entry.index('{')+1:entry.rindex('}')].strip()) + text[end:]
+p.write_text(text)
+PYBOOT
 sed "s|@MARKER@|$marker|" "$IMAGE_SRC/grub/embed-iso.cfg.in" > "$tree/embed.cfg"
 cp "$boot/esp/grub/fonts/blank.pf2" "$tree/boot/grub/fonts/"
 # The startup options' font (hold Shift at power-on): RetroBoot System at 2x, from
@@ -139,7 +154,7 @@ else
 fi
 cp "$boot/esp/grub/retroboot/checker-default"*.png "$tree/boot/grub/retroboot/"
 
-mods="part_gpt part_msdos fat iso9660 ext2 normal configfile linux search search_fs_file search_fs_uuid search_label regexp test echo loadenv gfxterm gfxterm_background png font video halt reboot keystatus"
+mods="part_gpt part_msdos fat iso9660 ext2 xfs normal configfile linux search search_fs_file search_fs_uuid search_label regexp test echo loadenv gfxterm gfxterm_background png font video halt reboot keystatus"
 "$grub/pc/bin/grub-mkimage" -d "$grub/efi/lib/grub/x86_64-efi" -O x86_64-efi -p /boot/grub -c "$tree/embed.cfg" \
   -o "$tree/EFI/BOOT/BOOTX64.EFI" $mods efi_gop efi_uga
 "$grub/pc/bin/grub-mkimage" -d "$grub/efi32/lib/grub/i386-efi" -O i386-efi -p /boot/grub -c "$tree/embed.cfg" \

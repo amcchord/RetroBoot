@@ -1,0 +1,35 @@
+# Look only beside the ISO that loaded this configuration. The directory
+# name includes its build marker. Never search other disks for update files.
+menuentry "Start RetroBoot" --id installer {
+    set rb_active=a
+    set rb_next=
+    set rb_tries=0
+    set rb_slot=a
+    set rb_args=
+    if regexp --set=1:rb_disk '^(hd[0-9]+)(,.*)?$' "$root"; then
+        set rb_base="(${rb_disk},gpt4)/.rb-system/@MARKER@"
+        set rb_env="$rb_base/slots.env"
+        if [ -f "$rb_env" -a -f "(${rb_disk},gpt4)/.rb-start" ]; then
+            load_env -f "$rb_env" rb_active rb_next rb_tries
+            if [ "$rb_active" = b ]; then set rb_slot=b; fi
+            if [ "$rb_next" = a -o "$rb_next" = b ]; then
+                if [ "$rb_tries" = 1 ]; then
+                    set rb_tries=0
+                    if save_env -f "$rb_env" rb_tries; then
+                        set rb_slot="$rb_next"
+                        set rb_args="retroboot.trial=1 panic=10"
+                    fi
+                fi
+            fi
+            set rb_path="$rb_base/$rb_slot"
+            if [ -f "$rb_path/ready" -a -f "$rb_path/root.sqfs" -a -f "$rb_path/vmlinuz" -a -f "$rb_path/initrd.img" -a -f "$rb_path/microcode.cpio" ]; then
+                if linux "$rb_path/vmlinuz" boot=retroboot-live rb.live=@MARKER@ fstab=no retroboot.mode=installer $rb_cmdline retroboot.slot=$rb_slot rb.usb=$rb_slot $rb_args; then
+                    if initrd "$rb_path/microcode.cpio" "$rb_path/initrd.img"@STARTUP_INITRD@; then
+                        boot
+                    fi
+                fi
+            fi
+        fi
+    fi
+    @ORIGINAL@
+}

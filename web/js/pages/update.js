@@ -185,7 +185,7 @@ function stagedBlock(info, savingMode, onToggleClean) {
     isClean
       ? notice({ level: 'warning', title: 'Clean Update selected', message: cleanWarning })
       : h('p', { class: 'muted small' }, `Any running system shuts down before the restart. All machines, files and settings are kept.`),
-    h(
+    !info.portable && h(
       'label',
       { class: 'check' },
       h('input', { type: 'checkbox', checked: isClean, disabled: savingMode || !!job, onchange: (e) => onToggleClean(e.target.checked) }),
@@ -349,8 +349,8 @@ export function render() {
       uploading
         ? [h('p', null, formatTransferText(`Uploading ${uploading.name}…`, uploading)), progressBar(uploading.fraction, 'Uploading the update')]
         : [
-            h('p', null, 'Choose a RetroBoot update file (.rbu) on this device. RetroBoot checks its signature. A Clean Update can reinstall the same version.'),
-            h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: uploadClean, disabled: busy, onchange: (e) => { uploadClean = e.target.checked; paint(); } }), h('span', null, cleanLabel)),
+            h('p', null, info.portable ? 'Choose a signed RetroBoot update file (.rbu). Keep this USB stick connected.' : 'Choose a RetroBoot update file (.rbu) on this device. RetroBoot checks its signature. A Clean Update can reinstall the same version.'),
+            !info.portable && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: uploadClean, disabled: busy, onchange: (e) => { uploadClean = e.target.checked; paint(); } }), h('span', null, cleanLabel)),
             uploadClean ? h('p', { class: 'muted small' }, cleanWarning) : null,
             h('div', { class: 'row-actions' }, button('Choose Update File…', { icon: 'download', onClick: () => fileInput.click(), disabled: busy })),
           ],
@@ -358,8 +358,8 @@ export function render() {
     patch('usb', usbEl, JSON.stringify([info.usb, busy]), () => {
       const list = info.usb || [];
       return [
-        list.length ? h('ul', { class: 'change-list' }, ...list.map((b) => h('li', null, h('strong', null, `RetroBoot ${b.label}`), ` on ${b.disk} (${formatBytes(b.bytes)}) `, button('Install', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id }), disabled: busy }), ' ', button('Clean Update', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id, clean: true }), disabled: busy })))) : h('p', { class: 'muted' }, `No update files found. Copy a .rbu file to a USB disk and connect it to ${hw().the}.`),
-        list.length ? h('p', { class: 'muted small' }, cleanWarning) : null,
+        list.length ? h('ul', { class: 'change-list' }, ...list.map((b) => h('li', null, h('strong', null, `RetroBoot ${b.label}`), ` on ${b.disk} (${formatBytes(b.bytes)}) `, button('Install', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id }), disabled: busy }), ' ', !info.portable && button('Clean Update', { className: 'btn-small', onClick: () => installFrom({ source: 'usb', id: b.id, clean: true }), disabled: busy })))) : h('p', { class: 'muted' }, `No update files found. Copy a .rbu file to a USB disk and connect it to ${hw().the}.`),
+        list.length && !info.portable ? h('p', { class: 'muted small' }, cleanWarning) : null,
         h('div', { class: 'row-actions' }, button('Look Again', { icon: 'refresh', onClick: lookUsb, disabled: busy })),
       ];
     });
@@ -370,14 +370,14 @@ export function render() {
       return [
         found ? h('p', null, h('strong', null, `RetroBoot ${found.label} is available`), ` (${formatBytes(found.bytes)}).`) : h('p', null, info.check ? `RetroBoot is up to date (checked ${fmtDateTime(info.check.at)}).` : 'Not checked yet.'),
         found && found.notes ? h('p', { class: 'muted' }, found.notes) : null,
-        found || latest ? h('p', { class: 'muted small' }, cleanWarning) : null,
+        info.portable ? h('p', { class: 'muted small' }, 'Updates stay on this USB stick. Keep it connected.') : found || latest ? h('p', { class: 'muted small' }, cleanWarning) : null,
         h(
           'div',
           { class: 'row-actions' },
           button('Check for Updates', { icon: 'refresh', onClick: check, disabled: busy }),
           found ? button('Download and Install', { variant: 'default', icon: 'download', onClick: () => installFrom({ source: 'server' }), disabled: busy }) : null,
-          found ? button('Clean Update', { icon: 'download', onClick: () => installFrom({ source: 'server', clean: true }), disabled: busy }) : null,
-          !found && latest ? button(`Clean Update (${latest.version})`, { icon: 'download', onClick: () => installFrom({ source: 'server', clean: true }), disabled: busy }) : null,
+          found && !info.portable ? button('Clean Update', { icon: 'download', onClick: () => installFrom({ source: 'server', clean: true }), disabled: busy }) : null,
+          !found && latest && !info.portable ? button(`Clean Update (${latest.version})`, { icon: 'download', onClick: () => installFrom({ source: 'server', clean: true }), disabled: busy }) : null,
         ),
       ];
     });

@@ -1128,6 +1128,8 @@ def release_medium(args):
     the live system reads into RAM) when there is memory for it: 'released'; 'kept' for
     a free-space installation (the card stays); 'in-use' when the copy would not fit
     (a 2 GB Raspberry Pi with large Macs embedded): shut down before removing it."""
+    if os.path.exists('/run/retroboot/live/usb-setup'):
+        return 'in-use'
     if not os.path.isdir('/run/retroboot/live/medium'):
         return 'released'
     if args.mode == 'free-space':

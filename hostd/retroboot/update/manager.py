@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 from .. import schema
 from ..jobs import Job, JobFailed
 from ..util import TransferMeter, atomic_write_json, format_transfer_progress, read_json, wall
-from . import slotenv
+from . import portable, slotenv
 from .bundle import (Bundle, BundleError, compatibility, describe_version, effective_rpi_model,
                      normalize_arch, normalize_board, trusted_keys, version_key)
 from .writer import (RealOps, SlotWriter, WriteError, _restore_or_clear_tryboot, activate_rpi_slot,
@@ -140,13 +140,13 @@ class UpdateManager:
     def _read_env(self) -> tuple[dict, str]:
         if self.boot_mode == "gemini":
             return read_gemini_env(self.ops, self.layout or {}, self.work)
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
+        env_name = {"rpi": slotenv.RPI_ENV_NAME, "usb": portable.ENV}.get(self.boot_mode)
         return slotenv.read_env(self.esp, env_name=env_name)
 
     def _update_env(self, **changes) -> dict:
         if self.boot_mode == "gemini":
             return update_gemini_env(self.ops, self.layout or {}, self.work, **changes)
-        env_name = slotenv.RPI_ENV_NAME if self.boot_mode == "rpi" else None
+        env_name = {"rpi": slotenv.RPI_ENV_NAME, "usb": portable.ENV}.get(self.boot_mode)
         return slotenv.update_env(self.esp, env_name=env_name, **changes)
 
     # -- startup --------------------------------------------------------------------
@@ -172,7 +172,17 @@ class UpdateManager:
                 rel["model"] = "zero2w" if getattr(plat, "is_zero2w", False) else "pi4-5"
         self.release = rel
         if (self.app.paths.run / "live/portable").is_file():
-            self.unavailable = "USB mode uses the installer version. Write a newer ISO to a separate stick to upgrade."
+            try:
+                self.esp, current = portable.storage(self.paths.run / "live", self.paths.data)
+                self.boot_mode = "usb"
+                self.layout = {"mode": "usb", "current": current}
+                self.env, _ = self._read_env()
+                if current not in (self.env["rb_active"], self.env["rb_next"]):
+                    raise ValueError("USB startup selection changed")
+                self.unavailable = None
+            except (ValueError, OSError) as exc:
+                log.warning("USB updates unavailable: %s", exc)
+                self.unavailable = "Cannot verify this USB stick for updates."
             return
         if self.app.mode != "normal":
             self.unavailable = "Software Update isn't available while the installer is running."
@@ -249,7 +259,7 @@ class UpdateManager:
             return
         cmdline = slotenv.read_cmdline(self.cfg.cmdline_path)
         booted = slotenv.booted_slot(cmdline, self.layout)
-        slotted = (True if self.boot_mode == "gemini"
+        slotted = (True if self.boot_mode in ("gemini", "usb")
                    else (slotenv.rpi_cfg_is_slotted(self.esp) if self.boot_mode == "rpi"
                          else slotenv.grub_cfg_is_slotted(self.esp)))
         self.boot = slotenv.boot_state(self.env, cmdline, booted, slotted, mode=self.boot_mode,
@@ -311,9 +321,9 @@ class UpdateManager:
         if self.env.get("rb_other_ok") != "1" or self.env.get("rb_active") != self.layout["current"]:
             self.other = None
             return
-        cfg = {} if self.boot_mode == "gemini" else (slotenv.read_slot_cfg(self.esp, oslot) or {})
+        cfg = {} if self.boot_mode in ("gemini", "usb") else (slotenv.read_slot_cfg(self.esp, oslot) or {})
         cached = (self.state.get("slots") or {}).get(oslot)
-        if self.boot_mode != "gemini" and cached and cached.get("cfg_info") == cfg.get("info"):
+        if self.boot_mode not in ("gemini", "usb") and cached and cached.get("cfg_info") == cfg.get("info"):
             self.other = cached
             return
         writer = self._writer()
@@ -325,7 +335,9 @@ class UpdateManager:
             self.save()
         self.other = info or None
 
-    def _writer(self) -> SlotWriter:
+    def _writer(self) -> SlotWriter | portable.PortableWriter:
+        if self.boot_mode == "usb":
+            return portable.PortableWriter(self.esp, self.layout["current"], self.release, self.ops, self.work)
         return SlotWriter(self.esp, self.layout or {}, self.work, ops=self.ops, running_root=Path(self.cfg.root),
                           data_dir=self.paths.data, mode=self.boot_mode)
 
@@ -370,7 +382,7 @@ class UpdateManager:
                     reset_gemini_boot_attempts(self.ops, self.layout or {}, self.work)
                     if self._writer().sync_bootimg(slot):
                         changed = ["boot.img"]
-                else:
+                elif self.boot_mode != "usb":
                     changed = sync_esp(self.esp, Path(self.cfg.root))
             except Exception as exc:   # the slot is committed; the old ESP/boot files still boot it
                 log.error("ESP/boot update after commit failed: %s", exc)
@@ -497,6 +509,7 @@ class UpdateManager:
             "usb": [{k: v for k, v in u.items() if not k.startswith("_")} for u in self.usb],
             "check": self._check_public(),
             "url": self.feed_url(),
+            "portable": self.boot_mode == "usb",
             "can_install": self.unavailable is None and self.committed,
         }
         if st:
@@ -566,6 +579,8 @@ class UpdateManager:
 
     def space_for(self, nbytes: int) -> bool:
         self.incoming.mkdir(parents=True, exist_ok=True)
+        if self.boot_mode == "usb":
+            return shutil.disk_usage(self.incoming).free >= 2 * nbytes + portable.RESERVE
         return shutil.disk_usage(self.incoming).free >= nbytes + RESERVE
 
     def install_job(self, source: dict, origin: str = "web", allow_older: bool = False,
@@ -597,6 +612,8 @@ class UpdateManager:
 
     async def _install(self, job: Job, path: Path, origin: str, allow_older: bool, allow_flavor: bool,
                        clean: bool = False, progress_base: float = 0.0, progress_span: float = 1.0) -> dict:
+        if clean and self.boot_mode == "usb":
+            raise JobFailed("Clean Update is unavailable on portable USB systems.", code="unsupported")
         job.update(progress_base, "Checking the update…")
         keys = trusted_keys(self.keys_dir)
         try:
@@ -644,7 +661,7 @@ class UpdateManager:
             raise
         self.env, _ = await asyncio.to_thread(self._read_env)
         (self.state.get("slots") or {}).pop(res["slot"], None)
-        if self.boot_mode != "gemini":
+        if self.boot_mode not in ("gemini", "usb"):
             self.state["staged"]["slot_config"] = slotenv.read_slot_cfg(self.esp, res["slot"])
         self.state["staged"].update(status="ready", slot=res["slot"], boot_entries=res["boot_entries"],
                                     written_s=round(time.monotonic() - t0, 1),
@@ -673,6 +690,7 @@ class UpdateManager:
         """Both consoles edit one durable choice. Revoke every older confirmation."""
         st = self.staged()
         if (self.app.jobs.holder("update") or not st or st.get("status") not in ("ready", "failed")
+                or (clean and self.boot_mode == "usb")
                 or type(clean) is not bool or expected != self.restart_id()):
             return False
         self.state["staged"] = {**st, "clean": clean, "generation": secrets.token_hex(16)}
@@ -805,6 +823,8 @@ class UpdateManager:
         return self.app.jobs.start("update.restart", body, resources=("guest", "host", "update"), dedupe=False)
 
     async def _arm(self, job, st, origin, do_clean, stop):
+        if do_clean and self.boot_mode == "usb":
+            raise JobFailed("Clean Update is unavailable on portable USB systems.", code="unsupported")
         target = st["slot"]
         sup = self.app.supervisor
         job.update(0.8, f"Installing RetroBoot {st['version']}…")

@@ -47,7 +47,11 @@ esac
 
 . /usr/share/initramfs-tools/hook-functions
 
-for module in bochs virtio-gpu qxl vmwgfx vboxvideo vboxguest i915 \
+if [ -x /usr/lib/retroboot/bin/rb-usb-shift ]; then
+    copy_exec /usr/lib/retroboot/bin/rb-usb-shift /bin/rb-usb-shift
+fi
+
+for module in usbhid hid_generic atkbd i8042 evdev bochs virtio-gpu qxl vmwgfx vboxvideo vboxguest i915 \
               hid-apple appletouch bcm5974 applespi \
               i2c-hid i2c-hid-acpi hid-multitouch psmouse elan_i2c synaptics_i2c \
               wacom usbtouchscreen goodix_ts elants_i2c silead atmel_mxt_ts \
