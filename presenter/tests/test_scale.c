@@ -764,6 +764,10 @@ int main(void)
     check_fit_pixels(72, 44, 32, 20);
     check_fit_pixels(51, 39, 17, 13);
     check_fit_pixels(47, 29, 121, 81);
+    /* Two partly overlapping 8-pixel windows, including the right edge. */
+    check_fit_pixels(144, 108, 160, 120);
+    check_fit_pixels(113, 85, 224, 164);
+    check_fit_pixels(13, 9, 16, 12);
     check_fit_pixels(192, 108, 128, 80);
     test_integer_rects();
     test_panel_rects();

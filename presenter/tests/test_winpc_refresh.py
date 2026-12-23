@@ -53,6 +53,16 @@ def check(root):
             else:
                 assert refresh(guest, .3) is None
 
+            # Continuous game frames without any new input.
+            for _ in range(3):
+                guest.damage()
+                time.sleep(.01)
+            if platform.machine() == "x86_64":
+                assert refresh(guest) == 4
+                assert refresh(guest) == 16
+            else:
+                assert refresh(guest, .3) is None
+
             # A wheel step must not start a faster sampling window.
             tap._send(18, 4, 1)
             tap._send(18, 4, 0)

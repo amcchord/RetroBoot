@@ -1928,7 +1928,14 @@ static void idle(void *data)
     if (p->motion_until_ms || p->sent_refresh == 8 || p->sent_refresh == 4)
         send_refresh_rate(p);
     badge_update(p);
-    compose(p);
+    /* Coalesce Windows game updates until we have a free flip slot.
+     * The accumulated dirty region is drawn from the latest guest pixels
+     * when the pending flip completes. Remote damage is sent separately. */
+    if (!(sample_windows_input(p) && p->motion_until_ms && p->have_out &&
+          p->out.pending >= 0 && !p->nheads && !p->split && !p->folded &&
+          !p->switch_hold && rb_output_can_pace(&p->out))) {
+        compose(p);
+    }
     present(p);
     rb_remote_flush(&p->remote);
     diag_publish(p);
@@ -3715,6 +3722,18 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
         }
         if (p->osx_menu_seen)
             p->motion_until_ms = now + 100;
+    }
+    /* A 16 ms poll can miss a complete refresh when a Windows game
+     * finishes a frame just after the poll. Keep the short input poll
+     * through sustained full-screen animation, including keyboard play.
+     * A cursor blink or a small window update must not keep it active. */
+    if (n && sample_windows_input(p) && p->last_damage_mono &&
+        now - p->last_damage_mono < 40) {
+        int64_t area = 0;
+        for (int i = 0; i < n; i++)
+            area += (int64_t)rects[i].w * rects[i].h;
+        if (area >= (int64_t)p->guest.width * p->guest.height / 2)
+            p->motion_until_ms = now + 120;
     }
     p->last_damage_mono = now;
     guest_log_frame(p, rects, n, false);

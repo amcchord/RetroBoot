@@ -512,6 +512,23 @@ RB_SCALE_AVX2 static void hline8(const rb_layout *l, uint32_t *out, const uint32
             __m256i origin = _mm256_set1_epi32(base);
             a = _mm256_permutevar8x32_epi32(pixels, _mm256_sub_epi32(ai, origin));
             b = _mm256_permutevar8x32_epi32(pixels, _mm256_sub_epi32(bi, origin));
+        } else if (base >= 0 && l->x1[x + i + 7] - base < 16) {
+            /* At a modest downscale the taps straddle two windows.
+             * Two contiguous loads avoid sixteen gathers on older CPUs.
+             * The second window ends at the last tap, so both reads are
+             * inside the row even when the windows overlap. */
+            int end = l->x1[x + i + 7] - 7;
+            __m256i left = _mm256_loadu_si256((const __m256i *)(row + base));
+            __m256i right = _mm256_loadu_si256((const __m256i *)(row + end));
+            __m256i lo = _mm256_set1_epi32(base);
+            __m256i hi = _mm256_set1_epi32(end);
+            __m256i last = _mm256_set1_epi32(base + 7);
+            a = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(left, _mm256_sub_epi32(ai, lo)),
+                                   _mm256_permutevar8x32_epi32(right, _mm256_sub_epi32(ai, hi)),
+                                   _mm256_cmpgt_epi32(ai, last));
+            b = _mm256_blendv_epi8(_mm256_permutevar8x32_epi32(left, _mm256_sub_epi32(bi, lo)),
+                                   _mm256_permutevar8x32_epi32(right, _mm256_sub_epi32(bi, hi)),
+                                   _mm256_cmpgt_epi32(bi, last));
         } else {
             a = _mm256_i32gather_epi32((const int *)row, ai, 4);
             b = _mm256_i32gather_epi32((const int *)row, bi, 4);
