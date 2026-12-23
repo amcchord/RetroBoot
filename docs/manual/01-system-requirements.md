@@ -27,6 +27,8 @@ Single-core CPU speed matters for Mac and Windows applications. QEMU translates 
 
 ## Detailed Hardware Requirements
 
+A PC needs a battery, a detected lid switch and memory suspend support for the [lid controls](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays). The Intel Surface Laptop 3 model 1872 has been tested for lid sleep and wake. Wake methods vary by model.
+
 ### CPU
 
 - **x86-64 PC & Intel Mac:** Any 64-bit x86-64 processor. Modern high-IPC cores (AMD Ryzen, Intel Core, or recent Intel N-series) deliver faster PowerPC translation and higher frame rates in 3D games; entry-level Celeron N4100/N5105 systems remain fully usable for Classic Mac OS 9 and 68k systems.

@@ -100,6 +100,10 @@ All inter-process communication stays on local Unix domain sockets with strict p
 
 ---
 
+### Laptop suspend
+
+The presenter reports lid changes to the host service. On supported PCs it checks the physical switch, power source, connected displays and active jobs before asking the computer to suspend. The guest stays in memory. A completed kernel suspend cycle records a resume event with hardware sleep time where available. The guest's own Sleep command uses a separate power bridge.
+
 ### Mac OS X display handoff
 
 With both size settings on automatic, the launcher uses the main output’s active pixel dimensions to choose a startup timing. It sends this size to the emulator and presenter independently of the panel scale. On the G5 Radeon 9800 the presenter’s initial resize supplies the preferred timing in the virtual monitor’s EDID. WindowServer then selects the desktop using the guest driver and saved settings. The guest screen in **Display & Input** reports the resulting framebuffer size.

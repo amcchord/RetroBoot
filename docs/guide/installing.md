@@ -18,6 +18,8 @@ You can finish setup on the computer itself. Connect to the Internet for downloa
 
 ## Installing on a PC or Intel Mac
 
+After installation, open **Ctrl+Alt+Delete → Battery** to check [lid behavior](../manual/05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) on a supported laptop.
+
 ### What you need
 
 - An x86-64 PC or Intel Mac with 64-bit UEFI (`BOOTX64.EFI`), 32-bit UEFI (`BOOTIA32.EFI` + UGA framebuffer for 2006–2007 Core 2 Duo Macs — flash `retroboot-installer-7.6.1-product.iso`), or legacy BIOS firmware (**Secure Boot must be turned off**; turning off *Fast Boot* also helps USB devices initialize cleanly). Pure 32-bit x86 CPUs (such as early Core Duo / Core Solo Macs) are not supported.

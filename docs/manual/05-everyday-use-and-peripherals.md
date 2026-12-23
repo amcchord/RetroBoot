@@ -354,7 +354,17 @@ If the brightness keys don't work, open **Display & Input → Current Display** 
 
 ### Lid, Sleep & Built-in vs. External Displays
 
-- **Closing the lid:** Blanks only the built-in laptop panel (`display_power`). Mac OS continues running—and any connected external display keeps showing Mac OS normally. Opening the lid restores the built-in screen. *(Full host ACPI S3 suspend/resume is not implemented yet.)*
+Open **Ctrl+Alt+Delete → Battery** and choose **Save**, or open **Machine & Startup → Battery** in the browser and choose **Apply**. On a PC laptop with lid and sleep support, choose what happens **On battery** and **Plugged in** separately. Changes take effect the next time you close the lid.
+
+- **Sleep computer** suspends the laptop with the running session in memory. Open the lid to wake it. On some laptops you may need a short press of the power button. Web access resumes when the network reconnects. Save your work before a long break because sleep still uses some battery.
+- **Keep running** switches off only the built-in display. The guest and web interface remain available.
+- **Sleep Mac OS only** is available with a running classic PowerBook guest. The laptop stays awake. If you switch to an incompatible guest, the built-in display turns off and the guest keeps running.
+- **Keep running with an external display** is on by default. Clear it to use the battery and plugged-in choices with an external monitor.
+
+The Intel Surface Laptop 3 model 1872 defaults to **Sleep computer** on both power sources. Other PC laptops default to **Keep running**. RetroBoot waits for active jobs to finish before suspending. Opening the lid during the wait cancels the request. Critical battery shutdown takes priority.
+
+You can also control sleep and displays within the running system.
+
 - **Mac OS Sleep:** Choosing **Special ▸ Sleep** (or **Sleep** in the PowerBook power-button dialog) halts the emulated CPU and blanks displays; press any key, click, or press the power button to wake in under a second (moving the pointer alone does not wake it).
 - **Main display** selects the built-in or external screen on laptops. **Display & Sound → Displays → Main connector** overrides that choice. With an extended Quadra desktop, closing the lid shows both Mac screens on the remaining display. Opening the lid restores the two pictures. See [Two displays](06-display-and-3d-graphics.md#two-displays).
 

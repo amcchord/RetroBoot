@@ -65,6 +65,8 @@ The update removes **Stand by** from the Windows shutdown dialog. You can still 
 
 ### Laptop and Pi checks
 
+- If the computer stays awake with the lid closed, check **Battery → On battery** and **Plugged in**. Choose **Sleep computer** for the power source in use. Check the external display override and let any active update or copy finish. If opening the lid does not wake the laptop, briefly press its power button. Use **Keep running** if your laptop cannot resume reliably.
+- If a sleeping laptop disappears from the browser, open the lid and wait for the network to reconnect. [Lid settings](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) apply across all startup disks.
 - If the fan runs while a classic Mac is idle, move the pointer to dismiss the animated screen saver. Compare fan noise after a minute at the Finder. To reduce sustained CPU use, change the screen saver in the guest.
 - For a slow trackpad or TrackPoint, try **Keyboard & Mouse → Pointer speed → 1.5×** and choose **Apply**. Adjust **Mouse DPI** only for a separate mouse.
 - If a trackpad works in Finder but cannot move through Mac OS 9 game menus, enable **Keyboard & Mouse → Legacy mouse tracking**, then restart Mac OS. Check that USB Overdrive is installed on the startup disk.

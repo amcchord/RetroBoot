@@ -49,6 +49,8 @@ To try it without changing your internal disk, write the **PC ISO** to a spare U
 2. Boot from the USB stick with Secure Boot off. Choose **Wi-Fi…** at the welcome screen or connect Ethernet. To install on another disk, check its model, size and serial number before confirming.
 3. Choose **Clean Mac OS 9.2.2** for a smaller download, **Mega Deluxe** for Kid Pix and The Oregon Trail, or browse other systems. To choose later, use **Install RetroBoot Only…**. [Review the disk and finish setup](docs/guide/installing.md) before removing the stick.
 
+On a supported PC laptop, choose [what closing the lid does](docs/manual/05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) in **Ctrl+Alt+Delete → Battery**.
+
 Using a Raspberry Pi or Gemini PDA? [Choose the download for your device](https://mcchord.net/retroboot-downloads/#devices). The available systems depend on your hardware.
 
 ## About the project

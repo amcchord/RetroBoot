@@ -63,6 +63,8 @@ To verify that the desktop responds, open **Screen**, select **View and control*
 
 4. **Machine & Startup (`#/machine`)** — Startup Mac, Pippin, or Windows PC selector, memory (`ram_mb` / `quadra_ram_mb` / `osx_ram_mb` / `g5_ram_mb` / `pippin.ram_mb` / `machine.winpc_ram_mb`), processor (`G4` / `G3` / G5 CPUs `1`–`16`), **CPU speed limit** (`machine.cpu_limit`: **Full speed**, `75%`, `50%`, `25%`, or `10%` live CPU quota engaged after startup), **Switch to Power Mac G5 / Power Mac G4** toggle for 10.4 Tiger & G5-compatible OS X + **Download / Upload Radeon ROM…**, Pippin video output & startup mode, **Send Ctrl+Alt+Delete to Windows** (`POST /api/v1/guest/send-cad`), startup speed, time zone (with **Use This Device's Time Zone** and network auto-detection), PowerBook / Windows battery indicator, automatic startup, startup progress indicator, and an **In Use Now** summary (including live **CPU speed limit** status and `(after startup)` indicator during boot).
 
+On supported PC laptops, **Machine & Startup → Battery** has separate [lid controls](05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays) for battery power and the power adapter. Choose **Apply** to use them on the next lid close. The browser disconnects while the computer sleeps.
+
 On laptops, **Battery** lets you turn off automatic shutdown for a [faulty battery gauge](05-everyday-use-and-peripherals.md#faulty-battery-gauges). The change applies to all startup disks without a restart. **Overview** shows the laptop's reading even when the guest shows 20%.
 
 <img src="../images/manual/web-machine.png" width="760" alt="Machine and Startup page with Tiger selected, automatic battery shutdown enabled and the current machine details">
