@@ -17,6 +17,7 @@ enum {
     RBD_GUEST_EVENT = 4,
     RBD_CURSOR = 5,
     RBD_MOUSE = 6,
+    RBD_FRAME = 7,
     RBD_KEY = 16,
     RBD_POINTER_ABS = 17,
     RBD_BUTTON = 18,
@@ -26,9 +27,12 @@ enum {
     RBD_POINTER_REL = 22,
     RBD_GAMEPAD = 23,
     RBD_PEN = 24,
+    RBD_FRAME_ENABLE = 25,
+    RBD_FRAME_RELEASE = 26,
 };
 
 #define RBD_VERSION 1
+#define RBD_FRAME_SLOTS 3
 #define RBD_MAX_RECTS 1024
 #define RBD_MAX_DIM 8192
 #define RBD_HELLO_LEN 48
@@ -52,6 +56,9 @@ struct rbd_msg {
             uint32_t seq, count;
             const uint8_t *rects; /* count * 4 x int32, unaligned */
         } damage;
+        struct {
+            uint32_t seq, slot;
+        } frame;
         struct {
             const char *json;
             size_t len;
@@ -107,7 +114,8 @@ struct rb_guest {
     const uint32_t *px;
     void *map;
     size_t map_len;
-    bool sealed;
+    bool sealed, frames_enabled;
+    uint32_t frame_slot;
     /* outgoing queue of fixed 16-byte slots */
     uint8_t q[RB_GUEST_QUEUE][16];
     uint8_t qlen_of[RB_GUEST_QUEUE];
@@ -130,6 +138,7 @@ void rb_guest_shutdown(struct rb_guest *g);
 bool rb_guest_connected(const struct rb_guest *g);
 void rb_guest_disconnect(struct rb_guest *g, const char *reason);
 
+void rb_guest_enable_frames(struct rb_guest *g);
 void rb_guest_send_key(struct rb_guest *g, uint32_t qcode, bool down);
 void rb_guest_send_pointer(struct rb_guest *g, uint32_t x, uint32_t y);
 void rb_guest_send_relative(struct rb_guest *g, int32_t dx, int32_t dy);

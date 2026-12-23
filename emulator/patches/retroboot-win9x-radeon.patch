@@ -2604,7 +2604,7 @@ index e3a26d2..8bb2446 100644
  #define CP_ME_CNTL                              0x07d0
  #define CP_ME_RAM_ADDR                          0x07d4
 diff --git a/hw/display/vga.c b/hw/display/vga.c
-index ee7d97b..a17014c 100644
+index ee7d97b..a535e7f 100644
 --- a/hw/display/vga.c
 +++ b/hw/display/vga.c
 @@ -460,6 +460,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
@@ -2617,7 +2617,7 @@ index ee7d97b..a17014c 100644
          s->msr = val & ~0x10;
          s->update_retrace_info(s);
          break;
-@@ -1643,6 +1646,19 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+@@ -1643,10 +1646,26 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
      }
 
      if (full_update) {
@@ -2637,7 +2637,14 @@ index ee7d97b..a17014c 100644
          if (!allocate_surface) {
              surface = qemu_create_displaysurface_from(disp_width,
                      height, format, s->params.line_offset,
-@@ -1791,6 +1807,9 @@ static void vga_update_display(void *opaque)
+                     s->vram_ptr + (s->params.start_addr * 4));
++            if (s->before_refresh && depth == 32) {
++                surface->flags |= QEMU_RADEON_FLIP_FLAG;
++            }
+             dpy_gfx_replace_surface(s->con, surface);
+         } else {
+             qemu_console_resize(s->con, disp_width, height);
+@@ -1791,6 +1810,9 @@ static void vga_update_display(void *opaque)
 
      qemu_flush_coalesced_mmio_buffer();
 
@@ -2672,6 +2679,18 @@ index c0604ce..953e61a 100644
 
  void register_displaychangelistener(DisplayChangeListener *dcl);
  void update_displaychangelistener(DisplayChangeListener *dcl,
+diff --git a/include/ui/surface.h b/include/ui/surface.h
+index d2542d3..10b2029 100644
+--- a/include/ui/surface.h
++++ b/include/ui/surface.h
+@@ -13,6 +13,7 @@
+
+ #define QEMU_ALLOCATED_FLAG     0x01
+ #define QEMU_PLACEHOLDER_FLAG   0x02
++#define QEMU_RADEON_FLIP_FLAG   0x04
+
+ typedef struct DisplaySurface {
+     pixman_image_t *image;
 diff --git a/ui/console.c b/ui/console.c
 index 2bd7ead..e2824ee 100644
 --- a/ui/console.c
@@ -2707,3 +2726,259 @@ index 2bd7ead..e2824ee 100644
  static void gui_setup_refresh(DisplayState *ds)
  {
      DisplayChangeListener *dcl;
+diff --git a/ui/retroboot.c b/ui/retroboot.c
+index 4a74df1..887673c 100644
+--- a/ui/retroboot.c
++++ b/ui/retroboot.c
+@@ -10,7 +10,8 @@
+  * QEMU never blocks on the presenter: connection attempts are retried from a
+  * timer, every send is non-blocking, and a damage message that cannot be
+  * queued is replaced by one full-surface damage once the socket accepts data
+- * again.  The shared buffer always holds the latest copied frame.
++ * again. Native PC Radeon flips can use separate shared frame slots so
++ * a new scanout cannot overwrite a frame still being scaled.
+  *
+  * Copyright (c) 2026 RetroBoot contributors
+  *
+@@ -64,6 +65,7 @@ enum {
+     RBD_MSG_GUEST_EVENT = 4,
+     RBD_MSG_CURSOR = 5,
+     RBD_MSG_MOUSE = 6,
++    RBD_MSG_FRAME = 7,
+     RBD_MSG_KEY = 16,
+     RBD_MSG_POINTER_ABS = 17,
+     RBD_MSG_BUTTON = 18,
+@@ -104,8 +106,12 @@ typedef struct RBDDamage {
+
+ enum {
+     RBD_MSG_GAMEPAD = 23,
++    RBD_MSG_FRAME_ENABLE = 25,
++    RBD_MSG_FRAME_RELEASE = 26,
+ };
+
++#define RBD_FRAME_SLOTS 3
++
+ typedef struct RBDCursor {
+     uint32_t width;
+     uint32_t height;
+@@ -163,6 +169,8 @@ typedef struct RetroBootDisplay {
+     uint32_t mem_height;
+     uint32_t mem_stride;
+     pixman_image_t *mem_image;
++    bool slots_offered, slots_enabled, frame_visible;
++    uint32_t busy_slots, slot_seq[RBD_FRAME_SLOTS];
+
+     pixman_region32_t damage;
+     bool surface_pending;
+@@ -422,11 +430,22 @@ static void rbd_buffer_free(RetroBootDisplay *rbd)
+     }
+     rbd->mem_fd = -1;
+     rbd->mem_size = 0;
++    rbd->busy_slots = 0;
++    rbd->frame_visible = false;
+     rbd->mem_width = 0;
+     rbd->mem_height = 0;
+     rbd->mem_stride = 0;
+ }
+
++static bool rbd_can_flip(DisplaySurface *surface)
++{
++    return surface && (surface->flags & QEMU_RADEON_FLIP_FLAG) &&
++           surface_format(surface) == PIXMAN_x8r8g8b8 &&
++           surface_stride(surface) == surface_width(surface) * 4 &&
++           (size_t)surface_stride(surface) * surface_height(surface) <=
++           16 * 1024 * 1024;
++}
++
+ /*
+  * Make the shared buffer match the current surface geometry.  A fresh,
+  * size-sealed memfd is created for every geometry change; the presenter
+@@ -448,15 +467,39 @@ static bool rbd_buffer_ensure(RetroBootDisplay *rbd)
+     if (!width || !height) {
+         return false;
+     }
+-    if (rbd->mem && rbd->mem_width == width && rbd->mem_height == height) {
+-        return true;
+-    }
+-
+     stride = width * 4;
+     size = (size_t)stride * height;
++    if (rbd->slots_enabled && rbd_can_flip(rbd->surface)) {
++        size *= 1 + RBD_FRAME_SLOTS;
++    }
++    /* Rapid mode changes can return to the old geometry before the
++     * next refresh. A new SURFACE retires all previous slots without
++     * RELEASE, so do not reuse a pool the reader can still be using. */
++    if (rbd->mem && rbd->mem_width == width && rbd->mem_height == height &&
++        rbd->mem_size == size && !rbd->busy_slots) {
++        return true;
++    }
+     mem = qemu_memfd_alloc("retroboot-display", size,
+                            F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL,
+                            &fd, &err);
++    if (size != (size_t)stride * height) {
++        int seals = mem ? fcntl(fd, F_GET_SEALS) : -1;
++
++        /* qemu_memfd_alloc can fall back to unsealed storage. Only
++         * negotiate frames on size-sealed mappings the reader accepts. */
++        if (seals < 0 || !(seals & F_SEAL_SHRINK)) {
++            if (mem) {
++                qemu_memfd_free(mem, size, fd);
++            }
++            error_free(err);
++            err = NULL;
++            size = (size_t)stride * height;
++            rbd->slots_enabled = false;
++            mem = qemu_memfd_alloc("retroboot-display", size,
++                                   F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_SEAL,
++                                   &fd, &err);
++        }
++    }
+     if (!mem) {
+         error_report_err(err);
+         return false;
+@@ -595,7 +638,7 @@ static void rbd_copy_full(RetroBootDisplay *rbd)
+ {
+     if (surface_is_placeholder(rbd->surface)) {
+         /* QEMU's "display not active" notice is never shown to the user. */
+-        memset(rbd->mem, 0, rbd->mem_size);
++        memset(rbd->mem, 0, (size_t)rbd->mem_stride * rbd->mem_height);
+         return;
+     }
+ #if !HOST_BIG_ENDIAN
+@@ -627,6 +670,33 @@ static int rbd_send_damage(RetroBootDisplay *rbd, const pixman_box32_t *boxes,
+                     offsetof(RBDDamage, rects) + count * sizeof(RBDRect), -1);
+ }
+
++/*
++ * Slot zero is the regular XRGB surface. Each additional slot holds
++ * a complete flip until the presenter switches away from it. Never wait
++ * for a reader. If all slots are in use, retry with the latest complete
++ * frame on the next refresh, just as for a full socket.
++ */
++static int rbd_send_frame(RetroBootDisplay *rbd, size_t bytes)
++{
++    for (unsigned i = 0; i < RBD_FRAME_SLOTS; i++) {
++        if (!(rbd->busy_slots & (1u << i))) {
++            RBDPair frame = { ++rbd->damage_seq, i + 1 };
++            int ret;
++
++            memcpy((uint8_t *)rbd->mem + bytes * (i + 1),
++                   surface_data(rbd->surface), bytes);
++            ret = rbd_send(rbd, RBD_MSG_FRAME, &frame, sizeof(frame), -1);
++            if (ret > 0) {
++                rbd->busy_slots |= 1u << i;
++                rbd->slot_seq[i] = frame.a;
++                rbd->frame_visible = true;
++            }
++            return ret;
++        }
++    }
++    return 0;
++}
++
+ static void rbd_flush(RetroBootDisplay *rbd)
+ {
+     pixman_box32_t full;
+@@ -637,6 +707,15 @@ static void rbd_flush(RetroBootDisplay *rbd)
+         return;
+     }
+
++    if (!rbd->slots_offered && rbd_can_flip(rbd->surface)) {
++        static const char offer[] = "{\"event\":\"frame-slots-v1\"}";
++
++        rbd->slots_offered = rbd_send(rbd, RBD_MSG_GUEST_EVENT, offer,
++                                      sizeof(offer) - 1, -1) > 0;
++        if (rbd->fd < 0) {
++            return;
++        }
++    }
+     if (rbd->surface_pending) {
+         RBDSurface msg;
+
+@@ -668,6 +747,30 @@ static void rbd_flush(RetroBootDisplay *rbd)
+     full = (pixman_box32_t) {
+         .x1 = 0, .y1 = 0, .x2 = rbd->mem_width, .y2 = rbd->mem_height,
+     };
++    if (!rbd->full_damage_pending &&
++        !pixman_region32_not_empty(&rbd->damage)) {
++        return;
++    }
++    if (rbd->slots_enabled && rbd_can_flip(rbd->surface)) {
++        size_t bytes = (size_t)rbd->mem_stride * rbd->mem_height;
++
++        if (rbd->mem_size == bytes * (1 + RBD_FRAME_SLOTS) &&
++            (rbd->full_damage_pending ||
++             pixman_region32_contains_rectangle(&rbd->damage, &full) ==
++             PIXMAN_REGION_IN)) {
++            ret = rbd_send_frame(rbd, bytes);
++            goto sent;
++        }
++    }
++    if (rbd->frame_visible) {
++        /* The first partial update after a flip needs a fresh base. */
++        rbd_copy_full(rbd);
++        ret = rbd_send_damage(rbd, &full, 1);
++        if (ret > 0) {
++            rbd->frame_visible = false;
++        }
++        goto sent;
++    }
+ #if !HOST_BIG_ENDIAN
+     if (!surface_is_placeholder(rbd->surface) &&
+         rbd_is_bswap32_format(surface_format(rbd->surface))) {
+@@ -702,6 +805,7 @@ send_damage:
+         return;
+     }
+
++sent:
+     rbd->drew = true;
+     if (ret > 0) {
+         rbd->full_damage_pending = false;
+@@ -912,6 +1016,24 @@ static void rbd_handle_message(RetroBootDisplay *rbd, const uint8_t *buf,
+         return;
+     }
+
++    if (hdr.type == RBD_MSG_FRAME_ENABLE) {
++        if (hdr.len == 0 && rbd->slots_offered && !rbd->slots_enabled) {
++            rbd->slots_enabled = true;
++            rbd->surface_pending = true;
++        }
++        return;
++    }
++    if (hdr.type == RBD_MSG_FRAME_RELEASE) {
++        if (hdr.len == sizeof(pair) && rbd->slots_enabled) {
++            memcpy(&pair, payload, sizeof(pair));
++            if (pair.b >= 1 && pair.b <= RBD_FRAME_SLOTS &&
++                rbd->slot_seq[pair.b - 1] == pair.a) {
++                rbd->busy_slots &= ~(1u << (pair.b - 1));
++            }
++        }
++        return;
++    }
++
+     if (hdr.type == RBD_MSG_POINTER_REL) {
+         if (hdr.len != sizeof(pair)) {
+             warn_report_once("retroboot: ignoring malformed relative pointer");
+@@ -1101,6 +1223,9 @@ static void rbd_disconnect(RetroBootDisplay *rbd, const char *reason)
+     info_report("retroboot: presenter disconnected (%s); damage sent %"
+                 PRIu64 ", dropped %" PRIu64 "; reconnecting", reason,
+                 rbd->damage_sent, rbd->damage_dropped);
++    rbd->slots_offered = false;
++    rbd->slots_enabled = false;
++    rbd_buffer_free(rbd);
+     /* A presenter that vanished cannot release what it pressed. */
+     rbd_release_all(rbd);
+     pixman_region32_clear(&rbd->damage);
+@@ -1163,6 +1288,11 @@ static void rbd_gfx_switch(DisplayChangeListener *dcl,
+     if (!new_surface) {
+         return;
+     }
++    if (rbd->slots_enabled && rbd_can_flip(new_surface) &&
++        rbd->mem_size == (size_t)rbd->mem_stride * rbd->mem_height) {
++        /* A direct Radeon surface can replace VGA at the same size. */
++        rbd->surface_pending = true;
++    }
+     if (rbd->mem && rbd->mem_width == surface_width(new_surface) &&
+         rbd->mem_height == surface_height(new_surface) &&
+         !rbd->surface_pending) {

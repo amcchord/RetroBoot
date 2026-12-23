@@ -148,6 +148,7 @@ static uint32_t guest_px[GW * GH];
 static uint32_t guest_px2[GW * GH];
 static uint32_t frame_px[GW * 2 * GH * 2]; /* the presenter's frame at scale 2 */
 static const uint32_t *src_px = guest_px;
+static uint64_t surface_id;
 static int src_kind = RB_REMOTE_GUEST;
 static int keys_down, keys_up, pointers, buttons, releases, viewers_seen, disconnects;
 static int last_px = -1, last_py = -1;
@@ -158,6 +159,7 @@ static void cb_source(void *d, int source, struct rb_remote_src *s)
     (void)source;
     s->kind = src_kind;
     s->px = src_px;
+    s->surface_id = surface_id;
     s->w = GW;
     s->h = GH;
     s->stride_px = GW;
@@ -353,6 +355,7 @@ static void test_socket(void)
      * update carries the pixels of the moment it is sent, not of creation */
     for (int i = 0; i < GW * GH; i++)
         guest_px2[i] = 0x111111;
+    surface_id = 17;
     src_px = guest_px2;
     rb_remote_flush(&r);
     int memfdg = -1;
@@ -370,6 +373,19 @@ static void test_socket(void)
     CHECK_EQ(u[4], 1);
     const uint32_t *tg = mmap(NULL, GW * GH * 4, PROT_READ, MAP_SHARED, memfdg, 0);
     CHECK(tg != MAP_FAILED && tg[5 * GW + 5] == 0x222222);
+    /* Moving to another slot must update the pixels without generating a
+     * SURFACE message or invalidating remote keyboard input. */
+    src_px = guest_px;
+    guest_px[5 * GW + 5] = 0x332211;
+    rb_remote_damage(&r, RB_REMOTE_GUEST, &any, 1);
+    rb_remote_flush(&r);
+    CHECK_EQ(r.gen, gen + 1);
+    send_msg(c, RBR_REQUEST, 2, 44, 0, 0);
+    n = recv_one(loop, c, buf, sizeof buf, NULL);
+    memcpy(u, buf, 20);
+    CHECK_EQ(u[2], 44);
+    CHECK(tg != MAP_FAILED && tg[5 * GW + 5] == 0x332211);
+    surface_id = 0;
     munmap((void *)tg, GW * GH * 4);
     close(memfdg);
 

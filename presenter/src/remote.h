@@ -51,6 +51,7 @@ enum rb_remote_kind {
 struct rb_remote_src {
     enum rb_remote_kind kind;
     const uint32_t *px; /* GUEST/FRAME: source pixels; CHECKER: the presenter's frame (NULL: generated) */
+    uint64_t surface_id; /* nonzero for a guest mapping with interchangeable frame slots */
     int w, h, stride_px;
     int step;           /* source pixels per tap pixel (the frame at pixel scale s); 0 or 1: 1 */
     const char *view;   /* "guest", "switching", "hold", "panel", "checkerboard", "black", "none", "stopped" */
@@ -90,7 +91,8 @@ struct rb_remote {
     int w, h;
     enum rb_remote_kind kind;
     char view[16];
-    const uint32_t *src_px; /* identity of the source the buffer was filled from */
+    const uint32_t *src_px;
+    uint64_t surface_id;
     int src_stride, src_step;
     rb_rect hide;           /* never streamed: refilled with the checkerboard */
     int hide_cm;

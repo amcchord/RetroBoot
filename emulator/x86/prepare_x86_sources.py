@@ -36,10 +36,11 @@ def clone(spec: dict, dest: Path) -> None:
 
 def display_patch_options(path: str) -> tuple[str, ...]:
     # The shared AGP patch also touches UniNorth. Keep its display hunks.
-    # The PC-specific patch also notifies the console of ready frames.
+    # Only the PC Radeon patch changes the display socket and console.
     options = ('--include=hw/display/*',)
     if path == 'emulator/patches/retroboot-win9x-radeon.patch':
-        options += ('--include=ui/console.c', '--include=include/ui/console.h')
+        options += ('--include=ui/console.c', '--include=include/ui/console.h',
+                    '--include=ui/retroboot.c', '--include=include/ui/surface.h')
     return options
 
 

@@ -283,6 +283,7 @@ static void drop_buffer(struct rb_remote *r)
     r->kind = RB_REMOTE_NONE;
     r->view[0] = 0;
     r->src_px = NULL;
+    r->surface_id = 0;
     r->src_stride = 0;
     r->src_step = 1;
     r->hide = (rb_rect){0, 0, 0, 0};
@@ -409,9 +410,12 @@ static void check_surface(struct rb_remote *r)
         s.kind = RB_REMOTE_NONE;
     bool same = s.kind == r->kind && !strncmp(view, r->view, sizeof r->view - 1);
     if (same && has_picture(s.kind))
-        same = s.w == r->w && s.h == r->h && s.px == r->src_px && s.stride_px == r->src_stride &&
-               step == r->src_step;
+        same = s.w == r->w && s.h == r->h && s.stride_px == r->src_stride && step == r->src_step &&
+               s.surface_id == r->surface_id && (s.surface_id || s.px == r->src_px);
     if (same) {
+        /* The presenter can advance within a multi-frame mapping without
+         * invalidating the remote viewer's tap or its input generation. */
+        r->src_px = s.px;
         if (memcmp(&s.hide, &r->hide, sizeof s.hide) || s.hide_cm != r->hide_cm) {
             /* The indicator moved, came or went: re-copy both places. */
             rb_region_add(&r->pending, rb_rect_clip(r->hide, r->w, r->h));
@@ -431,6 +435,7 @@ static void check_surface(struct rb_remote *r)
     }
     if (has_picture(r->kind)) {
         r->src_px = s.px;
+        r->surface_id = s.surface_id;
         r->src_stride = s.stride_px;
         r->src_step = step;
         r->hide = s.hide;

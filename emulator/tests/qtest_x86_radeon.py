@@ -14,7 +14,7 @@ class PCRadeon(RadeonCard):
     BAR0 = 0x80000000
     BAR2 = 0x90000000
 
-    def __init__(self, qemu, support, directory, model, accel="tcg"):
+    def __init__(self, qemu, support, directory, model, accel="tcg", display="none"):
         endpoint = str(directory / 'qtest')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(endpoint)
@@ -22,7 +22,7 @@ class PCRadeon(RadeonCard):
             listener.settimeout(10)
             self.qmp = QMP([
                 str(qemu), '-M', 'pc', '-accel', accel, '-S', '-nodefaults',
-                '-L', str(support), '-display', 'none', '-vga', 'none',
+                '-L', str(support), '-display', display, '-vga', 'none',
                 '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb=32,addr=2',
                 '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
                 '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull,
@@ -541,6 +541,136 @@ def check_double_scan(qemu, support):
             card.close()
 
 
+def check_frame_slots(qemu, support):
+    """Delay releases and check that each submitted scanout stays immutable."""
+    import mmap
+    import time
+
+    with TemporaryDirectory() as path, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        endpoint = str(Path(path) / "display")
+        listener.bind(endpoint)
+        listener.listen()
+        listener.settimeout(5)
+        card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint)
+        width, height = 320, 240
+        size = width * height * 4
+        front = 0x400000
+        offset = (8 * width + 8) * 4
+        conn = mapping = None
+
+        def send(kind, *args):
+            conn.sendall(struct.pack(f"={2 + len(args)}I", kind, len(args) * 4, *args))
+
+        def receive():
+            nonlocal mapping
+            data, fds, flags, _ = socket.recv_fds(conn, 4096, 1)
+            try:
+                assert not flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC)
+                kind, length = struct.unpack_from("=II", data)
+                assert length == len(data) - 8
+                if kind == 2:
+                    assert len(fds) == 1
+                    if mapping:
+                        mapping.close()
+                    length = struct.unpack_from("=Q", data, 24)[0]
+                    mapping = mmap.mmap(fds[0], length, access=mmap.ACCESS_READ)
+                return kind, data[8:]
+            finally:
+                for fd in fds:
+                    os.close(fd)
+
+        def wait(kind):
+            for _ in range(100):
+                code, payload = receive()
+                if code == kind:
+                    return payload
+            raise AssertionError("missing display message")
+
+        def flip(n):
+            target = front + (n % 2) * size
+            card.write(card.BAR0 + target + offset, struct.pack("<I", 0xff332200 + n))
+            card.reg(0x224, target)
+
+        def pixel(slot):
+            return struct.unpack_from("<I", mapping, size * slot + offset)[0] & 0xffffff
+
+        try:
+            conn, _ = listener.accept()
+            conn.settimeout(3)
+            wait(1)
+            card.init_card()
+            card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+            card.reg(0x208, ((height - 1) << 16) | (height + 32))
+            card.reg(0x22c, width // 8)
+            card.reg(0x54, 0)
+            flip(0)
+            offered = False
+            for _ in range(100):
+                code, msg = receive()
+                if code == 4 and msg == b'{"event":"frame-slots-v1"}':
+                    offered = True
+                if (code in (2, 3) and mapping and len(mapping) == size and
+                        pixel(0) == 0x332200 and offered):
+                    break
+            else:
+                raise AssertionError("no legacy surface")
+            flip(1)
+            wait(3)
+            assert pixel(0) == 0x332201 and len(mapping) == size
+            send(25)
+            wait(2)
+            assert len(mapping) == 4 * size and pixel(0) == 0x332201
+            held = {}
+            for n in range(2, 5):
+                flip(n)
+                seq, slot = struct.unpack("=II", wait(7))
+                assert 1 <= slot <= 3 and slot not in held
+                held[slot] = (seq, 0x332200 + n)
+                assert all(pixel(i) == c for i, (_, c) in held.items())
+            oldest = next(iter(held))
+            seq, _ = held[oldest]
+            send(26, seq + 1, oldest)
+            flip(5)
+            time.sleep(0.1)
+            assert all(pixel(i) == c for i, (_, c) in held.items())
+            send(26, seq, oldest)
+            new_seq, slot = struct.unpack("=II", wait(7))
+            assert new_seq != seq and slot == oldest and pixel(slot) == 0x332205
+            # A CPU write to one row must reconstruct the regular base.
+            card.write(card.BAR0 + front + size + 4, struct.pack("<I", 0xffaa5577))
+            wait(3)
+            assert pixel(0) == 0x332205
+            assert struct.unpack_from("<I", mapping, 4)[0] & 0xffffff == 0xaa5577
+            # Resize with all three slots outstanding. A queued RELEASE from
+            # the original surface must not free its successor's first slot.
+            card.reg(0x208, ((height - 17) << 16) | (height + 16))
+            wait(2)
+            assert len(mapping) == width * (height - 16) * 4 * 4
+            card.reg(0x208, ((height - 1) << 16) | (height + 32))
+            wait(2)
+            assert len(mapping) == 4 * size and pixel(0) == 0x332205
+            flip(6)
+            new_seq, slot = struct.unpack("=II", wait(7))
+            assert pixel(slot) == 0x332206
+            send(26, held[slot][0], slot)
+            flip(7)
+            _, other = struct.unpack("=II", wait(7))
+            assert slot != other and pixel(other) == 0x332207 and pixel(slot) == 0x332206
+            conn.close()
+            conn, _ = listener.accept()
+            conn.settimeout(3)
+            wait(1)
+            wait(2)
+            assert len(mapping) == size and pixel(0) == 0x332207
+            print("RV100 display slots, partial update, resize and reconnect passed")
+        finally:
+            if mapping:
+                mapping.close()
+            if conn:
+                conn.close()
+            card.close()
+
+
 def check_pc_flips(qemu, support, width=64, height=64):
     """Alternate two targets, then check a CPU edit after a full refresh."""
     with TemporaryDirectory() as path:
@@ -657,6 +787,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
+    check_frame_slots(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     for variant in ('rv100', 'r100'):

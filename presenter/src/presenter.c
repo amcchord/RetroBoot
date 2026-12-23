@@ -3793,6 +3793,11 @@ static void guest_event(void *data, const char *json, size_t len)
         return;
     }
     const cJSON *event = cJSON_GetObjectItemCaseSensitive(obj, "event");
+    if (cJSON_IsString(event) && !strcmp(event->valuestring, "frame-slots-v1")) {
+        rb_guest_enable_frames(&p->guest);
+        cJSON_Delete(obj);
+        return;
+    }
     if (cJSON_IsString(event) && !strcmp(event->valuestring, "pen-mode")) {
         p->pen_ready = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(obj, "ready"));
         if (!p->pen_ready)
@@ -5128,6 +5133,8 @@ static void remote_source(void *data, int source, struct rb_remote_src *s)
         } else if (guest) {
             rb_remote_guest_source(s, p->guest.px, p->guest.width, p->guest.height, p->guest.stride_px,
                                    p->switch_hold && p->view == VIEW_GUEST);
+            if (p->guest.frames_enabled)
+                s->surface_id = p->guest.surfaces;
         } else {
             s->kind = RB_REMOTE_NONE;
             s->view = source == RB_REMOTE_SRC_GUEST ? "stopped" : view_name(p->view);

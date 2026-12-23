@@ -65,6 +65,14 @@ int rbd_parse(const uint8_t *buf, size_t n, struct rbd_msg *m, char *err, size_t
         m->u.surface.format = rd32(p + 12);
         m->u.surface.size = rd64(p + 16);
         return 0;
+    case RBD_FRAME:
+        if (len != 8 || rd32(p + 4) == 0 || rd32(p + 4) > RBD_FRAME_SLOTS) {
+            snprintf(err, errlen, "invalid FRAME payload");
+            return -1;
+        }
+        m->u.frame.seq = rd32(p);
+        m->u.frame.slot = rd32(p + 4);
+        return 0;
     case RBD_DAMAGE:
         if (len < 8) {
             snprintf(err, errlen, "DAMAGE length %u", len);
@@ -201,6 +209,7 @@ static void unmap_surface(struct rb_guest *g)
     g->map = NULL;
     g->px = NULL;
     g->map_len = 0;
+    g->frame_slot = 0;
     g->width = g->height = g->stride_px = 0;
     g->size = 0;
 }
@@ -313,6 +322,27 @@ static void handle_surface(struct rb_guest *g, const struct rbd_msg *m, int memf
 }
 
 static void flush_queue(struct rb_guest *g);
+static void enqueue(struct rb_guest *g, uint32_t type, uint32_t a, uint32_t b, int nargs);
+
+/* Painting and socket dispatch share the presenter loop. The old frame
+ * stays readable until this loop has switched all readers to its successor. */
+static bool select_frame(struct rb_guest *g, uint32_t seq, uint32_t slot)
+{
+    if (!g->map)
+        return false;
+    uint64_t bytes = (uint64_t)g->stride_px * 4 * g->height;
+    if (slot && (!g->frames_enabled || !g->sealed || slot == g->frame_slot ||
+                 bytes > g->map_len / (1 + RBD_FRAME_SLOTS)))
+        return false;
+
+    uint32_t old = g->frame_slot, previous = g->last_seq;
+    g->px = (const uint32_t *)g->map + slot * (bytes / 4);
+    g->last_seq = seq;
+    g->frame_slot = slot;
+    if (old)
+        enqueue(g, RBD_FRAME_RELEASE, previous, old, 2);
+    return g->fd >= 0;
+}
 
 static void guest_ready(void *data, int fd, uint32_t events)
 {
@@ -371,11 +401,20 @@ static void guest_ready(void *data, int fd, uint32_t events)
             case RBD_SURFACE:
                 handle_surface(g, &m, take_fd(&mh));
                 break;
+            case RBD_FRAME: {
+                close_fds(&mh);
+                if (!select_frame(g, m.u.frame.seq, m.u.frame.slot))
+                    break;
+                g->damage_msgs++;
+                rb_rect full = {0, 0, g->width, g->height};
+                if (g->cb.damage)
+                    g->cb.damage(g->cbdata, &full, 1);
+                break;
+            }
             case RBD_DAMAGE: {
                 close_fds(&mh);
                 g->damage_msgs++;
-                g->last_seq = m.u.damage.seq;
-                if (!g->px)
+                if (!select_frame(g, m.u.damage.seq, 0))
                     break;
                 rb_rect rects[64];
                 int nr = 0;
@@ -444,6 +483,7 @@ static void accept_ready(void *data, int fd, uint32_t events)
     struct ucred cred;
     socklen_t cl = sizeof cred;
     g->peer_pid = 0;
+    g->frames_enabled = false;
     if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cred, &cl) == 0) {
         g->peer_pid = cred.pid;
         rb_log("guest: connection from pid %d uid %d", cred.pid, cred.uid);
@@ -600,6 +640,14 @@ static void enqueue(struct rb_guest *g, uint32_t type, uint32_t a, uint32_t b, i
     g->qlen_of[slot] = (uint8_t)len;
     g->qcount++;
     set_want_out(g, true);
+}
+
+void rb_guest_enable_frames(struct rb_guest *g)
+{
+    if (g->hello && g->version == RBD_VERSION && !g->frames_enabled) {
+        g->frames_enabled = true;
+        enqueue(g, RBD_FRAME_ENABLE, 0, 0, 0);
+    }
 }
 
 void rb_guest_send_key(struct rb_guest *g, uint32_t qcode, bool down) { enqueue(g, RBD_KEY, qcode, down, 2); }

@@ -1,5 +1,11 @@
 /* Display-socket message parsing and control-socket JSON request parsing. */
 #include <drm_fourcc.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <string.h>
@@ -70,6 +76,20 @@ static void test_display_messages(void)
     CHECK(rbd_check_surface(&m, err, sizeof err) < 0);
     m.u.surface.width = 100000;
     CHECK(rbd_check_surface(&m, err, sizeof err) < 0);
+
+    n = put32(b, 0, RBD_FRAME);
+    n = put32(b, n, 8);
+    n = put32(b, n, 42);
+    n = put32(b, n, 3);
+    CHECK_EQ(rbd_parse(b, n, &m, err, sizeof err), 0);
+    CHECK_EQ(m.u.frame.seq, 42);
+    CHECK_EQ(m.u.frame.slot, 3);
+    put32(b, 12, 0);
+    CHECK(rbd_parse(b, n, &m, err, sizeof err) < 0);
+    put32(b, 12, RBD_FRAME_SLOTS + 1);
+    CHECK(rbd_parse(b, n, &m, err, sizeof err) < 0);
+    put32(b, 4, 4);
+    CHECK(rbd_parse(b, n - 4, &m, err, sizeof err) < 0);
 
     n = put32(b, 0, RBD_DAMAGE);
     n = put32(b, n, 8 + 2 * 16);
@@ -525,9 +545,98 @@ static void test_osd_request(void)
     }
 }
 
+/* Exercise both directions of the socket with a real sealed mapping. */
+static void test_frame_slots(void)
+{
+    char dir[] = "/tmp/rb-frame-XXXXXX";
+    if (!mkdtemp(dir)) {
+        CHECK(false);
+        return;
+    }
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    snprintf(addr.sun_path, sizeof addr.sun_path, "%s/display", dir);
+    struct rb_loop *loop = rb_loop_new();
+    struct rb_guest g;
+    struct rb_guest_cb cb = {0};
+    CHECK_EQ(rb_guest_listen(&g, loop, addr.sun_path, NULL, &cb, NULL), 0);
+    int client = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    CHECK_EQ(connect(client, (struct sockaddr *)&addr, sizeof addr), 0);
+    rb_loop_dispatch(loop, 100);
+    uint32_t hello[14] = {RBD_HELLO, RBD_HELLO_LEN, RBD_VERSION, 42};
+    CHECK_EQ(send(client, hello, sizeof hello, 0), sizeof hello);
+    rb_loop_dispatch(loop, 100);
+    rb_guest_enable_frames(&g);
+    uint32_t reply[4];
+    CHECK_EQ(recv(client, reply, sizeof reply, MSG_DONTWAIT), 8);
+    CHECK_EQ(reply[0], RBD_FRAME_ENABLE);
+    int fd = memfd_create("test-frame-slots", MFD_ALLOW_SEALING | MFD_CLOEXEC);
+    uint32_t pixels[] = {11, 22, 33, 44};
+    CHECK_EQ(write(fd, pixels, sizeof pixels), sizeof pixels);
+    CHECK_EQ(fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK), 0);
+    uint8_t surface[8 + RBD_SURFACE_LEN];
+    size_t n = put32(surface, 0, RBD_SURFACE);
+    n = put32(surface, n, RBD_SURFACE_LEN);
+    n = put32(surface, n, 1);
+    n = put32(surface, n, 1);
+    n = put32(surface, n, 4);
+    n = put32(surface, n, DRM_FORMAT_XRGB8888);
+    put64(surface, n, sizeof pixels);
+    union {
+        char bytes[CMSG_SPACE(sizeof(int))];
+        struct cmsghdr align;
+    } control = {0};
+    struct iovec iov = {surface, sizeof surface};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1,
+                         .msg_control = control.bytes, .msg_controllen = sizeof control.bytes};
+    struct cmsghdr *c = CMSG_FIRSTHDR(&msg);
+    c->cmsg_level = SOL_SOCKET;
+    c->cmsg_type = SCM_RIGHTS;
+    c->cmsg_len = CMSG_LEN(sizeof fd);
+    memcpy(CMSG_DATA(c), &fd, sizeof fd);
+    CHECK_EQ(sendmsg(client, &msg, 0), sizeof surface);
+    rb_loop_dispatch(loop, 100);
+    CHECK(g.px && g.px[0] == 11);
+    uint32_t frame[4] = {RBD_FRAME, 8, 7, 2};
+    CHECK_EQ(send(client, frame, sizeof frame, 0), sizeof frame);
+    rb_loop_dispatch(loop, 100);
+    CHECK(g.px && g.px[0] == 33);
+    CHECK_EQ(g.last_seq, 7);
+    CHECK(recv(client, reply, sizeof reply, MSG_DONTWAIT) < 0);
+    frame[2] = 8;
+    frame[3] = 3;
+    CHECK_EQ(send(client, frame, sizeof frame, 0), sizeof frame);
+    rb_loop_dispatch(loop, 100);
+    CHECK(g.px && g.px[0] == 44);
+    CHECK_EQ(recv(client, reply, sizeof reply, MSG_DONTWAIT), 16);
+    CHECK_EQ(reply[0], RBD_FRAME_RELEASE);
+    CHECK_EQ(reply[2], 7);
+    CHECK_EQ(reply[3], 2);
+    uint32_t damage[] = {RBD_DAMAGE, 24, 9, 1, 0, 0, 1, 1};
+    CHECK_EQ(send(client, damage, sizeof damage, 0), sizeof damage);
+    rb_loop_dispatch(loop, 100);
+    CHECK(g.px && g.px[0] == 11);
+    CHECK_EQ(recv(client, reply, sizeof reply, MSG_DONTWAIT), 16);
+    CHECK_EQ(reply[0], RBD_FRAME_RELEASE);
+    CHECK_EQ(reply[2], 8);
+    CHECK_EQ(reply[3], 3);
+    /* Declaring just the base surface must disable access to extra slots. */
+    put64(surface, n, sizeof(uint32_t));
+    CHECK_EQ(sendmsg(client, &msg, 0), sizeof surface);
+    CHECK_EQ(send(client, frame, sizeof frame, 0), sizeof frame);
+    rb_loop_dispatch(loop, 100);
+    CHECK(g.px && g.px[0] == 11);
+    CHECK_EQ(g.frame_slot, 0);
+    close(fd);
+    close(client);
+    rb_guest_shutdown(&g);
+    rb_loop_free(loop);
+    rmdir(dir);
+}
+
 int main(void)
 {
     test_display_messages();
+    test_frame_slots();
     test_lines();
     test_requests();
     test_osd_request();
