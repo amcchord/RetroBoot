@@ -69,10 +69,36 @@ run with individual models and deferred loading still paused for 200 ms.
 
 In the Windows 98 SE lab, the game displayed 400 × 300 correctly after
 the emulator started honoring the double-scan flag. At 320 × 240,
-Windows rejected the mode and the game drew in the corner of a
+ATI 9165 rejected the mode and the game drew in the corner of a
 640 × 480 desktop. Check both the game log and the visible size. The
 [trace analysis options](windows-radeon.md#extended-desktop-and-game-tests)
 can reject the fallback even if the game reports fullscreen at 60 FPS.
+
+### PC display refresh and driver comparison
+
+The RV100 renderer now wakes a visible, actively sampled console when a
+scanout read finishes. A disconnected or idle display keeps its usual
+refresh policy. The X1 repeated the fixed match with this emulator and
+the same presenter. The first two rows used the private 9165 image.
+The other three used an experimental 9031 driver set on a separate copy
+of Windows 98 SE. All five used individual player models and 32-bit color.
+
+| ATI version | Game size | Seconds | Changes/s | Skipped refreshes | Repeated samples |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 9165 | 1600 × 1200 | 47.86 | 60.046 | 0 | 0 |
+| 9165 | 2048 × 1536 | 47.86 | 59.587 | 7 | 15 |
+| 9031 | 320 × 240 | 29.91 | 60.044 | 0 | 0 |
+| 9031 | 1024 × 768 | 29.91 | 60.041 | 0 | 0 |
+| 9031 | 2048 × 1536 | 29.91 | 58.634 | 35 | 7 |
+
+The 9031 game filled the 320 × 240 screen and changed on all 1,796
+refreshes. A separate DirectDraw 7 probe on that driver set crashed in
+ATI3DUAG.DLL during initialization. The fault persisted after a clean
+shutdown and reboot. A separate DOS Quake run on that installation
+returned a corrupted 1024 × 768 screen and an unresponsive Start menu.
+The 9165 probe initialized but rejected 320 × 200 and 320 × 240 at both
+16 and 32 bits. Test DirectDraw separately from GDI and OpenGL. The
+image builder keeps the existing driver profiles.
 
 ## Physical test setup
 
