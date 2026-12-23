@@ -1,4 +1,4 @@
-# RetroBoot 7.6.0 User Manual
+# RetroBoot 7.6.1 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,10 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.6.1
+
+[Run from USB](03-installation.md#use-the-installer-stick) supports signed [Software Updates](11-updates-recovery-and-troubleshooting.md) on the stick. On UEFI computers, press and hold Shift when the checkerboard appears to return to the installer.
 
 ## Changes in RetroBoot 7.6.0
 
