@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import struct
+import time
 from tempfile import TemporaryDirectory
 
 from qtest_radeon_texture_eviction import QMP, RadeonCard
@@ -14,7 +15,8 @@ class PCRadeon(RadeonCard):
     BAR0 = 0x80000000
     BAR2 = 0x90000000
 
-    def __init__(self, qemu, support, directory, model, accel="tcg", display="none"):
+    def __init__(self, qemu, support, directory, model, accel="tcg", display="none",
+                 extra=()):
         endpoint = str(directory / 'qtest')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(endpoint)
@@ -25,7 +27,7 @@ class PCRadeon(RadeonCard):
                 '-L', str(support), '-display', display, '-vga', 'none',
                 '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb=32,addr=2',
                 '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
-                '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull,
+                '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull, *extra,
             ])
             try:
                 self.sock, _ = listener.accept()
@@ -707,14 +709,42 @@ def check_frame_slots(qemu, support):
             card.close()
 
 
-def check_pc_flips(qemu, support, width=64, height=64):
-    """Alternate two targets, then check a CPU edit after a full refresh."""
+def store_program(directory, address, value):
+    """Run one i386 PCI memory store followed by a completion marker."""
+    code = bytearray(65536)
+
+    def put(offset, data):
+        code[offset:offset + len(data)] = data
+
+    # Enter protected mode with flat 32-bit segments to reach BAR0.
+    put(0xfff0, bytes.fromhex('fa e9 0c fe'))  # cli, jmp fe00
+    put(0xfe00, bytes.fromhex(
+        '66 2e 0f 01 16 00 fc '       # lgdtl cs:[fc00]
+        '0f 20 c0 0c 01 0f 22 c0 '   # set CR0.PE
+        '66 ea 00 fd ff ff 08 00'))   # far jump to 08:fffffd00
+    put(0xfc00, struct.pack('<HI', 23, 0xfffffc10))
+    put(0xfc10, struct.pack('<QQQ', 0, 0x00cf9b000000ffff, 0x00cf93000000ffff))
+    put(0xfd00, bytes.fromhex('66 b8 10 00 8e d8') +   # DS = 0x10
+        struct.pack('<2sII', b'\xc7\x05', address, value) +
+        struct.pack('<2sII', b'\xc7\x05', 0x6000, 0xa5a5a5a5) +
+        bytes.fromhex('f4 eb fd'))   # halt
+    path = directory / 'store.bin'
+    path.write_bytes(code)
+    return str(path)
+
+
+def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=False):
+    """Alternate targets, then check display damage and render target reuse."""
     with TemporaryDirectory() as path:
-        card = PCRadeon(qemu, support, Path(path), 'rv100')
         shot = Path(path) / 'front.ppm'
         sample = 8 * width + 8
         front = 0x400000
         stride = width * height * 4
+        tail = PCRadeon.BAR0 + front + stride - 4
+        edit = 0xff55aacc
+        extra = ('-bios', store_program(Path(path), tail, edit)) if kvm else ()
+        card = PCRadeon(qemu, support, Path(path), 'rv100',
+                        accel='kvm' if kvm else 'tcg', extra=extra)
 
         def pixel():
             card.qmp.cmd('screendump', filename=str(shot))
@@ -748,6 +778,28 @@ def check_pc_flips(qemu, support, width=64, height=64):
             color = card.rword(card.BAR0 + front + 4 * sample)
             assert color == colors[0], (hex(color), card.stats_raw())
             assert pixel() == colors[0] & 0xffffff
+            if kvm:
+                # A qtest write alone cannot exercise KVM's CPU dirty log.
+                # Edit a pixel outside the next triangle, either side of a
+                # VGA snapshot. The next readback must include both changes.
+                assert card.rword(tail) != edit
+                card.qmp.cmd('cont')
+                deadline = time.monotonic() + 5
+                while card.rword(0x6000) != 0xa5a5a5a5:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError('KVM store did not complete')
+                    time.sleep(.01)
+                card.qmp.cmd('stop')
+                assert card.rword(tail) == edit
+                if refresh:
+                    assert pixel() == colors[0] & 0xffffff
+                card.draw_one(1, sync=False)
+                card.reg(0x224, front)
+                card.rreg(0x0e40)
+                assert card.rword(card.BAR0 + front + 4 * sample) == colors[1]
+                assert pixel() == colors[1] & 0xffffff
+                assert card.rword(tail) == edit, 'lost KVM CPU write'
+                print(f'KVM store survived redraw, intervening refresh={refresh}')
             card.write(card.BAR0 + front + 4 * sample, struct.pack('<I', 0xffee1133))
             assert pixel() == 0xee1133
             card.reg(0x224, front + stride)
@@ -821,11 +873,16 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--qemu', required=True, type=Path)
     parser.add_argument('--support', required=True, type=Path)
+    parser.add_argument('--kvm-flips', action='store_true',
+                        help='also check real CPU writes during packed flips on a KVM host')
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
+    if args.kvm_flips:
+        for refresh in (False, True):
+            check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
     for variant in ('rv100', 'r100'):
         exercise(args.qemu, args.support, variant)
