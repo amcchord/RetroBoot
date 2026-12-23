@@ -15,11 +15,39 @@ import capture_modes
 import capture_low
 import capture_vga
 import check_boards
+import game_clock
 import quake3_compare
 import quake3_joins
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
+
+
+class GameClockTests(unittest.TestCase):
+    rows = ["1 clock 0 4294967290 4270 3e8 3e8 80 100",
+            "1000001 clock 1 794 5070 3e8 708 77359480 7a1300",
+            "2000001 clock 2 1794 6070 3e8 af0 ee6b2880 112a980"]
+    events = [{"phase": "start", "mode": "q3dm7", "us": 1},
+              {"phase": "key", "us": 2},
+              {"phase": "end", "mode": "q3dm7", "us": 2000001}]
+
+    def test_clocks_in_play_and_millisecond_wrap(self):
+        report = game_clock.intervals(game_clock.samples(self.rows), self.events)
+        self.assertEqual(list(report), [("q3dm7", 2, 1.0, 0.8, 0.8, 0.8, 0.8, 2000.0)])
+
+    def test_reject_broken_clock_trace(self):
+        for bad in ("clock 3", "clock 0"):
+            with self.assertRaises(ValueError):
+                game_clock.samples([self.rows[0], self.rows[1].replace("clock 1", bad)])
+        for a, b in (("1000001", "1"), ("3e8", "0"), ("3e8", "400"), ("708", "0")):
+            with self.assertRaises(ValueError):
+                game_clock.samples([self.rows[0], self.rows[1].replace(a, b)])
+        rows = game_clock.samples(self.rows)
+        for events in ([], self.events[:-1], self.events[1:], self.events[:1] + self.events,
+                       self.events[:2] + [dict(self.events[-1], mode="q3dm1")],
+                       self.events[:2] + [dict(self.events[-1], us=1000001)]):
+            with self.assertRaises(ValueError):
+                list(game_clock.intervals(rows, events))
 
 
 class Quake3CompareTests(unittest.TestCase):

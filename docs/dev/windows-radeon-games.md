@@ -578,6 +578,9 @@ order (codes 64, 65 and 66). Space the commands well apart because
 the server logs only whole seconds. This comparison includes any
 difference in join delays. Measure frame cadence independently.
 
+To isolate Windows timing, run the [clock probe](#windows-clock-check)
+in a separate replay of the same workload.
+
 For a control, use another fresh copy. Add `--on-demand` to both
 commands and copy all three generated files. This replaces
 `rb3load.cfg` only on that copy, retaining setup waits and removing
@@ -900,6 +903,57 @@ q3dm7 and q3tourney2 the X1 server logged 43 and 37 seconds before
 the change and 58 and 55 seconds after. On the SER9 the same intervals
 went from 59 and 59 seconds to 71 and 72. Test guest timing separately
 before claiming real-time gameplay on the X1.
+
+#### Windows clock check
+
+Build the [Win9x probes](../../emulator/tests/win9x/build-probes.sh)
+and put `RBTIMER.EXE` on a disposable Windows 98 SE disk. Use a
+Pentium II guest with the time stamp counter available. Wait for the
+startup probe to finish. Start recording on the same host as the input
+trace, using the current QEMU debugcon file.
+
+```sh
+python3 emulator/tests/win9x/game_clock.py "$DIR/clocks" --record "$DIR/dbg"
+```
+
+Run `RBTIMER.EXE` in Windows, wait four seconds and start the game.
+The probe reads the clocks, writes one line to debugcon and calls
+`Sleep(750)` between samples. It leaves timer resolution unchanged.
+After quitting the game hold F12 for two seconds, then stop the
+recorder with Ctrl+C. The probe also stops after 640 samples.
+
+```sh
+python3 emulator/tests/win9x/game_clock.py "$DIR/clocks" \
+  --play-events "$DIR/phases.jsonl"
+```
+
+Compare the elapsed seconds between the first and last samples inside
+each play interval. Use the same two samples for every clock. The
+host timestamps come from polling the debug log every 25 ms. QPC is
+the Windows performance counter divided by its reported frequency.
+The wall clock comes from Windows system time. TSC MHz is the guest
+time stamp counter delta divided by host microseconds. Several Windows
+APIs may share a timer. These diagnostic runs add guest I/O and host
+polling. Repeat the display benchmark without the probe.
+
+On the X1 with the same 2160 × 1350 matches and the 900 MHz GPU
+minimum we measured the following intervals. Both builds read compact
+rows. The second build [reuses the previous frame](windows-radeon.md#ring-and-game-checks)
+when the dirty log and the final row check allow it.
+
+| Map | Reuse | Host seconds | timeGetTime seconds | QPC seconds | Updates/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| q3dm7 | Off | 106.515 | 84.552 | 84.539 | 83.61 |
+| q3tourney2 | Off | 106.821 | 82.934 | 82.922 | 83.48 |
+| q3dm7 | On | 107.030 | 92.693 | 92.679 | 98.10 |
+| q3tourney2 | On | 106.982 | 92.423 | 92.409 | 99.71 |
+
+GetTickCount agreed with timeGetTime and the TSC advanced at about
+1896 MHz in each interval. With reuse the server logged 62 seconds
+between arrivals on each map. The commands were 71.8 seconds apart.
+On q3dm7, 6463 of 6467 flips changed with no missed refreshes. A
+1028 µs grid read disabled observation before q3tourney2. Exclude
+that map from visible change counts. The clock records are separate.
 
 ## Physical test setup
 
