@@ -47,6 +47,21 @@ class GameFramesTest(unittest.TestCase):
         self.assertEqual(result["fewest_changes_in_second"], 59)
         check_play(result, every_refresh=True)
 
+    def test_first_flip_can_already_be_pending_at_start(self):
+        for virtual in (False, True):
+            a = frame(1, 983834, "A", virtual)
+            b = frame(2, 1000500, "A", virtual)
+            c = frame(3, 1017166, "B", virtual)
+            result = replay(a + b + c)
+            self.assertEqual(result["first_frame"], dict(
+                submit_offset_us=-700, flip_offset_us=500, repeated=True))
+            self.assertEqual((result["changed"], result["flips"]), (1, 2))
+            with self.assertRaisesRegex(ValueError, "repeated samples 1"):
+                check_play(result, every_refresh=True)
+            later = replay(a + frame(2, 1006666, "B", virtual))
+            self.assertEqual(later["first_frame"], dict(
+                submit_offset_us=5466, flip_offset_us=6666, repeated=False))
+
     def test_damage_while_flip_pending_belongs_to_next_submission(self):
         a = frame(1, 990000, "A")
         b = frame(2, 1006666, "B")

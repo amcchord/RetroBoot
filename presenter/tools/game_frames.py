@@ -40,6 +40,7 @@ def measure(lines, start, end):
         raise ValueError("Invalid play interval")
     grid = submit = previous = identity = None
     damage = submitted_damage = last_flip = None
+    first_frame = None
     ready_to_submit, damage_to_flip = [], []
     flips, changed, costs, ticks = [], [], [], []
     repeats = []
@@ -96,6 +97,12 @@ def measure(lines, start, end):
                     ready_to_submit.append(submit["us"] - ready)
                     damage_to_flip.append(stamp - received)
             last_flip = None if virtual else r
+            if first_frame is None:
+                # Input can start while a previously submitted flip is pending.
+                # Keep that flip in every cadence check, including repeats.
+                first_frame = dict(submit_offset_us=submit["us"] - start,
+                                   flip_offset_us=stamp - start,
+                                   repeated=grid["hash"] == previous["hash"])
             flips.append(stamp)
             ticks.append(stamp // r["period_us"] if virtual else r["kernel_seq"])
             costs.append(grid["hash_us"])
@@ -123,6 +130,7 @@ def measure(lines, start, end):
         refresh_hz = round((len(skipped) + sum(skipped)) * 1e6 / (flips[-1] - flips[0]), 3)
     seconds = (end - start) / 1e6
     return dict(output=identity[0], size=identity[3], seconds=seconds, flips=len(flips),
+                first_frame=first_frame,
                 ready_to_submit_ms=timing_ms(ready_to_submit),
                 damage_to_flip_ms=timing_ms(damage_to_flip),
                 skipped_between_flips=sum(skipped), changed=len(changed),

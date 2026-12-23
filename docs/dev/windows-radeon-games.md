@@ -823,6 +823,42 @@ The SER9 repeated one sample at the start and 57 in a row about
 death appears in the server log near that time, but the next capture
 did not match the repeated image. All repeats count in the table.
 
+#### Two mapped buffers at 2560 × 1600
+
+The renderer can now hand a completed buffer to the device without
+copying it into an intermediate image. A second buffer lets the device
+retain the previous frame while the renderer issues the next read.
+We repeated q3dm7, q3tourney2 and q3dm1 for about 53.85 seconds each.
+
+The SER9 averaged 124.83 guest updates/s and changed on all 9,692
+refreshes. No rolling second had fewer than 60 changes. On the X1
+the guest submitted 96.21, 94.35 and 87.78 updates/s respectively.
+The display still missed 28 refreshes on q3tourney2 and 13 on q3dm1.
+This diagnostic presenter saved small images after gaps. Several took
+3–4 ms each and could affect subsequent frames. The input and display
+traces were complete. The X1 reached Start and the shutdown prompt
+before the service timer expired. The two in-game logs were unavailable
+for that visit. Keep those measurements separate from verified matches.
+
+The X1 then repeated the same three intervals with the regular
+presenter and enough time for shutdown. The console and server logs
+confirmed direct startup and the three joins on each map.
+
+| Map | Guest updates/s | Changed / flips | Missed refreshes | Longest gap | Fewest changes in a second |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| q3dm7 | 89.56 | 3,233 / 3,234 | 0 | 19.518 ms | 59 |
+| q3tourney2 | 93.46 | 3,234 / 3,234 | 0 | 16.668 ms | 60 |
+| q3dm1 | 86.94 | 3,234 / 3,234 | 0 | 16.668 ms | 60 |
+
+In q3dm7 the first flip was submitted 7.016 ms before measurement
+began. The first movement key followed the start marker by 0.171 ms.
+The queued picture repeated at 2.873 ms and a changed picture arrived
+at 19.518 ms. This is a timing observation. The first change could
+already have been in progress when the player pressed the key.
+The strict check rejected q3dm7. Both other maps passed. This run
+averaged 60.047 visible changes/s. It cannot establish uninterrupted
+60 FPS on unprepared maps or on other machines.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
@@ -1334,7 +1370,13 @@ slot becomes free. The separate `damage_to_flip_ms` interval runs from
 the matching guest update to the kernel timestamp of the completed flip.
 It includes waiting for refresh. Neither measures input to photon latency.
 
-Both fields report the count of matched updates, median, 99th percentile
+The `first_frame` record shows the first completed flip in the interval.
+Its `submit_offset_us` and `flip_offset_us` are relative to the start of
+measurement. A negative submission offset means that frame was already
+queued. If `repeated` is true, the grid matched the preceding flip.
+The strict check still counts that repeat.
+
+Both timing fields report the count of matched updates, median, 99th percentile
 and maximum. Compare the count with total flips. An update received
 while a flip is pending belongs to a later submission. Missing updates,
 reused sequences and virtual flips contribute no timing samples.
