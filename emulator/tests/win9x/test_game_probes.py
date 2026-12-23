@@ -33,6 +33,49 @@ class Quake3JoinTests(unittest.TestCase):
         self.assertEqual(files["rbdelay.cfg"].count(b"exec pause.cfg"), 26)
         self.assertEqual(files["rbdelay.cfg"].count(b"addbot "), 3)
 
+    def test_local_join_scripts(self):
+        files = quake3_joins.local_fixtures(10)
+        self.assertEqual(set(files), {"q3config.cfg", "rbtest.cfg", "pause.cfg", "rbdelay.cfg"})
+        self.assertIn(b"seta r_mode 10\r\n", files["q3config.cfg"])
+        self.assertEqual(files["pause.cfg"], b"wait\r\n" * 60)
+        self.assertEqual(files["rbdelay.cfg"], quake3_joins.fixtures()["rbdelay.cfg"])
+        self.assertTrue(files["rbtest.cfg"].endswith(b"exec rbdelay.cfg\r\n"))
+        self.assertLess(max(map(len, files.values())), 2048)
+        with self.assertRaises(ValueError):
+            quake3_joins.local_fixtures(12)
+
+    def test_local_map_changes(self):
+        graphics = ("GL_RENDERER: RADEON 7000 DDR x86\nMODE: 10, 2048 x 1536 fullscreen\n"
+                    "PIXELFORMAT: color(32-bits)\n")
+        meshes = [f"models/players/{model}/{part}.md3" for model in ("sarge", "grunt", "major", "visor")
+                  for part in ("head", "upper", "lower")]
+        body = "\n".join([graphics, "UnnamedPlayer^7 entered the game", "execing rb3load.cfg",
+                          "Writing rb3prefs.cfg.", "execing rb3prefs.cfg", "execing rbtest.cfg",
+                          "RB_END", '"model" is:"sarge/krusade^7"', *meshes,
+                          '"cg_forceModel" is:"0^7"', '"cg_deferPlayers" is:"0^7"',
+                          "RB_BOTS", "execing rbdelay.cfg", "RB_ARRIVE1",
+                          "Stripe^7 entered the game", "RB_ARRIVE2", "Visor^7 entered the game",
+                          "RB_ARRIVE3", "Daemia^7 entered the game", ""])
+        log = (graphics + "execing rb3local.cfg\nServer: q3dm7\n" + body
+               + "ERROR: Disconnected from server\nServer: q3dm1\n" + body)
+        player = "sarge/krusade"
+        changes = "".join(f"ClientUserinfoChanged: 0 n\\p\\model\\{m}\\c1\\4\n"
+                          for m in [player, *quake3_joins.APPEARANCES, player])
+        events = "".join(f"InitGame: \\mapname\\{m}\\protocol\\43\nClientBegin: 0\n" + changes
+                         + "ClientBegin: 1\nClientBegin: 2\nClientBegin: 3\nShutdownGame:\n"
+                         for m in ("q3dm7", "q3dm1"))
+        verify = quake3_joins.verify_local
+        self.assertEqual(verify(log, events, 10), ["q3dm7", "q3dm1"])
+        for bad in [log.replace("execing rb3load.cfg", "", 1), log.replace("q3dm1", "q3dm7"),
+                    log.replace("2048", "640", 1), log.replace("Daemia", "Stripe", 1),
+                    log + "ERROR: Disconnected from server\n", log + "ERROR: failed\n"]:
+            with self.assertRaises(ValueError):
+                verify(bad, events, 10)
+        for bad in [events.replace("ClientBegin: 1", "ClientBegin: 2", 1),
+                    events.replace("grunt/stripe", "visor"), events.replace("ShutdownGame:", "", 1)]:
+            with self.assertRaises(ValueError):
+                verify(log, bad, 10)
+
     def test_roster_and_appearance(self):
         log = """Server: q3dm7
 GL_RENDERER: RADEON 7000 DDR x86

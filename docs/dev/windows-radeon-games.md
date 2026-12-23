@@ -462,6 +462,73 @@ removed the missed refreshes in this pair. The remaining X1 repeat had
 new guest damage. This test covers the demo roster on q3dm7. It leaves
 other maps, unprepared opponents and the Voodoo2 comparison open.
 
+### Local Play across maps
+
+Use `--quake3 --local-play` on a new private Windows 98 SE Radeon demo
+image. The shortcut opens the menu and keeps the saved resolution. It
+cycles through six free-for-all appearances on each map. These can be
+visible while the game restores the original player. It adds no bots.
+The fixed Bot Match shortcut is a separate option.
+
+To reproduce the automatic arrivals, generate test files outside the
+image. Use a fresh copy with no saved settings. These files include a
+test `q3config.cfg` and must stay off user disks.
+
+```sh
+python3 emulator/tests/win9x/quake3_joins.py --r-mode 10 --prepare-local "$NEW_DIR"
+```
+
+Copy the four test files into `C:\Q3ADEMO\DEMOQ3` on the disposable
+disk. Launch **Quake III Local Play (Radeon)** once. Enter `/map q3dm7`
+in the console. Wait for the original player to return, enter
+`/exec rbtest.cfg` and close the console. Check the game view before
+starting input. Play through the three joins. Enter `/disconnect` and
+repeat from the menu with q3dm1, q3dm17 and q3tourney2. Quit the game
+after the last match and shut down Windows. Check both logs together.
+
+```sh
+python3 emulator/tests/win9x/quake3_joins.py --r-mode 10 \
+  --check-local "$DIR/qconsole.log" "$DIR/rbmatch.log"
+```
+
+The checker pairs the map sequence, verifies the Radeon renderer and
+mode, checks all six model changes and the restored player, and requires
+the three named arrivals in each match. The game reports an error on
+each intentional disconnect. The checker accepts one such message
+between maps after the last join. Review the returned map list and the
+[physical display trace](#count-visible-changes-during-play) separately.
+
+On December 23, 2026 UTC we used the expanded 9138 Windows 98 SE profile,
+KVM, 128 MiB, audio, the 125 FPS cap and 2048 × 1536 fullscreen on both
+PCs. The output was 1920 × 1080 near 60 Hz. Each row covers about 30
+seconds of moving, turning, jumping and firing with normal game time.
+It includes the delayed arrivals. Map loading and the player changes
+happened before these windows.
+
+| Map | X1 changes / flips | X1 max gap | SER9 changes / flips | SER9 max gap |
+| --- | ---: | ---: | ---: | ---: |
+| q3dm7 | 1,796 / 1,796 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
+| q3dm1 | 1,797 / 1,797 | 16.67 ms | 1,795 / 1,795 | 16.68 ms |
+| q3tourney2 | 1,790 / 1,796 | 33.32 ms | 1,793 / 1,795 | 33.33 ms |
+| q3dm17 | 1,737 / 1,796 | 999.20 ms | 1,566 / 1,794 | 1,316.63 ms |
+
+No refresh sequence numbers were skipped in these eight samples. The
+X1 had 65 repeated grids and the SER9 had 230. Every repeat had fresh
+guest damage. A separate X1 diagnostic captured the death scoreboard
+during three long holds on q3dm17. Keep the repeats in the results.
+The screenshots from that diagnostic cannot identify every repeat in
+other games. On the first SER9 visit sampling disabled itself after a
+1.073 ms observation exceeded its 1 ms limit. We repeated the whole
+sequence with the same limit and report the complete run above.
+
+In a separate X1 test, loading Stripe, Visor and Daemia on demand
+caused 7,922 guest disk reads and 52 missed refreshes. The paired
+preload had zero reads during play and no missed refreshes. Tracing
+the reads on another visit located 7,816 single-sector reads in the
+demo archive. Doubling RAM to 256 MiB left that count unchanged.
+This evidence covers the demo's local roster. Other assets, team play,
+network opponents and other games need their own measurements.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
