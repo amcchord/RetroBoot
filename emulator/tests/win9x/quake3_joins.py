@@ -125,7 +125,7 @@ def verify(log, mode, r_mode=6):
         "Writing rb3prefs.cfg.", "execing rb3prefs.cfg"])
 
 
-def verify_local(log, server, r_mode, *, on_demand=False, single_map=None):
+def verify_local(log, server, r_mode, *, on_demand=False, single_map=None, require_direct=False):
     """Pair each local map with its server log. Reject carried or missing bots."""
     matches = re.split(r"^Server: ", log, flags=re.M)
     rounds = server.split("InitGame: ")[1:]
@@ -139,6 +139,8 @@ def verify_local(log, server, r_mode, *, on_demand=False, single_map=None):
     if log.count("execing rb3local.cfg") != 1 or "execing rb3local.cfg" not in matches[0]:
         raise ValueError("Expected a single Local Play launch")
     startup = matches[0]
+    if require_direct and ("execing rb3wide.cfg" in log or startup.count("----- R_Init -----") != 1):
+        raise ValueError("Expected a single direct renderer startup at the requested size")
     if "execing rb3wide.cfg" in startup:
         # Only the wide launcher may initialize a different mode first.
         # The menu and every match must then use the requested dimensions.
@@ -205,6 +207,8 @@ if __name__ == "__main__":
     action.add_argument("--check-local", type=Path, nargs=2, metavar=("CONSOLE_LOG", "SERVER_LOG"))
     parser.add_argument("--single-map", metavar="MAP",
                         help="Check a fresh single-map Local Play run instead of map transitions")
+    parser.add_argument("--require-direct", action="store_true",
+                        help="Require one renderer initialization without the wide startup script")
     action.add_argument("--check", type=Path, nargs=2, metavar=("ON_DEMAND_LOG", "PRELOAD_LOG"))
     parser.add_argument("--on-demand", action="store_true",
                         help="Use a disposable Local Play control without model preloading")
@@ -216,6 +220,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.single_map is not None and not args.check_local:
         parser.error("--single-map requires --check-local")
+    if args.require_direct and not args.check_local:
+        parser.error("--require-direct requires --check-local")
     if args.on_demand and not (args.prepare_local or args.check_local):
         parser.error("--on-demand requires --prepare-local or --check-local")
     if isinstance(args.r_mode, str):
@@ -235,7 +241,7 @@ if __name__ == "__main__":
         console, server = (p.read_text(encoding="latin1") for p in args.check_local)
         print("Local roster and model checks passed for", ", ".join(
             verify_local(console, server, args.r_mode, on_demand=args.on_demand,
-                         single_map=args.single_map)))
+                         single_map=args.single_map, require_direct=args.require_direct)))
     else:
         for path, mode in zip(args.check, ("6a", "6b")):
             verify(path.read_text(encoding="latin1"), mode, args.r_mode)

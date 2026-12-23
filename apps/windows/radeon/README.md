@@ -90,7 +90,12 @@ On a separate unexpanded 9138 disk we tested these six substitutions together. E
 
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 1920 in portrait. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 
-On Windows 98 SE, [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) passed map and input checks at 1920 × 1080 and 2048 × 1152. For widths above 2048, add `--local-wide 2560x1600` to `--quake3 --local-play` with the expanded or scaled 9138 profile. The selected timing must be installed. This option reserves `rb3wide.cfg` and starts Local Play at 1024 × 768 before switching to the requested mode on every launch. The regular and Bot Match shortcuts keep their existing settings. Test [OpenGL startup and mode changes](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes) separately from the 32-bit desktop.
+For [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) at 1920 × 1080 or 2048 × 1152, use the saved Quake III custom mode. Above 2048 pixels, choose an installed timing on a fresh Windows 98 SE image with the expanded or scaled 9138 profile.
+
+* Add `--wide-opengl` to let a new OpenGL process start directly at the wide size. This changes the pixel format size limit in the installed 9165 `ATIO9XXX.DLL` on the output copy only. The builder checks the library size and the digest of the headers and executable sections. Use it with the matching RV100 emulator that handles compact back buffers and eight-row alignment. Keep `--quake3 --local-play` to use the saved resolution.
+* For an image with the original OpenGL library, `--quake3 --local-play --local-wide 2560x1600` reserves `rb3wide.cfg`. This shortcut starts at 1024 × 768 and switches to the configured size on each launch. It overrides the saved resolution. The regular and Bot Match shortcuts keep their settings.
+
+Test [OpenGL startup and mode changes](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes) separately from the desktop timings.
 
 The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 and 98 SE may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
 

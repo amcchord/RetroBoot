@@ -19,6 +19,7 @@ from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
 from win98.mega.build import PROGRAMS, link, sha
 
 DRIVER = "/WINDOWS/SYSTEM/ATI2I9AG.DLL"
+OPENGL = "/WINDOWS/SYSTEM/ATIO9XXX.DLL"
 DISPLAY_9138 = ("ati2cqag.dll", "ati2drag.drv", "ati2i9ag.dll", "ati2vxag.vxd")
 HELPER = "/WINDOWS/RBDISP9X.EXE"
 GAMES = PROGRAMS + "/Games"
@@ -241,10 +242,32 @@ def _partition_modes(data, *, scaled_modes=False):
     return bytes(updated)
 
 
+def wide_opengl_9165(data):
+    """Allow the first pixel format query at a wide RV100 desktop size."""
+    # Pin the PE headers and both executable sections. The 9165 ICD tests
+    # both screen dimensions against one limit during format discovery.
+    # The display profile still limits height to 1920. Leave the actual
+    # texture, viewport and allocation limits alone. The matching emulator
+    # keeps columns beyond the 2048-wide guest pitch on the host.
+    layout = hashlib.sha256(data[:0x5A5000]).hexdigest()
+    if len(data) != 6582272 or layout != "dfc54b01715ee36ec66d0d800d86b081baf5de4ea4639e5869acc9d545720827":
+        raise ValueError("Unrecognized 9165 OpenGL driver layout")
+    return _pixel_format_limit(data)
+
+
+def _pixel_format_limit(data):
+    offset = 0xDBB4B
+    if len(data) < offset + 4 or struct.unpack_from("<I", data, offset)[0] != 2048:
+        raise ValueError("Unexpected 9165 pixel format limit")
+    updated = bytearray(data)
+    struct.pack_into("<I", updated, offset, 2560)
+    return bytes(updated)
+
+
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
-          scaled_modes=False, local_wide=None):
+          scaled_modes=False, local_wide=None, wide_opengl=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -258,6 +281,9 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     display = display_files(windows, display_9138, display_sha256)
     profile = dict(display_9138=bool(display), expand_modes=expand_modes, scaled_modes=scaled_modes)
     modes = driver_modes(windows, replace_mode, **profile)
+    if wide_opengl and not (windows == "98" and display and (expand_modes or scaled_modes)
+                            and any(w > 2048 for w, h in modes)):
+        raise ValueError("--wide-opengl requires wide modes in an expanded Windows 98 9138 profile")
     wide = None
     if local_wide is not None:
         wide = next(((w, h) for w, h in modes if w > 2048 and f"{w}x{h}" == local_wide), None)
@@ -287,6 +313,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         if not original.startswith(b"MZ") or hashlib.sha256(original).hexdigest() != driver_sha256:
             raise ValueError("Unexpected installed driver")
         files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
+        if wide_opengl:
+            display[OPENGL] = wide_opengl_9165(read(OPENGL))
         files.update(display)
         driver = display.get(DRIVER, original)
         if (expand_modes or scaled_modes) and windows == "95":
@@ -321,6 +349,8 @@ if __name__ == "__main__":
                         help="Enable 57 desktop sizes on Windows 95 (9031) or Windows 98 with --display-9138")
     parser.add_argument("--scaled-modes", action="store_true",
                         help="Enable 83 desktop sizes on Windows 95 or Windows 98 with --display-9138")
+    parser.add_argument("--wide-opengl", action="store_true",
+                        help="Enable direct OpenGL startup above 2048 pixels on the tested 9165 ICD")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

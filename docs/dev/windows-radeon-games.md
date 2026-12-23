@@ -591,18 +591,28 @@ than 60 visible changes.
 
 #### Starting above 2048 pixels wide
 
-Direct launches at 2560 × 1440 and 2560 × 1600 failed pixel format
-selection. For a fresh expanded 9138 image use
-`--quake3 --local-play --local-wide 2560x1600` in the image builder.
-Choose a size present in that profile. The shortcut starts at mode 6
+With the original Windows 98 SE OpenGL library, starting directly at
+2560 × 1440 or 2560 × 1600 failed pixel format selection. On a new
+expanded or scaled 9138 image, add `--wide-opengl --quake3 --local-play`
+to the builder. Choose a resolution installed on the image. Local Play
+then starts at the saved size. We verified direct startup, a turn,
+three bot arrivals and two maps at both sizes with Windows 98 SE KVM.
+
+Use `--custom-size 2560x1600` on both Local Play test commands. Add
+`--require-direct` to `--check-local` to require a single renderer
+initialization before the first map and reject the video restart script.
+Check the game and server logs. The menu alone can produce high frame counts.
+
+For a fixed-size shortcut with the original OpenGL library, use
+`--quake3 --local-play --local-wide 2560x1600`. This starts at mode 6
 even when the saved setting is −1. It runs the local setup, yields
 20 times for renderer initialization, sets the requested custom
-dimensions and restarts video before the first map.
+dimensions and restarts video before the first map. Omit
+`--require-direct` for that test. The checker allows one initial
+1024 × 768 context for `rb3wide.cfg`, followed by the requested
+size in the menu and every match.
 
-Use `--custom-size 2560x1600` on both test commands. The checker allows
-one initial 1024 × 768 context for `rb3wide.cfg`, followed by the
-requested size in the menu and every match. Check both logs. The
-menu alone can produce high frame counts.
+#### Earlier tests with the fixed-size shortcut
 
 Before the frame copy optimizations, q3dm7, q3tourney2 and q3dm1 each
 produced 2,154 changed frames on 2,154 physical flips on the SER9 in
@@ -840,6 +850,11 @@ waited for the second key, returned to Windows and passed the input,
 resize and shutdown checks. Both 64 MiB Radeon attempts stopped after
 the graphics marker, before the text marker or program exit. This narrows
 the failure to the return from graphics through printing the text prompt.
+
+The Windows 98 SE KVM check with the expanded 9138 display driver,
+wide OpenGL support and the row alignment correction also produced
+12 distinct DOS Quake frames. After quitting, all 1024 × 768 pixels
+remained black when the desktop check timed out.
 
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.

@@ -44,10 +44,12 @@ def complete_frame(image, size):
     return False
 
 
-def verify(log, sizes, checks):
+def verify(log, sizes, checks, *, fresh=False):
     lines = log.splitlines()
     expected = ["begin glmodes"]
-    for size in sizes:
+    for index, size in enumerate(sizes, 1):
+        if fresh:
+            expected.append(f"fresh {index} 1024x768")
         expected.extend([f"request {size}", f"renderer {size} RADEON 7000 DDR x86", f"shown {size}"])
     expected.append("end glmodes")
     if lines.count(expected[0]) != 1 or lines[lines.index(expected[0]):] != expected:
@@ -56,13 +58,13 @@ def verify(log, sizes, checks):
         raise ValueError("Incorrect or missing fullscreen pixels")
 
 
-def capture(session, sizes):
+def capture(session, sizes, *, fresh=False):
     ini(sizes)
     checks = {}
     with session.windows():
         session.device_stats("before")
-        session.run(r"c:\glmodes.exe")
-        deadline = time.monotonic() + 60 + 6 * len(sizes)
+        session.run(r"c:\glmodes.exe" + (" fresh" if fresh else ""))
+        deadline = time.monotonic() + 60 + (12 if fresh else 6) * len(sizes)
         while time.monotonic() < deadline:
             time.sleep(0.12)
             log = (session.out / "dbg").read_text(encoding="latin1")
@@ -73,7 +75,12 @@ def capture(session, sizes):
             match = re.fullmatch(r"shown (\d+x\d+)", log.splitlines()[-1])
             if match and match[1] in sizes and not checks.get(match[1]):
                 size = match[1]
-                frame = session.shot("frame-" + size)
+                # A fresh child can already be back at the desktop while
+                # its last "shown" line is still the latest trace record.
+                # Preserve the last sample of the requested geometry.
+                frame = session.shot("sample")
+                if frame.size == tuple(map(int, size.split("x"))):
+                    (session.out / "sample.png").replace(session.out / f"frame-{size}.png")
                 checks[size] = complete_frame(frame, size)
                 print(size, frame.size, checks[size], flush=True)
         else:
@@ -87,7 +94,7 @@ def capture(session, sizes):
                 menu, desktop).crop((0, 400, 220, 740)).getbbox():
             raise ValueError("Start menu did not respond after OpenGL")
         session.key("esc")
-    verify(log, sizes, checks)
+    verify(log, sizes, checks, fresh=fresh)
 
 
 if __name__ == "__main__":
@@ -101,8 +108,10 @@ if __name__ == "__main__":
             f.write(data)
     else:
         parser = arguments(__doc__)
+        parser.add_argument("--fresh-process", action="store_true",
+                            help="Start a separate application at each size from the restored desktop")
         parser.add_argument("--sizes", nargs="+", required=True)
         args = parser.parse_args()
         if not args.rom:
             parser.error("The Radeon test requires --rom")
-        capture(GameSession(args), args.sizes)
+        capture(GameSession(args), args.sizes, fresh=args.fresh_process)

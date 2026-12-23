@@ -25,6 +25,25 @@ def synthetic(windows):
 
 
 class RadeonTest(unittest.TestCase):
+    def test_opengl_mode_limit(self):
+        data = bytes(0xDBB4B) + struct.pack("<II", 2048, 2048)
+        expected = bytes(0xDBB4B) + struct.pack("<II", 2560, 2048)
+        self.assertEqual(stage._pixel_format_limit(data), expected)
+        for bad in (data[:-5], expected):
+            with self.assertRaisesRegex(ValueError, "pixel format limit"):
+                stage._pixel_format_limit(bad)
+        # A matching limit and file size do not identify the library.
+        for unknown in (data, data.ljust(6582272, b"\0")):
+            with self.assertRaisesRegex(ValueError, "OpenGL driver layout"):
+                stage.wide_opengl_9165(unknown)
+
+    def test_opengl_profile(self):
+        here = Path(__file__)
+        for version, scaled in (("95", True), ("98", False)):
+            with self.assertRaisesRegex(ValueError, "--wide-opengl"):
+                stage.stage(here, "", "", here, version, "0001", here.with_suffix(".img"),
+                            scaled_modes=scaled, wide_opengl=True)
+
     def test_panel_substitutions(self):
         self.assertEqual(panel_modes.substitutions(["3840x2160", "3440x1440"]), [])
         panels = ["3200x2000", "3440x1440", "2160x2160"]

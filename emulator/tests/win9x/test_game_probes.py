@@ -93,6 +93,12 @@ class Quake3JoinTests(unittest.TestCase):
                 graphics.replace("10, 2048 x 1536", "6, 1024 x 768") + init +
                 log.replace("execing rb3local.cfg\n", "").replace("10, 2048 x 1536", "-1, 2560 x 1600"))
         self.assertEqual(verify(warm, events, "2560x1600"), ["q3dm7", "q3dm1"])
+        direct = init + log.replace("10, 2048 x 1536", "-1, 2560 x 1600")
+        self.assertEqual(verify(direct, events, "2560x1600", require_direct=True), ["q3dm7", "q3dm1"])
+        for bad in (warm, init + direct, direct.replace(init, ""), direct.replace("2560", "2048", 1),
+                    "execing rb3wide.cfg\n" + direct):
+            with self.assertRaisesRegex(ValueError, "direct renderer|Expected MODE"):
+                verify(bad, events, "2560x1600", require_direct=True)
         first = warm.partition("ERROR: Disconnected")[0]
         first_events = events.rpartition("InitGame: ")[0]
         self.assertEqual(verify(first, first_events, "2560x1600", single_map="q3dm7"), ["q3dm7"])
@@ -189,6 +195,13 @@ class RadeonModesTests(unittest.TestCase):
         log = ("begin glmodes\nrequest 2560x1440\nrenderer 2560x1440 RADEON 7000 DDR x86\n"
                "shown 2560x1440\nend glmodes\n")
         capture_gl.verify(log, [size], {size: True})
+        fresh = log.replace("request", "fresh 1 1024x768\nrequest")
+        capture_gl.verify(fresh, [size], {size: True}, fresh=True)
+        with self.assertRaises(ValueError):
+            capture_gl.verify(fresh, [size], {size: True})
+        for bad in (log, fresh.replace("fresh 1", "fresh 2"), fresh.replace("1024", "1280")):
+            with self.assertRaises(ValueError):
+                capture_gl.verify(bad, [size], {size: True}, fresh=True)
         for bad, checks in [(log, {}), (log, {size: False}), (log.replace("RADEON", "GDI"), {size: True}),
                             (log.replace("shown", "reject"), {size: True}), ("", {size: True})]:
             with self.assertRaises(ValueError):

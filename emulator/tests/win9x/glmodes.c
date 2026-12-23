@@ -82,6 +82,23 @@ static void test_mode(int w, int h)
     DestroyWindow(window);
 }
 
+/* On Win9x the first pixel format query can affect every later mode
+ * in that process. Give each test its own process for startup coverage. */
+static void launch(int index)
+{
+    STARTUPINFOA si = {.cb = sizeof(si)};
+    PROCESS_INFORMATION pi;
+    char cmd[48];
+    wsprintfA(cmd, "C:\\GLMODES.EXE %d", index);
+    EXPECT(CreateProcessA("C:\\GLMODES.EXE", cmd, NULL, NULL, FALSE, 0, NULL,
+                          "C:\\", &si, &pi));
+    CloseHandle(pi.hThread);
+    EXPECT(WaitForSingleObject(pi.hProcess, 30000) == WAIT_OBJECT_0);
+    DWORD status;
+    EXPECT(GetExitCodeProcess(pi.hProcess, &status) && status == 0);
+    CloseHandle(pi.hProcess);
+}
+
 void start(void)
 {
     WNDCLASSA wc = {0};
@@ -90,18 +107,38 @@ void start(void)
     wc.hInstance = GetModuleHandleA(NULL);
     wc.lpszClassName = "RBGL";
     EXPECT(RegisterClassA(&wc));
-    line("begin glmodes");
-    for (int i = 1; i <= 128; ++i) {
+    const char *arg = GetCommandLineA();
+    while (*arg && *arg != ' ') ++arg;
+    while (*arg == ' ') ++arg;
+    BOOL fresh = !lstrcmpiA(arg, "fresh");
+    int child = 0;
+    if (*arg && !fresh) {
+        while (*arg) {
+            EXPECT(*arg >= '0' && *arg <= '9');
+            child = child * 10 + (*arg++ - '0');
+            EXPECT(child <= 128);
+        }
+        EXPECT(child > 0);
+        line("fresh %d %dx%d", child, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    } else {
+        line("begin glmodes");
+    }
+    for (int i = child ? child : 1; i <= 128; ++i) {
         char key[16];
         wsprintfA(key, "%d", i);
         int w = GetPrivateProfileIntA(key, "w", 0, "C:\\RBGL.INI");
         int h = GetPrivateProfileIntA(key, "h", 0, "C:\\RBGL.INI");
         if (!w && !h) break;
         EXPECT(w >= 320 && w <= 2560 && h >= 200 && h <= 1920);
+        if (fresh) {
+            launch(i);
+            continue;
+        }
         line("request %dx%d", w, h);
         test_mode(w, h);
+        if (child) break;
     }
-    EXPECT(ChangeDisplaySettingsA(NULL, 0) == DISP_CHANGE_SUCCESSFUL);
-    line("end glmodes");
+    if (!fresh) EXPECT(ChangeDisplaySettingsA(NULL, 0) == DISP_CHANGE_SUCCESSFUL);
+    if (!child) line("end glmodes");
     ExitProcess(0);
 }

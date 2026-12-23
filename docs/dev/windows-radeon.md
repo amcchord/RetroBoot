@@ -651,11 +651,36 @@ comparison used solid colors. The texture check also passed all 83.
 Ten first samples failed during the switch and passed on resampling.
 This measures the settled image after each change.
 
-Repeat with the largest size first in a new process to test startup.
-Starting at 2560 × 1600 failed to obtain an accelerated format. The
-sequential test covers mode changes in one process. Use the
-[wide Quake III launcher](windows-radeon-games.md#starting-above-2048-pixels-wide)
-for a new game session. Test Direct3D separately.
+The original 9165 OpenGL driver failed its first format query above
+2048 pixels even with a second program holding a Radeon context.
+Use `--wide-opengl` on the Windows 98 SE image builder with the expanded
+or scaled 9138 profile. The tested library checks both dimensions at
+format discovery. The builder changes this limit from 2048 to 2560.
+Desktop timings still constrain height. Texture sizes and guest
+allocation limits stay unchanged.
+
+Repeat the capture command with `--fresh-process`. The parent starts one
+child for each entry in the same INI file. Each child checks that its
+starting desktop is 1024 × 768, switches to the requested mode and tests
+the first hardware pixel format in that process. The verifier rejects
+missing launches, missing frames, software rendering and an unexpected
+starting size. To test switches without a prior small context, generate
+a second INI with 2560 × 1600 first and omit `--fresh-process`.
+
+On the RV100 the Windows driver reserves front buffer rows in groups of
+eight. For example, the back buffer at 2160 × 1350 begins after 1352
+rows of 8704 bytes. Use the padded height for its address and the
+visible height for the copy. The test range of 1345 through 1352 rows
+at this width exercises all eight remainders. Test [Quake III](windows-radeon-games.md#starting-above-2048-pixels-wide)
+and Direct3D separately.
+
+With the adjusted library and row alignment, all 83 scaled sizes and
+14 alternate sizes passed on fresh launches. The 14 replace entries in
+a separate profile. Starting at 2560 × 1600 in one process also passed
+all 83 scaled sizes. Twelve boundary tests passed, including 2160 × 1350,
+which had failed before the row alignment change. These results cover
+settled frames. We retried six samples in the fresh runs, three in the
+sequential run and one in the boundary tests.
 
 ### Ring and game checks
 
