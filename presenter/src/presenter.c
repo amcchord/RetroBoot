@@ -189,7 +189,7 @@ struct presenter {
     /* A switch Mac OS made itself (RetroBoot Display, Monitors, a game): the
      * last good frame stays until the new surface is complete (switchhold.h). */
     bool switch_guest;
-    bool expect_radeon_reset, holding_radeon_reset;
+    bool expect_radeon_reset, holding_radeon_reset, radeon_icon_seen;
     struct rb_switch_hold guest_switch;
     int surface_w, surface_h;   /* the connection's previous surface */
     enum rb_scaling scaling;
@@ -3312,6 +3312,7 @@ static void content_found(struct presenter *p, int rule)
 {
     p->content_mono_ms = rb_mono_ms();
     p->expect_radeon_reset = p->icon_late && rule == RB_CONTENT_GRAY;
+    p->radeon_icon_seen = false;
     uint64_t t = p->content_mono_ms - p->guest.connect_mono_ms;
     rb_timer_arm(p->content_timer, 0);
     tl_add(p, "guest_content", "rule %s gray %d%% (level %d) nonblack %d%% static %d ms settled %d ms t=%llu ms",
@@ -3605,7 +3606,7 @@ static void guest_surface(void *data)
         bool again = p->switch_hold && p->switch_guest; /* another switch while holding: hold on */
         fade_end(p, "guest mode switch");
         overlay_end(p, "guest mode switch", false);
-        if (!again || after_reset)
+        if (!again || after_reset || p->expect_radeon_reset)
             p->switch_hold_mono = now;
         if (p->expect_radeon_reset && (from_w != p->guest.width || from_h != p->guest.height)) {
             p->expect_radeon_reset = false;
@@ -3702,6 +3703,28 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
     if (p->switch_hold) {
         check_switch_hold(p);
         return; /* still holding: nothing to draw; the release redraws everything */
+    }
+    /* OpenBIOS clears its icon just before the driver changes stride.
+     * Preserve the last drawn icon only over a uniform clear. Without
+     * a mode change the ordinary settling timer releases the frame. */
+    if (p->expect_radeon_reset && p->revealed && !p->landing &&
+        rb_radeon_boot_reset(p->guest.width, p->guest.height, 640, 480, p->target_w, p->target_h,
+                             now - p->content_mono_ms)) {
+        uint32_t sum;
+        if (guest_icon_drawn(p, &sum)) {
+            p->radeon_icon_seen = true;
+        } else if (p->radeon_icon_seen) {
+            p->radeon_icon_seen = false;
+            rb_switch_hold_begin(&p->guest_switch, p->guest.px, p->guest.width, p->guest.height,
+                                 p->guest.stride_px, now);
+            if (p->guest_switch.uniform) {
+                p->switch_hold = p->switch_guest = true;
+                p->switch_hold_mono = now;
+                rb_timer_arm(p->switch_timer, SWITCH_POLL_MS);
+                tl_add(p, "switch_hold", "Radeon firmware cleared the startup icon");
+                return;
+            }
+        }
     }
     if (n && !p->damage_pending_us)
         p->damage_pending_us = rb_mono_us();
