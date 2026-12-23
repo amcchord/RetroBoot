@@ -121,7 +121,7 @@ Both higher minima left three gaps at 2048 × 1536. Setting the CPU
 energy preference to performance with a 600 MHz GPU minimum produced
 eight skipped refreshes at that size. Leave the CPU settings unchanged.
 
-The verified Windows Radeon launch now requests a 600 MHz minimum on AC
+The verified Windows Radeon launch now requests a 900 MHz minimum on AC
 for the tested i915 device (8086:5917) when its minimum is 300 MHz.
 The guest service restores that setting on disconnect from AC or guest
 exit, including forced stops. Test power transitions separately from
@@ -167,7 +167,7 @@ The counts use completed physical flips with changed RGB samples.
 At 2048 × 1536 the earlier 600 MHz run had three repeats. Two runs
 with separate frames each missed one refresh and repeated no samples.
 Raising the GPU minimum to 900 MHz still left two missed refreshes over
-a longer interval. The candidate retains the 600 MHz minimum.
+a longer interval. These runs used the original single-threaded scaler.
 
 At 1600 × 1200 the 21 repeats were consecutive, starting 11.98 seconds
 into play. The guest sent new updates during the entire pause. The
@@ -175,6 +175,44 @@ console showed a death and the image changed shortly after the next
 fire input. We could not verify the exact time of death. The earlier
 600 MHz test of the new protocol passed every refresh at that size.
 Count the pause in the results.
+
+### High-resolution play with two scaling threads
+
+The presenter divides an immutable frame into two horizontal sections
+when the image needs downscaling, the damaged region covers at least
+1,048,576 output pixels and at least four logical CPUs are online. A
+persistent worker processes the lower rows. The presenter waits for
+both sections before applying overlays and drawing the cursor. A
+single-threaded fallback handles smaller regions and older senders.
+The pixel test compares full and partial results including untouched
+padding across changes of resolution.
+
+We compared power settings on the physical X1 with Windows 98 SE,
+ATI 9165 and system OpenGL in 32-bit color. Each run used a fresh
+copy of the same disk and the same movement, turning, jumping and
+firing sequence. Daemia, Visor and Major joined the q3dm7 match at
+skill 3 before the measured interval. The 1080p panel ran near 60 Hz.
+The guest ran Quake III at 2048 × 1536 in ordinary game time with audio
+recorded to a file. All three rows used the same emulator and presenter.
+
+| GPU minimum | Seconds | Changed / flips | Changes/s | Fewest in 1 s | Skipped | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 900 MHz | 119.66 | 7,186 / 7,186 | 60.052 | 60 | 0 | 16.67 ms |
+| 900 MHz | 119.66 | 7,185 / 7,185 | 60.045 | 60 | 0 | 16.67 ms |
+| 600 MHz | 119.66 | 7,180 / 7,180 | 60.003 | 57 | 6 | 33.32 ms |
+
+The two 900 MHz sessions produced fewer guest updates per second than
+the 600 MHz control, but met more display deadlines. The 900 MHz floor
+is scoped to the tested Intel device on AC, with the stock 300 MHz
+minimum and a maximum of at least 900 MHz. We left the maximum, thermal
+controls and CPU policy unchanged.
+
+An earlier two-thread build at 600 MHz missed two refreshes at
+2048 × 1536 in 65.81 seconds. At 1600 × 1200 it missed none, but
+32 samples repeated over another 65.81 seconds. The longest interval
+without a changed sample was 416 ms. The guest continued to produce
+updates and reported three player deaths. Their timing was unavailable.
+This remains an unresolved pause.
 
 ### Opponents joining at 1024 × 768
 

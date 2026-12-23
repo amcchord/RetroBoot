@@ -51,7 +51,7 @@ class RadeonGPU(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(gpu.asyncio, "sleep", poll):
             await gpu.during_guest(self.proc, self.root, self.marker)
-        self.assertEqual(samples, [(gpu.PLAY, True), (300, False), (gpu.PLAY, True)])
+        self.assertEqual(samples, [(900, True), (300, False), (900, True)])
         self.assertEqual(int(self.low.read_text()), 300)
         self.assertEqual(int(self.high.read_text()), 1100)
         self.assertFalse(self.marker.exists())
@@ -72,7 +72,7 @@ class RadeonGPU(unittest.IsolatedAsyncioTestCase):
             self.proc.returncode = 0
 
         with patch.object(gpu.asyncio, "sleep", stop):
-            for path, value in ((self.low, "500"), (self.low, "950"), (self.high, "400"),
+            for path, value in ((self.low, "500"), (self.low, "950"), (self.high, "850"),
                                 (self.dev / "device", "0x1234"), (self.dev / "vendor", "0x1002"),
                                 (self.ac / "type", "Battery"), (self.ac / "online", "0"),
                                 (self.ac / "online", None)):

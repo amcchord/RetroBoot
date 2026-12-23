@@ -170,7 +170,7 @@ Standard Windows installations use VGA and can run Glide games on the **3dfx Voo
 
 The experimental extended-mode image also needs the matching RetroBoot emulator and Windows resize helper. It supports 32-bit Windows desktops including 960 × 540, 1920 × 1080, 2560 × 1600 and 1080 × 1920. The virtual card uses widths divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display choose **2×** to run Windows at 1920 × 1080. Installing a video BIOS alone does not add these sizes to an existing Windows disk. An unusual size such as 1720 × 720 for a 3440 × 1440 display at **2×** needs a [test image prepared for that display](../../apps/windows/radeon/README.md).
 
-On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 600 MHz on AC power. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
+On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
 If your test image calls for the PC BIOS, use these steps in Web Management.
 

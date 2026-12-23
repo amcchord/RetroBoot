@@ -13,7 +13,7 @@ log = logging.getLogger("retroboot.winpc_gpu")
 MARKER = Path("/run/retroboot/guest/uhd620-minimum")
 SYS = Path("/sys")
 STOCK = 300
-PLAY = 600
+PLAY = 900
 
 
 def radeon(argv: list[str]) -> bool:
