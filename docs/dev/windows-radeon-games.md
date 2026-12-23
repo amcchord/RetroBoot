@@ -38,6 +38,42 @@ leaves it off unless requested. The tests used temporary diagnostic launches.
 They do not establish speaker quality, end-to-end input latency, or
 continuous 60 FPS across maps, game types and resolutions.
 
+### December 23 follow-up
+
+The revised RV100 path clears consumed VGA damage, waits for the requested
+readback and uses a reusable pixel buffer for large packed surfaces. The
+presenter can use overlapping AVX2 loads for small reductions in size.
+These trials used the same 1080p physical outputs and 32-bit Quake III
+on q3dm7. In the fixed match Daemia, Visor and Major loaded before the
+measurement. For the join test the game filled an initially empty map
+with bots. The optional single-model setting applied only to the join
+rows in this table.
+
+| PC | Match | Guest size | Seconds | Changes/s | Skipped refreshes | Repeated samples |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| SER9 | Fixed | 640 × 480 through 2048 × 1536¹ | 23.9 each | 60.01 | 0 | 0 |
+| X1 | Fixed | 1280 × 1024 | 47.9 | 60.03 | 0 | 0 |
+| X1 | Fixed | 1600 × 1200 | 47.9 | 60.005 | 2 | 0 |
+| X1 | Fixed, simplified transfer | 1600 × 1200 | 47.9 | 59.88 | 7 | 1 |
+| X1 | Fixed, simplified transfer | 2048 × 1536 | 47.9 | 59.29 | 27 | 9 |
+| SER9 | Joins | 1024 × 768 | 59.8 | 59.99 | 0 | 0 |
+| X1 | Joins | 1024 × 768 | 59.8 | 60.04 | 0 | 0 |
+| X1 | Joins | 1600 × 1200 | 59.8 | 59.92 | 7 | 0 |
+| X1 | Joins | 2048 × 1536 | 59.8 | 59.49 | 24 | 9 |
+
+¹ The SER9 ran 640 × 480, 1024 × 768, 1280 × 1024, 1600 × 1200 and
+2048 × 1536. The initial transfer implementation recorded no draws
+overlapping a pending transfer on either PC. We removed that scheduling
+code. The join runs used the simplified implementation. A separate SER9
+run with individual models and deferred loading still paused for 200 ms.
+
+In the Windows 98 SE lab, the game displayed 400 × 300 correctly after
+the emulator started honoring the double-scan flag. At 320 × 240,
+Windows rejected the mode and the game drew in the corner of a
+640 × 480 desktop. Check both the game log and the visible size. The
+[trace analysis options](windows-radeon.md#extended-desktop-and-game-tests)
+can reject the fallback even if the game reports fullscreen at 60 FPS.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
