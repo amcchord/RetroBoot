@@ -698,6 +698,40 @@ submission did not establish more consistent play. Use the
 [frame report](#count-visible-changes-during-play) for both timing and
 visible changes.
 
+#### Direct RV100 readback at 2560 × 1600
+
+We repeated the three saved-mode matches with the existing scaler.
+The first build read the compact back buffer directly. The second
+also published completed transfers at display polls. Both used the
+same prepared 98 SE image and the 900 MHz X1 minimum on AC. Each map
+included about 35.9 seconds of moving, turning, shooting and bot joins.
+Both physical outputs were 1920 × 1080.
+
+| PC and build | Maps sampled | Changed / flips | Missed refreshes | Longest change gap |
+| --- | ---: | ---: | ---: | ---: |
+| X1, direct | 2 | 4,312 / 4,312 | 0 | 16.67 ms |
+| X1, direct with display poll | 3 | 6,467 / 6,467 | 1 | 33.31 ms |
+| SER9, direct | 3 | 6,462 / 6,462 | 0 | 16.68 ms |
+| SER9, direct with display poll | 3 | 6,433 / 6,462 | 0 | 299.99 ms |
+
+The first X1 trace exceeded the sampling time limit before q3dm1.
+That map had no skipped flips and is excluded from the pixel totals.
+The next run had a single missed refresh 2.11 seconds into q3dm7.
+The update arrived 13.74 ms after the last flip and took another
+6.73 ms to submit.
+
+All 29 SER9 repeats occurred near the end of q3tourney2. The guest
+sent new frames throughout. The server logged the player's death
+and the next screenshot showed the scoreboard. Its sampled pixels
+matched a frame just after the timed interval. We could not verify
+the contents of every earlier repeat. Keep them in the results.
+
+The X1 averaged about 85 guest updates/s across the three maps on
+both builds, up from 81 on the earlier build. The SER9 stayed near
+125. The poll fixes delivery of the last frame when the guest stops
+drawing. The matches do not establish a separate speed gain from
+polling or uninterrupted 60 FPS.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
