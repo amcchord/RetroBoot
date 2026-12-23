@@ -465,12 +465,19 @@ supported PCs. Inspect the host renderer in `qemu.log` for each run.
 
 The probe saves both device samples, two screenshots outside the timed
 window and `rate.json` after game exit, resize and shutdown. It divides
-Radeon scanout readbacks or Voodoo2 swaps by the elapsed monotonic
-time. These counters estimate submission rates. Use the game's own
-timedemo to compare identical frame counts. Measure visible changes at
-the presenter separately.
+Radeon scanout readbacks, front-buffer copies or Voodoo2 swaps by the
+elapsed monotonic time. At 320 × 240 the 9031 OpenGL driver copies the
+completed frame to the front buffer. The probe reports `gl_presents` for
+this path. It rejects a sample that mixes copies and scanout readbacks.
+These counters estimate submission rates. Use the game's own timedemo
+to compare identical frame counts. Measure visible changes at the
+presenter separately.
 
-Use a disk with the Quake III demo installed. For the 125 fps run add
+Use a disk with the Quake III demo installed. Select a preset with
+`--quake3-mode 0` through `--quake3-mode 11`. The probe defaults to 3
+(640 × 480). Check the console and screenshots for the requested
+fullscreen geometry. A game drawn into a corner of the desktop fails
+the size check. For the 125 fps run add
 `--maxfps125`. For DOS Quake, copy the installed Quake shortcut to
 `C:\RBTEST.PIF` on the stopped disposable disk and run the following.
 Add `--timedemo` for the longer console test. Read the game result from
@@ -521,6 +528,17 @@ from Run. After gameplay begins, capture 16 QMP screendumps about 450 ms
 apart. Before the fifth, set `host-resize-request` on
 `/machine/peripheral/rbdisp` to `800x600`. Check the game menu, quit through
 the console, verify the deferred mode, request `1024x768` and shut down.
+
+### Check low resolutions
+
+Run `MODEINFO.EXE` to test GDI mode acceptance. On a fresh disposable
+copy, run `DDMODES.EXE` after READY to switch exclusive DirectDraw 7
+through 320 × 200, 320 × 240, 400 × 300, 512 × 384 and 640 × 480 at
+16 and 32 bits. Each successful mode stays active for 1.4 seconds.
+Compare each `request` and returned `mode` in debugcon with a QMP
+screen capture. Require ten exact matches, `mismatches 0`, `end` and a
+responsive desktop after the test. If the log stops at `create`, inspect
+the guest for a Ddhelp fault before attributing a failure to a size.
 
 ## Integration priorities
 

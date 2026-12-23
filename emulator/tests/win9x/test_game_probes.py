@@ -62,6 +62,16 @@ class RateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.rate(rv, {**end, **after}, "rv")
 
+    def test_low_mode_presentations(self):
+        v2 = {"v2": "gl=on swaps=0 tris=0 drawn=0 fallback=0"}
+        start = {**v2, "rv": "gl=on rb_scanout=0 gl_presents=17 draws3d=100"}
+        end = {**v2, "rv": "gl=on rb_scanout=0 gl_presents=257 draws3d=9000"}
+        rate = self.rate(start, end, "rv")
+        self.assertEqual((rate["counter"], rate["per_second"]), ("gl_presents", 96))
+        for text in ("rb_scanout=1 gl_presents=257", "rb_scanout=20", "rb_scanout=0 gl_presents=3"):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                self.rate(start, {**v2, "rv": "gl=on draws3d=9000 " + text}, "rv")
+
     def test_reject_stall_counter_reset_missing_field_and_fallback(self):
         before = {"v2": "gl=on swaps=7 tris=20 drawn=20 fallback=0"}
         for text in ("gl=on swaps=7 tris=25 drawn=25 fallback=0",

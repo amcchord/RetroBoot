@@ -540,8 +540,13 @@ clock. Keep a preceding frame at the same size. Include stalls after
 play begins. Check return to Windows, Start menu input and shutdown.
 
 ```sh
-python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US"
+python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US" \
+  --expect-size 1024 768 --every-refresh
 ```
+
+Set the expected size to the game preset. Use `--every-refresh` for
+continuous motion on a 60 Hz output. It rejects repeated samples, skipped
+refreshes and gaps longer than 17 ms, including at the window edges.
 
 The report pairs each submitted buffer with its completed page flip.
 On a physical output it uses the DRM timestamp and sequence. A virtual
