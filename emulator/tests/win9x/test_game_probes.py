@@ -98,6 +98,7 @@ class RadeonModesTests(unittest.TestCase):
         self.assertNotIn("1280x854", low)
         self.assertEqual(modes, capture_modes.radeon_modes(
             "98", display_9138=True, expand_modes=True))
+        self.assertEqual(modes, capture_modes.radeon_modes("95", expand_modes=True))
         with self.assertRaises(ValueError):
             capture_modes.radeon_modes("98", expand_modes=True)
         with self.assertRaises(ValueError):

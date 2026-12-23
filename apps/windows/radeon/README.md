@@ -20,6 +20,8 @@ Use `--quake3 --bot-match` on a fresh demo installation to add **Quake III Bot M
 
 The builder reserves `rb3bots.cfg`, `rb3warm.cfg` and `rb3prefs.cfg` under `C:\Q3ADEMO\DEMOQ3`. During startup the game saves its current settings to `rb3prefs.cfg` and reads them back after cycling player appearances. This file can include player information and key bindings. Keep it private. The game may save match settings in its normal configuration. See the [join tests](../../../docs/dev/windows-radeon-games.md#quake-iii-player-preloading).
 
+For an expanded Windows 95 image, build the 95 helper and use `--windows 95 --adapter 0002 --expand-modes` with the tested 9031 installation. Omit the 98-specific options. The builder checks the installed driver digest and the 9031 code layout. It assigns 32 entries to restrictions and 48 to custom timings while preserving the space for both lists. This option applies only when preparing a new disk.
+
 The builder updates timing records in a private copy of ATI2I9AG.DLL. It replaces redundant refresh rates above 100 Hz and reduces blanking on the original 2048 × 1536 timing. The virtual display uses the CRT connection. The output is for the emulator only. Do not install these timings on a physical CRT. The script adds the ATI mode keys on first boot, then Windows removes the one-time registry file. The helper requests a 32-bit desktop and acknowledges only the live requested GDI size. Windows 98 needs a global mode update so Explorer follows the screen edge.
 
 The table includes common widescreen, portrait and scaled sizes. It cannot encode arbitrary widths, native 4K or a 2560-line portrait desktop. Host scaling is independent of the Windows mode. The driver does not change a game's built-in mode list.
@@ -50,7 +52,17 @@ python3 emulator/tests/win9x/capture_modes.py --radeon-matrix --windows 98 \
   --disk "$WORK/test.img" --output "$WORK/modes"
 ```
 
-The desktop lists cover 51 distinct sizes with 9031 on Windows 95 and 57 with 9165 on Windows 98 SE. Add `--display-9138` to the capture command for the optional 51-size Windows 98 SE profile. For the expanded profile, pass `--display-9138 --expand-modes` to the capture command. The 9031 and unexpanded 9138 drivers accept 40 additional registry entries each. Their lists omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
+Match the capture options to the new disk.
+
+| Windows | Display files | Extra capture options | Desktop sizes |
+| --- | --- | --- | ---: |
+| 95 | 9031 | None | 51 |
+| 95 | Expanded 9031 | `--expand-modes` | 57 |
+| 98 SE | 9165 | None | 57 |
+| 98 SE | 9138 | `--display-9138` | 51 |
+| 98 SE | Expanded 9138 | `--display-9138 --expand-modes` | 57 |
+
+The two 51-size profiles omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. Both expanded profiles retain the original sizes. The probe also returns to 1024 × 768 after the last size.
 
 For a specific display, pass the same `--replace-mode OLD=NEW` option to the builder and the probe. For example, `--replace-mode 1128x752=1720x720` reuses one custom timing for a 3440 × 1440 monitor at 2×. Repeat the option for additional displays. The builder keeps the standard desktop sizes and does not silently remove any other configured size. The private lab also tested `896x1440=1472x928` and `640x960=832x1280` on the same disk. Use a fresh disk for each profile.
 

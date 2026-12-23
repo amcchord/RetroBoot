@@ -76,10 +76,8 @@ def capture(args):
         raise ValueError("--replace-mode requires --radeon-matrix")
     display_9138 = getattr(args, "display_9138", False)
     expand_modes = getattr(args, "expand_modes", False)
-    if expand_modes and not display_9138:
-        raise ValueError("--expand-modes requires --display-9138")
-    if display_9138 and not args.radeon_matrix:
-        raise ValueError("--display-9138 requires --radeon-matrix")
+    if (display_9138 or expand_modes) and not args.radeon_matrix:
+        raise ValueError("Driver profile options require --radeon-matrix")
     modes = radeon_modes(args.windows, args.replace_mode,
                          display_9138=display_9138, expand_modes=expand_modes) if args.radeon_matrix else MODES
     session = GameSession(args)
@@ -121,7 +119,7 @@ if __name__ == "__main__":
     parser.add_argument("--display-9138", action="store_true",
                         help="Check the Windows 98 low-mode profile")
     parser.add_argument("--expand-modes", action="store_true",
-                        help="Include all 57 desktop sizes on an expanded 9138 image")
+                        help="Include all 57 desktop sizes on an expanded 9031 or 9138 image")
     parser.add_argument("--radeon-matrix", action="store_true",
                         help="Check the extended driver sizes and the factory bottom taskbar")
     capture(parser.parse_args())

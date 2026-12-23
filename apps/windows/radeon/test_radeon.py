@@ -120,9 +120,48 @@ class RadeonTest(unittest.TestCase):
         swap = ["1280x854=1472x928"]
         self.assertIn((1472, 928), prepare.driver_modes("98", swap, **profile))
         self.assertNotIn(b"1280,854", prepare.registry("0001", "98", swap, **profile))
-        for win in ("95", "98"):
+        with self.assertRaises(ValueError):
+            prepare.registry("0001", "98", expand_modes=True)
+
+    def test_expanded_9031(self):
+        reg = prepare.registry("0002", "95", expand_modes=True)
+        self.assertEqual(reg.count(b'"DALNonStandardModesBCD'), 12)
+        self.assertEqual(reg.count(b'"DALRestrictedModesBCD1"'), 1)
+        self.assertNotIn(b"MinResBCD", reg)
+        self.assertEqual(prepare.driver_modes("95", (), expand_modes=True), prepare.MODES)
+        for w, h in prepare.MODES:
+            for depth in (8, 16, 32):
+                self.assertIn(fr"0002\MODES\{depth}\{w},{h}]".encode(), reg)
+        custom = prepare.registry("0002", "95", ["1600x1000=1720x720"], expand_modes=True)
+        self.assertIn(b"1720,720", custom)
+        self.assertNotIn(b"1600,1000", custom)
+
+    def test_9031_partition(self):
+        # Synthetic list capacities and offsets only.
+        original = bytearray(0x40000)
+        limits = (0x3E159, 0x3E18E, 0x3E267, 0x3E2A8)
+        for pos in limits:
+            struct.pack_into("<H", original, pos, 320)
+        start = 0x3E500
+        offsets = [-(0x2A0 + 2 * i) for i, n in enumerate((7, 10, 12, 8, 8)) for _ in range(n)]
+        for i, off in enumerate(offsets):
+            struct.pack_into("<h", original, start + 4 * i, off)
+        with self.assertRaises(ValueError):
+            stage.expand_9031(original)
+        result = stage._partition_9031(bytes(original))
+        self.assertEqual(len(result), len(original))
+        for p, size in zip(limits, (256, 256, 384, 384)):
+            self.assertEqual(struct.unpack_from("<H", result, p)[0], size)
+            self.assertEqual(struct.unpack_from("<H", original, p)[0], 320)
+        for i, off in enumerate(offsets):
+            self.assertEqual(struct.unpack_from("<h", result, start + 4 * i)[0], off + 64)
+        for pos in (*limits, start):
+            wrong = original.copy()
+            wrong[pos] ^= 1
             with self.assertRaises(ValueError):
-                prepare.registry("0001", win, expand_modes=True)
+                stage._partition_9031(wrong)
+        with self.assertRaises(ValueError):
+            stage._partition_9031(original[:start])
 
     def test_9138_partition(self):
         # Synthetic parameter block. No executable instructions or driver files.

@@ -116,6 +116,43 @@ def display_files(windows, folder, expected):
     return files
 
 
+def expand_9031(data):
+    """Resize the two adjacent mode lists in the Windows 95 driver."""
+    # Pin all 33 code segments, including the registry readers and every
+    # reference to the lists. The timing table follows them in the data.
+    layout = hashlib.sha256(data[:0xA9B80]).hexdigest()
+    if layout != "0c941b755f56ede19eddf7bcad41c3923f01d5a8080d55ccde2420ac75bd029a":
+        raise ValueError("Unrecognized 9031 display driver layout")
+    return _partition_9031(data)
+
+
+def _partition_9031(data):
+    # The local custom list starts 0x3e8 bytes below the frame pointer.
+    # Its 320 bytes end at the restricted list header (-0x2a8). Move
+    # that header and its data up by 64 bytes. The restricted list still
+    # ends at -0x160 and both registry formats use the new capacities.
+    begin, end = 0x3E14E, 0x3EBED
+    restricted = (0x3E159, 0x3E18E)
+    custom = (0x3E267, 0x3E2A8)
+    if len(data) < end or any(struct.unpack_from("<H", data, p)[0] != 320 for p in restricted + custom):
+        raise ValueError("Unexpected 9031 mode list limits")
+    updated = bytearray(data)
+    # Check counts against the pinned layout. Read all offsets from
+    # the original so a change cannot affect a later search.
+    for index, count in enumerate((7, 10, 12, 8, 8)):
+        offset = -0x2A0 - 2 * index
+        refs = [p for p in range(begin, end - 1) if struct.unpack_from("<h", data, p)[0] == offset]
+        if len(refs) != count:
+            raise ValueError("Unexpected 9031 restricted list references")
+        for p in refs:
+            struct.pack_into("<h", updated, p, offset + 64)
+    for p in restricted:
+        struct.pack_into("<H", updated, p, 32 * 8)
+    for p in custom:
+        struct.pack_into("<H", updated, p, 48 * 8)
+    return bytes(updated)
+
+
 def expand_9138(data):
     """Repartition the existing DAL lists on the tested private 9138 build."""
     # The operator also pins the complete driver set. Independently match
@@ -159,7 +196,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     profile = dict(display_9138=bool(display), expand_modes=expand_modes)
     modes = driver_modes(windows, replace_mode, **profile)
     reg = registry(adapter, windows, replace_mode, **profile)
-    if expand_modes:
+    if expand_modes and display:
         display[DRIVER] = expand_9138(display[DRIVER])
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
@@ -183,7 +220,10 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             raise ValueError("Unexpected installed driver")
         files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
         files.update(display)
-        files[DRIVER] = add_modes(display.get(DRIVER, original), windows, modes)
+        driver = display.get(DRIVER, original)
+        if expand_modes and windows == "95":
+            driver = expand_9031(driver)
+        files[DRIVER] = add_modes(driver, windows, modes)
         files[HELPER] = exe
         if quake3:
             game = "/Q3ADEMO/quake3.exe"
@@ -214,7 +254,7 @@ if __name__ == "__main__":
                         help="Use four private 9138 display files on a 9165 Windows 98 image")
     parser.add_argument("--display-sha256", help="Expected SHA-256 of the 9138 file manifest")
     parser.add_argument("--expand-modes", action="store_true",
-                        help="Reallocate eight list entries for 57 desktop sizes with --display-9138")
+                        help="Enable 57 desktop sizes on Windows 95 (9031) or Windows 98 with --display-9138")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

@@ -51,9 +51,9 @@ def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=
     """Assign scarce DAL slots explicitly on machines with unusual displays."""
     if display_9138 and windows != "98":
         raise ValueError("The 9138 display files require the Windows 98 profile")
-    if expand_modes and not display_9138:
-        raise ValueError("--expand-modes requires the Windows 98 9138 display files")
-    full = windows == "98" and (not display_9138 or expand_modes)
+    if expand_modes and windows != "95" and not display_9138:
+        raise ValueError("Use --expand-modes with Windows 95 or the Windows 98 9138 display files")
+    full = expand_modes or (windows == "98" and not display_9138)
     modes = [m for m in MODES if full or m not in EXTRA_98]
     original = set(modes)
     for pair in replace_mode:
@@ -151,7 +151,7 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
     modes = desktop_modes(windows, replace_mode, display_9138=display_9138,
                           expand_modes=expand_modes)
-    limited = windows == "95" or (display_9138 and not expand_modes)
+    limited = (windows == "95" or display_9138) and not expand_modes
     dal = [m for m in modes if not limited or m not in NATIVE_LIMITED]
     if len(dal) > (40 if limited else 48):
         raise ValueError("Too many nonstandard modes for this profile")
