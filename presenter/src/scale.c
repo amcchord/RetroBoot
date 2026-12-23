@@ -571,6 +571,8 @@ RB_SCALE_AVX2 static void vline8(uint32_t *out, const uint32_t *top, const uint3
 }
 #endif
 
+struct tap_group;
+
 #ifdef RB_SCALE_AVX2
 struct tap_group {
     struct tap_quad {
@@ -720,13 +722,20 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
 }
 #endif
 
-static inline void render_horizontal(const rb_layout *l, uint32_t *out, const uint32_t *row, rb_rect r)
+static inline void render_horizontal(const rb_layout *l, uint32_t *out, const uint32_t *row,
+                                     rb_rect r, const struct tap_group *groups)
 {
 #ifdef RB_SCALE_AVX2
+    if (groups) {
+        reduce_row(l, out, row, r, groups);
+        return;
+    }
     if (__builtin_cpu_supports("avx2")) {
         hline8(l, out, row, r);
         return;
     }
+#else
+    (void)groups;
 #endif
     hline(l, out, row, r);
 }
@@ -734,21 +743,29 @@ static inline void render_horizontal(const rb_layout *l, uint32_t *out, const ui
 static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const uint32_t *src, int src_stride,
                        rb_rect r)
 {
+    struct tap_group *groups = NULL;
     void (*vertical)(uint32_t *, const uint32_t *, const uint32_t *, int, uint32_t) = vline;
 #ifdef RB_SCALE_AVX2
-    if (__builtin_cpu_supports("avx2")) {
-        struct tap_group *groups = prepare_taps(l, r);
-        if (groups) {
-            reduce_fit(l, dst, dst_stride, src, src_stride, r, groups);
-            free(groups);
-            return;
-        }
+    if (__builtin_cpu_supports("avx2"))
         vertical = vline8;
-    }
 #endif
     uint32_t *lines = malloc((size_t)r.w * 4 * 2);
     if (!lines)
         return;
+#ifdef RB_SCALE_AVX2
+    if (__builtin_cpu_supports("avx2"))
+        groups = prepare_taps(l, r);
+    /* Lab comparison only. Lower scaling time did not consistently
+     * improve physical presentation on the X1. Keep the existing path
+     * unless the benchmark explicitly requests paired rows. */
+    const char *paired = groups ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
+    if (paired && !strcmp(paired, "1")) {
+        reduce_fit(l, dst, dst_stride, src, src_stride, r, groups);
+        free(groups);
+        free(lines);
+        return;
+    }
+#endif
     uint32_t *line[2] = {lines, lines + r.w};
     int tag[2] = {-1, -1};
     for (int y = r.y; y < r.y + r.h; y++) {
@@ -764,7 +781,7 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
                 tag[1] = tag[0];
                 tag[0] = a;
             } else {
-                render_horizontal(l, line[0], src + (size_t)a * src_stride, r);
+                render_horizontal(l, line[0], src + (size_t)a * src_stride, r, groups);
                 tag[0] = a;
             }
         }
@@ -774,11 +791,12 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
             continue;
         }
         if (tag[1] != b) {
-            render_horizontal(l, line[1], src + (size_t)b * src_stride, r);
+            render_horizontal(l, line[1], src + (size_t)b * src_stride, r, groups);
             tag[1] = b;
         }
         vertical(d, line[0], line[1], r.w, wy);
     }
+    free(groups);
     free(lines);
 }
 

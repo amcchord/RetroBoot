@@ -670,6 +670,34 @@ each rolling second. These results describe short local matches on
 1080p displays. They exclude loading and do not cover new models
 arriving without preparation.
 
+#### Paired-row scaler comparison
+
+For a lab comparison only, launch the presenter with
+`RB_PRESENT_PAIRED_ROWS=1`. On AVX2 hosts this lets two adjacent output
+rows share one filtered source row when downscaling through 2:1.
+Leave the variable unset for the existing scaler. The same option works
+with [scale_bench.c](../../presenter/tools/scale_bench.c).
+
+On the same Windows 98 SE image and 1080p outputs, we repeated the
+three 2560 × 1600 matches above. The experiment used a build with
+paired rows enabled. We added the opt-in switch after testing.
+
+| PC | Median of three submission medians | Changed / flips | Missed refreshes | Longest change gap |
+| --- | ---: | ---: | ---: | ---: |
+| X1, existing | 5.76 ms | 6,466 / 6,466 | 2 | 33.31 ms |
+| X1, paired | 5.03 ms | 6,415 / 6,415 | 53 | 33.32 ms |
+| SER9, existing | 2.05 ms | 6,462 / 6,463 | 0 | 17.91 ms |
+| SER9, paired | 1.58 ms | 6,461 / 6,462 | 0 | 19.66 ms |
+
+A separate X1 attempt missed eight refreshes. Its pixel sampler stopped
+at the menu after a read exceeded 1 ms, so it contributes no image
+counts to the table. In the complete X1 repeat, 47 of 53 missed
+refreshes had a guest update at least 10 ms after the previous flip.
+These are short live matches and the game workload varied. Quicker
+submission did not establish more consistent play. Use the
+[frame report](#count-visible-changes-during-play) for both timing and
+visible changes.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,

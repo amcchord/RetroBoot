@@ -99,8 +99,11 @@ install_data('packaging/initramfs/scripts/init-bottom/retroboot-bootdiag',
 foreach t : ['test_scale', 'test_content', 'test_keymap', 'test_proto', 'test_bootfb', 'test_xform', 'test_startup', 'test_remote', 'test_osd', 'test_anchor',
            'test_touch', 'test_pen', 'test_splash_policy', 'test_framelog', 'test_switchhold', 'test_drm_select', 'test_flip_delay', 'test_damage', 'test_gemkbd',
            'test_isplash', 'test_diagview', 'test_pointer', 'test_desktop', 'test_input', 'test_sample', 'test_gamepad']
-  test(t, executable(t, 'tests/' + t + '.c', dependencies : app_dep, include_directories : src_inc),
-       suite : 'presenter')
+  test_exe = executable(t, 'tests/' + t + '.c', dependencies : app_dep, include_directories : src_inc)
+  test(t, test_exe, suite : 'presenter')
+  if t == 'test_scale'
+    test('test_scale_paired', test_exe, env : ['RB_PRESENT_PAIRED_ROWS=1'], suite : 'presenter')
+  endif
 endforeach
 test('test_bootdiag', executable('test_bootdiag', 'tests/test_bootdiag.c', dependencies : app_dep,
      include_directories : src_inc, link_with : bootdiag_lib), suite : 'presenter')
