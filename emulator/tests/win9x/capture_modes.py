@@ -63,15 +63,16 @@ def taskbar_matches(reference, image):
     return sum(diff.convert("L").histogram()[1:]) <= 100
 
 
-def radeon_modes(windows):
-    from radeon.prepare import desktop_modes
-    standard = ((1280, 1024), (1024, 768), (800, 600), (1152, 864),
-                (1600, 1200), (1792, 1344), (1800, 1440), (1920, 1440))
-    sizes = dict.fromkeys(((640, 480), *desktop_modes(windows), *standard))
+def radeon_modes(windows, replace_mode=()):
+    from radeon.prepare import STANDARD, desktop_modes
+    sizes = dict.fromkeys((STANDARD[0], *desktop_modes(windows, replace_mode), *STANDARD[1:]))
     return [f"{w}x{h}" for w, h in sizes] + ["1024x768"]
 
 
 def capture(args):
+    if args.replace_mode and not args.radeon_matrix:
+        raise ValueError("--replace-mode requires --radeon-matrix")
+    modes = radeon_modes(args.windows, args.replace_mode) if args.radeon_matrix else MODES
     session = GameSession(args)
     results = []
     with session.windows():
@@ -80,7 +81,7 @@ def capture(args):
             start = bottom_start(session.shot("taskbar"))
             if start.getcolors(2) is not None:
                 raise ValueError("Expected a visible Start button on the initial desktop")
-        for mode in radeon_modes(args.windows) if args.radeon_matrix else MODES:
+        for mode in modes:
             result = measure(session, mode)
             if args.radeon_matrix:
                 time.sleep(0.5)
@@ -105,7 +106,9 @@ def capture(args):
 
 
 if __name__ == "__main__":
+    from radeon.prepare import mode_option
     parser = arguments(__doc__)
+    mode_option(parser)
     parser.add_argument("--radeon-matrix", action="store_true",
                         help="Check the extended driver sizes and the factory bottom taskbar")
     capture(parser.parse_args())

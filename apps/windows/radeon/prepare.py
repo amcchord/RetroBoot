@@ -40,8 +40,36 @@ NATIVE_95 = {(1920, 1080), (1920, 1200)}
 EXTRA_98 = {(1280, 854), (1600, 1000), (1600, 1024), (1280, 600), (1024, 480), (856, 480)}
 
 
-def desktop_modes(windows):
-    return tuple(m for m in MODES if windows == "98" or m not in EXTRA_98)
+# Leave native Windows modes and RetroBoot's fixed-size choices available.
+STANDARD = ((640, 480), (1280, 1024), (1024, 768), (800, 600), (1152, 864),
+            (1600, 1200), (1792, 1344), (1800, 1440), (1920, 1440))
+RESERVED = NATIVE_95 | {(1152, 870), (1024, 1280), (768, 1024), (2048, 1536)}
+
+
+def desktop_modes(windows, replace_mode=()):
+    """Assign scarce DAL slots explicitly on machines with unusual displays."""
+    modes = [m for m in MODES if windows == "98" or m not in EXTRA_98]
+    original = set(modes)
+    for pair in replace_mode:
+        match = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})=([0-9]{3,4})x([0-9]{3,4})", pair)
+        if not match:
+            raise ValueError("Expected a timing pair such as 896x1440=1472x928")
+        x, y, w, h = map(int, match.groups())
+        old, new = (x, y), (w, h)
+        if old in RESERVED or old not in original or old not in modes:
+            raise ValueError(f"Unavailable timing slot {x}x{y}")
+        if new in original or new in modes or new in STANDARD:
+            raise ValueError(f"Already included {w}x{h}")
+        if h > 1920 or (w > 1600 if h > w else h > 1600):
+            raise ValueError(f"Outside the desktop limits {w}x{h}")
+        timing(w, h, PROFILES[windows][1])
+        modes[modes.index(old)] = new
+    return tuple(modes)
+
+
+def mode_option(parser):
+    parser.add_argument("--replace-mode", action="append", default=[], metavar="OLD=NEW",
+                        help="Reuse a custom timing slot, e.g. 896x1440=1472x928. Repeat as needed.")
 
 
 def timing(width, height, flags):
@@ -109,13 +137,13 @@ def add_modes(data, windows, modes=MODES):
     return data[:start] + b"".join(row for _, row in keep) + data[end:]
 
 
-def registry(adapter, windows):
+def registry(adapter, windows, replace_mode=()):
     """Return REGEDIT4 data for the selected newly installed ATI adapter."""
     if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
         raise ValueError("Expected a four-digit adapter and a Windows profile")
     display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
-    modes = desktop_modes(windows)
+    modes = desktop_modes(windows, replace_mode)
     dal = [m for m in modes if windows == "98" or m not in NATIVE_95]
     if len(dal) > (40 if windows == "95" else 48):
         raise ValueError("Too many nonstandard modes for this profile")
@@ -143,14 +171,20 @@ def registry(adapter, windows):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def prepare(driver, expected, windows, adapter, out):
+def driver_modes(windows, replace_mode):
+    # Preserve 9031's extra table rows outside the configured DAL list on
+    # the standard image. A selected profile needs only its listed rows.
+    return desktop_modes(windows, replace_mode) if replace_mode else MODES
+
+
+def prepare(driver, expected, windows, adapter, out, replace_mode=()):
     if driver.is_symlink() or not driver.is_file() or out.exists():
         raise ValueError("Expected a regular driver file and a new output directory")
     data = driver.read_bytes()
     if not data.startswith(b"MZ") or hashlib.sha256(data).hexdigest() != expected:
         raise ValueError("Input driver does not match the private fixture")
-    updated = add_modes(data, windows)
-    reg = registry(adapter, windows)
+    updated = add_modes(data, windows, driver_modes(windows, replace_mode))
+    reg = registry(adapter, windows, replace_mode)
     out.mkdir(mode=0o700)
     (out / "ATI2I9AG.DLL").write_bytes(updated)
     (out / "MODES.REG").write_bytes(reg)
@@ -163,5 +197,6 @@ if __name__ == "__main__":
     p.add_argument("--driver", type=Path, required=True)
     p.add_argument("--sha256", required=True, help="Expected input digest from the private registry")
     p.add_argument("--out", type=Path, required=True)
+    mode_option(p)
     args = p.parse_args()
-    prepare(args.driver, args.sha256, args.windows, args.adapter, args.out)
+    prepare(args.driver, args.sha256, args.windows, args.adapter, args.out, args.replace_mode)

@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-from prepare import PROFILES, add_modes, registry
+from prepare import PROFILES, add_modes, driver_modes, mode_option, registry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
@@ -51,11 +51,13 @@ def boot_files(windows, autoexec, reg, dma):
 
 
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
-          dma=False, quake3=False, single_model=False):
+          dma=False, quake3=False, single_model=False, replace_mode=()):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
         raise ValueError("--single-model requires --quake3")
+    modes = driver_modes(windows, replace_mode)
+    reg = registry(adapter, windows, replace_mode)
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
         raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
@@ -76,8 +78,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         original = read(DRIVER)
         if not original.startswith(b"MZ") or hashlib.sha256(original).hexdigest() != driver_sha256:
             raise ValueError("Unexpected installed driver")
-        files = boot_files(windows, read("/AUTOEXEC.BAT"), registry(adapter, windows), dma)
-        files[DRIVER] = add_modes(original, windows)
+        files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
+        files[DRIVER] = add_modes(original, windows, modes)
         files[HELPER] = exe
         if quake3:
             game = "/Q3ADEMO/quake3.exe"
@@ -104,4 +106,5 @@ if __name__ == "__main__":
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",
                         help="Use the same player model to reduce pauses when opponents join")
+    mode_option(parser)
     stage(**vars(parser.parse_args()))

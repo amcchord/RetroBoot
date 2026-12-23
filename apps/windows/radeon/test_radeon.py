@@ -81,6 +81,32 @@ class RadeonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.registry("0001\n", "95")
 
+    def test_display_specific_profiles(self):
+        pairs = ["896x1440=1472x928", "1128x752=1720x720", "640x960=832x1280"]
+        for win, (count, _) in prepare.PROFILES.items():
+            modes = prepare.driver_modes(win, pairs)
+            reg = prepare.registry("0001", win, pairs)
+            data = prepare.add_modes(synthetic(win), win, modes)
+            keys = {row[17:21] for row in prepare.TIMING.iter_unpack(
+                data[7:7 + count * prepare.TIMING.size])}
+            self.assertEqual(len(modes), len(prepare.desktop_modes(win)))
+            for w, h in ((1472, 928), (1720, 720), (832, 1280)):
+                self.assertIn((w, h, 0, 60), keys)
+                self.assertIn(f"{w},{h}".encode(), reg)
+            self.assertNotIn(b"896,1440", reg)
+            self.assertIn(b"17,20,07,20,00,00,00,60", reg)
+
+    def test_reject_mode_conflicts_and_bad_geometry(self):
+        for pair in ("invalid", "896x1440=1366x768", "896x1440=640x480",
+                     "1152x870=1720x720", "896x1440=2560x1440", "896x1440=1776x1776",
+                     "1920x1080=1720x720", "896x1440=1200x1960", "896x1440=3840x2160"):
+            with self.subTest(pair=pair), self.assertRaises(ValueError):
+                prepare.desktop_modes("98", [pair])
+        with self.assertRaises(ValueError):
+            prepare.desktop_modes("95", ["896x1440=1720x720", "896x1440=1472x928"])
+        with self.assertRaises(ValueError):
+            prepare.desktop_modes("95", ["896x1440=1720x720", "1128x752=1720x720"])
+
     def test_boot_import(self):
         auto = b"@ECHO OFF\r\nSET EXAMPLE=1\r\n"
         reg = prepare.registry("0002", "95")

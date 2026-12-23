@@ -33,6 +33,10 @@ python3 emulator/tests/win9x/capture_modes.py --radeon-matrix --windows 98 \
 
 The test lists cover 51 distinct Windows 95 sizes and 57 Windows 98 SE sizes. The 9031 driver accepts 40 additional registry entries. Its list omits 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
 
+For a specific display, pass the same `--replace-mode OLD=NEW` option to the builder and the probe. For example, `--replace-mode 1128x752=1720x720` reuses one custom timing for a 3440 × 1440 monitor at 2×. Repeat the option for additional displays. The builder keeps the standard desktop sizes and does not silently remove any other configured size. The private lab also tested `896x1440=1472x928` and `640x960=832x1280` on the same disk. Use a fresh disk for each profile.
+
+Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 1920 in portrait. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
+
 The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
 
 Windows 98 SE can hang when a fullscreen DOS program exits. Keep the standard VGA configuration on machines that need reliable DOS switching.

@@ -26,6 +26,13 @@ class RadeonModesTests(unittest.TestCase):
         self.assertEqual(modes[-1], "1024x768")
         self.assertTrue({"960x540", "1080x1920", "2048x1536", "2560x1600"} <= set(modes))
 
+    def test_custom_matrix(self):
+        for windows in ("95", "98"):
+            modes = capture_modes.radeon_modes(windows, ["1128x752=1720x720"])
+            self.assertIn("1720x720", modes)
+            self.assertNotIn("1128x752", modes)
+            self.assertEqual(modes[-1], "1024x768")
+
     def test_taskbar_at_old_height(self):
         icon = Image.new("RGB", (50, 26), "silver")
         desktop = Image.new("RGB", (1280, 1024), "teal")
