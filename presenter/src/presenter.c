@@ -249,6 +249,7 @@ struct presenter {
     unsigned guest_buttons;
     double px, py;
     unsigned panel_buttons;
+    double panel_speed_preview; /* zero uses the applied speed */
     double wheel_acc, wheel_h_acc;
     bool natural_scroll;
     int gamepad_mode;
@@ -3783,6 +3784,7 @@ static void set_scene(struct presenter *p, enum rb_scene scene, enum rb_reveal r
             p->panel_buttons = 0;
             if (p->ui && p->s > 0)
                 rbui_pointer(p->ui, (int)(p->px / p->s), (int)(p->py / p->s), 0);
+            p->panel_speed_preview = 0;
         } else if (scene == RB_SCENE_PANEL) {
             p->panel_buttons = 0;
         }
@@ -3875,6 +3877,7 @@ static void show_fallback(struct presenter *p)
     if (rbui_set_doc(p->ui, doc, strlen(doc), err, sizeof err) < 0 && doc != fallback_doc)
         rbui_set_doc(p->ui, fallback_doc, strlen(fallback_doc), err, sizeof err);
     p->fallback = true;
+    p->panel_speed_preview = 0;
     p->panel_doc = true;
     tl_add(p, "fallback", "hostd unreachable; showing built-in restart alert");
     set_scene(p, RB_SCENE_PANEL, RB_REVEAL_NOW, RB_PANEL_BG_CHECKERBOARD);
@@ -3898,6 +3901,15 @@ static void ui_emit(void *ctx, const char *json)
         }
         cJSON_Delete(ev);
         return;
+    }
+    /* Preview slider edits locally, including arrow-key changes. Only
+     * hostd's input_config after Apply may change the guest speed. */
+    if (p->scene == RB_SCENE_PANEL && cJSON_IsString(doc) && !strcmp(doc->valuestring, "display-sound") &&
+        cJSON_IsString(kind) && !strcmp(kind->valuestring, "ui_change") &&
+        cJSON_IsString(id) && !strcmp(id->valuestring, "input.pointer_speed")) {
+        const cJSON *v = cJSON_GetObjectItemCaseSensitive(ev, "value");
+        if (cJSON_IsNumber(v) && v->valuedouble >= 0.25 && v->valuedouble <= 4)
+            p->panel_speed_preview = v->valuedouble;
     }
     if (!cJSON_GetObjectItemCaseSensitive(ev, "event"))
         cJSON_AddStringToObject(ev, "event", "ui_action");
@@ -4457,6 +4469,11 @@ static void panel_pointer(struct presenter *p)
     }
 }
 
+static double panel_speed(const struct presenter *p)
+{
+    return p->scene == RB_SCENE_PANEL && p->panel_speed_preview > 0 ? p->panel_speed_preview : p->ptr.speed;
+}
+
 static void on_motion(void *data, double dx, double dy, const struct rb_mouse_motion *mouse)
 {
     struct presenter *p = data;
@@ -4464,7 +4481,7 @@ static void on_motion(void *data, double dx, double dy, const struct rb_mouse_mo
     if (p->diag.visible)
         return;
     /* The guest independently scales the original deltas below. */
-    rb_pointer_panel_move(&p->px, &p->py, dx, dy, p->ptr.speed, p->W, p->H);
+    rb_pointer_panel_move(&p->px, &p->py, dx, dy, panel_speed(p), p->W, p->H);
     if (p->layout_ok) {
         rb_rect b = p->desktop.second;
         bool over_second = p->split && p->ptr.gx >= b.x && p->ptr.gx < b.x + b.w &&
@@ -4989,6 +5006,7 @@ static cJSON *input_json(struct presenter *p)
     cJSON_AddNumberToObject(in, "pens", np);
     cJSON *ptr = cJSON_AddObjectToObject(in, "pointer");
     cJSON_AddBoolToObject(ptr, "relative_mode", p->ptr.relative_pointer);
+    cJSON_AddNumberToObject(ptr, "panel_speed", panel_speed(p));
     cJSON_AddBoolToObject(ptr, "absolute_as_moves", abs_as_relative(p));
     cJSON_AddBoolToObject(in, "touch_gestures", p->touch_gestures);
     if (p->touch_transform) {
@@ -5987,6 +6005,11 @@ static void on_request(void *data, const cJSON *req)
             }
         }
         const cJSON *did = cJSON_GetObjectItemCaseSensitive(doc, "id");
+        /* A refresh updates Close/Cancel while dragging. A replacement
+         * document or a fresh panel must never inherit an unsaved edit. */
+        if (!cJSON_IsString(did) || strcmp(did->valuestring, "display-sound") ||
+            cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(doc, "reset")))
+            p->panel_speed_preview = 0;
         tl_add(p, "ui_show", "%s", cJSON_IsString(did) ? did->valuestring : "?");
         if (!p->panel_doc) {
             p->panel_doc = true;
