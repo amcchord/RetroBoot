@@ -733,13 +733,18 @@ def store_program(directory, address, value):
     return str(path)
 
 
-def check_wide_target(qemu, support, width, *, kvm=False):
+def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
     """Win9x can submit a 2048-column viewport for a wider front buffer."""
     with TemporaryDirectory() as path:
         front = 0x400000
         pitch = (width + 63) & ~63
-        height = 512 if kvm else 64
-        back = front + pitch * height * 4
+        allocated = 512 if kvm else 64
+        assert 0 <= unused_rows < 8
+        height = allocated - unused_rows
+        back = front + pitch * allocated * 4
+        # The Win98 driver reserves whole groups of eight rows. Neither
+        # the visible copy nor its readback should touch the space between.
+        gap = PCRadeon.BAR0 + front + pitch * height * 4
         row = PCRadeon.BAR0 + front + 4 * pitch
         right = row + 4 * (width - 1)
         edit = 0xff3399ee
@@ -787,6 +792,9 @@ def check_wide_target(qemu, support, width, *, kvm=False):
             card.reg(0x146c, 0x70000003 | (6 << 8) | 0x3000 | 0x02000000 | 0xcc0000)
             guard = 0xffdd7711
             card.word(card.BAR0 + back + 8192 * height, guard)
+            if unused_rows:
+                card.word(gap, guard)
+                card.word(card.BAR0 + back - 4, guard)
             if width < pitch:
                 card.word(row + 4 * width, guard)
             for index, value in enumerate((0xff33cc77, 0xff667799, color), 1):
@@ -814,6 +822,9 @@ def check_wide_target(qemu, support, width, *, kvm=False):
                 assert card.rword(row + 4 * (width // 2 - 1)) == 0
                 if width < pitch:
                     assert card.rword(row + 4 * width) == guard
+                if unused_rows:
+                    assert card.rword(gap) == guard
+                    assert card.rword(card.BAR0 + back - 4) == guard
                 assert card.rword(card.BAR0 + back + 8192 * height) == guard
         finally:
             card.close()
@@ -967,10 +978,13 @@ if __name__ == '__main__':
     check_frame_slots(args.qemu, args.support)
     for width in (2160, 2560):
         check_wide_target(args.qemu, args.support, width)
+    check_wide_target(args.qemu, args.support, 2160, unused_rows=2)
+    check_wide_target(args.qemu, args.support, 2560, unused_rows=7)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
         check_wide_target(args.qemu, args.support, 2560, kvm=True)
+        check_wide_target(args.qemu, args.support, 2560, kvm=True, unused_rows=2)
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
     for variant in ('rv100', 'r100'):
