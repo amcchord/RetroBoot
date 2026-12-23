@@ -83,6 +83,43 @@ class Quake3CompareTests(unittest.TestCase):
             fmt = quake3_compare.verify(card, self.log(card, stencil), self.server)
             self.assertIn(f"stencil({stencil}-bits)", fmt)
 
+    def play_events(self, card):
+        rows = [dict(phase="start", us=1234, mode="3", size=[640, 480], counts=[9, 11])]
+        now = 1234
+        for turn in [106, 105] * 5:
+            for delay, key, down in [(0, 17, 1), (150, turn, 1), (150, 29, 1),
+                                     (2700, 17, 0), (0, 57, 1), (160, 57, 0),
+                                     (1840, 29, 0), (980, turn, 0)]:
+                now += delay * 1000
+                rows.append(dict(phase="key", key=key, down=down, us=now))
+        rows.append(dict(phase="end", us=now + 500, mode="3"))
+        counts = [9, 7486] if card == "radeon" else [7484, 11]
+        rows.append(dict(phase="counts", us=now + 1000, counts=counts))
+        rows.append(dict(phase="key", us=now + 2000, key=41, down=1))
+        return rows
+
+    def test_compare_recomputes_rates_from_active_device(self):
+        for card in ("radeon", "voodoo2"):
+            got = quake3_compare.verify_play(card, iter(self.play_events(card)))
+            self.assertEqual(got, dict(start_us=1234, end_us=59801734,
+                                       updates=7475, updates_per_second=125.0))
+
+    def test_compare_rejects_inconsistent_movement_and_counts(self):
+        events = self.play_events("radeon")
+        for pos, change in [(0, {"mode": "4"}), (0, {"size": [800, 600]}),
+                            (2, {"key": 105}), (6, {"down": 1}), (7, {"us": 4800000}),
+                            (7, {"us": 1}), (81, {"phase": "start"}),
+                            (82, {"counts": [10, 7486]}), (82, {"counts": [9, 10]}),
+                            (82, {"counts": [7475]}), (82, {"us": None})]:
+            with self.subTest(pos=pos, change=change), self.assertRaises(ValueError):
+                rows = list(events)
+                rows[pos] = dict(rows[pos], **change)
+                quake3_compare.verify_play("radeon", rows)
+        with self.assertRaises(ValueError):
+            quake3_compare.verify_play("radeon", events[:30] + events[31:])
+        with self.assertRaises(ValueError):
+            quake3_compare.verify_play("voodoo2", events)
+
     def test_reject_fallback_and_unmatched_settings(self):
         log = self.log("radeon", 0)
         for bad in (log + "\nGL_RENDERER: Software", log.replace("16-bits", "32-bits"),

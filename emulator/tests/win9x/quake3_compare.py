@@ -95,13 +95,62 @@ def verify(card, log, server):
     return fmt
 
 
+def verify_play(card, events):
+    """Check one physical run and return the interval for the presenter trace."""
+    rows = list(events)
+    if not all(isinstance(r, dict) and isinstance(r.get("us"), int) for r in rows):
+        raise ValueError("Missing host timestamp")
+    if any(a["us"] > b["us"] for a, b in zip(rows, rows[1:])):
+        raise ValueError("Host timestamps out of order")
+    markers = [r for r in rows if r.get("phase") in ("start", "end", "counts")]
+    if [r["phase"] for r in markers] != ["start", "end", "counts"]:
+        raise ValueError("Expected one play interval and final counters")
+    start, end, finish = markers
+    if (start.get("size") != [640, 480] or start.get("mode") != "3" or
+            end.get("mode") != "3"):
+        raise ValueError("Expected mode 3 at 640 x 480")
+    a, b = start["us"], end["us"]
+    if abs(b - a - 59_800_000) > 100_000 or finish["us"] - b > 100_000:
+        raise ValueError("Expected ten 5.98 second cycles and immediate counter capture")
+    # Compare each press and release against the same host start. Allow
+    # 100 ms of scheduling jitter over the entire minute of scripted play.
+    keys = [r for r in rows if r.get("phase") == "key" and a <= r["us"] <= b]
+    if len(keys) != 80:
+        raise ValueError("Expected exactly 80 input events during play")
+    for cycle in range(10):
+        turn = 105 if cycle % 2 else 106
+        base = a + cycle * 5_980_000
+        expected = [(0, 17, 1), (150, turn, 1), (300, 29, 1), (3000, 17, 0),
+                    (3000, 57, 1), (3160, 57, 0), (5000, 29, 0), (5980, turn, 0)]
+        for row, (ms, key, down) in zip(keys[cycle * 8:], expected):
+            if ((row.get("key"), row.get("down")) != (key, down) or
+                    abs(row["us"] - base - ms * 1000) > 100_000):
+                raise ValueError(f"Unexpected input or timing in cycle {cycle + 1}")
+
+    for marker in (start, finish):
+        values = marker.get("counts")
+        if (not isinstance(values, list) or len(values) != 2 or
+                not all(isinstance(n, int) and n >= 0 for n in values)):
+            raise ValueError("Expected Voodoo2 and Radeon counters")
+    active = 1 if card == "radeon" else 0
+    delta = [new - old for old, new in zip(start["counts"], finish["counts"])]
+    if delta[active] <= 0 or delta[1 - active] != 0:
+        raise ValueError(f"Expected only {card} to advance during play")
+    return dict(start_us=a, end_us=b, updates=delta[active],
+                updates_per_second=round(delta[active] * 1e6 / (b - a), 2))
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('card', choices=DRIVERS)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument('--prepare', type=Path, metavar='NEW_DIRECTORY')
     action.add_argument('--check', nargs=2, type=Path, metavar=('CONSOLE', 'SERVER'))
+    parser.add_argument('--play-events', type=Path, metavar='JSONL',
+                        help="Check the scripted inputs and device counters during play")
     args = parser.parse_args()
+    if args.play_events and not args.check:
+        parser.error("--play-events requires --check")
     if args.prepare:
         args.prepare.mkdir()
         for filename, data in fixtures(args.card).items():
@@ -109,6 +158,10 @@ if __name__ == '__main__':
     else:
         try:
             fmt = verify(args.card, *(p.read_text(encoding='latin1') for p in args.check))
+            result = {"card": args.card, "format": fmt}
+            if args.play_events:
+                with args.play_events.open() as source:
+                    result.update(verify_play(args.card, map(json.loads, source)))
         except ValueError as exc:
             parser.exit(1, f"{exc}\n")
-        print(json.dumps({"card": args.card, "format": fmt}))
+        print(json.dumps(result))
