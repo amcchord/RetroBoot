@@ -40,7 +40,7 @@ RetroBoot checks the display, keyboard, disks, and network, naming your Wi-Fi ad
 
 ### 3. Choose a destination
 
-With a writable [PC ISO stick](../manual/03-installation.md#use-the-installer-stick), **Run from USB** saves systems, settings and files on the same stick. Choose **Set Up USB**, leave the stick connected and boot from it again. On UEFI, hold Shift when the checkerboard appears to open the installer again. Use [Software Update](software-update.md) to update the stick. Shut down before removing it. Your internal disk stays unchanged.
+With a writable [PC ISO stick](../manual/03-installation.md#use-the-installer-stick), **Run from USB** saves systems, settings and files on the same stick. Choose **Set Up USB**, leave the stick connected and boot from it again. On UEFI, hold Shift as the RetroBoot box appears over the checkerboard to open the installer again. Use [Software Update](software-update.md) to update the stick. Shut down before removing it. Your internal disk stays unchanged.
 
 **Save Images to USB** downloads verified archives for later installations. Restart the installer and choose the saved **RBUSB** images to install offline. These options need at least 2 GiB free after the ISO plus space for your systems.
 

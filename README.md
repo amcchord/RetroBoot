@@ -41,7 +41,7 @@ On a Quadra 800 with one display, this source build can [save a running game and
 
 The [PC installer](docs/manual/01-system-requirements.md) works on 64-bit Intel and AMD computers, including Intel Macs. You’ll need a spare USB stick of at least 4 GB.
 
-To try it without changing your internal disk, write the **PC ISO** to a spare USB stick, start from it and choose **Run from USB**. Use **Save Images to USB** for offline setup. On UEFI, hold Shift at the checkerboard to open the installer again. **Software Update** keeps portable systems and settings on the stick. [USB setup and space requirements](docs/manual/03-installation.md#use-the-installer-stick)
+To try it without changing your internal disk, write the **PC ISO** to a spare USB stick, start from it and choose **Run from USB**. Use **Save Images to USB** for offline setup. On UEFI, hold Shift as the RetroBoot box appears over the checkerboard to open the installer again. **Software Update** keeps portable systems and settings on the stick. [USB setup and space requirements](docs/manual/03-installation.md#use-the-installer-stick)
 
 **Writing the ISO erases the USB stick. Installing on another disk erases that disk.** Back up your files first. If Windows uses BitLocker, save your recovery key before turning off Secure Boot. You can also [try RetroBoot in VirtualBox](docs/guide/installing.md#running-in-virtualbox).
 

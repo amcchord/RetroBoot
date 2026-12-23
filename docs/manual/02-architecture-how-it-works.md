@@ -146,7 +146,7 @@ Because Mac OS paints its startup screen top-down, cutting immediately on the fi
 
 The directly flashed PC ISO keeps its boot files and read-only system image. When you confirm either USB option, RetroBoot adds an XFS partition named `RBUSB` after the three ISO partitions. **Save Images to USB** stores verified archives and their checksums. **Run from USB** adds persistent machines, settings and files, then enables startup from the same stick. Boot uses the partition on the stick that supplied the ISO. It does not install a boot loader on another disk or change the firmware boot order.
 
-For **Run from USB** set up with the 7.6.1 PC ISO or later, Software Update writes signed system files to the inactive directory under `RBUSB/.rb-system/<installer marker>/`. The original ISO serves as slot A for the first update. Both versions use the same data partition. The bootloader on the stick allows one trial before reverting to the last working system. A successful startup commits the trial. Holding Shift at the UEFI checkerboard starts the installer from the selected version. The original ISO stays intact.
+For **Run from USB** set up with the 7.6.1 PC ISO or later, Software Update writes signed system files to the inactive directory under `RBUSB/.rb-system/<installer marker>/`. The original ISO serves as slot A for the first update. Both versions use the same data partition. The bootloader on the stick allows one trial before reverting to the last working system. A successful startup commits the trial. Holding Shift when the startup box appears on UEFI starts the installer from the selected version. The original ISO stays intact.
 
 The partition layout below applies to a separate disk installation.
 

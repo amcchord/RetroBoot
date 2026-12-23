@@ -60,7 +60,7 @@ flowchart LR
 
 ## Changes in RetroBoot 7.6.1
 
-[Run from USB](03-installation.md#use-the-installer-stick) supports signed [Software Updates](11-updates-recovery-and-troubleshooting.md) on the stick. On UEFI computers, press and hold Shift when the checkerboard appears to return to the installer.
+[Run from USB](03-installation.md#use-the-installer-stick) supports signed [Software Updates](11-updates-recovery-and-troubleshooting.md) on the stick. On UEFI computers, press and hold Shift as the RetroBoot box appears over the checkerboard to return to the installer.
 
 ## Changes in RetroBoot 7.6.0
 

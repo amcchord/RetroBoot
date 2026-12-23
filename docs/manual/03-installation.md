@@ -220,7 +220,7 @@ At **Choose a Disk**, select one of the first two rows. Neither option changes y
 
 The picker shows how much space is available. To run a saved image you need room for both the archive and the expanded system. Running systems, files, settings and saved Wi-Fi profiles stay on the stick. Keep it private and connected until shutdown. **Save Images to USB** alone does not store your Wi-Fi password.
 
-**Return to the installer.** On UEFI, press and hold either Shift key when the gray checkerboard appears. If you held Shift at power-on, release it and press it again at the checkerboard. The installer opens for this startup only. If you see the startup menu instead, choose **Open the RetroBoot Installer**. On legacy BIOS, hold Shift at power-on to open that menu. Let the first restart after an update finish before using this shortcut.
+**Return to the installer.** On UEFI, press and hold either Shift key as the RetroBoot startup box appears over the gray checkerboard. Keep holding until the installer opens. If you held Shift at power-on, release it and press it again as the box appears. The installer opens for this startup only. If you see the startup menu instead, choose **Open the RetroBoot Installer**. On legacy BIOS, hold Shift at power-on to open that menu. Let the first restart after an update finish before using this shortcut.
 
 **Update the stick.** Choose **Ctrl+Alt+Delete → Software Update → Check for Updates**. Leave the stick connected through the restart. See [portable updates and 7.6.0 sticks](../guide/upgrading.md). Reflashing erases your systems and files.
 
