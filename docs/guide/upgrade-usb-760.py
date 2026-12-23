@@ -15,8 +15,8 @@ import subprocess
 import tempfile
 
 OLD = ".retroboot-installer-7.6.0-20261222T234707Z-278c49c8"
-NEW = ".retroboot-installer-7.6.1-20261223T003147Z-45ae6634"
-ISO_SHA = "c2869fb24717c8323e71395854064dae7bce87ba6bb6b56b586c6d8e65a2c4fc"
+NEW = ".retroboot-installer-7.6.1-20261223T010252Z-b91e0bfd"
+ISO_SHA = "dc147afed46cd2e8e975ae139f96ede7309764e16687b3f974784ffe93479494"
 HEADER, EFI, SYSTEM = 32768, 65536, 37814272
 END = 803375104 - HEADER
 # The FAT volume can also contain startup reports and network settings.
@@ -104,7 +104,7 @@ def write_checked(fd, start, buf):
 
 def upgrade(disk, iso, backup):
     token = identity(disk)
-    check(iso.is_file() and iso.stat().st_size == 792631296, "Choose the 7.6.1 PC ISO.")
+    check(iso.is_file() and iso.stat().st_size == 793323520, "Choose the 7.6.1 PC ISO.")
     new = memoryview(iso.read_bytes())
     check(hashlib.sha256(new).hexdigest() == ISO_SHA, "ISO checksum mismatch.")
     with open(disk, "rb", opener=lambda path, flags: os.open(path, flags | os.O_EXCL)) as f:

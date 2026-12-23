@@ -62,6 +62,8 @@ flowchart LR
 
 [Run from USB](03-installation.md#use-the-installer-stick) supports signed [Software Updates](11-updates-recovery-and-troubleshooting.md) on the stick. On UEFI computers, press and hold Shift as the RetroBoot box appears over the checkerboard to return to the installer.
 
+[Keyboard & Mouse](05-everyday-use-and-peripherals.md) now shows a pointer speed slider in the local panel. The same speed applies there and in the guest. This release also improves trackpad game input and initial display sizing with classic Radeon drivers. [Intel IPTS touch support](06-display-and-3d-graphics.md) is experimental. The test Surface sometimes stopped reporting touch input.
+
 ## Changes in RetroBoot 7.6.0
 
 The PC installer lets you join Wi-Fi at the welcome screen. With the [PC ISO on a writable USB stick](03-installation.md#use-the-installer-stick), save images for offline setup or run RetroBoot directly from the stick. Both options leave the internal disk alone.
