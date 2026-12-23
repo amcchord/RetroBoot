@@ -571,8 +571,6 @@ RB_SCALE_AVX2 static void vline8(uint32_t *out, const uint32_t *top, const uint3
 }
 #endif
 
-struct tap_group;
-
 #ifdef RB_SCALE_AVX2
 struct tap_group {
     struct tap_quad {
@@ -656,22 +654,79 @@ RB_SCALE_AVX2 static void reduce_row(const rb_layout *l, uint32_t *out,
         out[i] = lerp_px(row[l->x0[x]], row[l->x1[x]], l->xw[x]);
     }
 }
+
+RB_SCALE_AVX2 static inline __m256i pair_blend(__m256i a, __m256i b, __m256i w)
+{
+    /* The horizontal pass returns biased channel values in low bytes.
+     * Truncate before the vertical multiply to match the scalar filter. */
+    __m256i ab = _mm256_or_si256(a, _mm256_slli_epi16(b, 8));
+    return _mm256_srli_epi16(_mm256_maddubs_epi16(w, ab), 8);
+}
+
+RB_SCALE_AVX2 static inline void store_blend(uint32_t *out, __m256i a, __m256i b)
+{
+    __m256i px = _mm256_permute4x64_epi64(_mm256_packus_epi16(a, b), 0xd8);
+    px = _mm256_xor_si256(px, _mm256_set1_epi8(-128));
+    _mm256_storeu_si256((__m256i *)out, _mm256_and_si256(px, _mm256_set1_epi32(0x00ffffff)));
+}
+
+/* Blend in registers, keeping the horizontal rounding of render_fit.
+ * When the next output row shares the middle source row, use its
+ * filtered pixels twice. Never cross the damage or worker boundary. */
+RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
+                                    const uint32_t *src, int ss, rb_rect r,
+                                    const struct tap_group *groups)
+{
+    for (int y = r.y; y < r.y + r.h; y++) {
+        int ry = y - l->dst.y;
+        int a = l->y0[ry], b = l->y1[ry];
+        unsigned wy = l->yw[ry];
+        uint32_t *d = dst + (size_t)y * ds + r.x;
+        const uint32_t *top = src + (size_t)a * ss;
+        if (!wy || a == b) {
+            reduce_row(l, d, top, r, groups);
+            continue;
+        }
+        bool pair = y + 1 < r.y + r.h && l->y0[ry + 1] == b &&
+                    l->yw[ry + 1] && l->y1[ry + 1] != b;
+        const uint32_t *mid = src + (size_t)b * ss;
+        const uint32_t *bot = pair ? src + (size_t)l->y1[ry + 1] * ss : NULL;
+        unsigned next = pair ? l->yw[ry + 1] : 0;
+        __m256i w = _mm256_set1_epi16((wy << 8) | (256 - wy));
+        __m256i v = _mm256_set1_epi16((next << 8) | (256 - next));
+        int i = 0;
+        for (; i + 8 <= r.w; i += 8) {
+            const struct tap_quad *q = groups[i / 8].quad;
+            __m256i m0 = quad_pixels(q, mid);
+            __m256i m1 = quad_pixels(q + 1, mid);
+            store_blend(d + i, pair_blend(quad_pixels(q, top), m0, w),
+                                pair_blend(quad_pixels(q + 1, top), m1, w));
+            if (pair)
+                store_blend(d + ds + i, pair_blend(m0, quad_pixels(q, bot), v),
+                                         pair_blend(m1, quad_pixels(q + 1, bot), v));
+        }
+        for (; i < r.w; i++) {
+            int x = r.x - l->dst.x + i;
+            int x0 = l->x0[x], x1 = l->x1[x];
+            unsigned wx = l->xw[x];
+            uint32_t m = lerp_px(mid[x0], mid[x1], wx);
+            d[i] = lerp_px(lerp_px(top[x0], top[x1], wx), m, wy);
+            if (pair)
+                d[ds + i] = lerp_px(m, lerp_px(bot[x0], bot[x1], wx), next);
+        }
+        if (pair)
+            y++;
+    }
+}
 #endif
 
-static inline void render_horizontal(const rb_layout *l, uint32_t *out, const uint32_t *row,
-                                     rb_rect r, const struct tap_group *groups)
+static inline void render_horizontal(const rb_layout *l, uint32_t *out, const uint32_t *row, rb_rect r)
 {
 #ifdef RB_SCALE_AVX2
-    if (groups) {
-        reduce_row(l, out, row, r, groups);
-        return;
-    }
     if (__builtin_cpu_supports("avx2")) {
         hline8(l, out, row, r);
         return;
     }
-#else
-    (void)groups;
 #endif
     hline(l, out, row, r);
 }
@@ -679,19 +734,21 @@ static inline void render_horizontal(const rb_layout *l, uint32_t *out, const ui
 static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const uint32_t *src, int src_stride,
                        rb_rect r)
 {
-    struct tap_group *groups = NULL;
     void (*vertical)(uint32_t *, const uint32_t *, const uint32_t *, int, uint32_t) = vline;
 #ifdef RB_SCALE_AVX2
-    if (__builtin_cpu_supports("avx2"))
+    if (__builtin_cpu_supports("avx2")) {
+        struct tap_group *groups = prepare_taps(l, r);
+        if (groups) {
+            reduce_fit(l, dst, dst_stride, src, src_stride, r, groups);
+            free(groups);
+            return;
+        }
         vertical = vline8;
+    }
 #endif
     uint32_t *lines = malloc((size_t)r.w * 4 * 2);
     if (!lines)
         return;
-#ifdef RB_SCALE_AVX2
-    if (__builtin_cpu_supports("avx2"))
-        groups = prepare_taps(l, r);
-#endif
     uint32_t *line[2] = {lines, lines + r.w};
     int tag[2] = {-1, -1};
     for (int y = r.y; y < r.y + r.h; y++) {
@@ -707,7 +764,7 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
                 tag[1] = tag[0];
                 tag[0] = a;
             } else {
-                render_horizontal(l, line[0], src + (size_t)a * src_stride, r, groups);
+                render_horizontal(l, line[0], src + (size_t)a * src_stride, r);
                 tag[0] = a;
             }
         }
@@ -717,12 +774,11 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
             continue;
         }
         if (tag[1] != b) {
-            render_horizontal(l, line[1], src + (size_t)b * src_stride, r, groups);
+            render_horizontal(l, line[1], src + (size_t)b * src_stride, r);
             tag[1] = b;
         }
         vertical(d, line[0], line[1], r.w, wy);
     }
-    free(groups);
     free(lines);
 }
 
