@@ -250,6 +250,59 @@ a 100.01 ms maximum. Every repeat had a new guest update. The samples
 cannot distinguish identical game frames from a stale buffer on their
 own. Keep the 900 MHz policy until a matched comparison shows a benefit.
 
+### All 12 Quake III presets on the expanded 9138 image
+
+The X1 and SER9 ran the same three-bot match on disposable Windows 98 SE
+copies. We used KVM, Radeon system OpenGL, individual models, sound,
+movement, firing and jumps. Both hosts drove 1080p outputs at about 60 Hz.
+The X1 used the 900 MHz AC minimum. We checked the requested game size at
+both ends of each interval, counted changed samples on completed flips
+and checked Start after each game. Captures were outside the measured
+interval. Each short interval was about 18 seconds. The longer interval
+was about 120 seconds.
+
+| Quake III size | X1 changes / flips | SER9 changes / flips | Seconds per PC |
+| --- | ---: | ---: | ---: |
+| 320 × 240 | 1,077 / 1,077 | 1,077 / 1,077 | 18 |
+| 400 × 300 | 1,077 / 1,077 | 1,077 / 1,077 | 18 |
+| 512 × 384 | 1,078 / 1,078 | 1,077 / 1,077 | 18 |
+| 640 × 480 | 1,077 / 1,077 | 1,077 / 1,077 | 18 |
+| 800 × 600 | 1,078 / 1,078 | 1,077 / 1,077 | 18 |
+| 960 × 720 | 1,077 / 1,077 | 1,077 / 1,077 | 18 |
+| 1024 × 768 | 1,078 / 1,078 | 1,077 / 1,077 | 18 |
+| 1152 × 864 | 1,076 / 1,077 | 1,077 / 1,077 | 18 |
+| 1280 × 1024 | 1,078 / 1,078 | 1,077 / 1,077 | 18 |
+| 1600 × 1200 | 1,078 / 1,078 | 1,077 / 1,077 | 18 |
+| 856 × 480 | 1,077 / 1,077 | 1,077 / 1,077 | 18 |
+| 2048 × 1536 | 7,164 / 7,184 | 7,177 / 7,179 | 120 |
+
+No short test skipped a refresh. At 1152 × 864 the X1 repeated one
+sample despite new damage. Its longest gap was 33.30 ms. The remaining
+short tests changed every refresh on both machines. These runs do not
+establish sustained performance.
+
+At 2048 × 1536 the X1 produced 86.0 guest updates/s. The screen changed
+59.868 times/s, with two missed refreshes, 20 repeated samples and a
+349.72 ms longest gap. One update reached the presenter 17.27 ms after
+the last flip. The SER9 produced 124.93 guest updates/s. The screen
+changed 59.983 times/s, with no skips, two repeats and a 33.33 ms longest
+gap. Every repeat on both machines had new damage. A repeated sample
+alone cannot identify a frozen display.
+
+The AVX2 scaler prepares horizontal taps once per region. In the long
+matches the median time from both a free flip slot and new damage to
+submission was 4.25 ms on the X1 and 1.53 ms on the SER9. Earlier
+runs with the old scaler measured 4.87 ms and 1.77 ms.
+Gameplay varied. The tests do not isolate the scaler's effect on skips.
+A separate CPU benchmark reproduced all 12 output hashes.
+
+In a separate diagnostic match on the X1, all 57 repeated screen
+samples coincided with fresh rendered frames. In 53 cases the two
+central source grids were unchanged. Four had a difference in the
+denser source grid. Those observations cannot explain the holds in
+other matches. The earlier Voodoo2 comparison and the stalls during
+late arrivals remain relevant when choosing the default.
+
 ### Opponents joining at 1024 × 768
 
 The game filled a four-player match using `bot_minplayers 4`. In each

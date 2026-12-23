@@ -557,6 +557,19 @@ white test pattern. The host checks the active framebuffer dimensions
 and one RGB sample in each quadrant. Require 18 matches in order, a
 return to 1024 × 768, a responsive Start menu and a clean shutdown.
 
+On a private Windows 95 OSR2.5 image with the expanded 9031 driver,
+all 57 desktop sizes passed live 32-bit switches in the TCG lab. The
+test checked each acknowledgment, two visible frames at the requested
+size and the settled taskbar. It returned to 1024 × 768, opened Start
+and shut down. See the [builder options](../../apps/windows/radeon/README.md).
+
+On that profile the six 32-bit GDI game modes matched their dimensions
+and quadrant colors. All 12 switches to 8 or 16 bits returned
+`DISP_CHANGE_RESTART`. The 18-switch GDI test therefore failed.
+In a separate boot, exclusive DirectDraw 7 passed all 12 switches
+at 16 and 32 bits, including the screen captures. This test does
+not cover 8-bit DirectDraw.
+
 We tested two more private Windows 98 SE driver combinations from
 [Phil's Computer Lab](https://www.philscomputerlab.com/radeon-9x-drivers.html).
 On disposable snapshots, the 9109 and 9138 files with added low-mode
