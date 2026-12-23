@@ -160,7 +160,7 @@ For Windows 3.11, 95 and 98 SE, use the [Windows wheel helper](14-windows-311-95
   - **Middle mouse button:** Sends **⌘ Command-click** (open links in new browser windows or toggle Finder selections).
   - **ADB-only Mac OS 8.0–8.6 & 68k Macs (`1.1`–`8.1`):** On ADB-only Power Mac 7500 (`8.0`–`8.6`) and Quadra 800 (`8.0`–`8.1`), RetroBoot automatically turns a right-click or two-finger click/tap into **Control + click** (`ctrl_right_click`), and safely suppresses trackpad scroll wheel events on System 1–8.1 / 68k / Old World / Pippin (`scroll_supported=false`) so two-finger scrolling never sends stray Shift keypresses. On System 1–7.5.5, hold **Control** while clicking if an app supports contextual menus.
 - **Natural scrolling (`input.natural_scroll`, applies live):** Reverses vertical and horizontal scroll direction so window contents move in the same direction as your fingers or wheel.
-- **Tap to click (`input.tap_to_click`, applies live):** Enabled by default (`true`); tap lightly with one, two, or three fingers on a laptop trackpad to left-click, right-click, or middle-click instead of physically pressing the clickpad down (also supports tap-and-drag). Uncheck **Tap to click** in **Keyboard & Mouse** or Web **Display & Input** if you prefer physical clicks only.
+- **Tap to click (`input.tap_to_click`, applies live):** Enabled by default (`true`); tap lightly with one, two, or three fingers on a laptop trackpad to left-click, right-click, or middle-click instead of physically pressing the clickpad down (also supports tap-and-drag). For physical clicks only, clear **Tap to click** next to **Natural scrolling** in **Keyboard & Mouse**, or use **Display & Input** in the browser.
 
 ---
 
