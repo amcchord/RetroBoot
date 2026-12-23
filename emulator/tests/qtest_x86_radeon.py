@@ -816,7 +816,10 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
                     card.qmp.cmd('stop')
                     value = edit
                 packet(card, 0x26, [0x11111111])
-                assert card.stats()['gl_presents'] == index, card.stats_raw()
+                stats = card.stats()
+                assert stats['gl_presents'] == index, card.stats_raw()
+                expected_direct = index if pitch == width else 0
+                assert stats['direct_presents'] == expected_direct, card.stats_raw()
                 actual = card.rword(right)
                 assert actual == value, (kvm, width, index, hex(actual), hex(value))
                 assert card.rword(row + 4 * (width // 2 - 1)) == 0
@@ -826,6 +829,26 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
                     assert card.rword(gap) == guard
                     assert card.rword(card.BAR0 + back - 4) == guard
                 assert card.rword(card.BAR0 + back + 8192 * height) == guard
+            # Present once more, then switch away and fill part of the
+            # former front buffer. There may be no GL copy of these rows.
+            card.set_tex_argb(4, edit)
+            card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(4)]) +
+                         card.pkt3_draw_immd(1 << 7, 4, tri))
+            card.reg(0x1434, 0)
+            card.reg(0x1438, 0)
+            card.reg(0x143c, (height << 16) | width)
+            card.reg(0x224, 0x1000000)
+            card.reg(0x146c, 0x70000003 | (6 << 8) | 0x3000 | 0xf00000 | 0xd0)
+            card.reg(0x147c, guard)
+            card.reg(0x1438, (1 << 16) | 1)
+            card.reg(0x143c, (1 << 16) | 2)
+            packet(card, 0x26, [0x11111111])
+            stats = card.stats()
+            assert stats['gl_presents'] == 4, card.stats_raw()
+            assert stats['direct_presents'] == (4 if pitch == width else 0), card.stats_raw()
+            assert card.rword(row + 4) == guard and card.rword(row + 8) == guard
+            assert card.rword(row + 12) == 0
+            assert card.rword(right) == edit
         finally:
             card.close()
 
@@ -976,7 +999,7 @@ if __name__ == '__main__':
     check_pll(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
-    for width in (2160, 2560):
+    for width in (2160, 2304, 2560):
         check_wide_target(args.qemu, args.support, width)
     check_wide_target(args.qemu, args.support, 2160, unused_rows=2)
     check_wide_target(args.qemu, args.support, 2560, unused_rows=7)

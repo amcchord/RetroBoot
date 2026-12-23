@@ -33,7 +33,7 @@ after Windows has silently selected a larger desktop.
 The RV100 renderer stages packed BGRA scanout reads of at least 1 MiB in
 a reusable pixel buffer when the host supports the format. The
 `packed_reads` counter records completed transfers. It is independent of
-presentation rate. Other layouts and failed transfers use the direct path.
+presentation rate. Other layouts and failed transfers use client memory.
 The synthetic PC checks include a 1600 × 1200 page flip, a CPU edit and
 a 400 × 300 double-scan mode with a padded pitch.
 
@@ -689,6 +689,21 @@ wraparound, incomplete submissions, two PIO queues and a repeated
 base write. With `--kvm-flips`, an x86 CPU also writes a pixel at the
 right edge of a wide display during a copy. The test checks that the
 write survives completion and the next presentation replaces it.
+
+For a full RV100 copy from a compact 2048-column back buffer to a
+tightly packed 32-bit display wider than 2048, the emulator can read
+the back buffer directly into the pending frame. It uses the display
+pitch for the result and skips the intermediate OpenGL blit. The
+destination has no current OpenGL copy. A later draw that needs the
+previous pixels must wait for the transfer and reload them from VRAM.
+
+Compare changes in `direct_presents` with `gl_presents` over the same
+interval. The first counts submissions that skipped the blit. Both
+count guest operations. Use the physical display trace to count visible
+changes. The synthetic checks cover 2304 and 2560 packed columns,
+2160 columns with padding, and a partial fill after switching away
+from the displayed surface.
+
 Test the guest as well. Start a Quake III bot match at
 1024 × 768, quit to the desktop, open Start, then run the game again
 at 320 × 240 and 2048 × 1536 without rebooting. Check the actual
