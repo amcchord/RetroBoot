@@ -610,6 +610,12 @@ Set the expected size to the game preset. Use `--every-refresh` for
 continuous motion on a 60 Hz output. It rejects repeated samples, skipped
 refreshes and gaps longer than 17 ms, including at the window edges.
 
+Compare the mean with `fewest_changes_in_second`. It counts the fewest
+changed samples in any full rolling second during play. A trace shorter
+than a second returns `null`. Even a perfect run on a 59.94 Hz panel
+can have a second with 59 refreshes. Use the refresh sequence and the
+gap checks to distinguish that case from a missed frame.
+
 To compare the longest gap with recorded input, add `max_gap_start_ms`
 to the start of play in milliseconds. If several gaps tie, the tool
 reports the first. `max_gap_repeats` counts completed flips with the

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from game_frames import check_play, measure
+from game_frames import check_play, fewest_changes_in_second, measure
 
 
 def frame(n, stamp, color, virtual=False):
@@ -27,6 +27,15 @@ def replay(events):
 
 
 class GameFramesTest(unittest.TestCase):
+    def test_rolling_second_includes_quiet_edges_and_crosses_whole_seconds(self):
+        self.assertIsNone(fewest_changes_in_second([], 0, 999999))
+        self.assertEqual(fewest_changes_in_second([], 0, 1000000), 0)
+        self.assertEqual(fewest_changes_in_second([1, 1000000], 1, 1000001), 2)
+        self.assertEqual(fewest_changes_in_second([1000000, 1500000], 0, 2000000), 0)
+        self.assertEqual(fewest_changes_in_second([10, 999999], 0, 2000000), 0)
+        self.assertEqual(fewest_changes_in_second([100000, 1200000], 0, 2000000), 0)
+        self.assertEqual(fewest_changes_in_second([100000, 1100000], 0, 2000000), 1)
+
     def test_reject_fallback_despite_smooth_play(self):
         events = [event for i in range(7) for event in frame(i, 990000 + i * 16666, str(i))]
         report = replay(events)

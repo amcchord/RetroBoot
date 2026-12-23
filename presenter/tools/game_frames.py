@@ -6,9 +6,25 @@ CLOCK_MONOTONIC times in microseconds from the same machine. A static camera,
 a hidden view or a paused game cannot be used to measure animation throughput.
 """
 import argparse
+from bisect import bisect_left
 import json
 from pathlib import Path
 from statistics import median
+
+
+def fewest_changes_in_second(changed, start, end):
+    """Minimum changed flips in a full one-second window, including quiet edges."""
+    second = 1_000_000
+    if end - start < second:
+        return None
+    # The count can only drop when a changed flip leaves the left edge.
+    fewest = bisect_left(changed, start + second)
+    for i, stamp in enumerate(changed, 1):
+        stop = stamp + 1 + second
+        if stop > end:
+            break
+        fewest = min(fewest, bisect_left(changed, stop, i) - i)
+    return fewest
 
 
 def measure(lines, start, end):
@@ -78,6 +94,7 @@ def measure(lines, start, end):
                 repeated_with_damage=repeated_with_damage,
                 repeated_without_damage=len(flips) - len(changed) - repeated_with_damage,
                 changed_per_second=round(len(changed) / seconds, 3),
+                fewest_changes_in_second=fewest_changes_in_second(changed, start, end),
                 median_gap_ms=median(gaps) / 1000,
                 p99_gap_ms=gaps[(len(gaps)-1)*99//100] / 1000,
                 max_gap_ms=gaps[-1] / 1000, gaps_over_25ms=sum(g > 25000 for g in gaps),
