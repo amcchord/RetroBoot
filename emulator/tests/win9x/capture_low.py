@@ -10,7 +10,7 @@ from capture_graphics import arguments
 from game_session import GameSession
 
 
-SIZES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 480))
+SIZES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 400), (640, 480))
 EXPECTED = [f"{w}x{h}x{b}" for w, h in SIZES for b in (8, 16, 32)]
 COLORS = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)]
 

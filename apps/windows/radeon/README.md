@@ -35,6 +35,8 @@ sha256sum ati2cqag.dll ati2drag.drv ati2i9ag.dll ati2vxag.vxd setup.inf | sha256
 
 Supply the recorded file list digest when staging. The regular `--driver-sha256` still checks the installed 9165 timing DLL. The builder modifies the 9138 timings on the new disk, keeps the installed OpenGL and Direct3D components, and adds the low resolutions separately from the desktop timings. It leaves the installed 3D registry selection intact.
 
+Add `--expand-modes` with `--display-9138 DIR --display-sha256 DIGEST` for all 57 desktop sizes and the low game resolutions on one Windows 98 SE image. The builder verifies the display DLL layout and changes the limits of two adjacent lists from 40 each to 32 restricted and 48 custom entries. The combined size stays fixed. Use this only on the tested private image, which clears the factory restriction list. An unknown layout stops the build. Rebuild from the original to switch profiles.
+
 Use the matching emulator with the Radeon ring pointer fix. Older builds can replay drawing commands and exit when a second game starts. Test the [low modes](../../../docs/dev/windows-radeon.md#check-low-resolutions) and a second game launch on each image. Keep the files and disk private.
 
 ## Validation
@@ -48,11 +50,11 @@ python3 emulator/tests/win9x/capture_modes.py --radeon-matrix --windows 98 \
   --disk "$WORK/test.img" --output "$WORK/modes"
 ```
 
-The desktop lists cover 51 distinct sizes with 9031 on Windows 95 and 57 with 9165 on Windows 98 SE. Add `--display-9138` to the capture command for the optional 51-size Windows 98 SE profile. The 9031 and 9138 drivers accept 40 additional registry entries each. Their lists omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
+The desktop lists cover 51 distinct sizes with 9031 on Windows 95 and 57 with 9165 on Windows 98 SE. Add `--display-9138` to the capture command for the optional 51-size Windows 98 SE profile. For the expanded profile, pass `--display-9138 --expand-modes` to the capture command. The 9031 and unexpanded 9138 drivers accept 40 additional registry entries each. Their lists omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
 
 For a specific display, pass the same `--replace-mode OLD=NEW` option to the builder and the probe. For example, `--replace-mode 1128x752=1720x720` reuses one custom timing for a 3440 × 1440 monitor at 2×. Repeat the option for additional displays. The builder keeps the standard desktop sizes and does not silently remove any other configured size. The private lab also tested `896x1440=1472x928` and `640x960=832x1280` on the same disk. Use a fresh disk for each profile.
 
-On a separate 9138 disk we tested these six substitutions together. Each removes the size on the left and adds the size on the right. Select only the ones needed for the target display.
+On a separate unexpanded 9138 disk we tested these six substitutions together. Each removes the size on the left and adds the size on the right. Select only the ones needed for the target display.
 
 ```sh
 --replace-mode 896x1440=1280x854 --replace-mode 640x960=1600x1000 \

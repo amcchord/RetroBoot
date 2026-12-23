@@ -29,7 +29,7 @@ static BOOL view(DWORD w, DWORD h, DWORD depth)
 
 void start(void)
 {
-    const WORD sizes[][2] = {{320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 480}};
+    const WORD sizes[][2] = {{320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 400}, {640, 480}};
     DWORD failures = 0;
     open_test("gdilive");
     for (unsigned i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {

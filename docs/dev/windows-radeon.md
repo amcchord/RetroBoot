@@ -533,10 +533,10 @@ the console, verify the deferred mode, request `1024x768` and shut down.
 
 Run `MODEINFO.EXE` to test GDI mode acceptance. On a fresh disposable
 copy, run `DDMODES.EXE` after READY to switch exclusive DirectDraw 7
-through 320 × 200, 320 × 240, 400 × 300, 512 × 384 and 640 × 480 at
+through 320 × 200, 320 × 240, 400 × 300, 512 × 384, 640 × 400 and 640 × 480 at
 16 and 32 bits. Each successful mode stays active for 1.4 seconds.
 Compare each `request` and returned `mode` in debugcon with a QMP
-screen capture. Require ten exact matches, `mismatches 0`, `end` and a
+screen capture. Require twelve exact matches, `mismatches 0`, `end` and a
 responsive desktop after the test. If the log stops at `create`, inspect
 the guest for a Ddhelp fault before attributing a failure to a size.
 
@@ -551,10 +551,10 @@ python3 emulator/tests/win9x/capture_low.py --windows 98 --rom "$ROM" \
   --output "$PRIVATE/live-modes"
 ```
 
-The guest switches into all five sizes at 8, 16 and 32 bits. Each time
+The guest switches into all six sizes at 8, 16 and 32 bits. Each time
 it checks the desktop size and depth and draws a red, green, blue and
 white test pattern. The host checks the active framebuffer dimensions
-and one RGB sample in each quadrant. Require 15 matches in order, a
+and one RGB sample in each quadrant. Require 18 matches in order, a
 return to 1024 × 768, a responsive Start menu and a clean shutdown.
 
 We tested two more private Windows 98 SE driver combinations from
@@ -574,6 +574,14 @@ use a different command queue setup sequence. Preserve the read position
 when the driver restores `CP_RB_BASE`. The driver can set the position
 explicitly with `CP_RB_RPTR_WR`. Resetting it on every address write
 let the GPU execute retired commands after a display change.
+
+For a 9138 image staged with `--expand-modes`, pass
+`--radeon-matrix --display-9138 --expand-modes` to `capture_modes.py`.
+Expect 57 different desktop sizes followed by a return to 1024 × 768.
+Check the serial number, settled framebuffer and Start button on every
+switch. A list returned by Windows or a successful `CDS_TEST` request
+alone cannot confirm the live mode. Run the low-resolution checks on
+another snapshot of the same disk.
 
 Run `emulator/tests/qtest_x86_radeon.py` to check the ring across
 wraparound, incomplete submissions, two PIO queues and a repeated

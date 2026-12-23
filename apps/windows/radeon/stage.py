@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -115,9 +116,39 @@ def display_files(windows, folder, expected):
     return files
 
 
+def expand_9138(data):
+    """Repartition the existing DAL lists on the tested private 9138 build."""
+    # The operator also pins the complete driver set. Independently match
+    # all 62 code segments up to the first data segment, including all accesses
+    # to the custom list. A version string alone cannot identify this layout.
+    layout = hashlib.sha256(data[:0xE7E00]).hexdigest()
+    if layout != "019b0f398c52a25002372ea085ea8eb881b1589f8e185a2b6645c17aa12b1b75":
+        raise ValueError("Unrecognized 9138 display driver layout")
+    return _partition_modes(data)
+
+
+def _partition_modes(data):
+    # Each adjacent list has an eight-byte header and eight bytes per entry.
+    # This image clears the factory restrictions. Lend eight unused entries
+    # to the custom list, preserving both headers and the end of the array.
+    restricted, custom = 0x489A3, 0x489C2
+    references = (0x489BB, 0x5E147, 0x5E402)
+    first = 0x6EA6  # Both list addresses are subtracted from the same base.
+    old = first - (8 + 40 * 8)
+    new = first - (8 + 32 * 8)
+    if (len(data) < references[-1] + 2 or data[restricted] != 40 or data[custom] != 40
+            or any(struct.unpack_from("<H", data, pos)[0] != old for pos in references)):
+        raise ValueError("Unexpected 9138 mode list limits or locations")
+    updated = bytearray(data)
+    updated[restricted], updated[custom] = 32, 48
+    for pos in references:
+        struct.pack_into("<H", updated, pos, new)
+    return bytes(updated)
+
+
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
-          display_9138=None, display_sha256=None):
+          display_9138=None, display_sha256=None, expand_modes=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -125,8 +156,11 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     if bot_match and not quake3:
         raise ValueError("--bot-match requires --quake3")
     display = display_files(windows, display_9138, display_sha256)
-    modes = driver_modes(windows, replace_mode, display_9138=bool(display))
-    reg = registry(adapter, windows, replace_mode, display_9138=bool(display))
+    profile = dict(display_9138=bool(display), expand_modes=expand_modes)
+    modes = driver_modes(windows, replace_mode, **profile)
+    reg = registry(adapter, windows, replace_mode, **profile)
+    if expand_modes:
+        display[DRIVER] = expand_9138(display[DRIVER])
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
         raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
@@ -179,6 +213,8 @@ if __name__ == "__main__":
     parser.add_argument("--display-9138", type=Path, metavar="DIR",
                         help="Use four private 9138 display files on a 9165 Windows 98 image")
     parser.add_argument("--display-sha256", help="Expected SHA-256 of the 9138 file manifest")
+    parser.add_argument("--expand-modes", action="store_true",
+                        help="Reallocate eight list entries for 57 desktop sizes with --display-9138")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

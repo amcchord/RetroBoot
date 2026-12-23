@@ -5,7 +5,7 @@
 void start(void)
 {
     static const WORD sizes[][2] = {
-        {320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 480}
+        {320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 400}, {640, 480}
     };
     IDirectDraw7 *dd = NULL;
     DWORD failures = 0;

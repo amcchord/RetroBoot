@@ -5,7 +5,7 @@
 static void check_fullscreen(void)
 {
     static const unsigned short sizes[][2] = {
-        {320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 480}
+        {320, 200}, {320, 240}, {400, 300}, {512, 384}, {640, 400}, {640, 480}
     };
     static const unsigned short depths[] = {0, 8, 16, 32};
     for (DWORD i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {

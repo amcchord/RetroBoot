@@ -47,11 +47,14 @@ RESERVED = NATIVE_LIMITED | {(1152, 870), (1024, 1280), (768, 1024), (2048, 1536
 GAME_MODES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 400))
 
 
-def desktop_modes(windows, replace_mode=(), *, display_9138=False):
+def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False):
     """Assign scarce DAL slots explicitly on machines with unusual displays."""
     if display_9138 and windows != "98":
         raise ValueError("The 9138 display files require the Windows 98 profile")
-    modes = [m for m in MODES if (windows == "98" and not display_9138) or m not in EXTRA_98]
+    if expand_modes and not display_9138:
+        raise ValueError("--expand-modes requires the Windows 98 9138 display files")
+    full = windows == "98" and (not display_9138 or expand_modes)
+    modes = [m for m in MODES if full or m not in EXTRA_98]
     original = set(modes)
     for pair in replace_mode:
         match = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})=([0-9]{3,4})x([0-9]{3,4})", pair)
@@ -140,20 +143,21 @@ def add_modes(data, windows, modes=MODES):
     return data[:start] + b"".join(row for _, row in keep) + data[end:]
 
 
-def registry(adapter, windows, replace_mode=(), *, display_9138=False):
+def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_modes=False):
     """Return REGEDIT4 data for the selected newly installed ATI adapter."""
     if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
         raise ValueError("Expected a four-digit adapter and a Windows profile")
     display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
-    modes = desktop_modes(windows, replace_mode, display_9138=display_9138)
-    limited = windows == "95" or display_9138
+    modes = desktop_modes(windows, replace_mode, display_9138=display_9138,
+                          expand_modes=expand_modes)
+    limited = windows == "95" or (display_9138 and not expand_modes)
     dal = [m for m in modes if not limited or m not in NATIVE_LIMITED]
     if len(dal) > (40 if limited else 48):
         raise ValueError("Too many nonstandard modes for this profile")
     if display_9138:
         # Game sizes have native timings. Give them MODES keys at all
-        # three depths without using any of the 40 custom DAL entries.
+        # three depths without using any custom DAL entries.
         modes += GAME_MODES
     lines = ["REGEDIT4", ""]
     for key in (driver + r"\DAL", display + r"\INFO\INFO\DAL"):
@@ -182,11 +186,12 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def driver_modes(windows, replace_mode, *, display_9138=False):
+def driver_modes(windows, replace_mode, *, display_9138=False, expand_modes=False):
     # Preserve 9031's extra table rows outside the configured DAL list on
     # the standard image. A selected profile needs only its listed rows.
-    if replace_mode:
-        return desktop_modes(windows, replace_mode, display_9138=display_9138)
+    if replace_mode or expand_modes:
+        return desktop_modes(windows, replace_mode, display_9138=display_9138,
+                             expand_modes=expand_modes)
     return MODES
 
 

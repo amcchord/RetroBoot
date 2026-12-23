@@ -76,7 +76,8 @@ Daemia^7 entered the game
 
 class RadeonModesTests(unittest.TestCase):
     def test_live_gdi_pixels(self):
-        self.assertEqual(len(set(capture_low.EXPECTED)), 15)
+        self.assertEqual(len(set(capture_low.EXPECTED)), 18)
+        self.assertIn("640x400x32", capture_low.EXPECTED)
         frame = Image.new("RGB", (320, 200))
         frame.paste("red", (0, 0, 160, 100))
         frame.paste("lime", (160, 0, 320, 100))
@@ -95,6 +96,10 @@ class RadeonModesTests(unittest.TestCase):
         self.assertEqual(low, capture_modes.radeon_modes("95"))
         self.assertIn("2048x1152", low)
         self.assertNotIn("1280x854", low)
+        self.assertEqual(modes, capture_modes.radeon_modes(
+            "98", display_9138=True, expand_modes=True))
+        with self.assertRaises(ValueError):
+            capture_modes.radeon_modes("98", expand_modes=True)
         with self.assertRaises(ValueError):
             capture_modes.radeon_modes("95", display_9138=True)
         self.assertEqual(len(set(modes)), 57)

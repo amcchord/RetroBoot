@@ -1,6 +1,7 @@
 """Synthetic timing tables only. These tests require no Windows or ATI files."""
 import hashlib
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
@@ -106,6 +107,47 @@ class RadeonTest(unittest.TestCase):
         self.assertIn(b"1280,854", reg)
         self.assertNotIn(b"896,1440", reg)
         self.assertIn(b"320,200", reg)
+
+    def test_expanded_registry(self):
+        profile = dict(display_9138=True, expand_modes=True)
+        reg = prepare.registry("0001", "98", **profile)
+        self.assertEqual(reg.count(b'"DALNonStandardModesBCD'), 12)
+        self.assertEqual(reg.count(b'"DALOPTION_MinResBCD"'), 2)
+        self.assertEqual(prepare.driver_modes("98", (), **profile), prepare.MODES)
+        for w, h in (*prepare.MODES, *prepare.GAME_MODES):
+            for depth in (8, 16, 32):
+                self.assertIn(fr"0001\MODES\{depth}\{w},{h}]".encode(), reg)
+        swap = ["1280x854=1472x928"]
+        self.assertIn((1472, 928), prepare.driver_modes("98", swap, **profile))
+        self.assertNotIn(b"1280,854", prepare.registry("0001", "98", swap, **profile))
+        for win in ("95", "98"):
+            with self.assertRaises(ValueError):
+                prepare.registry("0001", win, expand_modes=True)
+
+    def test_9138_partition(self):
+        # Synthetic parameter block. No executable instructions or driver files.
+        original = bytearray(0x60000)
+        original[0x489A3] = original[0x489C2] = 40
+        positions = (0x489BB, 0x5E147, 0x5E402)
+        for pos in positions:
+            struct.pack_into("<H", original, pos, 0x6D5E)
+        with self.assertRaises(ValueError):
+            stage.expand_9138(original)
+        result = stage._partition_modes(bytes(original))
+        self.assertEqual((result[0x489A3], result[0x489C2]), (32, 48))
+        for pos in positions:
+            offset = struct.unpack_from("<H", result, pos)[0]
+            self.assertEqual(0x6EA6 - offset, 8 + 32 * 8)
+            self.assertEqual(offset - (8 + 48 * 8), 0x6D5E - (8 + 40 * 8))
+        self.assertEqual(len(result), len(original))
+        self.assertEqual(sum(a != b for a, b in zip(result, original)), 5)
+        for pos in (*positions, 0x489A3, 0x489C2):
+            wrong = original.copy()
+            wrong[pos] ^= 1
+            with self.assertRaises(ValueError):
+                stage._partition_modes(wrong)
+        with self.assertRaises(ValueError):
+            stage._partition_modes(result)
 
     def test_9138_files(self):
         self.assertEqual(stage.display_files("98", None, None), {})
