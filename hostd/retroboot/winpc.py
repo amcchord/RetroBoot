@@ -360,7 +360,10 @@ def _radeon_device(machine: "Machine", paths: "Paths", features: set[str]) -> st
     dest = machine.dir / source.name
     quadra.write_new(machine.dir, dest, data, 0o644)
     bios = safe_path(dest, "Radeon PC video BIOS")
-    return f"ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=0x2,romfile={bios}"
+    # Advertise the landscape limit and portrait timings over analogue DDC.
+    # These bounds belong to the emulated CRT, independent of the host panel.
+    return ("ati-vga,id=rv,model=rv100,vgamem_mb=64,xres=2560,yres=1600,"
+            f"xmax=2560,ymax=1920,addr=0x2,romfile={bios}")
 
 
 def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict | None,

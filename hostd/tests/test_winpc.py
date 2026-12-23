@@ -438,7 +438,7 @@ class WinpcBackendTests(unittest.TestCase):
                 self.assertEqual(argv[argv.index("-vga") + 1], "none,retrace=precise")
                 self.assertNotIn("VGA.vgamem_mb=32", argv)
                 dest = pc.dir / "ati-radeon-7000-pc.rom"
-                self.assertIn(f"ati-vga,id=rv,model=rv100,vgamem_mb=64,addr=0x2,romfile={dest.resolve()}", argv)
+                self.assertIn(f"ati-vga,id=rv,model=rv100,vgamem_mb=64,xres=2560,yres=1600,xmax=2560,ymax=1920,addr=0x2,romfile={dest.resolve()}", argv)
                 self.assertEqual(dest.read_bytes(), helpers.pc_radeon_rom())
                 self.assertEqual(dest.stat().st_mode & 0o777, 0o644)
                 self.assertEqual(store.find(roms.RADEON_PC_KIND).stat().st_mode & 0o777, 0o600)
