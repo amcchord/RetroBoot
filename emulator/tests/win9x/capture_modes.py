@@ -63,16 +63,21 @@ def taskbar_matches(reference, image):
     return sum(diff.convert("L").histogram()[1:]) <= 100
 
 
-def radeon_modes(windows, replace_mode=()):
+def radeon_modes(windows, replace_mode=(), *, display_9138=False):
     from radeon.prepare import STANDARD, desktop_modes
-    sizes = dict.fromkeys((STANDARD[0], *desktop_modes(windows, replace_mode), *STANDARD[1:]))
+    custom = desktop_modes(windows, replace_mode, display_9138=display_9138)
+    sizes = dict.fromkeys((STANDARD[0], *custom, *STANDARD[1:]))
     return [f"{w}x{h}" for w, h in sizes] + ["1024x768"]
 
 
 def capture(args):
     if args.replace_mode and not args.radeon_matrix:
         raise ValueError("--replace-mode requires --radeon-matrix")
-    modes = radeon_modes(args.windows, args.replace_mode) if args.radeon_matrix else MODES
+    display_9138 = getattr(args, "display_9138", False)
+    if display_9138 and not args.radeon_matrix:
+        raise ValueError("--display-9138 requires --radeon-matrix")
+    modes = radeon_modes(args.windows, args.replace_mode,
+                         display_9138=display_9138) if args.radeon_matrix else MODES
     session = GameSession(args)
     results = []
     with session.windows():
@@ -109,6 +114,8 @@ if __name__ == "__main__":
     from radeon.prepare import mode_option
     parser = arguments(__doc__)
     mode_option(parser)
+    parser.add_argument("--display-9138", action="store_true",
+                        help="Check the 40 custom timing slots of the Windows 98 low-mode profile")
     parser.add_argument("--radeon-matrix", action="store_true",
                         help="Check the extended driver sizes and the factory bottom taskbar")
     capture(parser.parse_args())

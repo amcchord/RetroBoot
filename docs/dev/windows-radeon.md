@@ -566,6 +566,23 @@ after rejecting smaller sizes. These were file substitutions on an
 existing ATI installation. Test a complete driver installation separately
 before drawing conclusions about the packages.
 
+### Repeated mode changes on Windows 98 SE
+
+Use the [optional four-file profile](../../apps/windows/radeon/README.md#windows-98-se-low-game-resolutions)
+to keep the 9165 OpenGL and Direct3D libraries. The older display files
+use a different command queue setup sequence. Preserve the read position
+when the driver restores `CP_RB_BASE`. The driver can set the position
+explicitly with `CP_RB_RPTR_WR`. Resetting it on every address write
+let the GPU execute retired commands after a display change.
+
+Run `emulator/tests/qtest_x86_radeon.py` to check the ring across
+wraparound, incomplete submissions, two PIO queues and a repeated
+base write. Test the guest as well. Start a Quake III bot match at
+1024 × 768, quit to the desktop, open Start, then run the game again
+at 320 × 240 and 2048 × 1536 without rebooting. Check the actual
+framebuffer each time. Keep the emulator, driver profile and CPU
+mode in the test record.
+
 ## Integration priorities
 
 1. Keep VGA for existing guests. A new dual-card image needs a driver

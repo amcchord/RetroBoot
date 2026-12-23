@@ -18,6 +18,7 @@ from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
 from win98.mega.build import PROGRAMS, link, sha
 
 DRIVER = "/WINDOWS/SYSTEM/ATI2I9AG.DLL"
+DISPLAY_9138 = ("ati2cqag.dll", "ati2drag.drv", "ati2i9ag.dll", "ati2vxag.vxd")
 HELPER = "/WINDOWS/RBDISP9X.EXE"
 GAMES = PROGRAMS + "/Games"
 QUAKE3 = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
@@ -86,16 +87,46 @@ def boot_files(windows, autoexec, reg, dma):
     return {"/RBATI.REG": reg, "/AUTOEXEC.BAT": first + b"\r\n" + pre + rest}
 
 
+def display_files(windows, folder, expected):
+    """Read only the pinned display components. Keep the installed 3D libraries."""
+    if folder is None and expected is None:
+        return {}
+    if windows != "98" or folder is None or not expected:
+        raise ValueError("Use --display-9138 and --display-sha256 together on Windows 98")
+    if folder.is_symlink() or not folder.is_dir():
+        raise ValueError("Expected a private 9138 directory")
+    manifest = hashlib.sha256()
+    files = {}
+    for name in (*DISPLAY_9138, "setup.inf"):
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Expected a regular {name}")
+        data = path.read_bytes()
+        manifest.update(f"{hashlib.sha256(data).hexdigest()}  {name}\n".encode("ascii"))
+        if name == "setup.inf":
+            if b"4.14.01.9138" not in data or b"PCI\\VEN_1002&DEV_5159" not in data.upper():
+                raise ValueError("Expected the 9138 Radeon 7000 setup information")
+        else:
+            if not data.startswith(b"MZ"):
+                raise ValueError(f"Invalid display component {name}")
+            files["/WINDOWS/SYSTEM/" + name.upper()] = data
+    if manifest.hexdigest() != expected:
+        raise ValueError("Unexpected private 9138 file set")
+    return files
+
+
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
-          dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False):
+          dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
+          display_9138=None, display_sha256=None):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
         raise ValueError("--single-model requires --quake3")
     if bot_match and not quake3:
         raise ValueError("--bot-match requires --quake3")
-    modes = driver_modes(windows, replace_mode)
-    reg = registry(adapter, windows, replace_mode)
+    display = display_files(windows, display_9138, display_sha256)
+    modes = driver_modes(windows, replace_mode, display_9138=bool(display))
+    reg = registry(adapter, windows, replace_mode, display_9138=bool(display))
     exe = helper.read_bytes()
     if not exe.startswith(b"MZ") or (quake3 and windows != "98"):
         raise ValueError("Supply the Radeon helper and select Quake III only on Windows 98")
@@ -117,7 +148,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         if not original.startswith(b"MZ") or hashlib.sha256(original).hexdigest() != driver_sha256:
             raise ValueError("Unexpected installed driver")
         files = boot_files(windows, read("/AUTOEXEC.BAT"), reg, dma)
-        files[DRIVER] = add_modes(original, windows, modes)
+        files.update(display)
+        files[DRIVER] = add_modes(display.get(DRIVER, original), windows, modes)
         files[HELPER] = exe
         if quake3:
             game = "/Q3ADEMO/quake3.exe"
@@ -129,7 +161,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
                 files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
                     game, GAMES, arguments=BOT_ARGS)
         for name, data in files.items():
-            replace = name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
+            replace = name in display or name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
             if read(name) != data:
                 raise ValueError(f"Readback failed for {name}")
@@ -144,6 +176,9 @@ if __name__ == "__main__":
     for option in ("disk-sha256", "driver-sha256", "adapter"):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--windows", choices=PROFILES, required=True)
+    parser.add_argument("--display-9138", type=Path, metavar="DIR",
+                        help="Use four private 9138 display files on a 9165 Windows 98 image")
+    parser.add_argument("--display-sha256", help="Expected SHA-256 of the 9138 file manifest")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")
     parser.add_argument("--quake3", action="store_true", help="Add a Radeon shortcut for an installed demo")
     parser.add_argument("--single-model", action="store_true",

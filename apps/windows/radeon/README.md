@@ -24,6 +24,19 @@ The builder updates timing records in a private copy of ATI2I9AG.DLL. It replace
 
 The table includes common widescreen, portrait and scaled sizes. It cannot encode arbitrary widths, native 4K or a 2560-line portrait desktop. Host scaling is independent of the Windows mode. The driver does not change a game's built-in mode list.
 
+## Windows 98 SE low game resolutions
+
+The optional `--display-9138 DIR --display-sha256 DIGEST` pair selects a private test profile. Start with an offline 9165 image. Supply the four unpacked display files and the RV100 setup information from a verified 4.14.01.9138 package under the lowercase names below. Keep both the package digest and the digest of this file list in the private fixture registry. Compute the latter once on the verified inputs with GNU coreutils.
+
+```sh
+cd "$DISPLAY_DIR"
+sha256sum ati2cqag.dll ati2drag.drv ati2i9ag.dll ati2vxag.vxd setup.inf | sha256sum
+```
+
+Supply the recorded file list digest when staging. The regular `--driver-sha256` still checks the installed 9165 timing DLL. The builder modifies the 9138 timings on the new disk, keeps the installed OpenGL and Direct3D components, and adds the low resolutions separately from the desktop timings. It leaves the installed 3D registry selection intact.
+
+Use the matching emulator with the Radeon ring pointer fix. Older builds can replay drawing commands and exit when a second game starts. Test the [low modes](../../../docs/dev/windows-radeon.md#check-low-resolutions) and a second game launch on each image. Keep the files and disk private.
+
 ## Validation
 
 Use the matching x86 emulator build and PC video BIOS. Include the READY startup helper on the disposable test fixture. Start with an unobscured factory taskbar at the bottom of a 1024 × 768 desktop. Run from the source root with Pillow installed.
@@ -35,12 +48,20 @@ python3 emulator/tests/win9x/capture_modes.py --radeon-matrix --windows 98 \
   --disk "$WORK/test.img" --output "$WORK/modes"
 ```
 
-The test lists cover 51 distinct Windows 95 sizes and 57 Windows 98 SE sizes. The 9031 driver accepts 40 additional registry entries. Its list omits 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
+The desktop lists cover 51 distinct sizes with 9031 on Windows 95 and 57 with 9165 on Windows 98 SE. Add `--display-9138` to the capture command for the optional 51-size Windows 98 SE profile. The 9031 and 9138 drivers accept 40 additional registry entries each. Their lists omit 1280 × 854, 1600 × 1000, 1600 × 1024, 1280 × 600, 1024 × 480 and 856 × 480. These lists do not cover arbitrary EDID sizes or a native 4K desktop.
 
 For a specific display, pass the same `--replace-mode OLD=NEW` option to the builder and the probe. For example, `--replace-mode 1128x752=1720x720` reuses one custom timing for a 3440 × 1440 monitor at 2×. Repeat the option for additional displays. The builder keeps the standard desktop sizes and does not silently remove any other configured size. The private lab also tested `896x1440=1472x928` and `640x960=832x1280` on the same disk. Use a fresh disk for each profile.
 
+On a separate 9138 disk we tested these six substitutions together. Each removes the size on the left and adds the size on the right. Select only the ones needed for the target display.
+
+```sh
+--replace-mode 896x1440=1280x854 --replace-mode 640x960=1600x1000 \
+--replace-mode 2256x1504=1600x1024 --replace-mode 1128x752=1280x600 \
+--replace-mode 1368x912=1024x480 --replace-mode 720x1280=856x480
+```
+
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 1920 in portrait. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 
-The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
+The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 and 98 SE may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
 
 Windows 98 SE can hang when a fullscreen DOS program exits. Keep the standard VGA configuration on machines that need reliable DOS switching.

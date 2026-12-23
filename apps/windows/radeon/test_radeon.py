@@ -81,6 +81,59 @@ class RadeonTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare.registry("0001\n", "95")
 
+    def test_9138_registry(self):
+        stock = prepare.registry("0001", "98")
+        ext = prepare.registry("0001", "98", display_9138=True)
+        self.assertNotIn(b"MinResBCD", stock)
+        self.assertEqual(ext.count(b'"DALNonStandardModesBCD'), 10)
+        self.assertIn(b"2048,1152", ext)
+        self.assertIn(b"2048,1536", ext)
+        self.assertNotIn(b"1280,854", ext)
+        self.assertNotIn(b"19,20,10,80,00,00,00,60", ext)
+        self.assertIn(b"1920,1080", ext)
+        self.assertEqual(ext.count(b'"DALOPTION_MinResBCD"=hex:03,20,02,00'), 2)
+        self.assertEqual(ext.count(b'"DALRULE_ALLOWLOWRESAT60FORDDCCRT"'), 2)
+        for depth in (8, 16, 32):
+            for w, h in prepare.GAME_MODES:
+                self.assertIn(fr"0001\MODES\{depth}\{w},{h}]".encode(), ext)
+        with self.assertRaises(ValueError):
+            prepare.registry("0002", "95", display_9138=True)
+        swap = ["896x1440=1280x854"]
+        reg = prepare.registry("0001", "98", swap, display_9138=True)
+        selected = prepare.driver_modes("98", swap, display_9138=True)
+        self.assertIn((1280, 854), selected)
+        self.assertNotIn((896, 1440), selected)
+        self.assertIn(b"1280,854", reg)
+        self.assertNotIn(b"896,1440", reg)
+        self.assertIn(b"320,200", reg)
+
+    def test_9138_files(self):
+        self.assertEqual(stage.display_files("98", None, None), {})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = b""
+            for name in ("ati2cqag.dll", "ati2drag.drv", "ati2i9ag.dll", "ati2vxag.vxd",
+                         "setup.inf", "atio9xxx.dll"):
+                data = (b"DriverVer=4.14.01.9138\r\nPCI\\VEN_1002&DEV_5159"
+                        if name == "setup.inf" else b"MZ" + name.encode())
+                (root / name).write_bytes(data)
+                if name != "atio9xxx.dll":
+                    manifest += hashlib.sha256(data).hexdigest().encode() + b"  " + name.encode() + b"\n"
+            digest = hashlib.sha256(manifest).hexdigest()
+            files = stage.display_files("98", root, digest)
+            self.assertEqual(len(files), 4)
+            self.assertEqual(files[stage.DRIVER], b"MZati2i9ag.dll")
+            self.assertNotIn("/WINDOWS/SYSTEM/ATIO9XXX.DLL", files)
+            for args in (("95", root, digest), ("98", root, None), ("98", None, digest),
+                         ("98", root, "wrong")):
+                with self.assertRaises(ValueError):
+                    stage.display_files(*args)
+            path = root / "ati2drag.drv"
+            path.rename(root / "moved")
+            path.symlink_to(root / "moved")
+            with self.assertRaises(ValueError):
+                stage.display_files("98", root, digest)
+
     def test_display_specific_profiles(self):
         pairs = ["896x1440=1472x928", "1128x752=1720x720", "640x960=832x1280"]
         for win, (count, _) in prepare.PROFILES.items():

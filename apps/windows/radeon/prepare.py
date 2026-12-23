@@ -34,21 +34,24 @@ MODES = (
 )
 
 
-# 9031 accepts only forty additional entries across the DAL lists. Leave
+# 9031 and 9138 accept only forty additional entries across the DAL lists. Leave
 # native modes out of those slots and reserve the rest for desktop sizes.
-NATIVE_95 = {(1920, 1080), (1920, 1200)}
+NATIVE_LIMITED = {(1920, 1080), (1920, 1200)}
 EXTRA_98 = {(1280, 854), (1600, 1000), (1600, 1024), (1280, 600), (1024, 480), (856, 480)}
 
 
 # Leave native Windows modes and RetroBoot's fixed-size choices available.
 STANDARD = ((640, 480), (1280, 1024), (1024, 768), (800, 600), (1152, 864),
             (1600, 1200), (1792, 1344), (1800, 1440), (1920, 1440))
-RESERVED = NATIVE_95 | {(1152, 870), (1024, 1280), (768, 1024), (2048, 1536)}
+RESERVED = NATIVE_LIMITED | {(1152, 870), (1024, 1280), (768, 1024), (2048, 1536)}
+GAME_MODES = ((320, 200), (320, 240), (400, 300), (512, 384), (640, 400))
 
 
-def desktop_modes(windows, replace_mode=()):
+def desktop_modes(windows, replace_mode=(), *, display_9138=False):
     """Assign scarce DAL slots explicitly on machines with unusual displays."""
-    modes = [m for m in MODES if windows == "98" or m not in EXTRA_98]
+    if display_9138 and windows != "98":
+        raise ValueError("The 9138 display files require the Windows 98 profile")
+    modes = [m for m in MODES if (windows == "98" and not display_9138) or m not in EXTRA_98]
     original = set(modes)
     for pair in replace_mode:
         match = re.fullmatch(r"([0-9]{3,4})x([0-9]{3,4})=([0-9]{3,4})x([0-9]{3,4})", pair)
@@ -137,22 +140,30 @@ def add_modes(data, windows, modes=MODES):
     return data[:start] + b"".join(row for _, row in keep) + data[end:]
 
 
-def registry(adapter, windows, replace_mode=()):
+def registry(adapter, windows, replace_mode=(), *, display_9138=False):
     """Return REGEDIT4 data for the selected newly installed ATI adapter."""
     if not re.fullmatch(r"[0-9]{4}", adapter) or windows not in PROFILES:
         raise ValueError("Expected a four-digit adapter and a Windows profile")
     display = rf"HKEY_LOCAL_MACHINE\System\CurrentControlSet\Services\Class\Display\{adapter}"
     driver = rf"HKEY_LOCAL_MACHINE\Software\ATI Technologies\Driver\{adapter}"
-    modes = desktop_modes(windows, replace_mode)
-    dal = [m for m in modes if windows == "98" or m not in NATIVE_95]
-    if len(dal) > (40 if windows == "95" else 48):
+    modes = desktop_modes(windows, replace_mode, display_9138=display_9138)
+    limited = windows == "95" or display_9138
+    dal = [m for m in modes if not limited or m not in NATIVE_LIMITED]
+    if len(dal) > (40 if limited else 48):
         raise ValueError("Too many nonstandard modes for this profile")
+    if display_9138:
+        # Game sizes have native timings. Give them MODES keys at all
+        # three depths without using any of the 40 custom DAL entries.
+        modes += GAME_MODES
     lines = ["REGEDIT4", ""]
     for key in (driver + r"\DAL", display + r"\INFO\INFO\DAL"):
         lines.append(f"[{key}]")
-        if windows == "95" and key == driver + r"\DAL":
+        if (windows == "95" or display_9138) and key == driver + r"\DAL":
             # The 9031 factory profile restricts 1280x960 at every depth.
             lines.append('"DALRestrictedModesBCD1"=hex:00,00,00,00,00,00,00,00')
+        if display_9138:
+            lines.extend(['"DALOPTION_MinResBCD"=hex:03,20,02,00',
+                          '"DALRULE_ALLOWLOWRESAT60FORDDCCRT"=hex:01,00,00,00'])
         for i in range(0, len(dal), 8):
             values = b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060") for w, h in dal[i:i+8])
             lines.append(f'"DALNonStandardModesBCD{i//8+1}"=hex:{values.hex(",")}')
@@ -171,10 +182,12 @@ def registry(adapter, windows, replace_mode=()):
     return ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def driver_modes(windows, replace_mode):
+def driver_modes(windows, replace_mode, *, display_9138=False):
     # Preserve 9031's extra table rows outside the configured DAL list on
     # the standard image. A selected profile needs only its listed rows.
-    return desktop_modes(windows, replace_mode) if replace_mode else MODES
+    if replace_mode:
+        return desktop_modes(windows, replace_mode, display_9138=display_9138)
+    return MODES
 
 
 def prepare(driver, expected, windows, adapter, out, replace_mode=()):
