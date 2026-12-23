@@ -804,6 +804,15 @@ int main(void)
     /* Exercise every skip position, partial groups and padded edges. */
     for (int extra = 1; extra <= 20; extra++)
         check_fit_pixels(127, 99, 127 + extra, 90);
+    /* Paired taps, including exact samples, zeroes due to rounding,
+     * 8-pixel groups at the right edge, and the 32-row cutoff. */
+    check_fit_pixels(8, 32, 9, 36);
+    check_fit_pixels(16, 32, 32, 64);
+    check_fit_pixels(63, 31, 105, 51);
+    check_fit_pixels(63, 33, 105, 55);
+    check_fit_pixels(513, 57, 515, 57);
+    for (int extra = 1; extra <= 73; extra++)
+        check_fit_pixels(71, 51, 71 + extra, 51 + extra / 2);
     check_fit_pixels(1024, 75, 1025, 73);
     check_fit_pixels(113, 85, 224, 164);
     check_fit_pixels(13, 9, 16, 12);
