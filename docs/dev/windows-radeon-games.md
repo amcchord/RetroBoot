@@ -1172,3 +1172,23 @@ samples changed inside the game view. A still scene, an obscured view
 or motion between samples can produce the same grid on consecutive
 frames. This measure cannot establish panel response time. Keep game
 FPS, device counters, virtual output and physical display results separate.
+
+On physical runs, `ready_to_submit_ms` starts at the later of two
+events. RetroBoot receives the matching guest update and the previous
+flip callback releases the display slot. The interval ends at submission.
+It includes scheduling and copying. Composition can begin before the
+slot becomes free. The separate `damage_to_flip_ms` interval runs from
+the matching guest update to the kernel timestamp of the completed flip.
+It includes waiting for refresh. Neither measures input to photon latency.
+
+Both fields report the count of matched updates, median, 99th percentile
+and maximum. Compare the count with total flips. An update received
+while a flip is pending belongs to a later submission. Missing updates,
+reused sequences and virtual flips contribute no timing samples.
+
+`observed_refresh_hz` estimates refresh rate from the sequence and
+timestamps between the first and last recorded flips, including skipped
+ticks. It needs at least two flips. Compare `fewest_flips_in_second` with
+`fewest_changes_in_second`. Timing variation or fractional refresh can
+leave a one-second window with 59 flips even when the image changes on
+every refresh. Keep the skipped and repeated counts in the report.

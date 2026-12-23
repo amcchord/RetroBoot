@@ -27,10 +27,20 @@ def fewest_changes_in_second(changed, start, end):
     return fewest
 
 
+def timing_ms(samples):
+    if not samples:
+        return None
+    samples = sorted(samples)
+    return dict(count=len(samples), median=median(samples) / 1000,
+                p99=samples[(len(samples)-1)*99//100] / 1000, maximum=samples[-1] / 1000)
+
+
 def measure(lines, start, end):
     if end <= start:
         raise ValueError("Invalid play interval")
     grid = submit = previous = identity = None
+    damage = submitted_damage = last_flip = None
+    ready_to_submit, damage_to_flip = [], []
     flips, changed, costs, ticks = [], [], [], []
     repeats = []
     for line in lines:
@@ -38,10 +48,14 @@ def measure(lines, start, end):
             continue
         r = json.loads(line[10:])
         stage = r["stage"]
-        if stage == "game-grid":
+        if stage == "damage":
+            damage = r
+        elif stage == "game-grid":
             grid = r
         elif stage == "submit":
             submit = r
+            # Another guest update can arrive while this flip is pending.
+            submitted_damage, damage = damage, None
         elif stage in ("flip", "virtual-flip"):
             virtual = stage == "virtual-flip"
             stamp = r["due_us"] if virtual else r["kernel_sec"] * 1_000_000 + r["kernel_usec"]
@@ -53,6 +67,7 @@ def measure(lines, start, end):
                      and grid["seq"] == submit["seq"])
             if stamp < start:
                 previous = grid if valid else None
+                last_flip = r if valid and not virtual else None
                 continue
             if not valid:
                 raise ValueError("Incomplete guest pixel trace")
@@ -68,6 +83,19 @@ def measure(lines, start, end):
                 raise ValueError("Check display clock and callback delays")
             if not previous or any(previous[k] != grid[k] for k in ("guest_pid", "guest", "viewport")):
                 raise ValueError("Include a preceding frame with the same geometry")
+            if (not virtual and submitted_damage and last_flip
+                    and submitted_damage["guest_pid"] == submit["guest_pid"]
+                    and submitted_damage["seq"] == submit["seq"] != previous["seq"]
+                    and all(last_flip[k] == r[k] for k in
+                            ("presenter_epoch_ms", "output_epoch_ms", "crtc", "guest_pid"))):
+                # The presenter can submit only after the previous callback
+                # frees the slot. Composition can start before that callback.
+                received = submitted_damage["us"]
+                ready = max(received, last_flip["us"])
+                if ready <= submit["us"] and received <= stamp:
+                    ready_to_submit.append(submit["us"] - ready)
+                    damage_to_flip.append(stamp - received)
+            last_flip = None if virtual else r
             flips.append(stamp)
             ticks.append(stamp // r["period_us"] if virtual else r["kernel_seq"])
             costs.append(grid["hash_us"])
@@ -88,12 +116,21 @@ def measure(lines, start, end):
     skipped = [(b - a) % (1 << 32) - 1 for a, b in zip(ticks, ticks[1:])]
     if any(n < 0 or n > 60000 for n in skipped):
         raise ValueError("Invalid refresh sequence")
+    # A nominal 60 Hz output can deliver 59 flips in a rolling second.
+    # Count missing refreshes too when estimating the display's cadence.
+    refresh_hz = None
+    if len(flips) > 1:
+        refresh_hz = round((len(skipped) + sum(skipped)) * 1e6 / (flips[-1] - flips[0]), 3)
     seconds = (end - start) / 1e6
     return dict(output=identity[0], size=identity[3], seconds=seconds, flips=len(flips),
+                ready_to_submit_ms=timing_ms(ready_to_submit),
+                damage_to_flip_ms=timing_ms(damage_to_flip),
                 skipped_between_flips=sum(skipped), changed=len(changed),
                 repeated_with_damage=repeated_with_damage,
                 repeated_without_damage=len(flips) - len(changed) - repeated_with_damage,
                 changed_per_second=round(len(changed) / seconds, 3),
+                observed_refresh_hz=refresh_hz,
+                fewest_flips_in_second=fewest_changes_in_second(flips, start, end),
                 fewest_changes_in_second=fewest_changes_in_second(changed, start, end),
                 median_gap_ms=median(gaps) / 1000,
                 p99_gap_ms=gaps[(len(gaps)-1)*99//100] / 1000,

@@ -27,6 +27,54 @@ def replay(events):
 
 
 class GameFramesTest(unittest.TestCase):
+    def test_refresh_estimate_counts_skipped_ticks(self):
+        events = [e for n in (0, 1, 3, 4) for e in frame(n, 990000 + n * 16666, str(n))]
+        result = replay(events)
+        self.assertEqual(result["observed_refresh_hz"], 60.002)
+        self.assertEqual(result["skipped_between_flips"], 1)
+        self.assertIsNone(result["fewest_flips_in_second"])
+        self.assertIsNone(replay(events[:6])["observed_refresh_hz"])
+
+    def test_fractional_refresh_can_have_59_changes_without_skips(self):
+        events = []
+        for n in range(130):
+            records = frame(n, 990000 + n * 16683, str(n))
+            records[-1]["kernel_seq"] = n
+            events.extend(records)
+        result = measure(["RBPRESENT " + json.dumps(e) for e in events], 1000000, 3100000)
+        self.assertEqual(result["observed_refresh_hz"], 59.941)
+        self.assertEqual(result["fewest_flips_in_second"], 59)
+        self.assertEqual(result["fewest_changes_in_second"], 59)
+        check_play(result, every_refresh=True)
+
+    def test_damage_while_flip_pending_belongs_to_next_submission(self):
+        a = frame(1, 990000, "A")
+        b = frame(2, 1006666, "B")
+        c = frame(3, 1023332, "C")
+        first = dict(stage="damage", us=1001000, guest_pid=90, seq=2)
+        second = dict(stage="damage", us=1006100, guest_pid=90, seq=3)
+        result = replay(a + [first] + b[:2] + [second, b[2]] + c)
+        # B waits on an update, C waits on the previous flip callback.
+        ready = result["ready_to_submit_ms"]
+        self.assertEqual(ready["count"], 2)
+        self.assertEqual(ready["maximum"], (1022132 - 1006671) / 1000)
+        self.assertEqual(ready["median"], (4466 + 15461) / 2000)
+        self.assertEqual(result["damage_to_flip_ms"]["maximum"], 17.232)
+
+    def test_missing_or_unrelated_damage_has_no_timing(self):
+        for virtual in (False, True):
+            for seq, pid in [(1, 90), (2, 51), (2, 90)]:
+                if not virtual and (seq, pid) == (2, 90):
+                    continue
+                damage = dict(stage="damage", us=1001000, seq=seq, guest_pid=pid)
+                result = replay(frame(1, 990000, "A", virtual) + [damage] +
+                                frame(2, 1006666, "B", virtual))
+                self.assertIsNone(result["ready_to_submit_ms"])
+                self.assertIsNone(result["damage_to_flip_ms"])
+                self.assertEqual(result["changed"], 1)
+        result = replay(frame(1, 990000, "A") + frame(2, 1006666, "B"))
+        self.assertIsNone(result["ready_to_submit_ms"])
+
     def test_rolling_second_includes_quiet_edges_and_crosses_whole_seconds(self):
         self.assertIsNone(fewest_changes_in_second([], 0, 999999))
         self.assertEqual(fewest_changes_in_second([], 0, 1000000), 0)
