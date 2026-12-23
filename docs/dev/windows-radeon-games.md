@@ -136,6 +136,64 @@ The capture size matched each request. On Windows 98 SE, 9165 accepted
 rejected 320 × 200 and 320 × 240. The 9031 DirectDraw initialization
 fault on Windows 98 SE reproduced with both KVM and TCG.
 
+### PC Radeon frame slots
+
+The emulator and presenter can now keep a complete frame stable while
+the CPU resizes it for the monitor. The PC Radeon backend offers
+`frame-slots-v1` over the existing display socket. If the presenter
+accepts, the shared surface can hold the regular desktop and three
+full-size frames. A flip retains its slot until a matching release or
+a surface change. Moving between frames keeps the remote input session
+on the same screen. Unmodified peers keep the original protocol.
+
+Run `emulator/tests/qtest_x86_radeon.py` with `--qemu` and `--support`
+on Linux. It exercises the original single image, all slots held,
+delayed releases, partial writes, mode changes and reconnection. The
+presenter tests also check the displayed pixels and remote generation.
+
+We repeated the three-bot match on the X1 with individual models loaded
+before measurement, Windows 98 SE, ATI 9165, 32-bit color and sound.
+These rows use the final paired build and a 1080p panel near 60 Hz.
+The counts use completed physical flips with changed RGB samples.
+
+| GPU minimum | Game size | Seconds | Changed / flips | Changes/s | Fewest in 1 s | Skipped | Repeated | Longest gap |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 600 MHz | 1280 × 1024 | 47.86 | 2,874 / 2,874 | 60.049 | 60 | 0 | 0 | 16.67 ms |
+| 600 MHz | 1600 × 1200 | 47.86 | 2,853 / 2,874 | 59.607 | 39 | 0 | 21 | 366.37 ms |
+| 600 MHz | 2048 × 1536 | 47.86 | 2,873 / 2,873 | 60.023 | 59 | 1 | 0 | 33.30 ms |
+| 900 MHz | 1600 × 1200 | 65.81 | 3,952 / 3,952 | 60.051 | 60 | 0 | 0 | 16.67 ms |
+| 900 MHz | 2048 × 1536 | 65.82 | 3,951 / 3,951 | 60.029 | 58 | 2 | 0 | 33.31 ms |
+
+At 2048 × 1536 the earlier 600 MHz run had three repeats. Two runs
+with separate frames each missed one refresh and repeated no samples.
+Raising the GPU minimum to 900 MHz still left two missed refreshes over
+a longer interval. The candidate retains the 600 MHz minimum.
+
+At 1600 × 1200 the 21 repeats were consecutive, starting 11.98 seconds
+into play. The guest sent new updates during the entire pause. The
+console showed a death and the image changed shortly after the next
+fire input. We could not verify the exact time of death. The earlier
+600 MHz test of the new protocol passed every refresh at that size.
+Count the pause in the results.
+
+### Opponents joining at 1024 × 768
+
+The game filled a four-player match using `bot_minplayers 4`. In each
+case the X1 used the 600 MHz minimum and the same input sequence. Each
+measurement covered about 60 seconds. The two matches drew different bots.
+
+| Player models | Changes/s | Fewest in 1 s | Skipped | Repeated | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Individual | 59.524 | 43 | 30 | 1 | 299.77 ms |
+| Single | 60.044 | 60 | 0 | 0 | 16.67 ms |
+
+During the first match the next guest updates arrived 282 and 225 ms
+after the preceding flips. Composing and submitting each frame took
+about 1 ms once the corresponding update arrived. With `cg_forceModel 1` the
+output changed on all 3,592 flips. This setting changes opponent models.
+It remains optional. This comparison does not establish a general
+performance advantage over Voodoo2.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
