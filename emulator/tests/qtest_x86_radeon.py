@@ -267,6 +267,42 @@ def check_glyphs_and_spans(card):
     assert card.read(card.BAR0 + offset, len(expected)) == expected
 
 
+def check_command_queues(card):
+    # Preserve partially submitted packets across queue changes. Each
+    # completed command writes a marker to a separate scratch register.
+    scratch = 0x15e0
+    ring = 0x70000
+    card.reg(0x704, (1 << 27) | 3)  # 16 dwords, no pointer writeback
+    card.reg(0x700, ring)
+    card.reg(0x71c, 15)
+    command = card.pkt0(scratch, [0x1234])
+    card.word(card.BAR0 + ring + 60, command[0])
+    card.word(card.BAR0 + ring, command[1])
+    card.reg(0x714, 0)
+    assert card.rreg(0x710) == 15
+    primary = card.pkt0(scratch + 4, [0x5678])
+    card.reg(0x1000, primary[0])
+    for dw in card.pkt0(scratch + 8, [0x9abc]):
+        card.reg(0x1300, dw)
+    card.reg(0x714, 1)
+    assert card.rreg(0x710) == 1
+    card.reg(0x1000, primary[1])
+    assert [card.rreg(scratch + i * 4) for i in range(3)] == [0x1234, 0x5678, 0x9abc]
+    # The Windows display driver restores WPTR and then the ring base on
+    # a mode switch. Only the next two new words should be consumed.
+    before = card.stats()['ring_dw']
+    card.reg(0x714, 1)
+    card.reg(0x700, ring)
+    assert card.rreg(0x710) == 1
+    card.write(card.BAR0 + ring + 4, struct.pack('<2I', *card.pkt0(scratch, [0xabcd])))
+    card.reg(0x714, 3)
+    assert card.rreg(0x710) == 3 and card.rreg(scratch) == 0xabcd
+    assert card.stats()['ring_dw'] == before + 2
+    card.reg(0x71c, 0)
+    card.reg(0x700, 0)
+    card.reg(0x704, 0)
+
+
 def check_gart(card):
     # Split a visible row across two non-contiguous physical pages.
     aperture = 0x40000000
@@ -755,6 +791,7 @@ def exercise(qemu, support, model):
             screen = card.BAR0 + card.FB_MC
             assert card.rword(screen + (8 * 64 + 8) * 4) == 0xff22cc55
             check_compressed(card)
+            check_command_queues(card)
             check_glyphs_and_spans(card)
             check_gart(card)
             check_mono_rows(card)

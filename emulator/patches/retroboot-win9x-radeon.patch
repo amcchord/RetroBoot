@@ -1639,7 +1639,7 @@ index 7389766..bb11321 100644
  void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j);
  void ati_glr_read_free(ATIReadJob *j);
 diff --git a/hw/display/ati_cp.c b/hw/display/ati_cp.c
-index 7731814..9abb8f8 100644
+index 7731814..aa6d5b6 100644
 --- a/hw/display/ati_cp.c
 +++ b/hw/display/ati_cp.c
 @@ -181,18 +181,32 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
@@ -1677,7 +1677,76 @@ index 7731814..9abb8f8 100644
          case 0x32:
          case 0x34 ... 0x3f:
              ati_3d_packet(s, op, &pkt[1], count);
-@@ -385,6 +399,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
+@@ -262,7 +276,8 @@ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
+ static void ati_cp_ring_kick(ATIVGAState *s)
+ {
+     uint32_t cntl = s->regfile[CP_RB_CNTL / 4];
+-    unsigned size = 2u << (cntl & 0x3f);           /* dwords */
++    unsigned order = cntl & 0x3f;
++    unsigned size = order <= 21 ? 2u << order : 0;           /* dwords */
+     uint32_t wptr = s->regfile[CP_RB_WPTR / 4] & (size - 1);
+     uint32_t rptr = s->cp.rptr & (size - 1);
+     uint64_t base = s->regfile[CP_RB_BASE / 4];
+@@ -270,9 +285,16 @@ static void ati_cp_ring_kick(ATIVGAState *s)
+     unsigned n, done;
+     uint32_t *buf;
+
+-    if (size > (1u << 22) || rptr == wptr) {
++    if (!size || rptr == wptr) {
++        return;
++    }
++    /* Register writes during a mode change can reach the queue we are
++     * already draining. Its read pointer still names the current packet. */
++    if (s->cp.ring_active) {
++        qemu_log_mask(LOG_GUEST_ERROR, "ati: ring submission while active\n");
+         return;
+     }
++    s->cp.ring_active = true;
+     n = (wptr - rptr) & (size - 1);
+     buf = g_new(uint32_t, n);
+     if (rptr + n <= size) {
+@@ -293,6 +315,7 @@ static void ati_cp_ring_kick(ATIVGAState *s)
+         uint32_t out = (addr & 3) == 2 ? cpu_to_be32(v) : cpu_to_le32(v);
+         ati_mc_rw(s, addr & ~3u, &out, 4, true);
+     }
++    s->cp.ring_active = false;
+ }
+
+ /*
+@@ -307,13 +330,21 @@ static void ati_cp_pio_write(ATIVGAState *s, int q, unsigned slot, uint32_t dw)
+     unsigned done;
+
+     (void)slot;
++    /* A PIO queue also keeps its current packet until execution returns.
++     * A separate queue or an indirect buffer can still run normally. */
++    if (pq->active) {
++        qemu_log_mask(LOG_GUEST_ERROR, "ati: PIO submission while active\n");
++        return;
++    }
+     s->accel.pio_dw++;
+     if (pq->n >= ARRAY_SIZE(pq->buf)) {
+         qemu_log_mask(LOG_GUEST_ERROR, "ati: PIO packet too long, dropped\n");
+         pq->n = 0;
+     }
+     pq->buf[pq->n++] = dw;
++    pq->active = true;
+     done = ati_cp_run(s, pq->buf, pq->n);
++    pq->active = false;
+     if (done) {
+         memmove(pq->buf, pq->buf + done, (pq->n - done) * 4);
+         pq->n -= done;
+@@ -328,7 +359,9 @@ bool ati_cp_write(ATIVGAState *s, hwaddr addr, uint32_t data)
+ {
+     switch (addr) {
+     case CP_RB_BASE:
+-        s->cp.rptr = 0;
++        /* Changing display modes restores the ring address after the driver
++         * has already restored its pointers. Rewinding here replays retired
++         * commands from the previous mode. CP_RB_RPTR_WR sets the cursor. */
+         return true;
+     case CP_RB_RPTR_WR:
+         s->cp.rptr = data;
+@@ -385,6 +418,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
          *val = s->cp.me_ram[s->cp.me_addr].lo;
          s->cp.me_addr = (s->cp.me_addr + 1) & 0xff;
          return true;
@@ -2553,10 +2622,20 @@ index fec3a4f..eddd087 100644
  }
 
 diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
-index c2fd659..4986095 100644
+index c2fd659..ba5149e 100644
 --- a/hw/display/ati_int.h
 +++ b/hw/display/ati_int.h
-@@ -110,6 +110,7 @@ typedef struct ATICPState {
+@@ -102,14 +102,17 @@ typedef struct ATIVGARegs {
+ typedef struct ATICPQueue {
+     uint32_t buf[0x4000];
+     unsigned n;
++    bool active;
+ } ATICPQueue;
+
+ typedef struct ATICPState {
+     uint32_t rptr;
++    bool ring_active;
+     unsigned depth;
      uint8_t me_addr;
      struct { uint32_t hi, lo; } me_ram[256];
      ATICPQueue pio[2];
@@ -2564,7 +2643,7 @@ index c2fd659..4986095 100644
      uint64_t packets3;
  } ATICPState;
 
-@@ -160,6 +161,7 @@ struct ATIVGAState {
+@@ -160,6 +163,7 @@ struct ATIVGAState {
       */
      uint32_t regfile[0x4000 / 4];
      uint32_t pll[64];
@@ -2572,7 +2651,7 @@ index c2fd659..4986095 100644
      VGACommonState vga;
      char *model;
      uint16_t dev_id;
-@@ -223,7 +225,7 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
+@@ -223,7 +227,7 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
  void ati_3d_sync(ATIVGAState *s, int why);
  void ati_3d_sync_vram(ATIVGAState *s, const uint64_t (*r)[2], int n);
  void ati_3d_sync_range(ATIVGAState *s, uint64_t mc, uint64_t len);
