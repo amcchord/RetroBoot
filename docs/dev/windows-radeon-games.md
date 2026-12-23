@@ -100,6 +100,42 @@ The 9165 probe initialized but rejected 320 × 200 and 320 × 240 at both
 16 and 32 bits. Test DirectDraw separately from GDI and OpenGL. The
 image builder keeps the existing driver profiles.
 
+### X1 power settings
+
+On AC power the Intel UHD 620 reported 300–317 MHz during a sample
+of the 2048 × 1536 game. The maximum was 1100 MHz. We repeated the
+fixed match on the same X1 using the wake-up build, 9165, individual
+opponent models and the physical 1080p output. Each row covers about
+48 seconds. The Windows guest and monitor kept their usual clocks.
+
+| GPU minimum | Game size | Changes/s | Skipped refreshes | Repeated samples |
+| --- | --- | ---: | ---: | ---: |
+| 300 MHz | 2048 × 1536 | 59.587 | 7 | 15 |
+| 600 MHz | 2048 × 1536 | 59.981 | 0 | 3 |
+| 800 MHz | 2048 × 1536 | 60.002 | 3 | 0 |
+| 600 MHz | 1600 × 1200 | 60.067 | 0 | 0 |
+| 800 MHz | 1600 × 1200 | 60.046 | 0 | 0 |
+| 800 MHz | 1280 × 1024 | 60.048 | 0 | 0 |
+
+Both higher minima left three gaps at 2048 × 1536. Setting the CPU
+energy preference to performance with a 600 MHz GPU minimum produced
+eight skipped refreshes at that size. Leave the CPU settings unchanged.
+
+The verified Windows Radeon launch now requests a 600 MHz minimum on AC
+for the tested i915 device (8086:5917) when its minimum is 300 MHz.
+The guest service restores that setting on disconnect from AC or guest
+exit, including forced stops. Test power transitions separately from
+frame timing. The physical tests used a disposable session and a private
+restore marker. Battery transitions and forced stops used simulated
+device files.
+
+On Windows 95 the staged 9031 profile passed all ten DirectDraw 7
+mode switches from 320 × 200 through 640 × 480 at 16 and 32 bits.
+The capture size matched each request. On Windows 98 SE, 9165 accepted
+320 × 256 and 328 × 240 in a GDI test of additional timings. It still
+rejected 320 × 200 and 320 × 240. The 9031 DirectDraw initialization
+fault on Windows 98 SE reproduced with both KVM and TCG.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,

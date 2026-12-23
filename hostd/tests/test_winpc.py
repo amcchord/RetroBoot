@@ -412,7 +412,7 @@ class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 class WinpcBackendTests(unittest.TestCase):
     def test_radeon_requires_prepared_pc_package_and_bios(self):
-        from retroboot import roms
+        from retroboot import roms, winpc_gpu
         td, root = helpers.scratch()
         with td:
             paths = Paths(root)
@@ -433,9 +433,11 @@ class WinpcBackendTests(unittest.TestCase):
                 pc = _make_win_machine(root, "pc-" + profile, profile)
                 argv = build_argv(pc, {}, paths, None, LaunchOptions())
                 self.assertEqual(argv[argv.index("-vga") + 1], "std")
+                self.assertFalse(winpc_gpu.radeon(argv))
                 pc.meta["template"]["win9xDisplay"] = "radeon7000"
                 argv = build_argv(pc, {}, paths, None, LaunchOptions())
                 self.assertEqual(argv[argv.index("-vga") + 1], "none,retrace=precise")
+                self.assertTrue(winpc_gpu.radeon(argv))
                 self.assertNotIn("VGA.vgamem_mb=32", argv)
                 dest = pc.dir / "ati-radeon-7000-pc.rom"
                 self.assertIn(f"ati-vga,id=rv,model=rv100,vgamem_mb=64,xres=2560,yres=1600,xmax=2560,ymax=1920,addr=0x2,romfile={dest.resolve()}", argv)

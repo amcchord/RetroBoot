@@ -421,9 +421,12 @@ class Launcher:
             log.info("developer extra QEMU args: %s", extra_args)
             self.lifecycle.event("developer_qemu_args", session=self.session, args=extra_args)
         kvm_gid = None
+        radeon_guest = False
         if self.verify and user and not extra_args and self.spec.get("family") == "winpc":
+            from . import winpc_gpu
             from .winpc_accel import select
             argv, kvm_gid = select(self.spec)
+            radeon_guest = winpc_gpu.radeon(argv)
         if "-vnc" not in argv:
             argv = list(argv) + await guest_audio_args(self.spec, env, kwargs)
         if kvm_gid is not None:
@@ -450,10 +453,14 @@ class Launcher:
         if place_tiger:
             from .tiger_cpu import place_when_ready
             placement = loop.create_task(place_when_ready(self.proc, self.lifecycle, self.session))
-        rc = await self.proc.wait()
-        if placement is not None:
-            placement.cancel()
-            await asyncio.gather(placement, return_exceptions=True)
+        elif radeon_guest:
+            placement = loop.create_task(winpc_gpu.during_guest(self.proc))
+        try:
+            rc = await self.proc.wait()
+        finally:
+            if placement is not None:
+                placement.cancel()
+                await asyncio.gather(placement, return_exceptions=True)
         err.close()
         try:
             await asyncio.wait_for(follower, 2.0)
