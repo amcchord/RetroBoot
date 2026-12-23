@@ -65,6 +65,14 @@ Daemia^7 entered the game
         control = log.replace("6b", "6a").format(meshes=meshes[0])
         quake3_joins.verify(good, "6b")
         quake3_joins.verify(control, "6a")
+        high = good.replace("6, 1024 x 768", "10, 2048 x 1536")
+        quake3_joins.verify(high, "6b", 10)
+        with self.assertRaises(ValueError):
+            quake3_joins.verify(high, "6b")
+        with self.assertRaises(ValueError):
+            quake3_joins.verify(good, "6b", 10)
+        with self.assertRaises(ValueError):
+            quake3_joins.verify(good, "6b", -1)
         for bad in (good + "Cbuf_InsertText overflowed", good.replace("Visor", "Sarge"),
                     good.replace("krusade", "default"), good.replace("0^7", "1^7"),
                     good.replace("visor/head", "grunt/head"), good.replace("1024", "640"),

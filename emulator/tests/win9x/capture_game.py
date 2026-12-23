@@ -11,12 +11,7 @@ import time
 
 from capture_graphics import arguments
 from game_session import GameSession
-
-
-QUAKE3_MODES = (
-    (320, 240), (400, 300), (512, 384), (640, 480), (800, 600), (960, 720),
-    (1024, 768), (1152, 864), (1280, 1024), (1600, 1200), (2048, 1536), (856, 480),
-)
+from quake3_modes import QUAKE3_MODES
 
 
 def sample_rate(session, device, seconds, require_gl=False):

@@ -379,8 +379,73 @@ python3 emulator/tests/win9x/quake3_joins.py --check "$WORK/game6a.log" "$WORK/g
 ```
 
 Check [physical display changes](#count-visible-changes-during-play)
-separately. This result covers the tested map and rosters. It leaves
-general multiplayer, the highest modes and the Voodoo2 comparison open.
+separately. To repeat the comparison at the highest preset, use
+`+set r_mode 10` in both commands with the same configuration files.
+Add `--r-mode 10` to the log checker and use `--expect-size 2048 1536`
+in the display check. The checker rejects unexpected mode changes.
+
+### Large Radeon flips under KVM
+
+On Windows 98 SE, a 2048 × 1536 frame in 32-bit color occupies 12 MiB.
+Comparing the completed frame with video memory reads 24 MiB. The x86
+Radeon now checks KVM and VGA writes first. It can skip the byte comparison
+for a complete, page-aligned packed flip of at least 4 MiB when VGA alone
+is tracking writes. A write, a lost part of the dirty bitmap or an
+overlapping texture check can force the full comparison. Translated guests
+retain the previous comparison.
+
+On the X1 an instrumented build still compared all the bytes. During
+59.83 seconds of play it found 5,117 clean cases in 5,230 checks. All
+5,117 matched. Run the additional CPU write test on a KVM-capable host
+with the x86 Radeon build and its support tree.
+
+```sh
+python3 emulator/tests/qtest_x86_radeon.py --qemu "$QEMU" --support "$SUPPORT" --kvm-flips
+```
+
+The test writes the last pixel with an emulated PC's CPU, then draws a
+triangle elsewhere. Both changes survived readback with and without a
+display refresh between the write and draw.
+
+The two-minute matches below used all three individual opponent models
+from the start, continuous input, normal game time, stereo audio capture
+and the same 1080p outputs as the preset sweep. The X1 ran with a 900 MHz
+GPU minimum on AC. The guest rate counts Radeon updates. A change is a
+different sample of the game view at a completed physical flip.
+
+| PC at 2048 × 1536 | Guest updates/s | Changes / flips | Changes/s | Skips | Longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| X1, earlier | 86.00 | 7,164 / 7,184 | 59.868 | 2 | 349.72 ms |
+| X1, write tracking | 100.19 | 7,146 / 7,186 | 59.717 | 0 | 399.68 ms |
+| SER9, earlier | 124.93 | 7,177 / 7,179 | 59.983 | 0 | 33.33 ms |
+| SER9, write tracking | 124.93 | 7,179 / 7,179 | 60.001 | 0 | 16.68 ms |
+
+On the X1 the 99th percentile time between incoming updates fell from
+17.32 to 16.53 ms. All 40 repeated samples had fresh guest updates.
+They clustered around 16.6 and 83.8 seconds. The matches varied. The
+higher guest rate alone cannot establish smoother play.
+
+### Opponents joining at 2048 × 1536
+
+The same two PCs also ran the [named pair](#quake-iii-player-preloading)
+on the updated KVM build. The game used the same three individual
+opponents, order, input sequence and delays in both matches. Each
+measurement lasted 59.83 seconds. Preloading ran first. The logs
+confirmed the renderer, requested size, model lists, arrivals and
+restoration of the player's original skin.
+
+| PC | Model loading | Changes / flips | Skips | Repeats | Longest gap |
+| --- | --- | ---: | ---: | ---: | ---: |
+| X1 | On demand | 3,583 / 3,583 | 10 | 0 | 99.91 ms |
+| X1 | Preload | 3,591 / 3,592 | 0 | 1 | 33.32 ms |
+| SER9 | On demand | 3,573 / 3,573 | 16 | 0 | 183.33 ms |
+| SER9 | Preload | 3,590 / 3,590 | 0 | 0 | 16.68 ms |
+
+On demand, both machines had three long gaps between guest updates.
+The longest was 107.67 ms on the X1 and 189.03 ms on the SER9. Preloading
+removed the missed refreshes in this pair. The remaining X1 repeat had
+new guest damage. This test covers the demo roster on q3dm7. It leaves
+other maps, unprepared opponents and the Voodoo2 comparison open.
 
 ## Physical test setup
 
