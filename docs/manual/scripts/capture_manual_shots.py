@@ -229,7 +229,7 @@ def verify_png(path: Path) -> tuple[int, int]:
 # ---------------------------------------------------------------------------
 
 GROUP_A_DIALOGS = [
-    ("installer-welcome.png", "7.6.1/audit/ship-welcome.png"),
+    ("installer-welcome.png", "7.6.2/audit/ship-welcome.png"),
 ]
 
 GROUP_A_FULL = [
