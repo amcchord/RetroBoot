@@ -42,14 +42,11 @@ that size, widescreen included (``EXACT_MIN``..``EXACT_MAX``, landscape;
 research/gfx/reports/gfxcard-2026-10-15.md).  Otherwise, and outside those
 limits, hostd picks the largest fixed mode that fits that screen (every
 classic size is an ATI mode) and the presenter scales or letterboxes it with
-the 4.5 rules.  ATI's driver starts every session at 640 x 480 (the
-emulated NVRAM is empty), so QEMU's boot framebuffer (``-g``), the startup
-indicator and the checkerboard anchor all use ``STARTUP_SIZE`` and the cut-over
-to Mac OS's startup screen lines up; ``RetroBoot Display`` (guest/rbdisplay, in
-Extensions) sets the chosen size from ``-prom-env retroboot-display=WxH``: its
-startup extension during the extension parade (and Mac OS restores the saved
-size by itself on later startups), its app as the Finder starts on disks that
-only have the app.  Without the helper Mac OS stays at 640 x 480.  Host-side resizes have no effect on the card; a size
+the 4.5 rules.  Firmware (-g), the checkerboard anchor, the monitor timing
+and RetroBoot Display (-prom-env retroboot-display=WxH) use the same target.
+ATI's driver can reset to 640 x 480 as it takes over. The startup extension
+restores the target, or the application does at Finder on older disks.
+Without the helper the driver may stay at 640 x 480.  Host-side resizes have no effect on the card; a size
 chosen in Monitors lasts until Mac OS restarts.
 
 Status reports ``mac_screen``, the screen Mac OS has (the presenter's latest
@@ -107,14 +104,16 @@ EXACT_MAX = (1920, 1440)
 # ATI's driver ignores the whole EDID when its detailed timing needs a pixel clock
 # above about 165 MHz (lab: 1680 x 1050 accepted at 162.6 MHz, ignored at 172.4 MHz;
 # a single-link TMDS limit).  QEMU's timing has generous blanking, so the monitor's
-# refresh is the highest of EDID_REFRESH_HZ that stays within EDID_MAX_CLOCK_KHZ (the
+# refresh is chosen within the clock limits (the
 # refresh means nothing to the emulation: the card's vblank is x-vblank-hz).  Keep 75
 # Hz first: with 960 x 540 at 60 Hz (43.4 MHz) ATI's driver offered no 960 x 540 mode
 # and Mac OS stayed at 640 x 480 (Ryzen mini PC, RetroBoot 1.6.2).
 EDID_MAX_CLOCK_KHZ = 162000
-EDID_REFRESH_HZ = (75, 60, 50)       # QEMU's EDID range limits allow 50-125 Hz
-# The driver's own startup mode with an empty NVRAM: Mac OS's startup screen and
-# extension parade with the card (QEMU -g, startup indicator, checkerboard anchor).
+# 832 x 554 was also missing at 75 Hz (48.25 MHz), present at 85 Hz.
+# Prefer established timings, raising only low-clock custom modes.
+EDID_MIN_CLOCK_KHZ = 50000
+EDID_REFRESH_HZ = (75, 60, 50, 85, 100, 120)  # emulated monitor, not panel Hz
+# Last resort for a screen outside the card's limits.
 STARTUP_SIZE = (640, 480)
 DISPLAY_OPTION = "retroboot-display"     # -prom-env option read by RetroBoot Display
 HINT_FILE = "graphics.json"              # state/: the card of the last launch, for rb-bootdisplay
@@ -353,7 +352,8 @@ def edid_refresh(w: int, h: int) -> int | None:
     """The monitor refresh (Hz) for an exact w x h, or None when no allowed refresh
     keeps the pixel clock within what ATI's driver accepts."""
     for hz in EDID_REFRESH_HZ:
-        if edid_clock_khz(int(w), int(h), hz) <= EDID_MAX_CLOCK_KHZ:
+        clock = edid_clock_khz(int(w), int(h), hz)
+        if clock <= EDID_MAX_CLOCK_KHZ and (clock >= EDID_MIN_CLOCK_KHZ or (w, h) in ATI_SIZES):
             return hz
     return None
 
@@ -461,9 +461,20 @@ def mac_screen(display: dict | None, settings: dict, exact: bool = False) -> tup
     """The Mac screen hostd asks for with the card: the Mac screen the standard card
     would get (display at the pixel scale, or the fixed ``display.guest_size``),
     exactly when ``exact`` allows it, else the largest ATI mode within it."""
-    from .display import guest_geometry
-    return ati_size(guest_geometry(display, settings.get("display.guest_size", "auto"),
-                                   settings.get("display.pixel_scale", "auto")), exact)
+    from .display import guest_geometry, suggested_scale
+    size = settings.get("display.guest_size", "auto")
+    pixels = settings.get("display.pixel_scale", "auto")
+    bound = guest_geometry(display, size, pixels)
+    mode = (display or {}).get("mode")
+    if exact and mode and size == pixels == "auto":
+        # Prefer a whole-panel fit over a rounded-down high-DPI screen.
+        # Keep at least 2x and never override an explicit size or scale.
+        w, h = map(int, mode[:2])
+        for k in range(suggested_scale(w, h), 1, -1):
+            target = w // k, h // k
+            if not (w % k or h % k) and exact_size(target) == target:
+                return target
+    return ati_size(bound, exact)
 
 
 def launch_args(card: str, display: dict | None, settings: dict,
@@ -473,7 +484,7 @@ def launch_args(card: str, display: dict | None, settings: dict,
     if card != ATI:
         return None, []
     w, h = mac_screen(display, settings, exact)
-    return STARTUP_SIZE, ["-prom-env", f"{DISPLAY_OPTION}={w}x{h}"]
+    return (w, h), ["-prom-env", f"{DISPLAY_OPTION}={w}x{h}"]
 
 
 def launch_device_args(card: str, display: dict | None, settings: dict, exact: bool = False, *,
@@ -737,6 +748,8 @@ class Graphics:
                             "guest_size": gs, "pixel_scale": eff.get("display.pixel_scale", "auto")}
         if display and display.get("mode"):
             mode = display["mode"]
+            if eff.get(SETTING) == ATI and out["available"] and not out["osx"] and gs == "auto":
+                out["ati_auto_screen"] = list(mac_screen(display, {}, self.exact()))
             out["suggested_scale"] = auto_scale_for(int(mode[0]), int(mode[1]))
             out["mac_screen"] = self.current_screen()
             out["guest_scale"] = self._guest_scale(display, out["mac_screen"], eff)
@@ -769,7 +782,9 @@ class Graphics:
         if getattr(m, "osx", False) or getattr(m, "pippin", False) or getattr(m, "winpc", False):
             return None    # These guests skip the classic Mac ATI handoff.
         card = self.running if self.app.supervisor.active and self.running else self.next_card()
-        return list(STARTUP_SIZE) if card == ATI else None
+        if card != ATI:
+            return None
+        return list(mac_screen(self._display(), self.app.settings.applied, self.exact()))
 
     # --- the Mac screen and the Control Strip -------------------------------------------
     def _display(self) -> dict | None:
@@ -911,7 +926,7 @@ class Graphics:
             ati = tuple(cur)
         else:
             ati = self._screen_for(m, display, settings)
-        start_scr = self.start_screen() if getattr(m, "osx", False) else STARTUP_SIZE
+        start_scr = self.start_screen() if getattr(m, "osx", False) else ati
         guest_scale = self._guest_scale(display, cur, settings)
         checked_gl = (g5_graphics.host_gl() if getattr(m, "g5", False)
                       else osx_graphics.host_gl() if getattr(m, "osx", False) else host_gl())
@@ -1097,14 +1112,14 @@ class Graphics:
         if saved.get("graphics"):
             settings.mirror_graphics(ATI if saved["graphics"] == ATI else STANDARD, changed=changed)
 
-    async def sync_startup(self, machine=None) -> None:
-        """Record the next launch's card (state hint for rb-bootdisplay) and push the
-        startup geometry to the presenter and GRUB when it changed."""
+    def write_startup_hint(self, machine=None) -> tuple[tuple[int, int] | None, bool]:
+        """Refresh the next boot's geometry before rb-bootdisplay reads it."""
         card = self.next_card()
         m = machine or self.app.supervisor.active_machine()
         native = getattr(m, "osx", False)
+        startup = mac_screen(self._display(), self.app.settings.applied, self.exact()) if card == ATI and not native else None
         hint = {"card": card, "machine": m.id if m else None,
-                "startup_guest_size": "%dx%d" % STARTUP_SIZE if card == ATI and not native else None}
+                "startup_guest_size": "%dx%d" % startup if startup else None}
         path = Path(self.app.paths.state) / HINT_FILE
         old = read_hint(self.app.paths.state)
         # no hint means the standard card to rb-bootdisplay: write only when that changes
@@ -1116,8 +1131,15 @@ class Graphics:
                 os.replace(tmp, path)
             except OSError as exc:
                 log.warning("graphics hint not written: %s", exc)
+            return startup, True
+        return startup, False
+
+    async def sync_startup(self, machine=None) -> None:
+        """Record the next launch's card (state hint for rb-bootdisplay) and push the
+        startup geometry to the presenter and GRUB when it changed."""
+        startup, changed = self.write_startup_hint(machine)
+        if changed:
             await self.app.apply_engine.update_boot_display(why="display.graphics")
-        startup = tuple(STARTUP_SIZE) if card == ATI and not native else None
         if startup != self._pushed_startup:
             self._pushed_startup = startup
             # when Mac OS draws its Happy Mac (startup_config happy_mac), then the geometry

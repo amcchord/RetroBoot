@@ -3,7 +3,7 @@ fallback and its arguments are unchanged. "3D acceleration (ATI Radeon)" is a
 visible choice that is offered only with a capable package, a working host GL
 (libEGL, a render node, a GLES 3 context) and ATI's drivers on the Mac's disk,
 takes effect at the next Mac OS start, replaces the VGA arguments, starts Mac
-OS at ATI's 640 x 480 and asks RetroBoot Display for the largest ATI screen
+OS at the chosen size and asks RetroBoot Display for the largest ATI screen
 size that fits, or, with a package whose emulated monitor reports ati-vga's
 xres/yres in its EDID (ati-edid-modes), for exactly the standard card's Mac
 screen; otherwise a notice says why Mac OS got the standard card."""
@@ -165,7 +165,7 @@ def test_edid_package_gives_the_card_the_mac_screen():
         assert graphics.edid_modes(paths.qemu_package)
         argv = build_argv(m, settings, paths, DISPLAY)
         assert ATI + ",xres=960,yres=540,refresh_rate=75000" in " ".join(argv)
-        assert "retroboot-display=960x540" in argv and argv[argv.index("-g") + 1] == "640x480x32"
+        assert "retroboot-display=960x540" in argv and argv[argv.index("-g") + 1] == "960x540x32"
         assert sum(1 for x in argv if x.startswith("ati-vga")) == 1
         # the standard card's arguments are untouched by the feature
         assert STD in " ".join(build_argv(m, schema.defaults(), paths, DISPLAY))
@@ -356,13 +356,13 @@ def test_ati_turns_the_accelerated_boot_off_and_never_takes_the_cd_route():
         td.cleanup()
 
 
-def test_ati_starts_at_640x480_and_asks_for_the_chosen_size():
+def test_ati_starts_at_the_chosen_size_even_on_fixed_mode_packages():
     td, paths, m = setup()
     try:
         m.update_meta(graphics={"ati_software": "present"})
         settings = dict(schema.defaults(), **{"display.graphics": "ati-radeon", "display.pixel_scale": "1"})
         argv = build_argv(m, settings, paths, DISPLAY)
-        assert argv[argv.index("-g") + 1] == "640x480x32"
+        assert argv[argv.index("-g") + 1] == "1920x1080x32"
         assert "retroboot-display=1920x1080" in argv and argv[argv.index("retroboot-display=1920x1080") - 1] \
             == "-prom-env"
         std = build_argv(m, dict(settings, **{"display.graphics": "standard"}), paths, DISPLAY)
@@ -420,14 +420,14 @@ def test_prepare_launch_records_the_check_and_public():
             {"capable": True, "requested": "ati-radeon", "effective": "ati-radeon",
              "guest_software": "present", "reason": None, "available": True}
         assert pub["experimental"] is False and pub["host_gl"]["ok"] is True and pub["host_gl"]["render_nodes"] == 1
-        assert pub["mac_screen"] == [832, 624] and pub["startup_screen"] == [640, 480]
+        assert pub["mac_screen"] == [832, 624] and pub["startup_screen"] == [832, 624]
         assert pub["ati_screen"] == [832, 624]
         assert g.notices() == []
         # the card of the next launch: the presenter's startup geometry and GRUB's hint
-        assert g.startup_guest_size() == [640, 480] and app.apply_engine.pushed == 1
+        assert g.startup_guest_size() == [832, 624] and app.apply_engine.pushed == 1
         assert app.startup.pushed == 1      # startup_config: Mac OS's Happy Mac comes late with the card
         assert graphics.read_hint(paths.state) == {"card": "ati-radeon", "machine": m.id,
-                                                   "startup_guest_size": "640x480"}
+                                                   "startup_guest_size": "832x624"}
         assert app.apply_engine.boot == ["display.graphics"]
         run(g.prepare_launch(m))                         # unchanged: no pushes
         assert app.apply_engine.pushed == 1 and app.apply_engine.boot == ["display.graphics"]
@@ -731,5 +731,32 @@ def test_auto_scale_floor_and_osx_scale_context():
         assert ctx["auto_floor"] == [640, 480]
         assert ctx["keep_auto"]["auto"] is True
         assert ctx["keep_auto"]["keep"] is False
+    finally:
+        td.cleanup()
+
+def test_radeon_exact_panel_fit_and_explicit_scale():
+    td, paths, machine = setup(edid=True)
+    try:
+        machine.update_meta(graphics={"ati_software": "present"})
+        settings = dict(schema.defaults(), **{"display.graphics": graphics.ATI})
+        app, _ = _app(paths, machine, settings, [])
+        display = app.presenter.display = {"mode": [2496, 1664, 60]}
+        g = graphics.Graphics(app)
+        for scale, w, h, rate in (("auto", 1248, 832, 75000), ("3", 832, 554, 85000)):
+            settings["display.pixel_scale"] = scale
+            argv = build_argv(machine, settings, paths, display)
+            assert argv[argv.index("-g") + 1] == f"{w}x{h}x32"
+            assert f"retroboot-display={w}x{h}" in argv
+            assert f",xres={w},yres={h},refresh_rate={rate}" in " ".join(argv)
+            run(g.sync_startup())
+            assert graphics.read_hint(paths.state)["startup_guest_size"] == f"{w}x{h}"
+            assert g.startup_guest_size() == g.public()["startup_screen"] == [w, h]
+            ctx = schema.ValidationContext(values=settings, graphics=g.ui_context(), display_mode=(2496, 1664))
+            assert schema.pixel_scale_choices(ctx)[0]["label"] == "Automatic (2× — 1248 × 832)"
+        settings.update({"display.pixel_scale": "auto", "display.guest_size": "800x600"})
+        assert graphics.mac_screen(display, settings, True) == (800, 600)
+        assert graphics.mac_screen({"mode": [2880, 1800]}, {}, True) == (960, 600)
+        assert graphics.mac_screen({"mode": [2736, 1824]}, {}, True) == (912, 608)
+        assert graphics.mac_screen({"mode": [2496, 1664]}, {}, False) == (640, 480)
     finally:
         td.cleanup()

@@ -431,6 +431,11 @@ done
 kver=
 if [ "$board" != gemini ]; then
 kver=$(basename "$(ls -d "$root"/lib/modules/* | sort -V | tail -n1)")
+if [ "$board" = x86 ]; then
+  log "Intel Precise Touch for $kver"
+  CACHE="$CACHE" "$here/ipts/install.sh" "$root" "$kver"
+  in_root depmod -a "$kver"
+fi
 log "initramfs for $kver"
 # sr_mod/usb-storage/uas: a USB CD-ROM drive for Mac OS and Start Up from CD (retroboot/optical.py)
 # mac-roman (Debian's Mac OS Roman codepage): rbguestprep.prep68k mounts a 68k Mac's HFS volume

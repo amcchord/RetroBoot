@@ -267,6 +267,60 @@ static bool recv_guest_msg(int fd, uint32_t *type, uint32_t *a, uint32_t *b)
     return true;
 }
 
+/* Mac OS 9 with both the tablet and USB Overdrive. The trackpad supplies
+ * accelerated deltas but no raw mouse sample. InputSprocket needs movement
+ * even when the desktop cursor has already reached a corner. */
+static void test_classic_trackpad(void)
+{
+    int sv[2];
+    CHECK_EQ(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sv), 0);
+    struct rb_guest g = {.fd = sv[0], .hello = true};
+    struct rb_pointer_router r = {
+        .classic_guest = true, .legacy_mouse = true, .speed = 1.5, .mouse_dpi = 64000,
+        .gx = 636, .gy = 3,
+    };
+    bool pending = false;
+    uint32_t type = 0, x = 0, y = 0;
+    rb_pointer_router_mode(&r, false);
+    rb_pointer_router_motion(&r, &g, true, true, 640, 480, 6, -6, 3, NULL, &pending);
+    CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &pending));
+    CHECK(recv_guest_msg(sv[1], &type, &x, &y));
+    CHECK(type == RBD_POINTER_ABS && x == 639 && y == 0);
+
+    rb_pointer_router_mode(&r, true);
+    for (int i = 0; i < 2; i++) {
+        rb_pointer_router_motion(&r, &g, true, true, 640, 480, 1, -1, 3, NULL, &pending);
+        CHECK(!pending && !r.pointer_dirty);
+    }
+    CHECK(recv_guest_msg(sv[1], &type, &x, &y));
+    CHECK(type == RBD_POINTER_REL && (int32_t)x == 1 && (int32_t)y == -1);
+    CHECK(r.native_cursor);
+    CHECK(!rb_pointer_router_send(&r, &g, true, 640, 480, &pending));
+    CHECK(!recv_guest_msg(sv[1], &type, &x, &y));
+
+    /* A touch and the next trackpad move can arrive in the same batch. */
+    rb_pointer_router_motion_abs(&r, true, 120, 240);
+    rb_pointer_router_motion(&r, &g, true, true, 640, 480, 12, -8, 3, NULL, &pending);
+    CHECK(recv_guest_msg(sv[1], &type, &x, &y));
+    CHECK(type == RBD_POINTER_ABS && x == 120 && y == 240);
+    CHECK(recv_guest_msg(sv[1], &type, &x, &y));
+    CHECK(type == RBD_POINTER_REL && (int32_t)x == 6 && (int32_t)y == -4);
+    CHECK(!recv_guest_msg(sv[1], &type, &x, &y));
+
+    /* Without a relative device, or with Legacy tracking disabled, the
+     * tablet continues to provide positions. */
+    for (int i = 0; i < 2; i++) {
+        rb_pointer_router_mode(&r, i == 1);
+        rb_pointer_router_set_legacy_mouse(&r, i == 0);
+        rb_pointer_router_motion(&r, &g, true, true, 640, 480, 6, 4, 3, NULL, &pending);
+        CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &pending));
+        CHECK(recv_guest_msg(sv[1], &type, &x, &y));
+        CHECK(type == RBD_POINTER_ABS);
+    }
+    close(sv[0]);
+    close(sv[1]);
+}
+
 static void test_vmmouse_fallback(void)
 {
     int sv[2];
@@ -445,6 +499,7 @@ int main(void)
     test_osx_reports();
     test_fractional_clicks();
     test_mixed_classic_input();
+    test_classic_trackpad();
     test_vmmouse_fallback();
     test_win98_usb_tablet_routing();
     struct rb_pointer_delta r = {0};

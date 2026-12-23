@@ -233,10 +233,12 @@ function graphicsInfo(onInstall) {
     );
   }
   const running = g.running ? (g.running === 'ati-radeon' ? '3D acceleration (ATI Radeon)' : 'Standard') : null;
+  const start = g.startup_screen && size(g.startup_screen) !== size(g.ati_screen)
+    ? ` (starts at ${size(g.startup_screen)})` : '';
   const rows = [
     ['Mac OS uses', running || 'Not running'],
     ['3D acceleration', g.requested === 'ati-radeon' ? (g.effective === 'ati-radeon' ? 'On' : 'On, but not available') : 'Off'],
-    g.ati_screen && g.requested === 'ati-radeon' ? ['Mac screen with it', `${size(g.ati_screen)} (starts at ${size(g.startup_screen)})`] : null,
+    g.ati_screen && g.requested === 'ati-radeon' ? ['Mac screen with it', `${size(g.ati_screen)}${start}`] : null,
     g.host_gl && g.host_gl.checked ? ['Graphics chip', g.host_gl.ok ? g.host_gl.renderer || 'Ready' : 'Not usable for 3D'] : null,
     ['ATI software in Mac OS', g.guest_software === 'present' ? (g.helper === false ? 'Installed (without RetroBoot Display)' : 'Installed') : g.guest_software === 'absent' ? 'Not installed' : 'Not checked yet'],
   ];

@@ -248,9 +248,9 @@ class PixelScaleBootTest(unittest.TestCase):
             self.assertEqual(self.mod.configured_pixel_scale(str(store)), 'auto')
             self.assertEqual(self.mod.configured_pixel_scale(str(pathlib.Path(tmp, 'missing'))), 'auto')
 
-    def test_ati_radeon_starts_at_640x480(self):
-        """hostd's state/graphics.json: with the ATI Radeon Mac OS starts at ATI's own
-        640x480, so GRUB's startup indicator and anchor use that guest layout, but only
+    def test_ati_radeon_firmware_size(self):
+        """hostd's state/graphics.json: with the ATI Radeon Mac OS starts at its chosen
+        firmware resolution, so GRUB's startup indicator and anchor use that guest layout, but only
         while the applied settings still ask for the card (ARCHITECTURE 4.9)."""
         with tempfile.TemporaryDirectory() as tmp:
             hint = pathlib.Path(tmp, 'graphics.json')
@@ -259,6 +259,13 @@ class PixelScaleBootTest(unittest.TestCase):
             self.assertIsNone(self.mod.startup_card_size(str(hint), str(store)))       # no hint
             hint.write_text('{"card": "ati-radeon", "machine": "m", "startup_guest_size": "640x480"}')
             self.assertEqual(self.mod.startup_card_size(str(hint), str(store)), '640x480')
+            for size in ("1248x832", "832x554", "960x540", "1920x1440"):
+                hint.write_text(json.dumps({"card": "ati-radeon", "startup_guest_size": size}))
+                self.assertEqual(self.mod.startup_card_size(str(hint), str(store)), size)
+            for size in (None, [], "1249x832", "1928x1440", "640x960", "960x540\n", "800x600 foo"):
+                hint.write_text(json.dumps({"card": "ati-radeon", "startup_guest_size": size}))
+                self.assertIsNone(self.mod.startup_card_size(str(hint), str(store)))
+            hint.write_text('{"card": "ati-radeon", "startup_guest_size": "1248x832"}')
             store.write_text('{"applied": {"display.graphics": "standard"}}')
             self.assertIsNone(self.mod.startup_card_size(str(hint), str(store)))       # turned off since
             store.write_text('{"applied": {"display.graphics": "ati-radeon"}}')

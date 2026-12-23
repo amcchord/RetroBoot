@@ -67,6 +67,7 @@ The update removes **Stand by** from the Windows shutdown dialog. You can still 
 
 - If the fan runs while a classic Mac is idle, move the pointer to dismiss the animated screen saver. Compare fan noise after a minute at the Finder. To reduce sustained CPU use, change the screen saver in the guest.
 - For a slow TrackPoint, use **Keyboard & Mouse → Pointer speed**. Adjust **Mouse DPI** only for a separate mouse.
+- If a trackpad works in Finder but cannot move through Mac OS 9 game menus, enable **Keyboard & Mouse → Legacy mouse tracking**, then restart Mac OS. Check that USB Overdrive is installed on the startup disk.
 - If an older Pi stops at startup with HDMI unplugged, connect an audio-capable display or a USB audio device. Update to 7.1.3 or later. The guest can then start without a local audio device. Listen through **Screen** in the paired browser.
 - On a Pi Zero 2 W, select **Automatic** in Sound and use **Test Sound**. Check the display volume and that the mini-HDMI cable reaches a display that supports audio. If the display has no speakers, try USB audio.
 
@@ -289,6 +290,12 @@ Before any log or bundle is saved or served, RetroBoot's redactor automatically 
 - **No disk available** means the installer has no eligible destination. Connect a writable drive of at least 8 GiB and choose **Check Again**. Allow additional space for systems. If the disk changed, verify its identity and confirm the selection again.
 - **No matching city** means the current search has no result. Clear Search and choose a region, or enter a nearby city in your time zone.
 - If a transfer stops after erasing a disk, keep the installer open. Reconnect and choose **Try Again** or **Skip**. Skipping leaves completed systems in place. When none finished, choose a system after restart. See [installation](03-installation.md) and [first start](04-first-start-and-mac-library.md).
+
+### Touch stops after a few taps
+
+Test several taps and a drag in both **Display & Sound** and the guest. If both stop responding, leave **Touchscreen orientation** unchanged. It only corrects a rotated or reversed pointer.
+
+On a Surface Laptop 3 with Intel IPTS, the controller can stop providing finger positions even though it remains listed. RetroBoot releases a stuck contact on the 045E:0984 model. It cannot reconstruct missing positions. Use the trackpad or a USB mouse while testing. [Microsoft’s Surface touch test](https://support.microsoft.com/en-us/surface/screen/how-to-fix-touch-issues-on-your-surface-touchscreen) checks the screen in UEFI independently of the operating system.
 
 ### Platform & Hardware Caveats
 

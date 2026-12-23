@@ -254,5 +254,11 @@ int main(void)
 
     CHECK(!strcmp(rb_switch_verdict_name(RB_SWITCH_SETTLED), "redrawn"));
     CHECK(!strcmp(rb_switch_verdict_name(RB_SWITCH_HOLD), "hold"));
+    CHECK(rb_radeon_boot_reset(1248, 832, 640, 480, 1248, 832, 3500));
+    CHECK(rb_radeon_boot_reset(960, 540, 640, 480, 960, 540, 100));
+    CHECK(!rb_radeon_boot_reset(640, 480, 640, 480, 640, 480, 200));
+    CHECK(!rb_radeon_boot_reset(960, 540, 800, 600, 960, 540, 200));
+    CHECK(!rb_radeon_boot_reset(960, 540, 640, 480, 1080, 720, 200));
+    CHECK(!rb_radeon_boot_reset(960, 540, 640, 480, 960, 540, RB_RADEON_RESET_MS));
     TEST_DONE();
 }

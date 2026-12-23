@@ -1,0 +1,61 @@
+--- a/src/core/linux/device/hidraw.hpp
++++ b/src/core/linux/device/hidraw.hpp
+@@ -17,0 +18 @@
++#include <poll.h>
+@@ -31,0 +33,7 @@
++	// Leave errors and hangups to the normal read/error path.
++	bool ready(int timeout_ms) const
++	{
++		pollfd pfd {m_fd, POLLIN, 0};
++		return ::poll(&pfd, 1, timeout_ms) != 0;
++	}
++
+--- a/src/core/linux/runner.hpp
++++ b/src/core/linux/runner.hpp
+@@ -6,0 +7 @@
++#include "device/hidraw.hpp"
+@@ -42 +43 @@
+-	std::shared_ptr<hid::Device> m_device;
++	std::shared_ptr<Device> m_device;
+@@ -142,0 +144,6 @@
++				// A heartbeat or pen report is not a new touch scan.
++				if constexpr (std::is_same_v<Device, device::Hidraw>) {
++					const int ms = m_application->touch_timeout();
++					if (ms >= 0 && !m_device->ready(ms))
++						continue;
++				}
+--- a/src/core/generic/application.hpp
++++ b/src/core/generic/application.hpp
+@@ -119,0 +120,2 @@
++	virtual int touch_timeout() { return -1; }
++
+--- a/src/apps/daemon/daemon.hpp
++++ b/src/apps/daemon/daemon.hpp
+@@ -9,0 +10 @@
++#include <common/chrono.hpp>
+@@ -23,0 +25,2 @@
++	chrono::steady_clock::time_point last_scan {};
++
+@@ -42,0 +46,20 @@
++	}
++
++	// The 0984 controller can stop sending heatmaps with a contact
++	// still down. It scans at ~90 Hz during a hold, including when
++	// stationary. Expire only a missing scan stream on this controller.
++	int touch_timeout() override
++	{
++		if (m_info.vendor != 0x045e || m_info.product != 0x0984 ||
++		    !m_touch || !m_touch->active())
++			return -1;
++
++		const auto elapsed = chrono::steady_clock::now() - last_scan;
++		if (elapsed < 120ms)
++			return 120 - static_cast<int>(chrono::duration_cast<chrono::milliseconds>(elapsed).count());
++
++		m_finder.reset();
++		m_contacts.clear();
++		m_touch->update(m_contacts);
++		spdlog::debug("Released stale IPTS contact");
++		return -1;
+@@ -67,0 +91 @@
++		last_scan = chrono::steady_clock::now();

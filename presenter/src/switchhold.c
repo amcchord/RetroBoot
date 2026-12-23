@@ -101,3 +101,10 @@ int rb_switch_hold_check(struct rb_switch_hold *s, const uint32_t *px, int w, in
         return RB_SWITCH_LIVE;
     return RB_SWITCH_HOLD;
 }
+
+bool rb_radeon_boot_reset(int from_w, int from_h, int to_w, int to_h, int target_w, int target_h,
+                          uint64_t since_content_ms)
+{
+    return since_content_ms < RB_RADEON_RESET_MS && from_w == target_w && from_h == target_h &&
+           (from_w > 640 || from_h > 480) && to_w == 640 && to_h == 480;
+}

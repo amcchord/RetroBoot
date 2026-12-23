@@ -189,6 +189,7 @@ struct presenter {
     /* A switch Mac OS made itself (RetroBoot Display, Monitors, a game): the
      * last good frame stays until the new surface is complete (switchhold.h). */
     bool switch_guest;
+    bool expect_radeon_reset, holding_radeon_reset, radeon_icon_seen;
     struct rb_switch_hold guest_switch;
     int surface_w, surface_h;   /* the connection's previous surface */
     enum rb_scaling scaling;
@@ -1732,6 +1733,14 @@ static void rel_reset(struct presenter *p)
 }
 
 static void guest_key(struct presenter *p, int q, bool down);
+static void end_switch_hold(struct presenter *p, const char *why);
+
+static void interrupt_radeon_reset(struct presenter *p)
+{
+    p->expect_radeon_reset = false;
+    if (p->holding_radeon_reset)
+        end_switch_hold(p, "input during Radeon startup");
+}
 
 static void rel_flush_buttons(struct presenter *p)
 {
@@ -1799,6 +1808,8 @@ static void guest_button_send(struct presenter *p, uint32_t b, bool down)
 /* Buttons for the guest: after a pending relative-only move (see above). */
 static void guest_button(struct presenter *p, uint32_t b, bool down)
 {
+    if (down)
+        interrupt_radeon_reset(p);
     if (b == 2 && down && p->ctrl_right_click && !p->ctrl_right_active) {
         p->ctrl_right_active = true;
         if (!(bit_get(p->fwd, KEY_LEFTCTRL) || bit_get(p->fwd, KEY_RIGHTCTRL)) && !p->ctrl_right_key_held) {
@@ -2136,7 +2147,7 @@ static void setup_frame(struct presenter *p, int w, int h)
     overlay_end(p, "display change", false);
     fade_end(p, "display change");
     setup_grid(p);
-    p->switch_hold = p->switch_guest = false; /* the new shadow is black: draw the guest at once */
+    p->switch_hold = p->holding_radeon_reset = p->switch_guest = false; /* the new shadow is black: draw the guest at once */
     rb_input_set_screen(p->input, p->W, p->H);
     if (p->px >= p->W || p->py >= p->H || (p->px == 0 && p->py == 0)) {
         p->px = p->W / 2.0;
@@ -2196,7 +2207,7 @@ static void end_switch_hold(struct presenter *p, const char *why)
 {
     if (!p->switch_hold)
         return;
-    p->switch_hold = false;
+    p->switch_hold = p->holding_radeon_reset = false;
     rb_timer_arm(p->switch_timer, 0);
     if (p->switch_guest)
         tl_add(p, "switch_shown", "%dx%d k=%d after %llu ms (Mac OS's switch, %s; uniform %d/1000, changed %s)",
@@ -2232,6 +2243,8 @@ static void check_switch_hold(struct presenter *p)
     }
     uint64_t now = rb_mono_ms();
     if (p->switch_guest) {
+        if (p->holding_radeon_reset && now - p->switch_hold_mono < RB_RADEON_RESET_MS)
+            return;
         int v = rb_switch_hold_check(&p->guest_switch, p->guest.px, p->guest.width, p->guest.height,
                                      p->guest.stride_px, now, p->last_damage_mono);
         if (v != RB_SWITCH_HOLD)
@@ -2869,6 +2882,8 @@ static void clear_forwarded(struct presenter *p)
  * holds the key; the release goes out when the last holder lets go. */
 static void guest_key(struct presenter *p, int q, bool down)
 {
+    if (down)
+        interrupt_radeon_reset(p);
     if (q <= 0 || q >= RB_Q_COUNT)
         return;
     if (getenv("RB_INPUT_TRACE"))
@@ -3296,6 +3311,8 @@ static void check_osx_desktop(struct presenter *p)
 static void content_found(struct presenter *p, int rule)
 {
     p->content_mono_ms = rb_mono_ms();
+    p->expect_radeon_reset = p->icon_late && rule == RB_CONTENT_GRAY;
+    p->radeon_icon_seen = false;
     uint64_t t = p->content_mono_ms - p->guest.connect_mono_ms;
     rb_timer_arm(p->content_timer, 0);
     tl_add(p, "guest_content", "rule %s gray %d%% (level %d) nonblack %d%% static %d ms settled %d ms t=%llu ms",
@@ -3440,6 +3457,7 @@ static void guest_connected(void *data)
     p->ptr.relative_remainder = (struct rb_pointer_delta){0};
     p->ptr.mouse_remainder = (struct rb_pointer_delta){0};
     p->surface_seen = false;
+    p->expect_radeon_reset = false;
     p->retarget_pending = false;
     p->osx_desktop = false;
     p->osx_fading = false;
@@ -3574,6 +3592,8 @@ static void guest_surface(void *data)
             p->retarget_pending = true;
     }
     relayout(p);
+    bool after_reset = p->holding_radeon_reset;
+    p->holding_radeon_reset = false;
     if (switching) {
         p->switch_hold = true;
         p->switch_guest = false;
@@ -3586,8 +3606,14 @@ static void guest_surface(void *data)
         bool again = p->switch_hold && p->switch_guest; /* another switch while holding: hold on */
         fade_end(p, "guest mode switch");
         overlay_end(p, "guest mode switch", false);
-        if (!p->switch_hold || !p->switch_guest)
+        if (!again || after_reset || p->expect_radeon_reset)
             p->switch_hold_mono = now;
+        if (p->expect_radeon_reset && (from_w != p->guest.width || from_h != p->guest.height)) {
+            p->expect_radeon_reset = false;
+            p->holding_radeon_reset =
+                rb_radeon_boot_reset(from_w, from_h, p->guest.width, p->guest.height,
+                                     p->target_w, p->target_h, now - p->content_mono_ms);
+        }
         p->switch_hold = p->switch_guest = true;
         rb_switch_hold_begin(&p->guest_switch, p->guest.px, p->guest.width, p->guest.height, p->guest.stride_px,
                              p->switch_hold_mono);
@@ -3677,6 +3703,28 @@ static void guest_damage(void *data, const rb_rect *rects, int n)
     if (p->switch_hold) {
         check_switch_hold(p);
         return; /* still holding: nothing to draw; the release redraws everything */
+    }
+    /* OpenBIOS clears its icon just before the driver changes stride.
+     * Preserve the last drawn icon only over a uniform clear. Without
+     * a mode change the ordinary settling timer releases the frame. */
+    if (p->expect_radeon_reset && p->revealed && !p->landing &&
+        rb_radeon_boot_reset(p->guest.width, p->guest.height, 640, 480, p->target_w, p->target_h,
+                             now - p->content_mono_ms)) {
+        uint32_t sum;
+        if (guest_icon_drawn(p, &sum)) {
+            p->radeon_icon_seen = true;
+        } else if (p->radeon_icon_seen) {
+            p->radeon_icon_seen = false;
+            rb_switch_hold_begin(&p->guest_switch, p->guest.px, p->guest.width, p->guest.height,
+                                 p->guest.stride_px, now);
+            if (p->guest_switch.uniform) {
+                p->switch_hold = p->switch_guest = true;
+                p->switch_hold_mono = now;
+                rb_timer_arm(p->switch_timer, SWITCH_POLL_MS);
+                tl_add(p, "switch_hold", "Radeon firmware cleared the startup icon");
+                return;
+            }
+        }
     }
     if (n && !p->damage_pending_us)
         p->damage_pending_us = rb_mono_us();

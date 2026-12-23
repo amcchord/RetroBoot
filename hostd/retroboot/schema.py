@@ -776,6 +776,14 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
             # The desktop driver or a full-screen game can choose another resolution.
             c["label"] = "Automatic" if v == "auto" else f"{v}×"
         if v == "auto":
+            ati = (ctx.graphics or {}).get("ati_auto_screen") if ctx else None
+            if ati and mode and not win16 and family != "winpc":
+                gw, gh = ati
+                scale = dpolicy.integer_factor(*mode, gw, gh)
+                c["label"] = f"Automatic ({scale}× — {gw} × {gh})" if scale else "Automatic"
+                c["help"] = "Choose a Radeon screen size for this display. Prefer a whole-pixel fit."
+                out.append(c)
+                continue
             if win16 and mode and not fixed:
                 gw, gh = dpolicy.win311_geometry({"mode": mode}, "auto")
                 c["label"] = f"Automatic ({dpolicy.effective_scale(*mode, v, family)}× — {gw} × {gh})"
