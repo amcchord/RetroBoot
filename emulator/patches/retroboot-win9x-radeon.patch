@@ -1,5 +1,5 @@
 diff --git a/hw/display/ati.c b/hw/display/ati.c
-index ec2beda..75ee07e 100644
+index ec2beda..26e2cc8 100644
 --- a/hw/display/ati.c
 +++ b/hw/display/ati.c
 @@ -62,6 +62,53 @@ static void ati_vga_set_offset(VGACommonState *vga, uint32_t offs)
@@ -142,14 +142,16 @@ index ec2beda..75ee07e 100644
 
      /*
       * Scanout of a 3D render target.  Skipped while the vCPU waits for the
-@@ -546,6 +636,24 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
+@@ -546,6 +636,26 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
      case CRTC_H_SYNC_STRT_WID:
          val = s->regs.crtc_h_sync_strt_wid;
          break;
 +    case CRTC_VLINE_CRNT_VLINE:
 +    {
-+        uint32_t total = (s->regs.crtc_v_total_disp & 0x7ff) + 1;
-+        uint32_t visible = ((s->regs.crtc_v_total_disp >> 16) & 0x7ff) + 1;
++        /* Match both 12-bit CRTC_V_TOTAL_DISP fields. Tall Win9x
++         * desktops can start vertical blanking beyond line 2047. */
++        uint32_t total = (s->regs.crtc_v_total_disp & 0xfff) + 1;
++        uint32_t visible = ((s->regs.crtc_v_total_disp >> 16) & 0xfff) + 1;
 +        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 +        int64_t period = ati_refresh_ns(s);
 +        uint32_t line = 0;
@@ -167,7 +169,7 @@ index ec2beda..75ee07e 100644
      case CRTC_V_TOTAL_DISP:
          val = s->regs.crtc_v_total_disp;
          break;
-@@ -706,6 +814,17 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
+@@ -706,6 +816,17 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
          if (idx == PPLL_REF_DIV) {
              pv &= ~PPLL_ATOMIC_UPDATE_R;   /* atomic update always done */
          }
@@ -185,7 +187,7 @@ index ec2beda..75ee07e 100644
          val = ati_reg_read_offs(pv, addr - CLOCK_CNTL_DATA, size);
          trace_ati_pll_read(idx, pv);
          break;
-@@ -786,6 +905,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -786,6 +907,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          if (s->regfile[CLOCK_CNTL_INDEX / 4] & PLL_WR_EN) {
              ati_reg_write_offs(&s->pll[idx], addr - CLOCK_CNTL_DATA,
                                 data, size);
@@ -195,7 +197,7 @@ index ec2beda..75ee07e 100644
              trace_ati_pll_write(idx, s->pll[idx]);
          }
          break;
-@@ -817,14 +939,14 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -817,14 +941,14 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
                             addr - (BIOS_0_SCRATCH + i * 4), data, size);
          break;
      }
@@ -216,7 +218,7 @@ index ec2beda..75ee07e 100644
          break;
      case GEN_INT_STATUS:
          if (ati_is_radeon(s) && (data & RADEON_SW_INT_FIRE)) {
-@@ -842,6 +964,11 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -842,6 +966,11 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_GEN_CNTL ... CRTC_GEN_CNTL + 3:
      {
          uint32_t val = s->regs.crtc_gen_cntl;
@@ -228,7 +230,7 @@ index ec2beda..75ee07e 100644
          ati_reg_write_offs(&s->regs.crtc_gen_cntl,
                             addr - CRTC_GEN_CNTL, data, size);
          if ((val & CRTC2_CUR_EN) != (s->regs.crtc_gen_cntl & CRTC2_CUR_EN)) {
-@@ -857,9 +984,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -857,9 +986,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
                                (s->regs.crtc_gen_cntl & CRTC2_CUR_EN) != 0);
              }
          }
@@ -239,7 +241,7 @@ index ec2beda..75ee07e 100644
              ati_vga_switch_mode(s);
          }
          break;
-@@ -894,12 +1019,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -894,12 +1021,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
       * the enable bits are changed or output bits changed while enabled.
       */
      case GPIO_VGA_DDC ... GPIO_VGA_DDC + 3:
@@ -265,7 +267,7 @@ index ec2beda..75ee07e 100644
              ati_reg_write_offs(&s->regs.gpio_dvi_ddc,
                                 addr - GPIO_DVI_DDC, data, size);
              if ((addr <= GPIO_DVI_DDC + 2 && addr + size > GPIO_DVI_DDC + 2) ||
-@@ -978,7 +1113,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -978,7 +1115,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_V_SYNC_STRT_WID:
          s->regs.crtc_v_sync_strt_wid = data & 0x9f0fff;
          break;
@@ -276,7 +278,7 @@ index ec2beda..75ee07e 100644
          s->regs.crtc_offset = data & 0x87fffff8;
          if (ati_is_radeon(s) && s->mode == EXT_MODE) {
              /* a page flip onto a 3D render target: its frame is read back
-@@ -986,7 +1123,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -986,7 +1125,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
               * frame has landed in VRAM (a later vblank) */
              uint64_t mc, len;
              ati_scanout_range(s, &mc, &len);
@@ -290,7 +292,7 @@ index ec2beda..75ee07e 100644
                  s->flip_pending = true;
                  break;
              }
-@@ -994,6 +1136,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -994,6 +1138,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          s->flip_pending = false;
          ati_vga_set_offset(&s->vga, s->regs.crtc_offset & 0x07ffffff);
          break;
@@ -298,7 +300,7 @@ index ec2beda..75ee07e 100644
      case CRTC_OFFSET_CNTL:
          s->regs.crtc_offset_cntl = data; /* FIXME */
          break;
-@@ -1451,6 +1594,10 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1451,6 +1596,10 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
      }
      vga_init(vga, OBJECT(s), pci_address_space(dev),
               pci_address_space_io(dev), true);
@@ -309,7 +311,7 @@ index ec2beda..75ee07e 100644
      vga->con = graphic_console_init(DEVICE(s), 0, s->vga.hw_ops, vga);
      if (s->cursor_guest_mode) {
          vga->cursor_invalidate = ati_cursor_invalidate;
-@@ -1470,6 +1617,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1470,6 +1619,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
       */
      qemu_edid_generate(s->i2cddc.edid_blob, sizeof(s->i2cddc.edid_blob),
                         &s->i2cddc.edid_info);
@@ -331,7 +333,7 @@ index ec2beda..75ee07e 100644
      qdev_realize(DEVICE(&s->i2cddc), BUS(i2cbus), &error_abort);
 
      /* mmio register space */
-@@ -1536,6 +1698,9 @@ static void ati_vga_reset(DeviceState *dev)
+@@ -1536,6 +1700,9 @@ static void ati_vga_reset(DeviceState *dev)
      ATIVGAState *s = ATI_VGA(dev);
 
      timer_del(&s->vblank_timer);
@@ -810,7 +812,7 @@ index ab6a9e8..a4c5a42 100644
          qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
                        "implemented\n", op, n);
 diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
-index 8858bd9..6a5fde2 100644
+index 8858bd9..d164add 100644
 --- a/hw/display/ati_3d.c
 +++ b/hw/display/ati_3d.c
 @@ -23,6 +23,9 @@
@@ -1250,7 +1252,7 @@ index 8858bd9..6a5fde2 100644
                  t->trap_reads++;
 -                track_readback(s, &t->track[i]);     /* may drop the BQL */
 +                track_readback(s, k);     /* may drop the BQL */
-+            }
+             }
 +            if (k->gl_valid && (owned || p->raw_pitch) &&
 +                raw_color_tile(s, k, &p->raw_start)) {
 +                if (!p->raw_pitch) {
@@ -1259,7 +1261,7 @@ index 8858bd9..6a5fde2 100644
 +                p->raw_pitch = k->img.pitch;
 +                p->raw_end = p->raw_start + (uint64_t)k->img.pitch * k->img.h;
 +                continue;
-             }
++            }
 +            p->raw_pitch = 0;
 +            hit[i] = any = true;
          }
@@ -1702,11 +1704,11 @@ index 8858bd9..6a5fde2 100644
          pos = ROUND_UP(pos, 32);
          levels++;
          if (lw == 1 && lh == 1) {
-@@ -1613,6 +2056,46 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+@@ -1613,6 +2056,57 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
      }
  }
 
-+static unsigned wide_target(ATIVGAState *s, ATIDrawState *st, uint32_t wh)
++static unsigned restore_viewport(ATIVGAState *s, ATIDrawState *st, uint32_t wh)
 +{
 +    ATIImage *img = &st->color;
 +    uint64_t front, len, off, contig;
@@ -1724,11 +1726,17 @@ index 8858bd9..6a5fde2 100644
 +    bool flip = img->w == stride && img->pitch == stride * 4 &&
 +                (wh & 0xffff) == ((width - 1) & 0x7ff);
 +
-+    if ((!compact && !flip) || R(s, RE_TOP_LEFT) ||
++    /* Portrait flips use a full-height allocation on both drivers.
++     * Only the inclusive clip edge wraps, e.g. 2559 becomes 511. */
++    bool tall = flip && width <= 1600 && height > 2048 && height <= 2560 &&
++                (wh >> 16) == ((height - 1) & 0x7ff);
++    bool wide = (compact || flip) && width > 2048 && width <= 2560 &&
++                img->h == height;
++
++    if ((!tall && !wide) || R(s, RE_TOP_LEFT) ||
 +        s->dev_id != PCI_DEVICE_ID_ATI_RADEON_QY ||
 +        (R(s, RB3D_COLORPITCH) & (3 << 16)) != (1 << 16) ||
-+        !ati_ext_mode(s) || width <= 2048 || width > 2560 ||
-+        stride != ROUND_UP(width, 64) || img->h != height) {
++        !ati_ext_mode(s) || stride != ROUND_UP(width, 64)) {
 +        return 0;
 +    }
 +    ati_scanout_range(s, &front, &len);
@@ -1740,6 +1748,11 @@ index 8858bd9..6a5fde2 100644
 +        off + img->pitch * height > s->vga.vram_size) {
 +        return 0;
 +    }
++    if (tall) {
++        img->h = height;
++        st->sc_y1 = height - 1;
++        return 0;
++    }
 +    /* Keep pitch and width intact for CPU transfers and texture tracking.
 +     * The driver can put textures immediately after the 2048-wide rows. */
 +    st->sc_x1 = width - 1;
@@ -1749,11 +1762,11 @@ index 8858bd9..6a5fde2 100644
  /* the colour target only (for clears) */
  static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
  {
-@@ -1631,10 +2114,11 @@ static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
+@@ -1631,10 +2125,11 @@ static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
      st->color.swap = swap_code((cpitch >> 18) & 3) ^ aperture_swap(s, bpp * 8);
      st->color.w = cpitch & 0x1ff8;
      st->color.h = ((wh >> 16) & 0x7ff) + 1;
-+    wide_target(s, st, wh);
++    restore_viewport(s, st, wh);
      return true;
  }
 
@@ -1762,11 +1775,11 @@ index 8858bd9..6a5fde2 100644
  {
      uint32_t rb3d = R(s, RB3D_CNTL), pp = R(s, PP_CNTL), se = R(s, SE_CNTL);
      uint32_t zs = R(s, RB3D_ZSTENCILCNTL), misc = R(s, PP_MISC);
-@@ -1661,6 +2145,21 @@ static bool decode_state(ATIVGAState *s, ATIDrawState *st)
+@@ -1661,6 +2156,21 @@ static bool decode_state(ATIVGAState *s, ATIDrawState *st)
      st->sc_x1 = (wh & 0x7ff);
      st->sc_y1 = (wh >> 16) & 0x7ff;
 
-+    *wide = wide_target(s, st, wh);
++    *wide = restore_viewport(s, st, wh);
 +
 +    /* One inclusive auxiliary scissor, used for clipped Win9x stretches.
 +     * Keep the original target size and interpolation across both edges.
@@ -1784,7 +1797,7 @@ index 8858bd9..6a5fde2 100644
      if (rb3d & (1 << 8)) {          /* Z_ENABLE */
          st->depth_mc = R(s, RB3D_DEPTHOFFSET) & ~15u;
          st->depth_pitch = R(s, RB3D_DEPTHPITCH) & 0x1ff8;
-@@ -1928,20 +2427,20 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1928,20 +2438,20 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      case 6: *glprim = 0x0005; *out = (ATIVertex *)in; return n;  /* strip */
      case 12: *glprim = 0x0002; *out = (ATIVertex *)in; return n; /* loop */
      case 15: *glprim = 0x0006; *out = (ATIVertex *)in; return n; /* polygon */
@@ -1813,7 +1826,7 @@ index 8858bd9..6a5fde2 100644
          }
          *glprim = 0x0004;
          *out = o;
-@@ -1967,6 +2466,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1967,6 +2477,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      }
  }
 
@@ -1822,7 +1835,7 @@ index 8858bd9..6a5fde2 100644
  static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                   ATIVertex *v, unsigned n)
  {
-@@ -1974,6 +2475,7 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1974,6 +2486,7 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      ATIDrawState st;
      ATIVertex *ev;
      uint16_t glprim;
@@ -1830,7 +1843,7 @@ index 8858bd9..6a5fde2 100644
      unsigned en;
 
      if (!t->r || !n) {
-@@ -1988,9 +2490,38 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1988,9 +2501,47 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                            "coordinates\n");
          }
      }
@@ -1866,11 +1879,20 @@ index 8858bd9..6a5fde2 100644
 +        for (unsigned i = 0; i < n; i++) {
 +            v[i].x *= scale;
 +        }
++    } else if (st.color.h > 2048) {
++        /* The Win9x portrait viewport is anchored at the bottom of
++         * the full page. Scale the distance from that edge. */
++        float height = st.color.h;
++        float scale = height / 2047.625f;
++
++        for (unsigned i = 0; i < n; i++) {
++            v[i].y = height - (height - v[i].y) * scale;
++        }
 +    }
      en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
      trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
                        st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
-@@ -2008,6 +2539,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -2008,6 +2559,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      }
      if (en) {
          ATITrack *target = track_acquire(s, &st.color);
@@ -1880,7 +1902,7 @@ index 8858bd9..6a5fde2 100644
          target->gen = ++t->render_seq;
          ati_glr_draw(t->r, &st, glprim, ev, en);
          t->draws++;
-@@ -2152,42 +2686,57 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+@@ -2152,42 +2706,58 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
 
  /*
   * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
@@ -1922,8 +1944,9 @@ index 8858bd9..6a5fde2 100644
 +    if (!pitch) {
 +        pitch = st.color.w;
 +    }
-+    y0 = MIN(p0 / pitch, 2048);
-+    y1 = MIN(DIV_ROUND_UP(p1, pitch), 2048);
++    unsigned limit = MAX(2048, st.color.h);
++    y0 = MIN(p0 / pitch, limit);
++    y1 = MIN(DIV_ROUND_UP(p1, pitch), limit);
      if (y1 <= y0) {
          return;
      }
@@ -1955,7 +1978,7 @@ index 8858bd9..6a5fde2 100644
  void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
  {
      ATI3DState *t = s->r3d;
-@@ -2259,7 +2808,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -2259,7 +2829,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
          break;
      case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
@@ -1972,7 +1995,7 @@ index 8858bd9..6a5fde2 100644
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
-@@ -2283,6 +2840,9 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2283,6 +2861,9 @@ const char *ati_3d_stats(ATIVGAState *s)
               " tracks_retired=%" PRIu64 " gl_presents=%" PRIu64
               " present_waits=%" PRIu64 " cpu_merges=%" PRIu64
               " trap_arms=%" PRIu64 " trap_hits=%" PRIu64 " trap_reads=%" PRIu64
@@ -1982,7 +2005,7 @@ index 8858bd9..6a5fde2 100644
               " gl=%s",
               t->draws, t->verts, t->readbacks, t->uploads, t->texuploads,
               t->texhits, t->tex_live, t->tex_evictions,
-@@ -2292,6 +2852,8 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2292,6 +2873,8 @@ const char *ati_3d_stats(ATIVGAState *s)
               t->readbacks_joined, t->vblank_waits, t->vb_fetch, t->vb_idx,
               t->gl_fills, t->retired, t->gl_presents, t->present_waits,
               t->cpu_merges, t->trap_arms, t->trap_hits, t->trap_reads,
@@ -1991,7 +2014,7 @@ index 8858bd9..6a5fde2 100644
               t->r ? "on" : "off");
      return t->stats;
  }
-@@ -2308,6 +2870,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
+@@ -2308,6 +2891,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
      if (!t) {
          return;
      }
@@ -2003,7 +2026,7 @@ index 8858bd9..6a5fde2 100644
      tex_cache_init(t);
      if (t->r) {
          ati_glr_tex_reset(t->r);
-@@ -2325,6 +2892,22 @@ void ati_3d_exit(ATIVGAState *s)
+@@ -2325,6 +2913,22 @@ void ati_3d_exit(ATIVGAState *s)
      if (t->r) {
          ati_glr_finish(t->r);
      }
@@ -2026,7 +2049,7 @@ index 8858bd9..6a5fde2 100644
  }
 
  void ati_3d_init(ATIVGAState *s)
-@@ -2339,7 +2922,10 @@ void ati_3d_init(ATIVGAState *s)
+@@ -2339,7 +2943,10 @@ void ati_3d_init(ATIVGAState *s)
          info_report("ati: 3D engine disabled (RETROBOOT_ATI_3D=off)");
          return;
      }
@@ -2285,7 +2308,7 @@ index 4779e42..d7d2f9d 100644
 
  /* loads EGL/GLES and makes a context current in the calling thread */
 diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
-index fec3a4f..24968a9 100644
+index fec3a4f..ad60d69 100644
 --- a/hw/display/ati_glr.c
 +++ b/hw/display/ati_glr.c
 @@ -12,6 +12,9 @@
@@ -2606,11 +2629,35 @@ index fec3a4f..24968a9 100644
      gl->GenVertexArrays(1, &r->vao);
      gl->BindVertexArray(r->vao);
      gl->GenBuffers(1, &r->vbo);
-@@ -700,7 +846,13 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+@@ -672,6 +818,12 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+         t = &r->targets[i];
+         if (t->used && t->mc == img->mc && t->pitch == img->pitch &&
+             t->fmt == img->fmt) {
++            /* A full upload after a mode change can reuse a shorter
++             * page at this address. Replace it before the first draw. */
++            if (create && img->h > t->h && img->h <= 2560) {
++                victim = t;
++                break;
++            }
+             t->lru = ++r->tick;
+             return t;
+         }
+@@ -689,6 +841,9 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
+     }
+     t = victim;
+     if (t->used) {
++        if (r->tracked[t->owner] == t) {
++            r->tracked[t->owner] = NULL;
++        }
+         gl->DeleteFramebuffers(1, &t->fbo);
+         gl->DeleteTextures(1, &t->tex);
+         if (t->depth_rb) {
+@@ -700,8 +855,15 @@ static GLRTarget *glr_target(ATIRenderer *r, const ATIImage *img, bool create)
      t->mc = img->mc;
      t->pitch = img->pitch;
      t->fmt = img->fmt;
 -    t->w = MIN(img->pitch / MAX(ati_fmt_bpp(img->fmt), 1), 2048);
+-    t->h = TARGET_H;
 +    t->w = MIN(img->pitch / MAX(ati_fmt_bpp(img->fmt), 1), 2560);
 +    /* Some RV100 back buffers use a 2048-pixel guest pitch in modes
 +     * up to 2560 wide. Keep their extra columns on the GPU. CPU uploads
@@ -2618,10 +2665,12 @@ index fec3a4f..24968a9 100644
 +    if (t->w == 2048 && img->pitch == 8192) {
 +        t->w = 2560;
 +    }
-     t->h = TARGET_H;
++    /* Keep ordinary targets at their existing allocation size. */
++    t->h = img->h > TARGET_H && img->h <= 2560 ? 2560 : TARGET_H;
      t->lru = ++r->tick;
      gl->GenTextures(1, &t->tex);
-@@ -786,27 +938,179 @@ static void glr_upload(ATIRenderer *r, GLRCmd *c)
+     gl->BindTexture(GL_TEXTURE_2D, t->tex);
+@@ -786,27 +948,179 @@ static void glr_upload(ATIRenderer *r, GLRCmd *c)
                        rgba);
  }
 
@@ -2804,7 +2853,7 @@ index fec3a4f..24968a9 100644
  }
 
  /*
-@@ -894,6 +1198,66 @@ static void glr_tex_reset(ATIRenderer *r)
+@@ -894,6 +1208,66 @@ static void glr_tex_reset(ATIRenderer *r)
      memset(r->texs, 0, sizeof(r->texs));
  }
 
@@ -2871,7 +2920,7 @@ index fec3a4f..24968a9 100644
  static void glr_tex(ATIRenderer *r, GLRCmd *c)
  {
      ATIGL *gl = &r->gl;
-@@ -946,14 +1310,26 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+@@ -946,14 +1320,26 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
      gl->PixelStorei(GL_UNPACK_ALIGNMENT, 1);
      for (unsigned l = 0; l < u->levels; l++) {
          unsigned w = u->level_w[l], h = u->level_h[l];
@@ -2904,7 +2953,7 @@ index fec3a4f..24968a9 100644
              }
          }
          gl->TexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA,
-@@ -1004,19 +1380,26 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
+@@ -1004,19 +1390,26 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
   * Drawing
   */
 
@@ -2936,7 +2985,7 @@ index fec3a4f..24968a9 100644
 
      if (st->scissor) {
          gl->Enable(GL_SCISSOR_TEST);
-@@ -1078,48 +1461,96 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
+@@ -1078,48 +1471,96 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
                          (((ab >> 21) & 3) << 8);
          memcpy(&tf[s * 4], st->stage[s].tfactor, 16);
          if (st->tex_enable & (1 << s)) {
@@ -3064,7 +3113,7 @@ index fec3a4f..24968a9 100644
  static void *glr_thread(void *opaque)
  {
      ATIRenderer *r = opaque;
-@@ -1129,21 +1560,40 @@ static void *glr_thread(void *opaque)
+@@ -1129,21 +1570,40 @@ static void *glr_thread(void *opaque)
      if (!r->ok) {
          return NULL;
      }
@@ -3107,7 +3156,7 @@ index fec3a4f..24968a9 100644
              break;
          case CMD_TEX:
              glr_tex(r, c);
-@@ -1156,8 +1606,10 @@ static void *glr_thread(void *opaque)
+@@ -1156,8 +1616,10 @@ static void *glr_thread(void *opaque)
              break;
          case CMD_READ_ASYNC:
              glr_read(r, c);
@@ -3120,7 +3169,7 @@ index fec3a4f..24968a9 100644
              break;
          case CMD_CLEARZ:
              glr_clearz(r, c);
-@@ -1178,7 +1630,6 @@ static void *glr_thread(void *opaque)
+@@ -1178,7 +1640,6 @@ static void *glr_thread(void *opaque)
          if (c->done) {
              qemu_event_set(c->done);
          } else {
@@ -3128,7 +3177,7 @@ index fec3a4f..24968a9 100644
              if (c->kind != CMD_READ && c->kind != CMD_READ_ASYNC) {
                  g_free(c->data);
              }
-@@ -1188,9 +1639,18 @@ static void *glr_thread(void *opaque)
+@@ -1188,9 +1649,18 @@ static void *glr_thread(void *opaque)
      return NULL;
  }
 
@@ -3148,7 +3197,7 @@ index fec3a4f..24968a9 100644
      c->next = NULL;
      if (r->tail) {
          r->tail->next = c;
-@@ -1202,6 +1662,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
+@@ -1202,6 +1672,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
      qemu_mutex_unlock(&r->lock);
  }
 
@@ -3175,7 +3224,7 @@ index fec3a4f..24968a9 100644
  /*
   * Wait for the render thread.  The vCPU calls this from MMIO with the BQL
   * held; waiting for a frame at 1920x1080 took ~10 ms, during which the main
-@@ -1257,12 +1737,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
+@@ -1257,12 +1747,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
      return h[0] ^ (h[1] * 3) ^ (h[2] * 5) ^ (h[3] * 7) ^ len;
  }
 
@@ -3192,7 +3241,7 @@ index fec3a4f..24968a9 100644
      qemu_event_init(&r->ready, false);
      qemu_thread_create(&r->thread, "ati-gl", glr_thread, r,
                         QEMU_THREAD_DETACHED);
-@@ -1282,14 +1765,48 @@ const char *ati_glr_info(ATIRenderer *r)
+@@ -1282,14 +1775,48 @@ const char *ati_glr_info(ATIRenderer *r)
  void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
                    const ATIVertex *v, unsigned nv)
  {
@@ -3249,7 +3298,7 @@ index fec3a4f..24968a9 100644
  }
 
  void ati_glr_texture(ATIRenderer *r, uint16_t slot, uint64_t key, uint32_t gen,
-@@ -1398,17 +1915,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
+@@ -1398,17 +1925,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
   * wait for the host GPU or llvmpipe at the vblank).
   */
  ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
@@ -3290,7 +3339,7 @@ index fec3a4f..24968a9 100644
      c->data = j->buf;
      c->job = j;
      glr_push(r, c);
-@@ -1422,15 +1959,40 @@ bool ati_glr_read_done(ATIReadJob *j)
+@@ -1422,15 +1969,40 @@ bool ati_glr_read_done(ATIReadJob *j)
 
  void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j)
  {

@@ -64,13 +64,20 @@ def taskbar_matches(reference, image):
 
 
 def radeon_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=False,
-                 scaled_modes=False, combined_modes=False):
+                 scaled_modes=False, combined_modes=False, only=()):
     from radeon.prepare import STANDARD, desktop_modes
     custom = desktop_modes(windows, replace_mode, display_9138=display_9138,
                            expand_modes=expand_modes, scaled_modes=scaled_modes,
                            combined_modes=combined_modes)
     sizes = dict.fromkeys((STANDARD[0], *custom, *STANDARD[1:]))
-    return [f"{w}x{h}" for w, h in sizes] + ["1024x768"]
+    modes = [f"{w}x{h}" for w, h in sizes]
+    if only:
+        if len(set(only)) != len(only) or not set(only).issubset(modes):
+            raise ValueError("Select distinct desktop sizes from the installed profile")
+        modes = [mode for mode in only if mode != "1024x768"]
+        if not modes:
+            raise ValueError("Select at least one size other than the starting desktop")
+    return modes + ["1024x768"]
 
 
 def capture(args):
@@ -80,11 +87,13 @@ def capture(args):
     expand_modes = getattr(args, "expand_modes", False)
     scaled_modes = getattr(args, "scaled_modes", False)
     combined_modes = getattr(args, "combined_modes", False)
-    if (display_9138 or expand_modes or scaled_modes or combined_modes) and not args.radeon_matrix:
+    only = getattr(args, "only", ())
+    if (display_9138 or expand_modes or scaled_modes or combined_modes or only) and not args.radeon_matrix:
         raise ValueError("Driver profile options require --radeon-matrix")
     modes = radeon_modes(args.windows, args.replace_mode,
                          display_9138=display_9138, expand_modes=expand_modes,
-                         scaled_modes=scaled_modes, combined_modes=combined_modes) if args.radeon_matrix else MODES
+                         scaled_modes=scaled_modes, combined_modes=combined_modes,
+                         only=only) if args.radeon_matrix else MODES
     session = GameSession(args)
     results = []
     with session.windows():
@@ -128,7 +137,9 @@ if __name__ == "__main__":
     parser.add_argument("--scaled-modes", action="store_true",
                         help="Check all 83 desktop sizes on the scaled 9031 or 9138 image")
     parser.add_argument("--combined-modes", action="store_true",
-                        help="Check all 97 desktop sizes on the combined 9031 or 9138 image")
+                        help="Check all 104 desktop sizes on the combined 9031 or 9138 image")
+    parser.add_argument("--only", nargs="+", metavar="WIDTHxHEIGHT",
+                        help="Check the named profile sizes in order, then restore 1024x768")
     parser.add_argument("--radeon-matrix", action="store_true",
                         help="Check the extended driver sizes and the factory bottom taskbar")
     capture(parser.parse_args())

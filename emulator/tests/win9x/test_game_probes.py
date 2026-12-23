@@ -193,7 +193,10 @@ class Quake3JoinTests(unittest.TestCase):
         cfg = quake3_joins.local_fixtures("1920x1080")["q3config.cfg"]
         self.assertIn(b"seta r_mode -1\r\nseta r_customwidth 1920\r\n"
                       b"seta r_customheight 1080\r\nseta r_customaspect 1\r\n", cfg)
-        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3840x2160", -1]:
+        tall = quake3_joins.local_fixtures("1440x2560")["q3config.cfg"]
+        self.assertIn(b"seta r_customwidth 1440\r\nseta r_customheight 2560\r\n", tall)
+        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3840x2160", -1,
+                    "1440x2561", "1608x2160"]:
             with self.assertRaises(ValueError):
                 quake3_joins.local_fixtures(bad)
 
@@ -411,11 +414,24 @@ class RadeonModesTests(unittest.TestCase):
         modes = capture_modes.radeon_modes("95", combined_modes=True)
         self.assertEqual(modes, capture_modes.radeon_modes(
             "98", display_9138=True, combined_modes=True))
-        self.assertEqual((len(set(modes)), len(modes), modes[-1]), (97, 98, "1024x768"))
+        self.assertEqual((len(set(modes)), len(modes), modes[-1]), (104, 105, "1024x768"))
         self.assertTrue(set(capture_modes.radeon_modes("95", scaled_modes=True)) < set(modes))
         self.assertTrue({"1064x666", "720x720", "2160x1350", "1440x810"} <= set(modes))
         with self.assertRaises(ValueError):
             capture_modes.radeon_modes("98", combined_modes=True)
+
+    def test_targeted_mode_switches(self):
+        sizes = ["1440x2560", "1600x2560", "1536x2048", "1440x2160", "1152x2048"]
+        self.assertIn(b"h=2560", capture_gl.ini(sizes))
+        for win in ("95", "98"):
+            flags = dict(combined_modes=True, display_9138=win == "98")
+            self.assertEqual(capture_modes.radeon_modes(win, only=sizes, **flags),
+                             sizes + ["1024x768"])
+            self.assertEqual(capture_modes.radeon_modes(win, only=["1024x768", *sizes], **flags),
+                             sizes + ["1024x768"])
+        for wrong in (["1024x768"], ["1440x2560"] * 2, ["1600x2561"]):
+            with self.assertRaises(ValueError):
+                capture_modes.radeon_modes("95", only=wrong, combined_modes=True)
 
     def test_custom_matrix(self):
         for windows in ("95", "98"):

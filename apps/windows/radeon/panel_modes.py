@@ -36,7 +36,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("panels", metavar="WIDTHxHEIGHT", nargs="+")
     parser.add_argument("--combined-modes", action="store_true",
-                        help="Plan against the 97-size profile")
+                        help="Plan against the 104-size profile")
     args = parser.parse_args()
     try:
         changes = substitutions(args.panels, combined_modes=args.combined_modes)

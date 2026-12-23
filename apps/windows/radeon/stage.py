@@ -187,7 +187,7 @@ def expand_9031(data, *, scaled_modes=False, combined_modes=False):
 def _partition_9031(data, *, scaled_modes=False, combined_modes=False):
     # Three lists share the stack frame, each with an eight-byte header.
     # Grow into the cleared restriction list first, keeping eight entries.
-    # For 97 sizes also take 14 slots from the unused large-desktop list.
+    # For 104 sizes also take 21 slots from the unused large-desktop list.
     capacity = SCALED_SLOTS if scaled_modes else 48
     if combined_modes:
         capacity = COMBINED_SLOTS
@@ -290,8 +290,7 @@ def wide_opengl_9165(data):
     """Allow the first pixel format query at a wide RV100 desktop size."""
     # Pin the PE headers and both executable sections. The 9165 ICD tests
     # both screen dimensions against one limit during format discovery.
-    # The display profile still limits height to 1920. Leave the actual
-    # texture, viewport and allocation limits alone. The matching emulator
+    # Leave texture, viewport and allocation limits alone. The emulator
     # keeps columns beyond the 2048-wide guest pitch on the host.
     layout = hashlib.sha256(data[:0x5A5000]).hexdigest()
     if len(data) != 6582272 or layout != "dfc54b01715ee36ec66d0d800d86b081baf5de4ea4639e5869acc9d545720827":
@@ -406,7 +405,7 @@ if __name__ == "__main__":
     parser.add_argument("--scaled-modes", action="store_true",
                         help="Enable 83 desktop sizes on Windows 95 or Windows 98 with --display-9138")
     parser.add_argument("--combined-modes", action="store_true",
-                        help="Enable 97 desktop sizes on Windows 95 or Windows 98 with --display-9138")
+                        help="Enable 104 desktop sizes on Windows 95 or Windows 98 with --display-9138")
     parser.add_argument("--wide-opengl", action="store_true",
                         help="Enable direct OpenGL startup above 2048 pixels on the 9031 or 9165 ICD")
     parser.add_argument("--dma", action="store_true", help="Enable first-boot DMA on a pre-DMA 98 image")

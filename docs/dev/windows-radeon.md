@@ -634,23 +634,60 @@ images for each OS, with 83 on either image. Use the
 [panel planner](../../apps/windows/radeon/README.md) to reserve the
 grids required for a particular set of monitors.
 
-### All 97 desktop sizes on one image
+### Combined desktop sizes
 
-Pass `--combined-modes` to the image builder and to the
+Use `--combined-modes` with the image builder, the
+[panel planner](../../apps/windows/radeon/README.md) and the
 `--radeon-matrix` probe. Include `--display-9138` on Windows 98 SE.
-The [panel planner](../../apps/windows/radeon/README.md) accepts the
-same profile. Nine registry values hold 86 custom timings, ten per
-value except the last six. The driver supplies two more and Windows
-supplies the nine standard sizes.
+Nine registry values hold 93 custom timings, eleven per value except
+the final five. The driver supplies two more sizes and Windows supplies
+nine. The emulator uses both 12-bit vertical timing fields and advertises
+the maximum height of 2560. On either orientation the short side of
+the desktop is limited to 1600.
 
 On Windows 95 the 9031 driver keeps the three lists in the same stack
-frame. The combined profile reserves eight restrictions, 86 custom
-entries and 26 large-desktop entries. The 9138 driver on Windows 98 SE
+frame. The combined profile reserves eight restrictions, 93 custom
+entries and 19 large-desktop entries. The 9138 driver on Windows 98 SE
 has only 80 adjacent slots. It keeps the restriction table and uses
-696 new bytes of zero-initialized memory in the NE automatic data
-segment for the custom list. Registry loading, lookup and enumeration
-share that list. Use this profile only with one emulated Radeon.
-Both builds check the code layout before making changes.
+752 bytes of zero-initialized memory in the NE automatic data segment
+for the custom list. Registry loading, lookup and enumeration share
+that list. Use this profile only with one emulated Radeon. Both builds
+check the code layout before making changes.
+
+Both guests accepted all 104 sizes in 32-bit `CDS_TEST` calls. For the
+live check on each guest we switched through the seven additions
+and back to 1024 × 768. We checked acknowledgment, two frame sizes,
+the settled taskbar, Start response and shutdown. To repeat this subset
+in order, add the following option to the matrix probe.
+
+```sh
+--only 720x1080 896x1600 1152x2048 1536x2048 1440x2160 1440x2560 1600x2560
+```
+
+#### Portrait OpenGL
+
+Use the combined profile with `--wide-opengl` for a fresh OpenGL
+process on a desktop taller than 2048 pixels. Both the 9031 and 9165
+drivers rendered a black test frame at 1440 × 2560 before the emulator
+change. The game surface had 2560 rows with a 1472-pixel stride.
+The inclusive bottom clip was 511. The vertices ranged from 512.375
+to 2560, entirely outside that clip.
+
+For a matching pair of full-size 32-bit pages, the emulator recovers
+the missing rows and scales the viewport about the bottom edge. It
+checks the pitch, origin, clip, page spacing and VRAM extent first.
+The host render target grows only for a tall image. Device checks
+exercise both flip directions, a shorter clip at the same address,
+an unrelated buffer and scanlines on both sides of 2048.
+
+On VM 301 each Windows version passed the full-frame texture check
+in a fresh process at 720 × 1080 and 1440 × 2560. Each returned to
+Start and shut down. Use `--fresh-process --sizes 720x1080 1440x2560`
+with the [OpenGL probe](#fullscreen-opengl-mode-changes). These
+results cover settled images. Physical Quake III performance in
+portrait orientation remains unmeasured.
+
+#### Earlier 97-size profile
 
 Both systems accepted all 97 desktop sizes and the five smaller game
 sizes under `CDS_TEST`. Each TCG visit switched the 32-bit desktop

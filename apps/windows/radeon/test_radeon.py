@@ -115,14 +115,17 @@ class RadeonTest(unittest.TestCase):
             prepare.registry("0001", "98", scaled_modes=True)
 
     def test_combined_profile(self):
-        panels = ["3200x2000", "3440x1440", "2160x2160"]
+        panels = ["3200x2000", "3440x1440", "2160x2160", "1152x2048", "1536x2048",
+                  "1440x2160", "1440x2560", "1600x2560", "1800x3200"]
         self.assertEqual(panel_modes.substitutions(panels, combined_modes=True), [])
         for win in ("95", "98"):
             profile = dict(combined_modes=True, display_9138=win == "98")
             modes = prepare.driver_modes(win, (), **profile)
             self.assertEqual(modes, prepare.MODES + prepare.SCALED_MODES + prepare.EXTRA_GRIDS)
-            self.assertEqual(len(set(modes + prepare.STANDARD)), 97)
+            self.assertEqual(len(set(modes + prepare.STANDARD)), 104)
             reg = prepare.registry("0001", win, **profile)
+            self.assertIn(b'"DALOPTION_MaxResBCD"=hex:25,60,25,60', reg)
+            self.assertIn((1360, 2400), prepare.desktop_modes(win, ["720x720=1360x2400"], **profile))
             blocks = [line for line in reg.splitlines() if line.startswith(b'"DALNonStandardModesBCD')]
             self.assertEqual(len(blocks), 18)
             self.assertEqual(blocks[:9], blocks[9:])
@@ -131,7 +134,7 @@ class RadeonTest(unittest.TestCase):
                 key, values = block.split(b"=hex:")
                 self.assertEqual(key, f'"DALNonStandardModesBCD{i}"'.encode())
                 data = bytes.fromhex(values.replace(b",", b"").decode())
-                self.assertEqual(len(data), 80 if i < 9 else 48)
+                self.assertEqual(len(data), 88 if i < 9 else 40)
                 entries.extend(struct.iter_unpack(">HHI", data))
             self.assertEqual(entries, [(int(str(w), 16), int(str(h), 16), 0x60)
                                        for w, h in modes if (w, h) not in prepare.NATIVE_LIMITED])
@@ -191,7 +194,7 @@ class RadeonTest(unittest.TestCase):
         for invalid in (table[:-55], table + table, table.replace(b"\x20\x03", b"\0\0")):
             with self.assertRaises(ValueError):
                 prepare.add_modes(invalid, "95")
-        for size in ((1366, 768), (320, 200), (2560, 1800), (1440, 2560)):
+        for size in ((1366, 768), (320, 200), (2560, 1800), (1440, 2561), (1608, 2560)):
             with self.assertRaises(ValueError):
                 prepare.timing(*size, 0)
         with self.assertRaises(ValueError):
@@ -313,12 +316,12 @@ class RadeonTest(unittest.TestCase):
         struct.pack_into("<H", original, 0x3E2F0, 320)
         combined = stage._partition_9031(bytes(original), combined_modes=True)
         self.assertEqual(len(combined), len(original))
-        for pos, slots in zip((*limits, 0x3E2F0), (8, 8, 86, 86, 26)):
+        for pos, slots in zip((*limits, 0x3E2F0), (8, 8, 93, 93, 19)):
             self.assertEqual(struct.unpack_from("<H", combined, pos)[0], slots * 8)
         for i, off in enumerate(offsets):
             self.assertEqual(struct.unpack_from("<h", combined, start + 4 * i)[0], off + 256)
         for i, off in enumerate(custom):
-            self.assertEqual(struct.unpack_from("<h", combined, extra + 4 * i)[0], off - 112)
+            self.assertEqual(struct.unpack_from("<h", combined, extra + 4 * i)[0], off - 168)
         for pos in (0x3E2F0, extra):
             wrong = original.copy()
             wrong[pos] ^= 1
@@ -379,8 +382,8 @@ class RadeonTest(unittest.TestCase):
             stage.expand_9138(original, combined_modes=True)
         result = stage._combined_9138(original)
         self.assertEqual(len(result), len(original))
-        self.assertEqual((result[0x489A3], result[0x489C2]), (40, 86))
-        self.assertEqual(struct.unpack_from("<H", result, last+6)[0], 0xE104 + 8 + 86 * 8)
+        self.assertEqual((result[0x489A3], result[0x489C2]), (40, 93))
+        self.assertEqual(struct.unpack_from("<H", result, last+6)[0], 0xE104 + 8 + 93 * 8)
         self.assertEqual(result[0x5E406:], original[0x5E406:])
         for pos in positions:
             self.assertEqual(struct.unpack_from("<H", result, pos)[0], 0xE104)

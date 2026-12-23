@@ -46,7 +46,7 @@ def guest(args, trace=True):
              "-L", str(args.support), "-bios", str(args.support / "bios-256k.bin")]
     if args.rom:
         q.cmd += ["-vga", "none,retrace=precise", "-device", "ati-vga,id=rv,model=rv100,vgamem_mb=64,"
-                  f"xres=2560,yres=1600,xmax=2560,ymax=1920,addr=2,romfile={filename(args.rom)}"]
+                  f"xres=2560,yres=1600,xmax=2560,ymax=2560,addr=2,romfile={filename(args.rom)}"]
         if trace:
             q.cmd += ["-trace", "ati_cp_packet3", "-trace", "ati_3d_draw"]
     else:

@@ -49,9 +49,12 @@ EXTRA_GRIDS = (
     (1064, 666), (848, 640), (1080, 675), (2160, 1350), (720, 720),
     (1080, 1080), (2048, 1024), (1024, 512), (1536, 960), (1520, 960),
     (1360, 720), (1280, 832), (1344, 756), (1440, 810),
+    # Rotated panels and their smaller integer grids.
+    (720, 1080), (896, 1600), (1152, 2048), (1536, 2048),
+    (1440, 2160), (1440, 2560), (1600, 2560),
 )
 SCALED_SLOTS = 72
-COMBINED_SLOTS = 86
+COMBINED_SLOTS = SCALED_SLOTS + len(EXTRA_GRIDS)
 
 
 # Unmodified 9031 and 9138 lists accept forty custom entries. The driver
@@ -95,7 +98,7 @@ def desktop_modes(windows, replace_mode=(), *, display_9138=False, expand_modes=
             raise ValueError(f"Unavailable timing slot {x}x{y}")
         if new in original or new in modes or new in STANDARD:
             raise ValueError(f"Already included {w}x{h}")
-        if h > 1920 or (w > 1600 if h > w else h > 1600):
+        if h > 1920 and not combined_modes:
             raise ValueError(f"Outside the desktop limits {w}x{h}")
         timing(w, h, PROFILES[windows][1])
         modes[modes.index(old)] = new
@@ -111,8 +114,10 @@ def timing(width, height, flags):
     # Short horizontal blanking keeps 2560x1600 below the CRT clock limit.
     total_x = width + 80
     total_y = height + max(24, (height * 29 + 999) // 1000)
-    if (width % 8 or width < 640 or height < 480 or width > 2560 or
-            width * height > 2560 * 1600 or total_y > 2048):
+    # RV100 stores a 12-bit vertical total. The Win9x desktop has the
+    # same 2560 by 1600 limit in both orientations.
+    if (width % 8 or width < 640 or height < 480 or
+            max(width, height) > 2560 or min(width, height) > 1600 or total_y > 4096):
         raise ValueError(f"Invalid RV100 timing {width}x{height}")
     clock = (total_x * total_y * 60 + 5000) // 10000
     return TIMING.pack(total_x, width, width + 8, 32, total_y, height,
@@ -207,7 +212,7 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
             lines.extend(['"DALOPTION_MinResBCD"=hex:03,20,02,00',
                           '"DALRULE_ALLOWLOWRESAT60FORDDCCRT"=hex:01,00,00,00'])
         # Both registry readers stop after the ninth numbered value.
-        per_key = 10 if combined_modes else 8
+        per_key = 11 if combined_modes else 8
         for i in range(0, len(dal), per_key):
             values = b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060") for w, h in dal[i:i+per_key])
             lines.append(f'"DALNonStandardModesBCD{i//per_key+1}"=hex:{values.hex(",")}')
@@ -217,7 +222,7 @@ def registry(adapter, windows, replace_mode=(), *, display_9138=False, expand_mo
             '"DALRULE_DONOTUSEEDIDMAXPIXCLK"=hex:01,00,00,00',
             '"DALRULE_DISPLAYSRESTRICTMODES"=hex:00,00,00,00',
             '"DALRULE_ENUMDISPLAYSRESTRICTMODES"=hex:00,00,00,00',
-            '"DALOPTION_MaxResBCD"=hex:25,60,19,20',
+            '"DALOPTION_MaxResBCD"=hex:25,60,' + ('25,60' if combined_modes else '19,20'),
             '"DALRULE_BANDWIDTHMODEENUM"=hex:00,00,00,00', "",
         ])
     for depth in (8, 16, 32):

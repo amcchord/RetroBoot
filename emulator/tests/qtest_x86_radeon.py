@@ -82,6 +82,24 @@ def check_pll(qemu, support):
             card.close()
 
 
+def check_portrait_scanline(qemu, support):
+    """Both vertical fields must retain bit 11 at the start of blanking."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100', accel='qtest')
+        try:
+            card.init_card()
+            # At the initial timer phase the current scanline is exactly
+            # the visible height. A truncated total would wrap it early.
+            for height, total in ((1920, 1976), (2048, 2108), (2560, 2635)):
+                timing = ((height - 1) << 16) | (total - 1)
+                card.reg(0x208, timing)
+                assert card.rreg(0x208) == timing
+                line = card.rreg(0x210) >> 16
+                assert line == height, (height, total, line)
+        finally:
+            card.close()
+
+
 def check_vga_handoff(card, model):
     # A Win9x VDD can switch back to VGA with port writes alone. A clock
     # change outside reset or with the extended DAC active is insufficient.
@@ -733,6 +751,52 @@ def store_program(directory, address, value):
     return str(path)
 
 
+def check_portrait_pages(qemu, support, height):
+    """Recover the wrapped bottom edge only on a matched portrait page."""
+    width, pitch = 720, 768
+    size = pitch * 4 * height
+    front = 0x400000
+    back = front + size
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        try:
+            card.init_card()
+            card.reg(0x208, ((height - 1) << 16) | (height + 64))
+            card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x54, 0)
+            card.reg(0x1c48, (1 << 16) | pitch)
+            color = 0xff339922
+            card.set_tex_argb(0, color)
+            # A quad covers the upper half. The driver anchors its clipped
+            # viewport to the bottom edge, including on the reverse flip.
+            top, mid = height - 2047.625, height - 2047.625 * .5
+            quad = [(0., top, .5, .5), (64., top, .5, .5), (64., mid, .5, .5),
+                    (0., top, .5, .5), (64., mid, .5, .5), (0., mid, .5, .5)]
+            edge = (height - 1) & 0x7ff
+            # First allocate the same address with a smaller clip. It must
+            # grow on a later full draw. A third, unrelated page stays short.
+            for scanout, addr, clip, full in ((front, back + size, edge, False),
+                                               (front, back, edge - 1, False),
+                                               (front, back, edge, True),
+                                               (back, front, edge, True)):
+                card.reg(0x224, scanout)
+                card.reg(0x1c44, (clip << 16) | (width - 1))
+                card.reg(0xb04, addr)
+                card.reg(0xb08, addr + size - 1)
+                card.reg(0xb0c, pitch // 4)
+                card.reg(0x1c40, addr)
+                card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(0)]) +
+                             card.pkt3_draw_immd(1 << 7, 4, quad))
+                card.rreg(0x0e40)
+                for y in (0, height // 2 - 1, height // 2, height - 1):
+                    want = color if full and y < height // 2 else 0
+                    got = card.rword(card.BAR0 + addr + (y * pitch + 1) * 4)
+                    assert got == want, (height, hex(addr), clip, y, hex(got), hex(want))
+        finally:
+            card.close()
+
+
 def check_wide_pages(qemu, support, width):
     """9031 swaps two full-stride surfaces and wraps its right clip edge."""
     pitch = (width + 63) & ~63
@@ -1117,6 +1181,9 @@ if __name__ == '__main__':
                         help='require the selected readback path for large wide surfaces')
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
+    check_portrait_scanline(args.qemu, args.support)
+    for height in (2160, 2560):
+        check_portrait_pages(args.qemu, args.support, height)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
     for width in (2160, 2256, 2560):
