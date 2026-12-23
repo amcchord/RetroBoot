@@ -4858,7 +4858,7 @@ static void on_touch(void *data, const struct rb_input_dev *d, enum rb_touch_kin
     if (kind == RB_TOUCH_DOWN && p->gesture.ndown == 0) {
         o = touch_output_for(p, d);
         p->touch_conn = o->conn_id;
-        rb_gesture_configure(&p->gesture, p->touch_gestures, touch_slop(p, o));
+        rb_gesture_configure(&p->gesture, p->touch_gestures, touch_slop(p, o), d->vendor, d->product);
     } else {
         o = output_by_conn(p, p->touch_conn);
     }

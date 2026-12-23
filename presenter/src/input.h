@@ -11,6 +11,7 @@
 /* A touchscreen or tablet (pen) device (touch.h, 4.8). */
 struct rb_input_dev {
     uintptr_t identity; /* opaque libinput device, valid until removal */
+    unsigned vendor, product;
     char name[64];
     char output[32];   /* udev RETROBOOT_OUTPUT, else WL_OUTPUT: the connector it belongs to ("" = automatic) */
     bool touch;        /* a touchscreen (multitouch) */

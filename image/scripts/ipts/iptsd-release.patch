@@ -26,19 +26,26 @@
 +				}
 --- a/src/core/generic/application.hpp
 +++ b/src/core/generic/application.hpp
-@@ -119,0 +120,2 @@
-+	virtual int touch_timeout() { return -1; }
+@@ -96,0 +97,6 @@
++		// On the 15-inch SL3 the first heatmap can precede its dimensions.
++		// Seed only the known geometry, using the device's own metadata.
++		if (info.vendor == 0x045e && info.product == 0x0984 && info.is_touchscreen() &&
++		    info.meta && info.meta->rows == 52 && info.meta->columns == 78)
++			m_parser.seed_dimensions(*info.meta);
 +
+@@ -118,0 +125,2 @@
++
++	virtual int touch_timeout() { return -1; }
 --- a/src/apps/daemon/daemon.hpp
 +++ b/src/apps/daemon/daemon.hpp
 @@ -9,0 +10 @@
 +#include <common/chrono.hpp>
-@@ -23,0 +25,2 @@
+@@ -23,0 +25,4 @@
 +	chrono::steady_clock::time_point last_scan {};
++	std::optional<Vector2<f64>> sl3_origin {};
++	bool sl3_pending_lift = false;
 +
-@@ -42,0 +46,20 @@
-+	}
-+
+@@ -44,0 +50,22 @@
 +	// The 0984 controller can stop sending heatmaps with a contact
 +	// still down. It scans at ~90 Hz during a hold, including when
 +	// stationary. Expire only a missing scan stream on this controller.
@@ -49,13 +56,140 @@
 +			return -1;
 +
 +		const auto elapsed = chrono::steady_clock::now() - last_scan;
-+		if (elapsed < 120ms)
-+			return 120 - static_cast<int>(chrono::duration_cast<chrono::milliseconds>(elapsed).count());
++		const auto limit = sl3_pending_lift ? 20ms : 120ms;
++		if (elapsed < limit)
++			return static_cast<int>(limit.count()) - static_cast<int>(chrono::duration_cast<chrono::milliseconds>(elapsed).count());
 +
++		sl3_pending_lift = false;
 +		m_finder.reset();
 +		m_contacts.clear();
 +		m_touch->update(m_contacts);
 +		spdlog::debug("Released stale IPTS contact");
 +		return -1;
-@@ -67,0 +91 @@
++	}
++
+@@ -57,0 +85,90 @@
++	// The SL3 alternates between heatmaps and firmware-computed contacts.
++	// In a short report the last record before the trailer is type 0x12.
++	// Only the observed single-finger and explicit lift layouts are known.
++	void on_data(const gsl::span<u8> data) override
++	{
++		core::Application::on_data(data);
++		if (m_info.vendor != 0x045e || m_info.product != 0x0984 ||
++		    !m_info.is_touchscreen() || !m_touch || data.size() != 212 || data[0] != 8)
++			return;
++
++		Reader r(data);
++		r.skip(3);
++		const auto outer = r.read<ipts::protocol::hid::Frame>();
++		const auto inner = r.read<ipts::protocol::hid::Frame>();
++		using Type = ipts::protocol::hid::FrameType;
++		if (outer.type != Type::Hid || inner.type != Type::Reports ||
++		    outer.size < 14 || outer.size > data.size() - 3 || inner.size != outer.size - 7)
++			return;
++
++		// Optional telemetry shifts the contact record. Walk only the
++		// declared frame. Padding often still contains an old position.
++		Reader fields = r.sub(inner.size - 7);
++		using Frame = ipts::protocol::report::Frame;
++		bool geometry = false;
++		while (fields.size() >= sizeof(Frame)) {
++			const auto h = fields.read<Frame>();
++			if (h.size > fields.size())
++				return;
++			Reader body = fields.sub(h.size);
++			if (h.type == ipts::protocol::report::Type::HeatmapDimensions &&
++			    h.size == sizeof(ipts::protocol::heatmap::Dimensions)) {
++				const auto d = body.read<ipts::protocol::heatmap::Dimensions>();
++				geometry = d.rows == 52 && d.columns == 78 &&
++				           d.x_min == 0 && d.x_max == 77 && d.y_min == 0 && d.y_max == 51;
++			}
++			if (static_cast<u8>(h.type) != 0x12)
++				continue;
++			if (!geometry || h.flags != 8 || h.size < 4 || fields.size() != 8)
++				return;
++			const auto trailer = fields.read<Frame>();
++			if (static_cast<u8>(trailer.type) != 0xff || trailer.size != 4)
++				return;
++			const auto count = body.read<u32>();
++			if (count > 1 || body.size() != 20 * count)
++				return;
++			this->compact_touch(body, count);
++			return;
++		}
++	}
++
++	void compact_touch(Reader &r, u32 count)
++	{
++		contacts::Contact<f64> c;
++		if (count == 1) {
++			const auto x = static_cast<f64>(r.read<float>());
++			const auto y = static_cast<f64>(r.read<float>());
++			const auto left = r.read<u8>();
++			const auto top = r.read<u8>();
++			const auto right = r.read<u8>();
++			const auto bottom = r.read<u8>();
++			r.skip(8);
++			if (!(x >= 0 && x <= 77 && y >= 0 && y <= 51) ||
++			    right < left || right > 77 || bottom < top || bottom > 51)
++				return;
++			c.mean.x() = m_config.invert_x ? 1 - x / 77.0 : x / 77.0;
++			c.mean.y() = m_config.invert_y ? 1 - y / 51.0 : y / 51.0;
++			c.size.x() = (right - left + 1) / std::hypot(77.0, 51.0);
++			c.size.y() = (bottom - top + 1) / std::hypot(77.0, 51.0);
++			c.normalized = true;
++			c.index = 0;
++		}
++
++		// A short lift can bounce back to the same contact for one
++		// 10 ms scan. Confirm on the next frame, bounded by the poll timer.
++		if (count == 0 && m_touch->active() && !sl3_pending_lift) {
++			sl3_pending_lift = true;
++			last_scan = chrono::steady_clock::now();
++			return;
++		}
++
++		// A fresh heatmap must not be matched against an old gesture.
++		// Both paths use slot zero for a single finger. Do not lift on a
++		// change of format. Use the normal stylus and timeout handling.
++		m_finder.reset();
++		m_contacts.clear();
++		if (count)
++			m_contacts.push_back(c);
++		this->on_touch(m_contacts);
++	}
++
+@@ -67,0 +185,22 @@
++		sl3_pending_lift = false;
 +		last_scan = chrono::steady_clock::now();
++		if (m_info.vendor == 0x045e && m_info.product == 0x0984 && m_info.is_touchscreen()) {
++			// The contact center can move by a sensor cell as a finger
++			// settles or as the format changes. Keep the original point
++			// until travel exceeds 1.5 cells, then follow every movement.
++			if (contacts.size() != 1 || !contacts.front().valid.value_or(true) ||
++			    !contacts.front().stable.value_or(true)) {
++				sl3_origin.reset();
++			} else if (!m_touch->active()) {
++				sl3_origin = contacts.front().mean;
++			} else if (sl3_origin) {
++				const auto delta = contacts.front().mean - *sl3_origin;
++				if (std::hypot(delta.x() * 77, delta.y() * 51) < 1.5) {
++					auto held = contacts;
++					held.front().mean = *sl3_origin;
++					m_touch->update(held);
++					return;
++				}
++				sl3_origin.reset();
++			}
++		}
+--- a/src/ipts/parser.hpp
++++ b/src/ipts/parser.hpp
+@@ -53,0 +54,8 @@
++	// Subsequent stream dimensions replace this initial value normally.
++	void seed_dimensions(const Metadata &meta)
++	{
++		m_dim.rows = meta.rows;
++		m_dim.columns = meta.columns;
++		m_dim.z_max = 255;
++	}
++
