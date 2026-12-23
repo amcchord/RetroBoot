@@ -740,6 +740,12 @@ device test draws the right quarter of the first and second pages
 at 2160, 2256 and 2560 pixels. It checks both edges, the next pixel
 and an unrelated target.
 
+We repeated the full set with this emulator and the combined profile
+on each OS. All 102 fresh launches on Windows 95 and all 102 on
+Windows 98 SE passed the renderer and settled pixel checks. Seven
+samples on 95 and four on 98 SE needed a retry during the switch.
+These are TCG tests with software rendering on the host.
+
 ### Ring and game checks
 
 Run `emulator/tests/qtest_x86_radeon.py` to check the ring across

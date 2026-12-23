@@ -82,6 +82,27 @@ class Quake3JoinTests(unittest.TestCase):
         self.assertEqual(files["rbdelay.cfg"].count(b"exec pause.cfg"), 26)
         self.assertEqual(files["rbdelay.cfg"].count(b"addbot "), 3)
 
+    def test_join_times(self):
+        server = (" 0:00 InitGame: test\n  0:00 ClientBegin: 0\n"
+                  "  0:27 ClientBegin: 1\n  0:55 ClientBegin: 2\n  1:22 ClientBegin: 3\n")
+        events = [{"phase": "start", "mode": "q3dm7", "us": 1000},
+                  {"phase": "key", "key": 64, "down": 1, "us": 20_000_000},
+                  {"phase": "key", "key": 64, "down": 0, "us": 20_100_000},
+                  {"phase": "key", "key": 65, "down": 1, "us": 56_000_000},
+                  {"phase": "key", "key": 66, "down": 1, "us": 91_800_000},
+                  {"phase": "end", "mode": "q3dm7", "us": 108_000_000}]
+        compare = quake3_joins.join_times
+        self.assertEqual(compare(["q3dm7"], server, events), [("q3dm7", 71.8, 55)])
+        for broken in (events[:-1], events[:3] + events[4:], events[:2] + events[1:],
+                       events[:4] + [dict(events[4], us=50_000_000)] + events[5:]):
+            with self.assertRaises(ValueError):
+                compare(["q3dm7"], server, broken)
+        with self.assertRaises(ValueError):
+            compare(["q3dm1"], server, events)
+        for bad in ("1:88", "0:12", ""):
+            with self.assertRaises(ValueError):
+                compare(["q3dm7"], server.replace("1:22", bad), events)
+
     def test_local_join_scripts(self):
         files = quake3_joins.local_fixtures(10)
         self.assertEqual(set(files), {"q3config.cfg", "rbtest.cfg"})

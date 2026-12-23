@@ -567,6 +567,17 @@ the intentional disconnect between maps after the last join. Review
 the map list and [display trace](#count-visible-changes-during-play)
 separately.
 
+Add `--play-events "$DIR/phases.jsonl"` to `--check-local` to compare
+the time between the first and third commands with the time between
+their arrivals in the server log. Record one JSON object per line.
+Use monotonic host microseconds in `us`. Set `phase` to `start` and
+`end` with the map name in `mode` around each play interval. Between
+them record `phase` as `key`, the Linux key code in `key` and 1 for
+press or 0 for release in `down`. Press F6, F7 and F8 once each in
+order (codes 64, 65 and 66). Space the commands well apart because
+the server logs only whole seconds. This comparison includes any
+difference in join delays. Measure frame cadence independently.
+
 For a control, use another fresh copy. Add `--on-demand` to both
 commands and copy all three generated files. This replaces
 `rb3load.cfg` only on that copy, retaining setup waits and removing
@@ -884,11 +895,11 @@ arrival on q3tourney2. The display samples alone cannot identify a
 scoreboard. Keep the full interval, including the hold.
 
 Compare game time with host time as well. The first and third join
-commands were about 71.8 seconds apart. The server logged 58 and 55
-seconds between those arrivals on the X1 with the change, and 71 and
-72 seconds on the SER9. The server's clock reports whole seconds and
-includes any difference in join delays. Test timing separately before
-claiming real-time gameplay on the X1.
+commands were about 71.8 seconds apart. Between those arrivals on
+q3dm7 and q3tourney2 the X1 server logged 43 and 37 seconds before
+the change and 58 and 55 seconds after. On the SER9 the same intervals
+went from 59 and 59 seconds to 71 and 72. Test guest timing separately
+before claiming real-time gameplay on the X1.
 
 ## Physical test setup
 

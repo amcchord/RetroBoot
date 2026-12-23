@@ -4,6 +4,7 @@
 The log establishes game conditions. Measure cadence separately at display flips.
 """
 import argparse
+import json
 from pathlib import Path
 import re
 import sys
@@ -199,12 +200,53 @@ def verify_local(log, server, r_mode, *, on_demand=False, single_map=None, requi
     return names
 
 
+def join_times(names, server, phases):
+    """Compare F6 to F8 on the host with bot 1 to bot 3 on the game clock."""
+    intervals = []
+    active = None
+    last = -1
+    for event in phases:
+        if event["phase"] not in ("start", "key", "end"):
+            continue
+        stamp = event["us"]
+        if not isinstance(stamp, int) or stamp < last:
+            raise ValueError("Expected monotonic host times in microseconds")
+        last = stamp
+        if event["phase"] == "start":
+            if active is not None:
+                raise ValueError("Overlapping play intervals")
+            active = event["mode"]
+            keys = []
+        elif event["phase"] == "end":
+            if active is None or active != event["mode"]:
+                raise ValueError("Unmatched play interval")
+            if [code for code, _ in keys] != [64, 65, 66] or not keys[0][1] < keys[1][1] < keys[2][1]:
+                raise ValueError("Expected separate F6, F7 and F8 presses during play")
+            intervals.append((active, (keys[2][1] - keys[0][1]) / 1e6))
+            active = None
+        elif active is not None and event["down"] and event["key"] in (64, 65, 66):
+            keys.append((event["key"], stamp))
+    rounds = server.split("InitGame: ")[1:]
+    if active is not None or [name for name, _ in intervals] != names or len(rounds) != len(names):
+        raise ValueError("Play intervals must match the verified maps in order")
+    result = []
+    for (name, seconds), events in zip(intervals, rounds):
+        arrivals = re.findall(r"^ *([0-9]+):([0-5][0-9]) +ClientBegin: ([123])\s*$", events, re.M)
+        times = [int(m) * 60 + int(s) for m, s, _ in arrivals]
+        if [bot for _, _, bot in arrivals] != ["1", "2", "3"] or times != sorted(times):
+            raise ValueError("Expected three ordered server join timestamps")
+        result.append((name, seconds, times[2] - times[0]))
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare", type=Path, metavar="NEW_DIRECTORY")
     action.add_argument("--prepare-local", type=Path, metavar="NEW_DIRECTORY")
     action.add_argument("--check-local", type=Path, nargs=2, metavar=("CONSOLE_LOG", "SERVER_LOG"))
+    parser.add_argument("--play-events", type=Path, metavar="JSONL",
+                        help="Compare timed F6 through F8 input with the server clock on each map")
     parser.add_argument("--single-map", metavar="MAP",
                         help="Check a fresh single-map Local Play run instead of map transitions")
     parser.add_argument("--require-direct", action="store_true",
@@ -218,6 +260,8 @@ if __name__ == "__main__":
     mode.add_argument("--custom-size", metavar="WIDTHxHEIGHT", dest="r_mode",
                       help="request a custom fullscreen mode for Local Play")
     args = parser.parse_args()
+    if args.play_events and not args.check_local:
+        parser.error("--play-events requires --check-local")
     if args.single_map is not None and not args.check_local:
         parser.error("--single-map requires --check-local")
     if args.require_direct and not args.check_local:
@@ -239,9 +283,14 @@ if __name__ == "__main__":
             (folder / name).write_bytes(data)
     elif args.check_local:
         console, server = (p.read_text(encoding="latin1") for p in args.check_local)
-        print("Local roster and model checks passed for", ", ".join(
-            verify_local(console, server, args.r_mode, on_demand=args.on_demand,
-                         single_map=args.single_map, require_direct=args.require_direct)))
+        names = verify_local(console, server, args.r_mode, on_demand=args.on_demand,
+                             single_map=args.single_map, require_direct=args.require_direct)
+        print("Local roster and model checks passed for", ", ".join(names))
+        if args.play_events:
+            with args.play_events.open() as file:
+                intervals = join_times(names, server, map(json.loads, file))
+            for name, host, guest in intervals:
+                print(f"{name} input interval {host:.3f} s, server arrivals {guest} s apart")
     else:
         for path, mode in zip(args.check, ("6a", "6b")):
             verify(path.read_text(encoding="latin1"), mode, args.r_mode)
