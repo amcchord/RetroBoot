@@ -513,6 +513,34 @@ def check_indexed(card):
     assert card.read(addr, 128) == expected
 
 
+def check_double_scan(qemu, support):
+    """Win98 programs 400x300 as 600 scan lines and a padded pitch."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        shot = Path(path) / 'double.ppm'
+        try:
+            card.init_card()
+            card.reg(0x200, (49 << 16) | 65)
+            card.reg(0x208, (599 << 16) | 624)
+            card.reg(0x22c, 448 // 8)
+            card.reg(0x224, card.FB_MC)
+            card.reg(0x54, 0)
+            base = card.BAR0 + card.FB_MC
+            card.word(base + 299 * 448 * 4, 0xff883311)
+            card.word(base + 599 * 448 * 4, 0xffaabbcc)
+            mode = card.rreg(0x50) & ~1
+            for flags, height, last in ((0, 600, 0xaabbcc), (1, 300, 0x883311),
+                                        (0, 600, 0xaabbcc)):
+                card.reg(0x50, mode | flags)
+                card.qmp.cmd('screendump', filename=str(shot))
+                magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
+                assert (magic, size, depth) == (b'P6', f'400 {height}'.encode(), b'255'), size
+                row = 3 * 400 * (height - 1)
+                assert int.from_bytes(rgb[row:row + 3], 'big') == last
+        finally:
+            card.close()
+
+
 def check_pc_flips(qemu, support, width=64, height=64):
     """Alternate two targets, then check a CPU edit after a full refresh."""
     with TemporaryDirectory() as path:
@@ -628,6 +656,7 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     args = parser.parse_args()
     check_pll(args.qemu, args.support)
+    check_double_scan(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support)
     check_pc_flips(args.qemu, args.support, 1600, 1200)
     for variant in ('rv100', 'r100'):
