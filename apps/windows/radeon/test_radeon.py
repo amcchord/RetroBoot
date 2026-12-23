@@ -391,6 +391,31 @@ class RadeonTest(unittest.TestCase):
         self.assertNotIn(b"cg_forceModel 1", both[shortcut])
         self.assertNotIn(b"r_mode", both[shortcut])
 
+    def test_wide_local_play(self):
+        listing = b"pak0.pk3\n"
+        wide = (2560, 1600)
+        files = stage.quake3_files(listing, local_play=True, wide=wide)
+        shortcut = files[stage.GAMES + "/Quake III Local Play (Radeon).lnk"]
+        self.assertIn(b"+set r_mode 6 +exec rb3wide.cfg", shortcut)
+        self.assertIn(stage.WIDE_ARGS.encode("ascii"), shortcut)
+        script = files[stage.DEMO + "rb3wide.cfg"].splitlines()
+        self.assertEqual(script, [b"exec rb3local.cfg"] + [b"wait"] * 20 +
+                         [b"set r_customwidth 2560", b"set r_customheight 1600",
+                          b"set r_customaspect 1", b"set r_mode -1", b"vid_restart"])
+        self.assertLess(stage.local_play_files(listing).items(), files.items())
+        with self.assertRaises(ValueError):
+            stage.local_play_files(listing + b"RB3WIDE.CFG\n", wide)
+        for size in [(2048, 1152), (2257, 1504), (2560, 1920)]:
+            with self.assertRaises(ValueError):
+                stage.local_play_files(listing, size)
+        here = Path(__file__)
+        with self.assertRaisesRegex(ValueError, "requires --local-play"):
+            stage.stage(here, "", "", here, "98", "0001", here.with_suffix(".img"),
+                        quake3=True, local_wide="2560x1600")
+        with self.assertRaisesRegex(ValueError, "expanded 9138"):
+            stage.stage(here, "", "", here, "98", "0001", here.with_suffix(".img"),
+                        quake3=True, local_play=True, local_wide="2560x1600")
+
     def test_local_play_needs_new_files_and_quake3(self):
         for name in (b"rb3prefs.cfg", b"RB3LOCAL.CFG", b"Rb3Load.cfg"):
             with self.assertRaises(ValueError):

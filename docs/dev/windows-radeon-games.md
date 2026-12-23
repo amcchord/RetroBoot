@@ -560,6 +560,80 @@ demo archive. Doubling RAM to 256 MiB left that count unchanged.
 This evidence covers the demo's local roster. Other assets, team play,
 network opponents and other games need their own measurements.
 
+### Widescreen Local Play
+
+Use `--custom-size 1920x1080` or `--custom-size 2048x1152` in place of
+`--r-mode 10` in **both** Local Play commands above. This selects mode
+−1, sets the width, height and square pixel aspect, and checks the
+fullscreen dimensions reported by the game at startup and on each map.
+
+We used the scaled Windows 98 SE image, the Local Play shortcut, audio,
+movement, firing, turns and three keyed joins per map on the same
+1080p displays. Each sample covers about 41.88 seconds of normal game
+time after loading. The 1920 run used the earlier emulator. The 2048
+run used an earlier version of the wider back-buffer fix. The two
+runs used different resolutions and cannot isolate the effect of the fix.
+
+| Guest size | Map | X1 changes / flips | X1 longest gap | SER9 changes / flips | SER9 longest gap |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1920 × 1080 | q3dm7 | 2515 / 2515 | 16.67 ms | 2512 / 2513 | 33.33 ms |
+| 1920 × 1080 | q3tourney2 | 2467 / 2515 | 376.37 ms | 2512 / 2513 | 29.54 ms |
+| 1920 × 1080 | q3dm1 | 2515 / 2515 | 16.67 ms | 2513 / 2513 | 16.68 ms |
+| 2048 × 1152 | q3dm7 | 2515 / 2515 | 16.67 ms | 2511 / 2513 | 38.64 ms |
+| 2048 × 1152 | q3tourney2 | 2515 / 2515 | 16.67 ms | 2512 / 2513 | 33.33 ms |
+| 2048 × 1152 | q3dm1 | 2515 / 2515 | 16.67 ms | 2502 / 2513 | 166.66 ms |
+
+Neither display skipped a refresh. All 64 repeated pixel samples had
+new guest updates. The logs record player deaths on the
+maps with the longest holds. We did not record images for every repeat,
+so their causes remain uncertain. Some one-second intervals had fewer
+than 60 visible changes.
+
+#### Starting above 2048 pixels wide
+
+Direct launches at 2560 × 1440 and 2560 × 1600 failed pixel format
+selection. For a fresh expanded 9138 image use
+`--quake3 --local-play --local-wide 2560x1600` in the image builder.
+Choose a size present in that profile. The shortcut starts at mode 6
+even when the saved setting is −1. It runs the local setup, yields
+20 times for renderer initialization, sets the requested custom
+dimensions and restarts video before the first map.
+
+Use `--custom-size 2560x1600` on both test commands. The checker allows
+one initial 1024 × 768 context for `rb3wide.cfg`, followed by the
+requested size in the menu and every match. Check both logs. The
+menu alone can produce high frame counts.
+
+Before the frame copy optimizations, q3dm7, q3tourney2 and q3dm1 each
+produced 2,154 changed frames on 2,154 physical flips on the SER9 in
+35.9 seconds at 2560 × 1600.
+The longest gap was 16.68 ms. The X1 initially showed 48.27 and 47.35
+changes per second on the first two maps, with 422 and 456 skipped
+refreshes. Its third map had an incomplete display trace. These runs
+used a 1920 × 1080 output, so the presenter scaled the guest image.
+
+After optimizing copies and checking guest writes under KVM, we
+repeated the same input and bot joins on 1080p displays. The guest
+rendered at 2560 × 1600 in 32-bit color. The table includes the
+first movement key and about 35.9 seconds of play on each map.
+
+| Map | X1 changes / flips | X1 skips | X1 longest gap | SER9 changes / flips | SER9 skips | SER9 longest gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| q3dm7 | 2,155 / 2,156 | 0 | 22.44 ms | 2,153 / 2,153 | 0 | 16.68 ms |
+| q3tourney2 | 2,155 / 2,156 | 0 | 23.06 ms | 2,152 / 2,154 | 0 | 35.53 ms |
+| q3dm1 | 2,156 / 2,156 | 0 | 16.67 ms | 2,154 / 2,154 | 0 | 16.68 ms |
+
+Guest updates ranged from 80.32 to 85.36 per second on the X1 and
+124.85 to 124.94 on the SER9. Visible changes averaged 60.028 and
+59.972 per second respectively. Some one-second windows had
+fewer than 60 changes.
+
+The X1 sampler stopped during q3dm1 when a sample exceeded its 1 ms
+limit. The X1 q3dm1 row uses a separate fresh boot. For a single
+match add `--single-map q3dm1` to `--check-local`. This verifies that
+exact match. Omit the option to require at least two maps and check
+the transitions.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,

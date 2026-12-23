@@ -90,6 +90,8 @@ On a separate unexpanded 9138 disk we tested these six substitutions together. E
 
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 1920 in portrait. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 
+On Windows 98 SE, [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) passed map and input checks at 1920 × 1080 and 2048 × 1152. For widths above 2048, add `--local-wide 2560x1600` to `--quake3 --local-play` with the expanded or scaled 9138 profile. The selected timing must be installed. This option reserves `rb3wide.cfg` and starts Local Play at 1024 × 768 before switching to the requested mode on every launch. The regular and Bot Match shortcuts keep their existing settings. Test [OpenGL startup and mode changes](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes) separately from the 32-bit desktop.
+
 The probe checks the resize serial, two visible screen captures, the settled Start button position, a return to 1024 × 768, Start menu response and shutdown. Use `MODEINFO.EXE` separately for GDI enumeration. Windows 95 and 98 SE may accept a timing through ChangeDisplaySettings even if EnumDisplaySettings omits it. Check physical frame cadence using the [game procedure](../../../docs/dev/windows-radeon.md#extended-desktop-and-game-tests).
 
 Windows 98 SE can hang when a fullscreen DOS program exits. Keep the standard VGA configuration on machines that need reliable DOS switching.

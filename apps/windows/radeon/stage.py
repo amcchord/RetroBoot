@@ -32,6 +32,8 @@ BOT_ARGS = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
 # loopback so cycling player appearances is separate from online play.
 LOCAL_ARGS = ("+set r_glDriver opengl32 +set com_introplayed 1 "
               "+set net_ip 127.0.0.1 +exec rb3local.cfg")
+WIDE_ARGS = ("+set r_glDriver opengl32 +set com_introplayed 1 "
+             "+set net_ip 127.0.0.1 +set r_mode 6 +exec rb3wide.cfg")
 APPEARANCES = ("grunt", "grunt/stripe", "major", "major/daemia", "visor", "sarge")
 
 
@@ -92,17 +94,29 @@ def local_play_scripts():
     }
 
 
-def local_play_files(listing):
-    return demo_configs(listing, local_play_scripts())
+def local_play_files(listing, wide=None):
+    scripts = local_play_scripts()
+    if wide is not None:
+        w, h = wide
+        if not (2048 < w <= 2560 and w % 8 == 0 and 480 <= h <= 1600):
+            raise ValueError("Expected a wide Radeon desktop mode")
+        # The Win98 ICD needs its first context at a supported preset.
+        # R_Init runs after startup commands. Yield before switching and
+        # force preset 6 on every launch, even with a saved r_mode of -1.
+        scripts["rb3wide.cfg"] = (["exec rb3local.cfg"] + ["wait"] * 20 +
+                                  [f"set r_customwidth {w}", f"set r_customheight {h}",
+                                   "set r_customaspect 1", "set r_mode -1", "vid_restart"])
+    return demo_configs(listing, scripts)
 
 
-def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False):
+def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False,
+                 wide=None):
     files = {GAMES + "/Quake III Arena Demo (Radeon).lnk":
              link(GAME, GAMES, arguments=quake3_args(single_model))}
     if local_play:
-        files.update(local_play_files(listing))
+        files.update(local_play_files(listing, wide))
         files[GAMES + "/Quake III Local Play (Radeon).lnk"] = link(
-            GAME, GAMES, arguments=LOCAL_ARGS)
+            GAME, GAMES, arguments=WIDE_ARGS if wide is not None else LOCAL_ARGS)
     if bot_match:
         files.update(bot_match_files(listing))
         files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
@@ -230,7 +244,7 @@ def _partition_modes(data, *, scaled_modes=False):
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
-          scaled_modes=False):
+          scaled_modes=False, local_wide=None):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -239,9 +253,16 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         raise ValueError("--bot-match requires --quake3")
     if local_play and not quake3:
         raise ValueError("--local-play requires --quake3")
+    if local_wide is not None and not local_play:
+        raise ValueError("--local-wide requires --local-play")
     display = display_files(windows, display_9138, display_sha256)
     profile = dict(display_9138=bool(display), expand_modes=expand_modes, scaled_modes=scaled_modes)
     modes = driver_modes(windows, replace_mode, **profile)
+    wide = None
+    if local_wide is not None:
+        wide = next(((w, h) for w, h in modes if w > 2048 and f"{w}x{h}" == local_wide), None)
+        if not wide or not display or not (expand_modes or scaled_modes):
+            raise ValueError("Use an installed mode wider than 2048 with the expanded 9138 profile")
     reg = registry(adapter, windows, replace_mode, **profile)
     if (expand_modes or scaled_modes) and display:
         display[DRIVER] = expand_9138(display[DRIVER], scaled_modes=scaled_modes)
@@ -276,7 +297,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             fat("mdir", "::" + GAME)
             listing = fat("mdir", "-b", "::" + DEMO) if bot_match or local_play else b""
             files.update(quake3_files(listing, single_model=single_model,
-                                      bot_match=bot_match, local_play=local_play))
+                                      bot_match=bot_match, local_play=local_play, wide=wide))
         for name, data in files.items():
             replace = name in display or name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
@@ -306,6 +327,8 @@ if __name__ == "__main__":
                         help="Use the same player model to reduce pauses when opponents join")
     parser.add_argument("--local-play", action="store_true",
                         help="Add a local Quake III menu shortcut that preloads players on each map")
+    parser.add_argument("--local-wide", metavar="WIDTHxHEIGHT",
+                        help="Start Local Play at 1024x768 and switch to a mode wider than 2048")
     parser.add_argument("--bot-match", action="store_true",
                         help="Add a local Quake III match that preloads distinct player models")
     mode_option(parser)

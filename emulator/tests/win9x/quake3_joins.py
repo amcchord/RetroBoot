@@ -36,14 +36,29 @@ def fixtures():
             for name, lines in scripts.items()}
 
 
-def local_fixtures(r_mode, *, on_demand=False):
-    """For a fresh disposable installation with the Local Play shortcut."""
-    if r_mode not in range(len(QUAKE3_MODES)):
+def fullscreen(mode):
+    """Return the game mode number and requested dimensions."""
+    if isinstance(mode, str):
+        if re.fullmatch(r"[1-9][0-9]{2,3}x[1-9][0-9]{2,3}", mode):
+            w, h = map(int, mode.split("x"))
+            if w % 8 == 0 and 320 <= w <= 2560 and 200 <= h <= 1920:
+                return -1, w, h
+        raise ValueError("Expected an aligned custom size such as 1920x1080")
+    if mode not in range(len(QUAKE3_MODES)):
         raise ValueError("Unknown Quake III preset")
+    return mode, *QUAKE3_MODES[mode]
+
+
+def local_fixtures(mode, *, on_demand=False):
+    """For a fresh disposable installation with the Local Play shortcut."""
+    r_mode, width, height = fullscreen(mode)
     settings = [f"seta r_mode {r_mode}", "seta model sarge/krusade", "seta s_volume 0.5",
                 "seta cg_forceModel 0", "seta cg_deferPlayers 0", "seta g_log rbmatch.log",
                 "seta logfile 1", "seta g_gametype 0", "seta bot_minplayers 0",
                 "seta fraglimit 50", "seta timelimit 10"]
+    if r_mode == -1:
+        settings[1:1] = [f"seta r_customwidth {width}", f"seta r_customheight {height}",
+                         "seta r_customaspect 1"]
     # Engine waits also delay input commands, including turning and firing.
     # Trigger each arrival with a key while the game is accepting movement.
     commands = ["echo RB_END", "model", "modellist", "cg_forceModel", "cg_deferPlayers",
@@ -59,10 +74,8 @@ def local_fixtures(r_mode, *, on_demand=False):
             for name, lines in scripts.items()}
 
 
-def check_graphics(log, r_mode):
-    if r_mode not in range(len(QUAKE3_MODES)):
-        raise ValueError("Unknown Quake III preset")
-    width, height = QUAKE3_MODES[r_mode]
+def check_graphics(log, mode):
+    r_mode, width, height = fullscreen(mode)
     if re.search(r"overflow|couldn't exec|unknown command|failed to load|^ERROR", log, re.I | re.M):
         raise ValueError("Game reported a load or script error")
     lines = [line.strip() for line in log.splitlines()]
@@ -112,15 +125,31 @@ def verify(log, mode, r_mode=6):
         "Writing rb3prefs.cfg.", "execing rb3prefs.cfg"])
 
 
-def verify_local(log, server, r_mode, *, on_demand=False):
+def verify_local(log, server, r_mode, *, on_demand=False, single_map=None):
     """Pair each local map with its server log. Reject carried or missing bots."""
     matches = re.split(r"^Server: ", log, flags=re.M)
     rounds = server.split("InitGame: ")[1:]
-    if len(rounds) < 2 or len(matches) != len(rounds) + 1:
+    if len(matches) != len(rounds) + 1:
+        raise ValueError("Console and server map counts differ")
+    if single_map is not None:
+        if len(rounds) != 1 or matches[1].partition("\n")[0].strip() != single_map:
+            raise ValueError("Expected exactly one match on the selected map")
+    elif len(rounds) < 2:
         raise ValueError("Expected matching logs from at least two maps")
     if log.count("execing rb3local.cfg") != 1 or "execing rb3local.cfg" not in matches[0]:
         raise ValueError("Expected a single Local Play launch")
-    check_graphics(matches[0], r_mode)
+    startup = matches[0]
+    if "execing rb3wide.cfg" in startup:
+        # Only the wide launcher may initialize a different mode first.
+        # The menu and every match must then use the requested dimensions.
+        init = startup.split("----- R_Init -----")
+        if (fullscreen(r_mode)[1] <= 2048 or len(init) != 3 or
+                log.count("execing rb3wide.cfg") != 1 or
+                "execing rb3wide.cfg" not in init[0] or "execing rb3local.cfg" not in init[0]):
+            raise ValueError("Unexpected wide launcher initialization")
+        check_graphics(init[0] + init[1], 6)
+        startup = init[2]
+    check_graphics(startup, r_mode)
     names = []
     for number, (game, events) in enumerate(zip(matches[1:], rounds), 1):
         name = game.partition("\n")[0].strip()
@@ -174,14 +203,28 @@ if __name__ == "__main__":
     action.add_argument("--prepare", type=Path, metavar="NEW_DIRECTORY")
     action.add_argument("--prepare-local", type=Path, metavar="NEW_DIRECTORY")
     action.add_argument("--check-local", type=Path, nargs=2, metavar=("CONSOLE_LOG", "SERVER_LOG"))
+    parser.add_argument("--single-map", metavar="MAP",
+                        help="Check a fresh single-map Local Play run instead of map transitions")
     action.add_argument("--check", type=Path, nargs=2, metavar=("ON_DEMAND_LOG", "PRELOAD_LOG"))
     parser.add_argument("--on-demand", action="store_true",
                         help="Use a disposable Local Play control without model preloading")
-    parser.add_argument("--r-mode", type=int, default=6, choices=range(len(QUAKE3_MODES)),
-                        help="fullscreen preset for local fixtures and log checks (default 6)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--r-mode", type=int, default=6, choices=range(len(QUAKE3_MODES)),
+                      help="fullscreen preset for local fixtures and log checks (default 6)")
+    mode.add_argument("--custom-size", metavar="WIDTHxHEIGHT", dest="r_mode",
+                      help="request a custom fullscreen mode for Local Play")
     args = parser.parse_args()
+    if args.single_map is not None and not args.check_local:
+        parser.error("--single-map requires --check-local")
     if args.on_demand and not (args.prepare_local or args.check_local):
         parser.error("--on-demand requires --prepare-local or --check-local")
+    if isinstance(args.r_mode, str):
+        if not (args.prepare_local or args.check_local):
+            parser.error("--custom-size requires --prepare-local or --check-local")
+        try:
+            fullscreen(args.r_mode)
+        except ValueError as error:
+            parser.error(str(error))
     if args.prepare or args.prepare_local:
         folder = args.prepare or args.prepare_local
         files = fixtures() if args.prepare else local_fixtures(args.r_mode, on_demand=args.on_demand)
@@ -191,7 +234,8 @@ if __name__ == "__main__":
     elif args.check_local:
         console, server = (p.read_text(encoding="latin1") for p in args.check_local)
         print("Local roster and model checks passed for", ", ".join(
-            verify_local(console, server, args.r_mode, on_demand=args.on_demand)))
+            verify_local(console, server, args.r_mode, on_demand=args.on_demand,
+                         single_map=args.single_map)))
     else:
         for path, mode in zip(args.check, ("6a", "6b")):
             verify(path.read_text(encoding="latin1"), mode, args.r_mode)

@@ -10,6 +10,7 @@ from PIL import Image
 
 import capture_dos
 import capture_game
+import capture_gl
 import capture_modes
 import capture_low
 import capture_vga
@@ -54,6 +55,14 @@ class Quake3JoinTests(unittest.TestCase):
         self.assertFalse(any(line.startswith(b"set model ") for line in control))
         self.assertEqual(control[-1], b'set activeAction "exec rb3load.cfg"')
 
+    def test_custom_fullscreen_settings(self):
+        cfg = quake3_joins.local_fixtures("1920x1080")["q3config.cfg"]
+        self.assertIn(b"seta r_mode -1\r\nseta r_customwidth 1920\r\n"
+                      b"seta r_customheight 1080\r\nseta r_customaspect 1\r\n", cfg)
+        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3840x2160", -1]:
+            with self.assertRaises(ValueError):
+                quake3_joins.local_fixtures(bad)
+
     def test_local_map_changes(self):
         graphics = ("GL_RENDERER: RADEON 7000 DDR x86\nMODE: 10, 2048 x 1536 fullscreen\n"
                     "PIXELFORMAT: color(32-bits)\n")
@@ -77,6 +86,31 @@ class Quake3JoinTests(unittest.TestCase):
                          for m in ("q3dm7", "q3dm1"))
         verify = quake3_joins.verify_local
         self.assertEqual(verify(log, events, 10), ["q3dm7", "q3dm1"])
+        wide = log.replace("10, 2048 x 1536", "-1, 1920 x 1080")
+        self.assertEqual(verify(wide, events, "1920x1080"), ["q3dm7", "q3dm1"])
+        init = "----- R_Init -----\n"
+        warm = ("execing rb3wide.cfg\nexecing rb3local.cfg\n" + init +
+                graphics.replace("10, 2048 x 1536", "6, 1024 x 768") + init +
+                log.replace("execing rb3local.cfg\n", "").replace("10, 2048 x 1536", "-1, 2560 x 1600"))
+        self.assertEqual(verify(warm, events, "2560x1600"), ["q3dm7", "q3dm1"])
+        first = warm.partition("ERROR: Disconnected")[0]
+        first_events = events.rpartition("InitGame: ")[0]
+        self.assertEqual(verify(first, first_events, "2560x1600", single_map="q3dm7"), ["q3dm7"])
+        with self.assertRaises(ValueError):
+            verify(first, first_events, "2560x1600")
+        for console, server, name in [(first, first_events, "q3dm1"), (warm, events, "q3dm7"),
+                                      (first.replace("RB_TURN", ""), first_events, "q3dm7"),
+                                      (first, first_events.replace("q3dm7", "q3dm1"), "q3dm7")]:
+            with self.assertRaises(ValueError):
+                verify(console, server, "2560x1600", single_map=name)
+        for wrong in [warm.replace("1024", "640"), warm.replace("2560", "2048", 1),
+                      warm.replace("execing rb3wide.cfg", ""), warm.replace(init, init * 2, 1)]:
+            with self.assertRaises(ValueError):
+                verify(wrong, events, "2560x1600")
+        for wrong in [wide.replace("1920", "1024", 1), wide.replace("fullscreen", "windowed", 1),
+                      wide.replace("MODE: -1", "MODE: 6", 1)]:
+            with self.assertRaises(ValueError):
+                verify(wrong, events, "1920x1080")
         cold_log = log.replace("\n".join(meshes), "\n".join(meshes[:3]))
         cold_events = events.replace(changes, changes.splitlines(keepends=True)[0] * 2)
         self.assertEqual(verify(cold_log, cold_events, 10, on_demand=True), ["q3dm7", "q3dm1"])
@@ -146,6 +180,34 @@ Daemia^7 entered the game
 
 
 class RadeonModesTests(unittest.TestCase):
+    def test_fullscreen_gl(self):
+        size = "2560x1440"
+        self.assertEqual(capture_gl.ini([size]), b"[1]\r\nw=2560\r\nh=1440\r\n")
+        for invalid in [[], [size, size], ["319x200"], ["320x200\n"], ["1920x2160"]]:
+            with self.assertRaises(ValueError):
+                capture_gl.ini(invalid)
+        log = ("begin glmodes\nrequest 2560x1440\nrenderer 2560x1440 RADEON 7000 DDR x86\n"
+               "shown 2560x1440\nend glmodes\n")
+        capture_gl.verify(log, [size], {size: True})
+        for bad, checks in [(log, {}), (log, {size: False}), (log.replace("RADEON", "GDI"), {size: True}),
+                            (log.replace("shown", "reject"), {size: True}), ("", {size: True})]:
+            with self.assertRaises(ValueError):
+                capture_gl.verify(bad, [size], checks)
+
+    def test_gl_checks_the_entire_width(self):
+        for h in (720, 721):
+            image = Image.new("RGB", (2560, h))
+            for i, c in enumerate(capture_gl.COLORS):
+                x = 1280 * (i % 2)
+                y = h // 2 if i >= 2 else 0
+                image.paste(c, (x, y, x + 1280, h if i >= 2 else h // 2))
+            self.assertTrue(capture_gl.complete_frame(image, f"2560x{h}"))
+            image.putpixel((2559, h - 1), (0, 0, 0))
+            self.assertFalse(capture_gl.complete_frame(image, f"2560x{h}"))
+            image.paste(image.crop((0, 0, 512, h)), (2048, 0))
+            self.assertTrue(capture_low.quadrants(image, f"2560x{h}x32"))
+            self.assertFalse(capture_gl.complete_frame(image, f"2560x{h}"))
+
     def test_live_gdi_pixels(self):
         self.assertEqual(len(set(capture_low.EXPECTED)), 18)
         self.assertIn("640x400x32", capture_low.EXPECTED)

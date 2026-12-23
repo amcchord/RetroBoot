@@ -18,3 +18,4 @@ build_probe READY ready.c
 build_probe MODEINFO modeinfo.c
 build_probe DDMODES ddmodes.c
 build_probe GDILIVE gdilive.c
+build_probe GLMODES glmodes.c

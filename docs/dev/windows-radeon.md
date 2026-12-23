@@ -613,9 +613,58 @@ images for each OS, with 83 on either image. Use the
 [panel planner](../../apps/windows/radeon/README.md) to reserve the
 grids required for a particular set of monitors.
 
+### Fullscreen OpenGL mode changes
+
+Build the [Win9x probes](../../emulator/tests/win9x/build-probes.sh)
+with `OUT` set to a private absolute directory. Generate the list in
+the same order you intend to test.
+
+```sh
+probe=emulator/tests/win9x/capture_gl.py
+sizes="1024x768 2160x1440 2256x1504 2560x720 2560x1080 2560x1440 2560x1600"
+python3 "$probe" --prepare "$OUT/RBGL.INI" --sizes $sizes
+```
+
+Copy `GLMODES.EXE` and `RBGL.INI` to the root of C on a disposable
+Windows 98 SE scaled-mode disk with the READY startup probe. Start at
+1024 × 768 in 32-bit color. Run the host check with Pillow installed.
+
+```sh
+python3 "$probe" --windows 98 --disk "$DISK" --rom "$ROM" \
+  --qemu "$QEMU" --support "$SUPPORT" --output "$NEW_DIR" --sizes $sizes
+```
+
+The probe creates a fresh double-buffered context for each size in one
+process. It rejects software formats. The host checks the renderer,
+all pixels of four textured quadrants, desktop restoration, Start and
+shutdown. Inspect `dbg`, `pixels.json` and the full-size frames.
+
+On the scaled Windows 98 SE image, 77 of 83 sizes passed before the
+RV100 correction. The six sizes wider than 2048 in the example had
+wrapped or missing pixels. The driver submitted a 2048-column viewport
+and back-buffer pitch even when the visible rows were wider. The
+driver can place textures directly after the compact rows. Keep that
+allocation intact. The emulator extends the host render target, adjusts
+the clip and vertex positions and presents to the actual scanout pitch.
+The sequential check passed 83 of 83, including padded rows. The initial
+comparison used solid colors. The texture check also passed all 83.
+Ten first samples failed during the switch and passed on resampling.
+This measures the settled image after each change.
+
+Repeat with the largest size first in a new process to test startup.
+Starting at 2560 × 1600 failed to obtain an accelerated format. The
+sequential test covers mode changes in one process. Use the
+[wide Quake III launcher](windows-radeon-games.md#starting-above-2048-pixels-wide)
+for a new game session. Test Direct3D separately.
+
+### Ring and game checks
+
 Run `emulator/tests/qtest_x86_radeon.py` to check the ring across
 wraparound, incomplete submissions, two PIO queues and a repeated
-base write. Test the guest as well. Start a Quake III bot match at
+base write. With `--kvm-flips`, an x86 CPU also writes a pixel at the
+right edge of a wide display during a copy. The test checks that the
+write survives completion and the next presentation replaces it.
+Test the guest as well. Start a Quake III bot match at
 1024 × 768, quit to the desktop, open Start, then run the game again
 at 320 × 240 and 2048 × 1536 without rebooting. Check the actual
 framebuffer each time. Keep the emulator, driver profile and CPU
