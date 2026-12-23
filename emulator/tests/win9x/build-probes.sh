@@ -17,3 +17,4 @@ build_probe RB3D stress3d.c
 build_probe READY ready.c
 build_probe MODEINFO modeinfo.c
 build_probe DDMODES ddmodes.c
+build_probe GDILIVE gdilive.c

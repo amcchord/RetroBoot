@@ -11,6 +11,7 @@ from PIL import Image
 import capture_dos
 import capture_game
 import capture_modes
+import capture_low
 import capture_vga
 import check_boards
 import quake3_joins
@@ -74,6 +75,19 @@ Daemia^7 entered the game
 
 
 class RadeonModesTests(unittest.TestCase):
+    def test_live_gdi_pixels(self):
+        self.assertEqual(len(set(capture_low.EXPECTED)), 15)
+        frame = Image.new("RGB", (320, 200))
+        frame.paste("red", (0, 0, 160, 100))
+        frame.paste("lime", (160, 0, 320, 100))
+        frame.paste("blue", (0, 100, 160, 200))
+        frame.paste("white", (160, 100, 320, 200))
+        self.assertTrue(capture_low.quadrants(frame, "320x200x32"))
+        self.assertFalse(capture_low.quadrants(frame, "320x240x32"))
+        self.assertFalse(capture_low.quadrants(frame.resize((640, 400)), "320x200x32"))
+        frame.paste("red", (0, 100, 160, 200))
+        self.assertFalse(capture_low.quadrants(frame, "320x200x32"))
+
     def test_matrix(self):
         modes = capture_modes.radeon_modes("98")
         self.assertEqual(len(set(capture_modes.radeon_modes("95"))), 51)

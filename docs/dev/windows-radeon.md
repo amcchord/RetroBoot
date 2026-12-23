@@ -540,6 +540,32 @@ screen capture. Require ten exact matches, `mismatches 0`, `end` and a
 responsive desktop after the test. If the log stops at `create`, inspect
 the guest for a Ddhelp fault before attributing a failure to a size.
 
+For live GDI verification, use `build-probes.sh` to build `GDILIVE.EXE`.
+Copy it to the root of a private Windows disk with READY installed and
+a 1024 × 768, 32-bit desktop. Run the capture with the same private
+QEMU and firmware setup as above.
+
+```sh
+python3 emulator/tests/win9x/capture_low.py --windows 98 --rom "$ROM" \
+  --qemu "$qemu" --support "$SUPPORT" --disk "$ATI_DISK" \
+  --output "$PRIVATE/live-modes"
+```
+
+The guest switches into all five sizes at 8, 16 and 32 bits. Each time
+it checks the desktop size and depth and draws a red, green, blue and
+white test pattern. The host checks the active framebuffer dimensions
+and one RGB sample in each quadrant. Require 15 matches in order, a
+return to 1024 × 768, a responsive Start menu and a clean shutdown.
+
+We tested two more private Windows 98 SE driver combinations from
+[Phil's Computer Lab](https://www.philscomputerlab.com/radeon-9x-drivers.html).
+On disposable snapshots, the 9109 and 9138 files with added low-mode
+registry entries passed all 15 GDI switches. In the first DirectDraw
+runs without the entries, Ddhelp faulted at the 640 × 480 switch
+after rejecting smaller sizes. These were file substitutions on an
+existing ATI installation. Test a complete driver installation separately
+before drawing conclusions about the packages.
+
 ## Integration priorities
 
 1. Keep VGA for existing guests. A new dual-card image needs a driver
