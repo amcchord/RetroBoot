@@ -738,7 +738,8 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
     with TemporaryDirectory() as path:
         front = 0x400000
         pitch = (width + 63) & ~63
-        allocated = 512 if kvm else 64
+        # Exercise the large pixel buffer with software GL as well as KVM.
+        allocated = 512 if kvm or (width == 2560 and unused_rows == 7) else 64
         assert 0 <= unused_rows < 8
         height = allocated - unused_rows
         back = front + pitch * allocated * 4
@@ -801,9 +802,17 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
                 card.set_tex_argb(index, value)
                 card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(index)]) +
                              card.pkt3_draw_immd(1 << 7, 4, tri))
-                card.reg(0x1434, 0)
-                card.reg(0x1438, 0)
-                card.reg(0x143c, (height << 16) | width)
+                if index == 3 and pitch == width:
+                    # The same submission copies the third frame, then
+                    # repaints its source. A batch over 384 vertices
+                    # forces a draw before the synchronization below.
+                    card.exec_ib(card.pkt0(0x1434, [0, 0, (height << 16) | width]) +
+                                 card.pkt0(0x1c5c, [card.tex_mc(1)]) +
+                                 card.pkt3_draw_immd(1 << 7, 4, tri * 129))
+                else:
+                    card.reg(0x1434, 0)
+                    card.reg(0x1438, 0)
+                    card.reg(0x143c, (height << 16) | width)
                 if index == 1 and width == pitch:
                     # Paused guest. No next swap or virtual vblank will
                     # publish this frame. Only the display poll can.
@@ -840,6 +849,9 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
                 assert stats['direct_presents'] == expected_direct, card.stats_raw()
                 actual = card.rword(right)
                 assert actual == value, (kvm, width, index, hex(actual), hex(value))
+                if index == 3 and pitch == width:
+                    card.rreg(0x0e40)
+                    assert card.rword(card.BAR0 + back + 8192 + 4 * 2047) == 0xff33cc77
                 assert card.rword(row + 4 * (width // 2 - 1)) == 0
                 if width < pitch:
                     assert card.rword(row + 4 * width) == guard
@@ -867,6 +879,14 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0):
             assert card.rword(row + 4) == guard and card.rword(row + 8) == guard
             assert card.rword(row + 12) == 0
             assert card.rword(right) == edit
+            persistent = stats['persistent_reads']
+            overlap = stats['overlapped_reads']
+            assert 0 <= overlap <= persistent <= stats['direct_presents'], card.stats_raw()
+            if pitch * height * 4 < 1024 * 1024:
+                assert persistent == 0, card.stats_raw()
+            if width == pitch:
+                print(f'RV100 {width}x{height} persistent reads {persistent}, '
+                      f'overlapped draws on {overlap}')
         finally:
             card.close()
 

@@ -732,6 +732,33 @@ both builds, up from 81 on the earlier build. The SER9 stayed near
 drawing. The matches do not establish a separate speed gain from
 polling or uninterrupted 60 FPS.
 
+#### Persistent readback at 2560 × 1600
+
+The next build allowed the renderer to process more draws while
+waiting for the previous read. We repeated the same three matches
+with sound and the prepared local roster. Each measurement includes
+the first movement through the last input, about 35.9 seconds.
+
+| PC | Map | Guest updates/s | Changed / flips | Missed refreshes | Longest change gap |
+| --- | --- | ---: | ---: | ---: | ---: |
+| X1 | q3dm7 | 85.81 | 2,154 / 2,155 | 1 | 33.32 ms |
+| X1 | q3tourney2 | 87.40 | 2,155 / 2,155 | 1 | 33.30 ms |
+| X1 | q3dm1 | 84.53 | 2,156 / 2,156 | 0 | 16.67 ms |
+| SER9 | q3dm7 | 124.88 | 2,096 / 2,154 | 0 | 966.63 ms |
+| SER9 | q3tourney2 | 124.88 | 2,153 / 2,153 | 0 | 16.68 ms |
+| SER9 | q3dm1 | 124.91 | 2,154 / 2,154 | 0 | 16.68 ms |
+
+The X1 issued a later draw before the fence signaled on 2,482 reads.
+It averaged 85.91 guest updates/s, compared with 85.32 previously.
+The SER9 had no such draws and stayed at 124.89. Neither set of
+matches establishes a visible gain. Both late X1 frames arrived
+too late to finish scaling and submission by the next refresh.
+
+The SER9 repeated one sample at the start and 57 in a row about
+33 seconds into q3dm7. The game continued to send frames. A player
+death appears in the server log near that time, but the next capture
+did not match the repeated image. All repeats count in the table.
+
 ## Physical test setup
 
 On December 17, 2026 we tested a ThinkPad X1 Carbon (Core i5-8350U,
