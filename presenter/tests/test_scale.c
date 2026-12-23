@@ -766,6 +766,9 @@ int main(void)
     check_fit_pixels(47, 29, 121, 81);
     /* Two partly overlapping 8-pixel windows, including the right edge. */
     check_fit_pixels(144, 108, 160, 120);
+    check_fit_pixels(180, 135, 256, 192); /* 2048 x 1536 to a 1080-line panel */
+    check_fit_pixels(112, 84, 224, 168);  /* two adjacent eight-pixel windows */
+    check_fit_pixels(111, 83, 224, 168);  /* intervals that need gathers */
     /* Exercise every skip position, partial groups and padded edges. */
     for (int extra = 1; extra <= 20; extra++)
         check_fit_pixels(127, 99, 127 + extra, 90);
