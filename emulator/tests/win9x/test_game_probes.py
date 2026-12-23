@@ -15,10 +15,58 @@ import capture_modes
 import capture_low
 import capture_vga
 import check_boards
+import quake3_compare
 import quake3_joins
 import capture_library as library
 from capture_graphics import guest as graphics_guest
 from game_session import GameSession
+
+
+class Quake3CompareTests(unittest.TestCase):
+    server = (r"InitGame: \mapname\q3dm7\g_gametype\0\timelimit\10\fraglimit\50" + "\n" +
+              r"ClientUserinfoChanged: 0 n\UnnamedPlayer\model\sarge/krusade" + "\n" +
+              r"ClientUserinfoChanged: 1 n\Daemia\model\major/daemia\skill\3" + "\n" +
+              r"ClientUserinfoChanged: 2 n\Visor\model\visor\skill\3" + "\n" +
+              r"ClientUserinfoChanged: 3 n\Major\model\major\skill\3" + "\n" +
+              "".join(f"ClientBegin: {n}\n" for n in range(4)) + "ShutdownGame:\n")
+
+    def log(self, card, stencil):
+        return "\n".join([
+            "execing rbplay.cfg", "Server: q3dm7",
+            "GL_RENDERER: " + quake3_compare.DRIVERS[card][1],
+            f"PIXELFORMAT: color(16-bits) Z(16-bit) stencil({stencil}-bits)",
+            "MODE: 3, 640 x 480 fullscreen hz:N/A",
+            "texturemode: GL_LINEAR_MIPMAP_NEAREST", "picmip: 1", "texture bits: 16",
+            *(f"{name}^7 entered the game" for name in ("Daemia", "Major", "Visor", "UnnamedPlayer")),
+        ])
+
+    def test_same_fixture_except_driver(self):
+        left = quake3_compare.fixtures("radeon")
+        right = quake3_compare.fixtures("voodoo2")
+        self.assertIn(b"seta timedemo 0\r\n", left["q3config.cfg"])
+        self.assertIn(b"map q3dm7\r\n", left["rbplay.cfg"])
+        self.assertIn(b"r_glDriver opengl32 ", left["rbq3.bat"])
+        self.assertIn(b"r_glDriver 3dfxvgl ", right["rbq3.bat"])
+        left["rbq3.bat"] = left["rbq3.bat"].replace(b"opengl32", b"3dfxvgl")
+        self.assertEqual(left, right)
+
+    def test_report_actual_stencil(self):
+        for card, stencil in (("radeon", 0), ("voodoo2", 8)):
+            fmt = quake3_compare.verify(card, self.log(card, stencil), self.server)
+            self.assertIn(f"stencil({stencil}-bits)", fmt)
+
+    def test_reject_fallback_and_unmatched_settings(self):
+        log = self.log("radeon", 0)
+        for bad in (log + "\nGL_RENDERER: Software", log.replace("16-bits", "32-bits"),
+                    log.replace("640 x 480", "800 x 600"), log.replace("texture bits: 16", "texture bits: 0"),
+                    log.replace("Daemia", "Stripe")):
+            with self.assertRaises(ValueError):
+                quake3_compare.verify("radeon", bad, self.server)
+        for bad in (self.server.replace("q3dm7", "q3dm1"),
+                    self.server.replace(r"skill\3", r"skill\1"),
+                    self.server.replace("sarge/krusade", "visor")):
+            with self.assertRaises(ValueError):
+                quake3_compare.verify("radeon", log, bad)
 
 
 class Quake3JoinTests(unittest.TestCase):

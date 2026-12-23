@@ -100,6 +100,70 @@ The 9165 probe initialized but rejected 320 × 200 and 320 × 240 at both
 16 and 32 bits. Test DirectDraw separately from GDI and OpenGL. The
 image builder keeps the existing driver profiles.
 
+### Compare Radeon with Voodoo2 on the same Windows image
+
+Use fresh copies of one private Windows 98 SE disk with both cards.
+Use the same emulator, RAM, audio, power policy and presenter on each
+visit. The [comparison tool](../../emulator/tests/win9x/quake3_compare.py)
+creates a new directory per card under an existing private `$OUT`.
+
+```sh
+probe=emulator/tests/win9x/quake3_compare.py
+python3 "$probe" voodoo2 --prepare "$OUT/voodoo2"
+python3 "$probe" radeon --prepare "$OUT/radeon"
+```
+
+On each disposable disk, put the two generated CFG files in
+`C:\Q3ADEMO\DEMOQ3` and the batch file in `C:\`. Start Windows and
+run `C:\RBQ3.BAT`. The batch files differ only in the requested GL
+library. The game loads q3dm7 with Daemia, Visor and Major at skill 3,
+a 125 FPS cap, fullscreen 640 × 480, 16-bit color, depth and textures.
+It uses ordinary game time and sound.
+
+Let the match start. For about a minute, alternate the turn direction
+every six seconds. Each cycle starts with forward movement, then a
+turn and firing. Three seconds in, release forward and tap jump.
+Stop firing at five seconds. Release the turn just before changing
+direction. After quitting and shutting down, copy `qconsole.log` and
+`rbpair.log` from DEMOQ3 into each test directory. Check both logs.
+
+```sh
+for card in voodoo2 radeon
+do
+    python3 "$probe" "$card" --check "$OUT/$card/qconsole.log" "$OUT/$card/rbpair.log"
+done
+```
+
+Verify the selected card's counters advance in that same interval
+and run the [physical display check](#count-visible-changes-during-play)
+from the first forward key through the final release. The tool checks
+the console and server settings. Only the display trace measures
+visible changes. A capped tie does not establish spare capacity.
+
+### Matched 16-bit results on the X1 and SER9
+
+On December 23, 2026 UTC each visit covered 59.82 seconds of play.
+Both devices drove the same 1280 × 960 viewport on the 1080p output.
+All four logs confirmed 16-bit color, depth and textures. The Radeon
+driver supplied zero stencil bits and Voodoo2 supplied eight. The
+game requested zero on both. We tested Radeon first on the X1 and
+Voodoo2 first on the SER9.
+
+| PC | Card | Guest updates/s | Changed / flips | Fewest changes in a second | Missed refreshes | Longest gap | Median guest update to flip |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SER9 | Radeon | 124.93 | 3,590 / 3,590 | 60 | 0 | 16.677 ms | 19.15 ms |
+| SER9 | Voodoo2 | 124.95 | 3,589 / 3,589 | 60 | 0 | 16.676 ms | 21.14 ms |
+| X1 | Radeon | 124.80 | 3,592 / 3,592 | 60 | 0 | 16.668 ms | 19.11 ms |
+| X1 | Voodoo2 | 124.54 | 3,593 / 3,593 | 60 | 0 | 16.670 ms | 21.10 ms |
+
+The guest counts are Radeon updates and Voodoo2 swaps. Every measured
+flip showed a changed sample. Each capture covered all of the flips in
+that interval. Differences of one flip reflect the measurement boundary.
+Radeon showed about 2 ms less time between the presenter receiving a
+guest update and the kernel completing the flip. This interval excludes
+the input path and rendering before the presenter received the update.
+The tests show a tie in visible cadence on both PCs.
+
 ### X1 power settings
 
 On AC power the Intel UHD 620 reported 300–317 MHz during a sample

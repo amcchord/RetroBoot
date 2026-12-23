@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Prepare or check a private Quake III Demo 1.11 dual-card comparison.
+
+The console and server logs check the game conditions. Use the physical
+presenter trace for delivery and the card counters for submissions.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+
+
+DRIVERS = {
+    'radeon': ('opengl32', 'RADEON 7000 DDR x86'),
+    'voodoo2': ('3dfxvgl', '3Dfx/Voodoo2/2 TMUs/2 MB'),
+}
+
+
+def fixtures(card):
+    driver, _ = DRIVERS[card]
+    settings = [
+        'r_mode 3', 'r_fullscreen 1', 'r_colorbits 16', 'r_depthbits 16',
+        'r_stencilbits 0', 'r_texturebits 16', 'r_picmip 1',
+        'r_textureMode GL_LINEAR_MIPMAP_NEAREST', 'cg_forceModel 0',
+        'cg_deferPlayers 0', 'model sarge/krusade', 'com_introplayed 1',
+        'logfile 1', 'g_log rbpair.log', 's_volume 0.5', 'com_maxfps 125',
+        'timedemo 0',
+    ]
+    files = {
+        'q3config.cfg': ['seta ' + value for value in settings],
+        'rbplay.cfg': [
+            'set g_gametype 0', 'set bot_minplayers 0', 'set fraglimit 50',
+            'set timelimit 10', 'map q3dm7', 'wait 5',
+            'addbot Daemia 3', 'addbot Visor 3', 'addbot Major 3',
+        ],
+        'rbq3.bat': [
+            '@echo off', r'cd \q3ademo',
+            f'start /w quake3.exe +set r_glDriver {driver} +set r_mode 3 '
+            '+set r_colorbits 16 +exec rbplay.cfg', 'exit',
+        ],
+    }
+    return {name: ('\r\n'.join(lines) + '\r\n').encode('ascii')
+            for name, lines in files.items()}
+
+
+def verify(card, log, server):
+    """Check every renderer startup. Return the actual stencil format."""
+    if re.search(r"overflow|couldn't exec|unknown command|failed to load|^ERROR",
+                 log, re.I | re.M):
+        raise ValueError("Game reported a load or script error")
+    lines = [line.strip() for line in log.splitlines()]
+
+    def setting(key):
+        values = {line[len(key):].strip() for line in lines if line.startswith(key)}
+        if len(values) != 1:
+            raise ValueError(f"Missing or inconsistent {key}")
+        return values.pop()
+
+    if setting("GL_RENDERER:") != DRIVERS[card][1]:
+        raise ValueError("Unexpected renderer")
+    if not setting("MODE:").startswith("3, 640 x 480 fullscreen "):
+        raise ValueError("Expected fullscreen 640 x 480")
+    fmt = setting("PIXELFORMAT:")
+    if not re.fullmatch(r"color\(16-bits\) Z\(16-bit\) stencil\(\d+-bits\)", fmt):
+        raise ValueError(f"Expected 16-bit color and depth, got {fmt}")
+    if (setting("texturemode:") != "GL_LINEAR_MIPMAP_NEAREST" or
+            setting("texture bits:") != "16" or setting("picmip:") != "1"):
+        raise ValueError("Unexpected texture settings")
+    if (lines.count("execing rbplay.cfg") != 1 or
+            [line for line in lines if line.startswith("Server: ")] != ["Server: q3dm7"] or
+            server.count("InitGame: ") != 1 or server.count("ShutdownGame:") != 1):
+        raise ValueError("Expected one complete q3dm7 match")
+    init = server.split("InitGame: ", 1)[1].partition("\n")[0].strip() + "\\"
+    for field in (r"\mapname\q3dm7", r"\g_gametype\0", r"\timelimit\10", r"\fraglimit\50"):
+        if field + "\\" not in init:
+            raise ValueError("Server settings do not match the fixed comparison")
+    roster = sorted(line.split("^7 entered the game")[0] for line in lines
+                    if line.endswith("^7 entered the game"))
+    if (roster != ["Daemia", "Major", "UnnamedPlayer", "Visor"] or
+            sorted(re.findall(r"ClientBegin: (\d+)", server)) != ["0", "1", "2", "3"]):
+        raise ValueError("Expected the player, Daemia, Visor and Major")
+    expected = {("0", "UnnamedPlayer", "sarge/krusade"), ("1", "Daemia", "major/daemia"),
+                ("2", "Visor", "visor"), ("3", "Major", "major")}
+    players = set()
+    for slot, info in re.findall(r"ClientUserinfoChanged: (\d+) (.+)", server):
+        fields = info.strip().split("\\")
+        if len(fields) % 2:
+            raise ValueError("Incomplete player settings")
+        values = dict(zip(fields[::2], fields[1::2]))
+        if slot != "0" and values.get("skill") != "3":
+            raise ValueError("Unexpected bot skill")
+        players.add((slot, values.get("n"), values.get("model")))
+    if players != expected:
+        raise ValueError("Wrong server roster or player model")
+    return fmt
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('card', choices=DRIVERS)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--prepare', type=Path, metavar='NEW_DIRECTORY')
+    action.add_argument('--check', nargs=2, type=Path, metavar=('CONSOLE', 'SERVER'))
+    args = parser.parse_args()
+    if args.prepare:
+        args.prepare.mkdir()
+        for filename, data in fixtures(args.card).items():
+            (args.prepare / filename).write_bytes(data)
+    else:
+        try:
+            fmt = verify(args.card, *(p.read_text(encoding='latin1') for p in args.check))
+        except ValueError as exc:
+            parser.exit(1, f"{exc}\n")
+        print(json.dumps({"card": args.card, "format": fmt}))
