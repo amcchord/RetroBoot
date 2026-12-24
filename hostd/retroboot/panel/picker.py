@@ -859,11 +859,11 @@ class ChooseMacs(Screen):
                 from .win_oobe import WinWelcomeScreen
                 # Confirm this exact selection, including mixed Mac and Windows plans.
                 await p.show(WinWelcomeScreen(p, back=lambda: p.show(self),
-                                              on_accepted=lambda: self._continue(chosen)))
+                                              on_accepted=lambda: self._continue(chosen, windows_accepted=True)))
                 return
             await self._continue(chosen)
 
-    async def _continue(self, chosen: list[Choice]) -> None:
+    async def _continue(self, chosen: list[Choice], *, windows_accepted: bool = False) -> None:
         from .installer import InstallSettings
         p, ps = self.panel, self.ps
         if chosen != ps.chosen() or not self.fits():
@@ -872,6 +872,10 @@ class ChooseMacs(Screen):
         self.st.host_only = False
         self.st.oobe_after_install = False
         self.st.plan = plan_install(ps, self.app)
+        if windows_accepted:
+            for item in self.st.plan:
+                if (item["choice"].entry or {}).get("machineFamily") == "windowsPC":
+                    item["windows_accepted"] = True
         self.app.lifecycle.event("installer_macs_chosen", count=len(chosen),
                                  sources=sorted({c.source for c in chosen}),
                                  startup=next((m["id"] for m in self.st.plan if m["startup"]), None),

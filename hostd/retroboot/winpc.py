@@ -111,7 +111,22 @@ def profile_of(machine: "Machine | None") -> str:
 # Win95's image builder enumerates the network adapter before the Voodoo2.
 # Preserve the original layout for PCs that installed drivers under hostd.
 WIN95_NETWORK_FIRST = ("win-95-base-v1", "win-95-deluxe-v1", "win-95-base-v2", "win-95-base-v3",
-                       "win-95-base-v4", "win-95-deluxe-v2")
+                       "win-95-base-v4", "win-95-base-v5", "win-95-deluxe-v2")
+RADEON_98 = ("win-98-base-v5", "win-98-deluxe-v10", "win-98-mega-deluxe-v6")
+RADEON_IMAGES = ("win-95-base-v5", "win-95-deluxe-v6", *RADEON_98)
+
+
+async def install_pc_bios(store, entry: dict, catalog_url: str, *, accepted: bool) -> None:
+    """Use the separate verified firmware download for the selected factory images."""
+    from . import roms
+
+    if entry.get("id") not in RADEON_IMAGES or catalog_url not in (
+        "https://mcchord.net/retroboot-downloads/catalog-7.7.json",
+        "https://mcchord.net/retroboot-lab/catalog-7.7.json",
+    ):
+        return
+    if store.find(roms.RADEON_PC_KIND) is None:
+        await store.download(roms.RADEON_PC_KIND, copyright_accepted=accepted)
 
 
 def _factory_template_id(machine: "Machine") -> str | None:

@@ -1688,6 +1688,12 @@ class Hostd:
                                             None, "copyright_required")
                     job.update(0.0, "Downloading…")
                     self._check_import_room(client, entry)
+                    if family == WINPC:
+                        try:
+                            await winpc.install_pc_bios(self.roms, entry, client.url,
+                                                        accepted=spec.get("copyright_accepted") is True)
+                        except (roms.RomError, MachineError) as exc:
+                            raise JobFailed(str(exc), None, "rom_download_failed") from exc
                     job.cancellable = True       # a stopped download resumes from its .part file
                     try:
                         archive = await client.download(entry, lambda f, m: job.update(f * 0.5 if f else None, m))

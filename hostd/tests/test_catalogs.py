@@ -25,12 +25,15 @@ USER, PASSWORD = "device-user", "Device-Pw-55-not-real"
 
 
 class CatalogVersionTest(unittest.TestCase):
-    def test_only_official_servers_select_the_win311_driver_catalog(self):
-        self.assertEqual(catalogs.RETROBOOT_CATALOG,
-                         "https://mcchord.net/retroboot-downloads/catalog-7.5.json")
-        for suffix in ("", "/"):
-            base = "https://mcchord.net/retroboot-lab"
-            self.assertEqual(labauth.catalog_url(base + suffix), base + "/catalog-7.5.json")
+    def test_only_official_servers_select_platform_catalogs(self):
+        from unittest.mock import patch
+        public = "https://mcchord.net/retroboot-downloads"
+        self.assertEqual(catalogs.RETROBOOT_CATALOG, labauth.catalog_url(public))
+        for arch, version in (("x86_64", "7.7"), ("aarch64", "7.5")):
+            with patch.object(labauth.platform, "machine", return_value=arch):
+                for base in (public, "https://mcchord.net/retroboot-lab"):
+                    for suffix in ("", "/"):
+                        self.assertEqual(labauth.catalog_url(base + suffix), base + f"/catalog-{version}.json")
         for base in ("https://files.example/retroboot-downloads", "https://mcchord.net/custom"):
             self.assertEqual(labauth.catalog_url(base), base + "/catalog.json")
 

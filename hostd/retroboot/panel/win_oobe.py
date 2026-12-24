@@ -73,9 +73,8 @@ class WinWelcomeScreen(Screen):
                 "Copyright & Software License Notice",
                 [
                     ui.text(
-                        "Operating Systems & Drivers: Microsoft Windows 3.11, Windows 95, Windows 98 SE, "
-                        "and 3dfx Voodoo2 drivers remain copyrighted software owned by their respective rights "
-                        "holders. RetroBoot does not bundle proprietary Windows software in its image.",
+                        "Windows, ATI and 3dfx drivers and video firmware belong to their respective owners. "
+                        "Radeon editions also download the ATI Radeon 7000 PC video BIOS if it is missing.",
                         "small",
                     ),
                     ui.text(

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import platform
 import os
 import stat
 from pathlib import Path
@@ -104,6 +105,9 @@ def catalog_url(base_url: str) -> str:
     """Use Windows disks that match the installed drivers and emulated hardware."""
     base = base_url.rstrip("/")
     if base in ("https://mcchord.net/retroboot-downloads", "https://mcchord.net/retroboot-lab"):
+        # The PC video BIOS and RV100 display device require the x86-64 package.
+        if platform.machine().lower() in ("x86_64", "amd64"):
+            return base + "/catalog-7.7.json"
         return base + "/catalog-7.5.json"
     return base + "/catalog.json"
 

@@ -1307,6 +1307,16 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
     if c.kind == "catalog":
         res["state"] = "downloading"
         client = CatalogClient(c.catalog_url, data / "downloads", ca_file=app.cfg.catalog_ca_file, auth=c.auth)
+        # The picker confirms the Windows notice for this selection before
+        # installing. Saving archives alone never installs firmware.
+        if st.target.get("mode") != "images" and c.entry.get("machineFamily") == "windowsPC":
+            from .. import roms, winpc
+            from ..machines import MachineError
+            try:
+                await winpc.install_pc_bios(roms.RomManager(data / "roms"), c.entry, c.catalog_url,
+                                            accepted=m.get("windows_accepted") is True)
+            except (roms.RomError, MachineError) as exc:
+                raise ImportError_(str(exc), "rom_download_failed") from exc
 
         def dl_progress(f, message):
             res["fraction"] = f

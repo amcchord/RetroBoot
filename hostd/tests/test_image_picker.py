@@ -439,7 +439,7 @@ class PickerTests(PickerBase):
         await self.doc("win-oobe-welcome")
         self.fp.click("continue", {"copyright_accepted": True})
         await self.doc("timezone")
-        self.assertIn(key, [m["key"] for m in panel.st.plan])
+        self.assertTrue(next(m["windows_accepted"] for m in panel.st.plan if m["key"] == key))
         self.assertFalse(panel.win_oobe_active)
 
     async def test_two_embedded_and_one_download(self):

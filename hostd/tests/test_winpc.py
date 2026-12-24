@@ -191,6 +191,23 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
         config = json.dumps({"machineFamily": "windowsPC", "guestOS": "win98", "name": "Office"}).encode()
         make_archive(archives / "Office.tar.gz", [("config.json", config, "file"), ("disk.img", 1024**2, "file")])
 
+    async def test_catalog_pc_bios_requires_notice_and_official_radeon_edition(self):
+        from retroboot import roms
+        store = self.app.roms
+        url = "https://mcchord.net/retroboot-downloads/catalog-7.7.json"
+        entry = {"id": "win-98-deluxe-v10"}
+        with self.assertRaises(roms.RomError):
+            await winpc.install_pc_bios(store, entry, url, accepted=False)
+        with mock.patch.object(store, "download", new_callable=mock.AsyncMock) as get:
+            await winpc.install_pc_bios(store, entry, "https://example.org/catalog.json", accepted=True)
+            await winpc.install_pc_bios(store, {"id": "win-98-deluxe-v9"}, url, accepted=True)
+            get.assert_not_called()
+            await winpc.install_pc_bios(store, entry, url, accepted=True)
+            get.assert_awaited_once_with(roms.RADEON_PC_KIND, copyright_accepted=True)
+            store.add_bytes(helpers.pc_radeon_rom(), roms.RADEON_PC_KIND)
+            await winpc.install_pc_bios(store, entry, url, accepted=True)
+            self.assertEqual(get.await_count, 1)
+
     async def test_windows_display_archive_to_launcher(self):
         from retroboot import catalog, roms, winpc_gpu
         from test_units import make_archive
@@ -578,6 +595,8 @@ class WinpcBackendTests(unittest.TestCase):
                 ({"type": "catalog", "template_id": "win-95-base-v2"}, True),
                 ({"type": "catalog", "template_id": "win-95-base-v3"}, True),
                 ({"type": "catalog", "template_id": "win-95-base-v4"}, True),
+                ({"type": "catalog", "template_id": "win-95-base-v5"}, True),
+                ({"type": "catalog", "template_id": "win-95-deluxe-v6"}, False),
                 ({"type": "catalog", "template_id": "win-95-deluxe-v2"}, True),
                 ({"type": "catalog", "template_id": "win-95-deluxe-v5"}, False),
                 ({"type": "catalog", "catalog": "custom", "template_id": "win-95-base-v1"}, False),

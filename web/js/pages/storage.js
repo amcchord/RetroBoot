@@ -1739,7 +1739,7 @@ export function render() {
         title: `Copyright & Software License Notice — ${c.name}`,
         icon: 'caution',
         message: [
-          'Microsoft Windows operating systems, bundled software, and drivers remain copyright Microsoft Corporation and their respective authors.',
+          'Windows, bundled software, ATI and 3dfx drivers and video firmware belong to their respective owners. Radeon editions also download the ATI Radeon 7000 PC video BIOS if it is missing.',
           'RetroBoot is not affiliated with Microsoft. By downloading or installing this Windows image, you confirm that you understand the copyright notice and are responsible for your right to use the software.',
           `RetroBoot downloads ${formatBytes(c.download_bytes)}, verifies it, and adds ${c.name} as a new machine. Your current machine isn’t changed.`,
         ],

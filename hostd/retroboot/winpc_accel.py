@@ -14,7 +14,7 @@ from .machines import WINPC
 # compatibility from a Windows label on a custom disk or a future image.
 # Pre-DMA disks can spend nearly a second in port I/O during a save on
 # KVM. Keep their existing default even if the owner later enables DMA.
-AUTOMATIC = ("win-98-base-v4", "win-98-deluxe-v9", "win-98-mega-deluxe-v5")
+AUTOMATIC = ("win-98-base-v4", "win-98-deluxe-v9", "win-98-mega-deluxe-v5", *winpc.RADEON_98)
 WIN98_IMAGES = AUTOMATIC + (
     "win-98-base-v3", "win-98-deluxe-v6", "win-98-mega-deluxe-v2",
     "win-98-deluxe-v7", "win-98-mega-deluxe-v3",
