@@ -271,6 +271,19 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
             for w, h in modes:
                 argv = build_argv(pc, values, paths, {"mode": [w, h]}, LaunchOptions())
                 self.assertIn(f"rb-display,id=rbdisp,width={w},height={h}", argv)
+            self.assertEqual(pc.meta.get("radeon_large_gl"), True if win == "98" else None)
+
+            def vram():
+                argv = build_argv(pc, values, paths, mode, LaunchOptions())
+                return next(a for a in argv if a.startswith("ati-vga,"))
+
+            self.assertIn("vgamem_mb=128," if win == "98" else "vgamem_mb=64,", vram())
+            for flag in (None, "true", 1):
+                pc.meta["radeon_large_gl"] = flag
+                self.assertIn("vgamem_mb=64,", vram())
+            pc.meta["radeon_large_gl"] = True
+            pc.meta["radeon_panel_modes"] = [[1472, 928]]
+            self.assertIn("vgamem_mb=64,", vram())
             for bad in (None, [], [[3840, 2161]], [[3840, "2160"]], [[3840, 2160]] * 6):
                 pc.meta["radeon_panel_modes"] = bad
                 self.assertEqual(winpc.panel_modes(pc), ())
@@ -280,6 +293,7 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
             pc.meta["radeon_panel_modes"] = [list(m) for m in modes]
             pc.meta["source"] = {"type": "archive"}
             self.assertEqual(winpc.panel_modes(pc), ())
+            self.assertIn("vgamem_mb=64,", vram())
 
     async def test_windows_wizard_still_starts_edition_directly(self):
         self.windows_archive()

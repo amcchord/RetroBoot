@@ -66,6 +66,12 @@ STANDARD = ((640, 480), (1280, 1024), (1024, 768), (800, 600), (1152, 864),
 class PreparedPanel:
     """Timings written and verified on a private disk before registration."""
     sizes: tuple[tuple[int, int], ...]
+    large_gl: bool = False
+
+
+def large_gl_mode(sizes):
+    """The Win98 ICD already accepts both dimensions up to 2560."""
+    return any(panel_size(w, h) and w % 8 == 0 and max(w, h) > 2560 for w, h in sizes)
 
 
 def panel_size(width, height):

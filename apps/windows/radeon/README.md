@@ -132,6 +132,8 @@ On a separate unexpanded 9138 disk we tested these six substitutions together. E
 --replace-mode 1368x912=1024x480 --replace-mode 720x1280=856x480
 ```
 
+For a post-7.7.0 Windows 98 SE panel test, use a fresh verified installation with the target monitor attached. The installer can extend the 9165 OpenGL limit and assign 128 MiB for large modes. Check the registered panel modes and `radeon_large_gl` before testing a size above 2560. The Python helper `local_args(size, fit_menus=True)` can select an aligned panel size up to 3840 × 2160 or 2160 × 3840 on that prepared copy. Include `RBQ3GL.DLL` for this shortcut. The factory profile builder keeps its own limits.
+
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 2560 in portrait with the combined profile. The older profiles limit portrait height to 1920. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 
 For [Widescreen Local Play](../../../docs/dev/windows-radeon-games.md#widescreen-local-play) at 1920 × 1080 or 2048 × 1152, use the saved Quake III custom mode. Above 2048 pixels, choose an installed timing on a fresh Windows 98 SE image with an expanded, scaled or combined 9138 profile.

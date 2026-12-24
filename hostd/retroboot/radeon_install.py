@@ -28,6 +28,8 @@ ARCHIVES = {
 # files. The 95 driver uses an adjacent list on its stack. The 98 list
 # already occupies its own allocation in the NE automatic data segment.
 DRIVER = "::/WINDOWS/SYSTEM/ATI2I9AG.DLL"
+OPENGL = "::/WINDOWS/SYSTEM/ATIO9XXX.DLL"
+OPENGL_SHA = "e42a183a34d2415a8811841bd3c5479b3b6a8b2acb29f9660c0a5b688be87d38"
 PROFILES = {
     "95": ("952edf6b5dea5a0c376b40de61df0728ef0b2e2c68df4af06c7d67efbba87b8b",
            "0f447dabdf28630db7533a468ccbf77351eb365378f79dfb7e16fe62d0297728",
@@ -120,12 +122,26 @@ def prepare_files(windows, driver, autoexec, extra):
     return data, ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
+def _large_opengl(data):
+    """Raise only the first pixel format query limit of the verified 9165 ICD."""
+    offset = 0xDBB4B
+    if (hashlib.sha256(data).hexdigest() != OPENGL_SHA or
+            struct.unpack_from("<I", data, offset)[0] != 2560):
+        raise ValueError("Unexpected Windows 98 Radeon OpenGL driver")
+    updated = bytearray(data)
+    struct.pack_into("<I", updated, offset, 3840)
+    return bytes(updated)
+
+
 def _write_files(fat, windows, extra):
     pending = PROFILES[windows][-1]
     # mcopy's skip-on-conflict protects an existing registry import. Only
     # the current unregistered staging directory is discarded on failure.
     driver, reg = prepare_files(windows, fat("mtype", DRIVER), fat("mtype", "::/AUTOEXEC.BAT"), extra)
+    icd = None
     if windows == "98":
+        if modes.large_gl_mode(extra):
+            icd = _large_opengl(fat("mtype", OPENGL))
         # The game editions normally center the Plus! bitmap on first boot.
         # That step skips a pending PRE.REG. Include the same setting here
         # so Windows never tries to stretch the bitmap across a 4K desktop.
@@ -140,6 +156,10 @@ def _write_files(fat, windows, extra):
     fat("mcopy", "-Do", "-", DRIVER, data=driver)
     if fat("mtype", DRIVER) != driver:
         raise ValueError("Could not verify Windows panel timings")
+    if icd is not None:
+        fat("mcopy", "-Do", "-", OPENGL, data=icd)
+        if fat("mtype", OPENGL) != icd:
+            raise ValueError("Could not verify Windows OpenGL driver")
 
 
 def _install(path: Path, user: str, windows: str, extra):
@@ -203,7 +223,8 @@ def panel_defaults(app, source):
     user = getattr(getattr(app, "cfg", None), "run_as_user", "rbguest")
 
     def prepare(path):
-        _install(path, user, template.split("-")[1], extra)
-        return modes.PreparedPanel(extra)
+        windows = template.split("-")[1]
+        _install(path, user, windows, extra)
+        return modes.PreparedPanel(extra, windows == "98" and modes.large_gl_mode(extra))
 
     return prepare

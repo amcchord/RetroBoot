@@ -71,7 +71,7 @@ static void test_mode(int w, int h)
         draw(w, h);
         if (glGetError() == GL_NO_ERROR && SwapBuffers(dc)) {
             line("shown %dx%d", w, h);
-            Sleep(1500);
+            Sleep(w > 2560 || h > 2560 ? 3200 : 1500);
         } else {
             line("reject %dx%d draw", w, h);
         }
@@ -129,8 +129,8 @@ void start(void)
         int w = GetPrivateProfileIntA(key, "w", 0, "C:\\RBGL.INI");
         int h = GetPrivateProfileIntA(key, "h", 0, "C:\\RBGL.INI");
         if (!w && !h) break;
-        EXPECT(w >= 320 && w <= 2560 && w % 8 == 0 && h >= 200 && h <= 2560);
-        EXPECT(w <= 1600 || h <= 1600);
+        EXPECT(w >= 320 && w <= 3840 && w % 8 == 0 && h >= 200 && h <= 3840);
+        EXPECT(w <= 2160 || h <= 2160);
         if (fresh) {
             launch(i);
             continue;

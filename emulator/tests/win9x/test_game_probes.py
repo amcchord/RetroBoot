@@ -301,8 +301,10 @@ class Quake3JoinTests(unittest.TestCase):
                       b"seta r_customheight 1080\r\nseta r_customaspect 1\r\n", cfg)
         tall = quake3_joins.local_fixtures("1440x2560")["q3config.cfg"]
         self.assertIn(b"seta r_customwidth 1440\r\nseta r_customheight 2560\r\n", tall)
-        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3840x2160", -1,
-                    "1440x2561", "1608x2160"]:
+        for size in ("3840x2160", "2160x3840", "3440x1440"):
+            self.assertEqual(quake3_joins.fullscreen(size), (-1, *map(int, size.split("x"))))
+        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3848x2160", -1,
+                    "1440x3841", "2168x2168"]:
             with self.assertRaises(ValueError):
                 quake3_joins.local_fixtures(bad)
 
@@ -441,7 +443,8 @@ class RadeonModesTests(unittest.TestCase):
     def test_fullscreen_gl(self):
         size = "2560x1440"
         self.assertEqual(capture_gl.ini([size]), b"[1]\r\nw=2560\r\nh=1440\r\n")
-        for invalid in [[], [size, size], ["319x200"], ["320x200\n"], ["1920x2160"]]:
+        self.assertIn(b"h=3840", capture_gl.ini(["3840x2160", "2160x3840"]))
+        for invalid in [[], [size, size], ["319x200"], ["320x200\n"], ["2168x2168"], ["3848x2160"]]:
             with self.assertRaises(ValueError):
                 capture_gl.ini(invalid)
         log = ("begin glmodes\nrequest 2560x1440\nrenderer 2560x1440 RADEON 7000 DDR x86\n"

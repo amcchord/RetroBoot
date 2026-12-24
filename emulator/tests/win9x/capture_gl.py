@@ -22,7 +22,7 @@ def ini(sizes):
         if not re.fullmatch(r"[1-9]\d{2,3}x[1-9]\d{2,3}", size):
             raise ValueError(f"Invalid size {size}")
         w, h = map(int, size.split("x"))
-        if w % 8 or w < 320 or h < 200 or max(w, h) > 2560 or min(w, h) > 1600:
+        if w % 8 or w < 320 or h < 200 or max(w, h) > 3840 or min(w, h) > 2160:
             raise ValueError(f"Invalid size {size}")
         text.append(f"[{index}]\r\nw={w}\r\nh={h}\r\n")
     return "".join(text).encode("ascii")

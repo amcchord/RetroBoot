@@ -731,6 +731,8 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                     # Record only timings verified by the local installer.
                     # The archive's template cannot supply this capability.
                     meta["radeon_panel_modes"] = [list(size) for size in result.sizes]
+                    if result.large_gl:
+                        meta["radeon_large_gl"] = True
             except Exception as exc:
                 # A failed write or verification invalidates this staging copy.
                 # Let the finally block discard it without publishing the Mac.

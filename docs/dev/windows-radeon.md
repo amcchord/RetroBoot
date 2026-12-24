@@ -55,6 +55,40 @@ to a clean Deluxe or Mega Deluxe disk, check the factory INI settings
 and bitmap digest and include the center setting in the same import.
 The original bitmap stays on the disk.
 
+### Windows 98 SE OpenGL above 2560 pixels
+
+The development installer checks the exact 9165 OpenGL library on a
+new, verified Base v5, Deluxe v10 or Mega Deluxe v6 disk. If an added
+timing has an eight-pixel aligned width and either axis exceeds 2560,
+raise the first pixel format query limit from 2560 to 3840. Verify the
+result on disk before setting `radeon_large_gl`. The profile, source,
+flag and matching panel modes must agree before the launcher assigns
+128 MiB of video memory. Windows 95 and earlier installs keep 64 MiB.
+
+A 64 MiB Windows 98 SE control rendered 3840 × 2160. At 2160 × 3840
+the driver identified the Radeon but the top 1791 rows stayed black.
+At 128 MiB the lab's full-frame color check passed in both orientations
+and at 2560 × 1600, 2880 × 1800, 3440 × 1440 and 1440 × 3440.
+Use `capture_gl.py --fresh-process` with the prepared sizes on each disk.
+
+For compact 32-bit pages the driver still uses a 2048-pixel back-buffer
+pitch. Keep extra columns on the host and align the front allocation
+to eight rows and then 4096 bytes. Match the scanout, stride, page
+offset and available VRAM before extending a target. Restore each
+saturated axis independently. A depth clear can stop at 2047.625 on
+both axes. Treat it as a clear only after checking the depth state,
+masks and strip corners. A projected status icon has its own viewport.
+Use that transform to recover the right edge when the register reads
+zero and the icon crosses column 2048.
+
+The color check alone missed stale scenery at the bottom of q3dm7.
+Run `qtest_x86_radeon.py` with `--group wide --group portrait` and
+compare two in-game turns with `check_quake3_turn.py`. Check the final
+row and column separately. On a Windows 98 SE Deluxe v10 copy with
+the fitted menu driver, the game rendered through both edges at
+3840 × 2160 and 2160 × 3840. These checks used software GL in a VM.
+They do not establish the frame rate on a 4K monitor.
+
 ### Desktops with partial eight-pixel characters
 
 Install the matching emulator, host and presenter together. Earlier

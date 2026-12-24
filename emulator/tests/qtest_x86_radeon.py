@@ -16,7 +16,7 @@ class PCRadeon(RadeonCard):
     BAR2 = 0x90000000
 
     def __init__(self, qemu, support, directory, model, accel="tcg", display="none",
-                 extra=()):
+                 extra=(), vram_mb=32):
         endpoint = str(directory / 'qtest')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(endpoint)
@@ -25,7 +25,7 @@ class PCRadeon(RadeonCard):
             self.qmp = QMP([
                 str(qemu), '-M', 'pc', '-accel', accel, '-S', '-nodefaults',
                 '-L', str(support), '-display', display, '-vga', 'none',
-                '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb=32,addr=2',
+                '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb={vram_mb},addr=2',
                 '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
                 '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull, *extra,
             ])
@@ -1253,18 +1253,22 @@ def check_tall_game_clip(qemu, support):
             card.close()
 
 
-def check_tall_depth(qemu, support):
+def check_tall_depth(qemu, support, *, compact=False):
     """Rendered depth and a wrapped inset must follow the bottom of a tall page."""
-    width, pitch, height = 720, 768, 2560
+    width, stride, height = (3840, 3840, 2160) if compact else (720, 768, 2560)
+    pitch = 2048 if compact else stride
     front = 0x400000
-    back = front + pitch * 4 * height
+    back = front + stride * 4 * height
+    edge = ((height - 1) & 2047) << 16
     with TemporaryDirectory() as path:
-        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        card = PCRadeon(qemu, support, Path(path), 'rv100', vram_mb=128 if compact else 32)
         try:
             card.init_card()
-            card.reg(0x208, (height - 1) << 16 | 2634)
-            card.reg(0x200, (width // 8 - 1) << 16 | 102)
-            card.reg(0x22c, pitch // 8)
+            if compact:
+                card.reg(0x0148, 0x07ff0000)
+            card.reg(0x208, (height - 1) << 16 | (height + 74))
+            card.reg(0x200, (width // 8 - 1) << 16 | (width // 8 + 12))
+            card.reg(0x22c, stride // 8)
             card.reg(0x54, 0)
             card.reg(0x224, front)
             card.reg(0xb04, back)
@@ -1272,8 +1276,8 @@ def check_tall_depth(qemu, support):
             card.reg(0xb0c, pitch // 4)
             card.reg(0x1c40, back)
             card.reg(0x1c48, (1 << 16) | pitch)
-            card.reg(0x1c44, 511 << 16 | (width - 1))
-            card.reg(0x1c24, 0x1400000)
+            card.reg(0x1c44, edge | (0 if compact else width - 1))
+            card.reg(0x1c24, 0x4000000 if compact else 0x1400000)
             card.reg(0x1c28, pitch)
             card.reg(0x1da0, card._f2u(1))
             card.reg(0x1da4, 0)
@@ -1298,23 +1302,53 @@ def check_tall_depth(qemu, support):
             def cover(index):
                 card.reg(0x1c3c, 0x1900)
                 card.reg(0x1c2c, 0x40000020 if index else 0x40000070)
-                strip(0, width, height - 2047.625, height, .8 if index else .2, index)
+                x = 2047.625 if compact else width
+                if compact:
+                    card.reg(0x1d98, card._f2u(x / 2))
+                    card.reg(0x1d9c, card._f2u(x / 2))
+                strip(0, x, height - 2047.625, height, .8 if index else .2, index)
+                card.reg(0x1d98, card._f2u(1))
+                card.reg(0x1d9c, 0)
 
             cover(0)
-            assert pixel(1, 2500) == near
+            assert pixel(1, height - 60) == near
             # A partial strip must not discard depth elsewhere.
             card.reg(0x1c3c, 0x1902)
             strip(0, 32, 0, 2047.625, 1.)
             cover(1)
-            assert pixel(50, 2500) == near
+            assert pixel(50, height - 60) == near
             # The ICD clears depth with a separate full-width identity strip.
             card.reg(0x1c3c, 0x1902)
             card.reg(0x1c2c, 0x40000070)
-            strip(0, width, 0, 2047.625, 1.)
+            strip(0, 2047.625 if compact else width, 0, 2047.625, 1.)
             cover(1)
-            for y in (0, 1919, 1920, 2048, 2559):
+            for y in (0, 1919, 1920, 2048, height - 1):
                 value = pixel(50, y)
                 assert value == far, ("depth", y, hex(value))
+
+            if compact:
+                # Both axes can clamp. The second icon's right clip reads zero.
+                for left, top, right in ((600, 1944, 888), (1710, 1890, 2070)):
+                    card.reg(0x26c0, top << 16 | left)
+                    card.reg(0x1c44, edge | (right - 1 if right <= 2048 else 0))
+                    card.reg(0x1da0, card._f2u(1))
+                    card.reg(0x1da4, 0)
+                    card.reg(0x1c3c, 0x1902)
+                    card.reg(0x1c2c, 0x40000070)
+                    strip(left, min(right, 2047.625), top, 2047.625, 1.)
+                    card.reg(0x1c3c, 0x1900)
+                    card.reg(0x1c2c, 0x40000020)
+                    card.reg(0x1d98, card._f2u((right - left) / 2))
+                    card.reg(0x1d9c, card._f2u((right + left) / 2))
+                    card.reg(0x1da0, card._f2u((top - height) / 2))
+                    card.reg(0x1da4, card._f2u((height + top) / 2))
+                    strip(left, right, top, height, .94, 2)
+                    for x in (left - 1, left, min(right, 2048) - 1):
+                        for y in (top - 1, top, height - 1):
+                            expected = inset if x >= left and y >= top else far
+                            value = pixel(x, y)
+                            assert value == expected, ("compact inset", x, y, hex(value))
+                return
 
             # The primary clip wraps to 256..511. The actual subview is
             # 2304..2559, already in window coordinates after projection.
@@ -1412,7 +1446,7 @@ def check_wide_pages(qemu, support, width):
             card.close()
 
 
-def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
+def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_rows=64,
                       expect_readback=None):
     """Win9x can submit a 2048-column viewport for a wider front buffer."""
     with TemporaryDirectory() as path:
@@ -1420,11 +1454,12 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0,
         pitch = (width + 63) & ~63
         # Exercise the large pixel buffer with software GL as well as KVM.
         large = kvm or (width, unused_rows) in ((2560, 7), (2160, 2))
-        allocated = 512 if large else 64
+        allocated = 512 if large else small_rows
+        assert allocated % 8 == 0
         assert 0 <= unused_rows < 8
         height = allocated - unused_rows
-        back = front + pitch * allocated * 4
-        # The Win98 driver reserves whole groups of eight rows. Neither
+        back = front + ((pitch * allocated * 4 + 4095) & ~4095)
+        # Win98 rounds eight-row groups to whole 4 KiB pages. Neither
         # the visible copy nor its readback should touch the space between.
         gap = PCRadeon.BAR0 + front + pitch * height * 4
         row = PCRadeon.BAR0 + front + 4 * pitch
@@ -1770,7 +1805,7 @@ if __name__ == '__main__':
         check_panel_width(args.qemu, args.support)
     if not args.group or 'portrait' in args.group:
         check_portrait_scanline(args.qemu, args.support)
-        for height in (2160, 2560):
+        for height in (2160, 2560, 3440, 3840):
             check_portrait_pages(args.qemu, args.support, height)
         check_tall_game_clip(args.qemu, args.support)
         check_tall_depth(args.qemu, args.support)
@@ -1778,10 +1813,13 @@ if __name__ == '__main__':
         check_frame_slots(args.qemu, args.support)
         check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
     if not args.group or 'wide' in args.group:
-        for width in (2160, 2256, 2560):
+        check_tall_depth(args.qemu, args.support, compact=True)
+        for width in (2160, 2256, 2560, 3440, 3840):
             check_wide_pages(args.qemu, args.support, width)
-        for width in (2160, 2304, 2560):
+        for width in (2160, 2304, 2560, 3440, 3840):
             check_wide_target(args.qemu, args.support, width)
+        # 2880 x 71 needs an extra row and another 2048 bytes of alignment.
+        check_wide_target(args.qemu, args.support, 2880, unused_rows=1, small_rows=72)
         check_wide_target(args.qemu, args.support, 2160, unused_rows=2,
                           expect_readback=args.expect_wide_readback)
         check_wide_target(args.qemu, args.support, 2560, unused_rows=7,

@@ -43,7 +43,7 @@ def fullscreen(mode):
     if isinstance(mode, str):
         if re.fullmatch(r"[1-9][0-9]{2,3}x[1-9][0-9]{2,3}", mode):
             w, h = map(int, mode.split("x"))
-            if w % 8 == 0 and w >= 320 and h >= 200 and max(w, h) <= 2560 and min(w, h) <= 1600:
+            if w % 8 == 0 and w >= 320 and h >= 200 and max(w, h) <= 3840 and min(w, h) <= 2160:
                 return -1, w, h
         raise ValueError("Expected an aligned custom size such as 1920x1080")
     if mode not in range(len(QUAKE3_MODES)):
