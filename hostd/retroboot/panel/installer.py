@@ -1388,6 +1388,7 @@ async def install_remote(app, st: InstallerState, m: dict, data: Path, progress)
 
     return await install_machine(c.path, None, c.name, None, source, ExtractLimits(None, None),
                                  usb_unpack_progress,
+                                 prepare_disk=catalog_disk_defaults(app, source),
                                  machines_dir=machines, machine_id=m["id"])
 
 

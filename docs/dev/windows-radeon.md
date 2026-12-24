@@ -14,6 +14,16 @@ results on two PCs. No ARM hardware was tested.
 See the [desktop latency and resolution comparison](windows-radeon-desktop.md)
 for the physical input tests and the Windows 98 SE widescreen fallbacks.
 
+## Panel sizes during installation
+
+This change follows 7.7.0. The [factory builder](../../apps/windows/radeon/README.md) and [installer](../../hostd/retroboot/radeon_install.py) share [timing generation](../../hostd/retroboot/radeon_modes.py). The installation hook applies to verified 7.7.0 Windows 95 and 98 SE PC archives on x86-64. Catalog installs require both the template ID and archive digest. USB imports require the verified digest. Without a display mode or additional sizes the installer skips the operation.
+
+The hook calls the same display geometry code as the launcher. It takes missing sizes for the connected orientation first, then the rotation. Both profiles have room for five additions while preserving all existing sizes and rates through 75 Hz. The driver gains one 60 Hz record per missing timing. Windows 95 extends the custom mode list into the unused large desktop list. Windows 98 SE extends the allocation reserved for the relocated list. Both copies of the ninth registry value keep their first five entries. New MODES entries cover 8, 16 and 32 bits.
+
+The installer checks the driver and startup file digests on the new staging copy. It writes and reads back the one-time registry file and driver before registration. A failed check discards the staging copy. Existing disks and uploaded machines bypass this hook. New archives need independent layout and startup checks before inclusion.
+
+On a simulated 3696 × 2310 output, Windows 95 and 98 SE booted at 920 × 577, switched to 1848 × 1155, 1232 × 770, 768 × 1232, 1152 × 1848, 1024 × 768 and 1440 × 2560, then returned to 920 × 577. Both Start menus responded. On 98 SE Deluxe v10, Quake III Local Play opened at 640 × 480 and switched to 1848 × 1155 with the game's custom mode. Turning and firing on q3dm7 changed the view. The game returned to the original desktop and Windows shut down. Software rendering in this VM checks dimensions and interaction only.
+
 ## Extended desktop and game tests
 
 The [private image builder](../../apps/windows/radeon/README.md) pairs the RV100 CRT changes with a Windows display helper and updated timings. This work follows the 7.6.2 comparison. Older results below describe their original builds. The changes are experimental and do not migrate existing profiles.

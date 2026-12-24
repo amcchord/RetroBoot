@@ -44,6 +44,8 @@ On Windows 95 and 98, RetroBoot limits desktop requests to **2560 × 1600** in l
 
 On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. With **Match display**, **Pixel Size** sets the desktop resolution at startup. Restart Windows after changing it. With a fixed size, Pixel Size changes how the desktop is drawn while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
 
+**Windows Radeon in builds after 7.7.0.** Connect the display you plan to use before installing Windows 95 or 98 SE. A new installation can add desktop sizes for that display and its available pixel scales. See [Radeon 7000 PCI](14-windows-311-95-98.md#radeon-7000-pci) for the supported downloads and limits.
+
 On laptops with a supported backlight, open **Display & Input → Current Display** in a paired browser. **Built-in display brightness** affects only the built-in screen. Some panels round the percentage to the nearest available level.
 
 Open **Ctrl+Alt+Delete → Display & Sound → Monitor** (or **Display & Input** in the Web UI) to configure how Mac pixels map onto your physical display (`hostd/retroboot/display.py`, `presenter/src/scale.c`):

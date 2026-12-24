@@ -72,6 +72,9 @@ _OLDWORLD_IMAGES = {
 
 def catalog_disk_defaults(app, source: dict) -> Callable[[Path], None] | None:
     """Choose a one-time operation for a verified, unregistered download."""
+    if source.get("type") == "usb" or str(source.get("template_id", "")).startswith(("win-95-", "win-98-")):
+        from .radeon_install import panel_defaults
+        return panel_defaults(app, source)
     if source.get("type") != "catalog":
         return None
     oldworld = _OLDWORLD_IMAGES.get(source.get("template_id"))

@@ -1,0 +1,200 @@
+"""Exercise new Radeon disk preparation without guest files."""
+import hashlib
+from pathlib import Path
+import struct
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from retroboot import display, guestprep, radeon_install as ri, radeon_modes as rm
+
+
+def synthetic(windows):
+    count, flags = rm.PROFILES[windows]
+    offset = ri.PROFILES[windows][2]
+    # Use synthetic driver data with the same table lengths, list sizes and
+    # reference counts. No Windows files are required for the checks.
+    buf = bytearray(offset)
+    if windows == "95":
+        for pos, n in ((0x3E267, 93), (0x3E2A8, 93), (0x3E2F0, 19)):
+            struct.pack_into("<H", buf, pos, n * 8)
+        ptr = 0x3E500
+        for index, n in enumerate((3, 2, 3, 6, 8)):
+            for _ in range(n):
+                struct.pack_into("<h", buf, ptr, -0x3E8 - 21 * 8 - 2 * index)
+                ptr += 4
+    else:
+        buf[0x489C2] = 93
+        struct.pack_into("<H", buf, 0x80 + 0x40 + 79 * 8 + 6, 0xE104 + 8 + 93 * 8)
+
+    stock = sorted(ri.STOCK + rm.STANDARD)
+    rows = []
+    for index, (w, h) in enumerate(stock):
+        row = rm.timing(w, h, flags)
+        rows.append(row)
+        if index < count - len(stock):
+            copy = bytearray(row)
+            struct.pack_into("<I", copy, rm.KEY_OFFSET + 12, 85 if index < 5 else 75)
+            rows.append(bytes(copy))
+    assert len(rows) == count
+    return bytes(buf) + b"".join(rows) + b"suffix"
+
+
+class PanelInstallTests(unittest.TestCase):
+    def test_desktop_targets(self):
+        self.assertEqual(len(set(ri.STOCK + rm.STANDARD)), 104)
+        self.assertEqual(len(ri.DAL), 93)
+        self.assertEqual(ri.panel_timings(1920, 1080), ())
+        self.assertEqual(ri.panel_timings(3696, 2310), ((920, 577), (1848, 1155),
+                                                      (1232, 770), (768, 1232), (1152, 1848)))
+        for w, h in [(2944, 1856), (3440, 1440), (2256, 1504), (3000, 2000), (640, 480),
+                     (1366, 768), (3072, 1920), (3840, 2160), (7680, 4320), (3200, 2600),
+                     (2160, 2160), (1080, 2400), (5120, 2880), (3200, 1800),
+                     (3648, 2720), (2624, 2560), (3712, 2784), (5120, 2160)]:
+            for panel in ((w, h), (h, w)):
+                extra = ri.panel_timings(*panel)
+                self.assertLessEqual(len(extra), 5)
+                self.assertEqual(len(extra), len(set(extra)))
+                self.assertFalse(set(extra).intersection(ri.STOCK + rm.STANDARD))
+                for mode in extra:
+                    rm.timing(*mode, 4)
+                for scale in ("auto", *display.PIXEL_SCALES):
+                    size = display.guest_geometry({"mode": panel}, "auto", scale, "winpc")
+                    self.assertIn(size, ri.STOCK + rm.STANDARD + extra, (panel, scale))
+        for invalid in ((0, 1000), (None, 1080), ("1920", 1080), (True, 500), (800, 1000000)):
+            self.assertEqual(ri.panel_timings(*invalid), ())
+
+    @patch("retroboot.radeon_install.platform.machine", return_value="x86_64")
+    def test_verified_import_only(self, arch):
+        app = SimpleNamespace(presenter=SimpleNamespace(display={"mode": [2944, 1856, 60]}))
+        for template, digest in ri.ARCHIVES.items():
+            source = dict(type="catalog", template_id=template, archive_sha256=digest)
+            for valid in (source, dict(type="usb", archive_sha256=digest)):
+                with patch.object(ri, "_install") as apply:
+                    guestprep.catalog_disk_defaults(app, valid)(Path("disk.img"))
+                    apply.assert_called_once_with(Path("disk.img"), "rbguest", template[4:6],
+                                                  ri.panel_timings(2944, 1856))
+            for change in ({"archive_sha256": None}, {"archive_sha256": "0" * 64},
+                           {"template_id": "win-98-base-v4"}, {"type": "upload"},
+                           {"type": "usb", "archive_sha256": None}):
+                self.assertIsNone(guestprep.catalog_disk_defaults(app, {**source, **change}))
+        arch.return_value = "aarch64"
+        self.assertIsNone(guestprep.catalog_disk_defaults(app, source))
+        arch.return_value = "x86_64"
+        for screen in (None, {}, {"mode": []}, {"mode": (1920, 1080)}):
+            app.presenter.display = screen
+            self.assertIsNone(guestprep.catalog_disk_defaults(app, source))
+
+    def test_driver_and_registry_agree(self):
+        for win in ("95", "98"):
+            driver = synthetic(win)
+            _, _, table, adapter, pending = ri.PROFILES[win]
+            fake = (hashlib.sha256(driver).hexdigest(), hashlib.sha256(b"startup").hexdigest(),
+                    table, adapter, pending)
+            with patch.dict(ri.PROFILES, {win: fake}):
+                for slots in range(1, 6):
+                    extra = ri.panel_timings(3696, 2310)[:slots]
+                    updated, reg = ri.prepare_files(win, driver, b"startup", extra)
+                    self.assertEqual(len(driver), len(updated))
+                    self.assertTrue(updated.endswith(b"suffix"))
+                    count, flags = rm.PROFILES[win]
+
+                    def keys(buf):
+                        return [rm.KEY.unpack_from(buf, table + rm.KEY_OFFSET + i * rm.TIMING.size)
+                                for i in range(count)]
+
+                    new = keys(updated)
+                    self.assertEqual(new, sorted(new))
+                    self.assertTrue(all(k in new for k in keys(driver) if k[3] <= 75))
+                    for w, h in extra:
+                        self.assertIn(rm.timing(w, h, flags), updated)
+                        for depth in (8, 16, 32):
+                            self.assertIn(fr"\MODES\{depth}\{w},{h}]".encode(), reg)
+                    lists = [line.split(b"=hex:")[1] for line in reg.splitlines()
+                             if line.startswith(b'"DALNonStandardModesBCD9"')]
+                    self.assertEqual(len(lists), 2)
+                    for block in lists:
+                        payload = bytes.fromhex(block.replace(b",", b"").decode())
+                        self.assertEqual(payload, b"".join(bytes.fromhex(f"{w:04d}{h:04d}00000060")
+                                                           for w, h in ri.DAL[-5:] + extra))
+                    if win == "95":
+                        self.assertEqual(struct.unpack_from("<H", updated, 0x3E267)[0], (93 + slots) * 8)
+                        self.assertEqual(struct.unpack_from("<H", updated, 0x3E2F0)[0], (19 - slots) * 8)
+                    else:
+                        self.assertEqual(updated[0x489C2], 93 + slots)
+                for bad in ((), extra + extra, ((1024, 768),), ((1366, 768),)):
+                    with self.assertRaises(ValueError):
+                        ri.prepare_files(win, driver, b"startup", bad)
+                with self.assertRaises(ValueError):
+                    ri.prepare_files(win, driver, b"modified", extra)
+                with self.assertRaises(ValueError):
+                    ri.prepare_files(win, driver[:-1], b"startup", extra)
+
+    def test_readback_and_pending_import(self):
+        pending = ri.PROFILES["98"][-1]
+        files = {ri.DRIVER: b"original", "::/AUTOEXEC.BAT": b"startup", pending: b"user changes"}
+
+        def fat(tool, *args, data=None):
+            if tool == "mtype":
+                return files[args[0]]
+            if args[0] == "-Ds":
+                files.setdefault(args[-1], data)
+            else:
+                files[args[-1]] = data
+
+        with patch.object(ri, "prepare_files", return_value=(b"driver", b"settings")):
+            with self.assertRaises(ValueError):
+                ri._write_files(fat, "98", ())
+            self.assertEqual(files[ri.DRIVER], b"original")
+            self.assertEqual(files.pop(pending), b"user changes")
+            ri._write_files(fat, "98", ())
+            self.assertEqual(files[ri.DRIVER], b"driver")
+            self.assertEqual(files[pending], b"settings")
+
+    def test_skip_linked_disk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            disk = Path(temp) / "disk.img"
+            with disk.open("wb") as output:
+                output.truncate(2 * 1048576)
+            (disk.parent / "second.img").hardlink_to(disk)
+            with patch.object(guestprep, "_fat_partition_range", return_value=(1048576, 1048576)), \
+                    patch.object(ri, "_write_files") as write:
+                with self.assertRaises(ValueError):
+                    ri._install(disk, "rbguest", "95", ((1472, 928),))
+                write.assert_not_called()
+
+
+class InstallerTests(unittest.IsolatedAsyncioTestCase):
+    @patch("retroboot.radeon_install.platform.machine", return_value="x86_64")
+    async def test_usb_verifies_archive_before_selecting_modes(self, _arch):
+        from retroboot.panel import installer
+
+        app = SimpleNamespace(presenter=SimpleNamespace(display={"mode": [2944, 1856, 60]}))
+        state = SimpleNamespace(target={"mode": "install"}, results={"pc": {}})
+        with tempfile.TemporaryDirectory() as temp:
+            archive = Path(temp) / "Windows.tar.gz"
+            archive.write_bytes(b"test archive")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            choice = SimpleNamespace(kind="archive", path=archive, origin="usb:RBUSB",
+                                     name="Windows", sha256=digest)
+            plan = {"choice": choice, "key": "pc", "id": "pc"}
+
+            async def install():
+                await installer.install_remote(app, state, plan, Path(temp), lambda *_: None)
+
+            with patch.dict(ri.ARCHIVES, {"win-95-base-v5": digest}), \
+                    patch.object(installer, "install_machine") as extract, \
+                    patch.object(ri, "_install") as apply:
+                await install()
+                extract.await_args.kwargs["prepare_disk"](Path("disk.img"))
+                apply.assert_called_once_with(Path("disk.img"), "rbguest", "95",
+                                              ri.panel_timings(2944, 1856))
+                extract.reset_mock()
+                archive.write_bytes(b"changed")
+                with self.assertRaises(installer.ImportError_):
+                    await install()
+                extract.assert_not_awaited()
+                choice.sha256 = None
+                await install()
+                self.assertIsNone(extract.await_args.kwargs["prepare_disk"])
