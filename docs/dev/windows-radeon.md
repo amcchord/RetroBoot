@@ -55,15 +55,28 @@ to a clean Deluxe or Mega Deluxe disk, check the factory INI settings
 and bitmap digest and include the center setting in the same import.
 The original bitmap stays on the disk.
 
-### Windows 98 SE OpenGL above 2560 pixels
+### Windows 95 and 98 SE OpenGL above 2560 pixels
 
-The development installer checks the exact 9165 OpenGL library on a
-new, verified Base v5, Deluxe v10 or Mega Deluxe v6 disk. If an added
+The development installer checks the exact OpenGL library on new,
+verified disks. Windows 95 Base v5 and Deluxe v6 use 9031. Windows
+98 SE Base v5, Deluxe v10 and Mega Deluxe v6 use 9165. If an added
 panel timing exceeds 2560 on either axis, raise the first pixel format
 query limit from 2560 to 3840. Check even and odd widths alike. Verify the
 result on disk before setting `radeon_large_gl`. The profile, source,
 flag and matching panel modes must agree before the launcher assigns
-128 MiB of video memory. Windows 95 and earlier installs keep 64 MiB.
+128 MiB of video memory. Existing installs keep their original allocation.
+
+For prepared Windows 95 disks only, set `x-linear-aper-size=268435456`
+on the 128 MiB adapter. The device reports half the BAR as each
+aperture. The 9031 driver uses that value to program `MC_FB_LOCATION`.
+Its two full-size 4K pages extend beyond 64 MiB with the observed
+front offset. A smaller aperture produced a black image even though
+Windows reported the Radeon renderer and a successful swap. Verify
+all four color regions, including the final row and column. Both
+editions passed 3840 × 2160 and its rotation in the lab. After the
+test Windows returned to the saved desktop size, 800 × 600 on Base
+and 1024 × 768 on Deluxe. Neither restored the temporary 960 × 540
+boot setting during this check.
 
 A 64 MiB Windows 98 SE control rendered 3840 × 2160. At 2160 × 3840
 the driver identified the Radeon but the top 1791 rows stayed black.

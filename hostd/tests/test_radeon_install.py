@@ -74,7 +74,7 @@ class PanelInstallTests(unittest.TestCase):
                 with patch.object(ri, "_install") as apply:
                     result = guestprep.catalog_disk_defaults(app, valid)(Path("disk.img"))
                     self.assertEqual(result, rm.PreparedPanel(ri.panel_timings(2944, 1856),
-                                                             large_gl=template.startswith("win-98-")))
+                                                             large_gl=True))
                     apply.assert_called_once_with(Path("disk.img"), "rbguest", template[4:6],
                                                   ri.panel_timings(2944, 1856))
             for change in ({"archive_sha256": None}, {"archive_sha256": "0" * 64},
@@ -188,8 +188,14 @@ class PanelInstallTests(unittest.TestCase):
             self.assertTrue(rm.large_gl_mode(ri.panel_timings(*panel)))
         for mode in ((2560, 1600), (2160, 2160), (2731, 479), (3848, 2160), ("3440", 1440)):
             self.assertFalse(rm.large_gl_mode((mode,)))
-        original = bytes(0xDBB4B) + struct.pack("<II", 2560, 2048)
-        expected = bytes(0xDBB4B) + struct.pack("<II", 3840, 2048)
+        for windows, offset in (("95", 0x16094D), ("98", 0xDBB4B)):
+            with self.subTest(windows=windows):
+                self.check_large_opengl(windows, offset, extra)
+
+    def check_large_opengl(self, windows, offset, extra):
+        self.assertEqual(ri.OPENGL_PROFILES[windows][0], offset)
+        original = bytes(offset) + struct.pack("<II", 2560, 2048)
+        expected = bytes(offset) + struct.pack("<II", 3840, 2048)
         files = {ri.DRIVER: b"original", "::/AUTOEXEC.BAT": b"startup",
                  "::/WINDOWS/WIN.INI": b"Wallpaper=(None)", ri.OPENGL: original}
 
@@ -200,11 +206,11 @@ class PanelInstallTests(unittest.TestCase):
 
         with patch.object(ri, "prepare_files", return_value=(b"driver", b"settings")):
             with self.assertRaisesRegex(ValueError, "Unexpected"):
-                ri._write_files(fat, "98", extra)
+                ri._write_files(fat, windows, extra)
             self.assertEqual(files[ri.DRIVER], b"original")
-            self.assertNotIn(ri.PROFILES["98"][-1], files)
-            with patch.object(ri, "OPENGL_SHA", hashlib.sha256(original).hexdigest()):
-                ri._write_files(fat, "98", extra)
+            self.assertNotIn(ri.PROFILES[windows][-1], files)
+            with patch.dict(ri.OPENGL_PROFILES, {windows: (offset, hashlib.sha256(original).hexdigest())}):
+                ri._write_files(fat, windows, extra)
                 self.assertEqual(files[ri.OPENGL], expected)
                 files[ri.OPENGL] = original
 
@@ -213,13 +219,13 @@ class PanelInstallTests(unittest.TestCase):
                         return fat(tool, *args, data=data)
 
                 with self.assertRaisesRegex(ValueError, "verify Windows OpenGL"):
-                    ri._write_files(ignore_icd, "98", extra)
-            with patch.object(ri, "OPENGL_SHA", hashlib.sha256(expected).hexdigest()):
+                    ri._write_files(ignore_icd, windows, extra)
+            with patch.dict(ri.OPENGL_PROFILES, {windows: (offset, hashlib.sha256(expected).hexdigest())}):
                 with self.assertRaisesRegex(ValueError, "Unexpected"):
-                    ri._large_opengl(expected)
+                    ri._large_opengl(windows, expected)
             del files[ri.OPENGL]
-            ri._write_files(fat, "98", ((2160, 2160),))
-            ri._write_files(fat, "95", extra)
+            ri._write_files(fat, windows, ((2160, 2160),))
+            ri._write_files(fat, windows, ((2560, 1600),))
 
     def test_readback_and_pending_import(self):
         pending = ri.PROFILES["98"][-1]

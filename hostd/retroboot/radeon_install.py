@@ -29,7 +29,12 @@ ARCHIVES = {
 # already occupies its own allocation in the NE automatic data segment.
 DRIVER = "::/WINDOWS/SYSTEM/ATI2I9AG.DLL"
 OPENGL = "::/WINDOWS/SYSTEM/ATIO9XXX.DLL"
-OPENGL_SHA = "e42a183a34d2415a8811841bd3c5479b3b6a8b2acb29f9660c0a5b688be87d38"
+# The factory 9031 and 9165 libraries already have a 2560-pixel format
+# query limit. Only the verified editions share these offsets and digests.
+OPENGL_PROFILES = {
+    "95": (0x16094D, "35556e59676183106df519715c8f5e0323d25593f2fff4206be3ae1b2410f3ee"),
+    "98": (0xDBB4B, "e42a183a34d2415a8811841bd3c5479b3b6a8b2acb29f9660c0a5b688be87d38"),
+}
 PROFILES = {
     "95": ("952edf6b5dea5a0c376b40de61df0728ef0b2e2c68df4af06c7d67efbba87b8b",
            "0f447dabdf28630db7533a468ccbf77351eb365378f79dfb7e16fe62d0297728",
@@ -122,12 +127,12 @@ def prepare_files(windows, driver, autoexec, extra):
     return data, ("\r\n".join(lines) + "\r\n").encode("ascii")
 
 
-def _large_opengl(data):
-    """Raise only the first pixel format query limit of the verified 9165 ICD."""
-    offset = 0xDBB4B
-    if (hashlib.sha256(data).hexdigest() != OPENGL_SHA or
+def _large_opengl(windows, data):
+    """Raise only the initial pixel format query limit of the verified ICD."""
+    offset, digest = OPENGL_PROFILES[windows]
+    if (hashlib.sha256(data).hexdigest() != digest or
             struct.unpack_from("<I", data, offset)[0] != 2560):
-        raise ValueError("Unexpected Windows 98 Radeon OpenGL driver")
+        raise ValueError(f"Unexpected Windows {windows} Radeon OpenGL driver")
     updated = bytearray(data)
     struct.pack_into("<I", updated, offset, 3840)
     return bytes(updated)
@@ -139,9 +144,9 @@ def _write_files(fat, windows, extra):
     # the current unregistered staging directory is discarded on failure.
     driver, reg = prepare_files(windows, fat("mtype", DRIVER), fat("mtype", "::/AUTOEXEC.BAT"), extra)
     icd = None
+    if modes.large_gl_mode(extra):
+        icd = _large_opengl(windows, fat("mtype", OPENGL))
     if windows == "98":
-        if modes.large_gl_mode(extra):
-            icd = _large_opengl(fat("mtype", OPENGL))
         # The game editions normally center the Plus! bitmap on first boot.
         # That step skips a pending PRE.REG. Include the same setting here
         # so Windows never tries to stretch the bitmap across a 4K desktop.
@@ -225,6 +230,6 @@ def panel_defaults(app, source):
     def prepare(path):
         windows = template.split("-")[1]
         _install(path, user, windows, extra)
-        return modes.PreparedPanel(extra, windows == "98" and modes.large_gl_mode(extra))
+        return modes.PreparedPanel(extra, modes.large_gl_mode(extra))
 
     return prepare

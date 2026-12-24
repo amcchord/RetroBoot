@@ -154,8 +154,10 @@ def panel_modes(machine: "Machine | None") -> tuple[tuple[int, int], ...]:
     from .radeon_modes import panel_size
 
     source = meta.get("source")
+    prefix = f"win-{profile_of(machine)[3:]}-"
     if (not isinstance(source, dict) or source.get("type") not in ("catalog", "usb")
-            or source.get("archive_sha256") not in ARCHIVES.values() or len(rows) > SPARE):
+            or len(rows) > SPARE or not any(name.startswith(prefix) and source.get("archive_sha256") == digest
+                                           for name, digest in ARCHIVES.items())):
         return ()
     if any(not isinstance(row, list) or len(row) != 2 or not panel_size(*row) for row in rows):
         return ()
@@ -395,14 +397,15 @@ def _radeon_device(machine: "Machine", paths: "Paths", features: set[str]) -> st
     dest = machine.dir / source.name
     quadra.write_new(machine.dir, dest, data, 0o644)
     bios = safe_path(dest, "Radeon PC video BIOS")
-    # The 2160 x 3840 Win98 context needs room for depth and textures
-    # after the front and compact back buffers. Leave existing disks alone.
+    # The 9165 driver needs room for depth and textures after the compact
+    # back buffer. The 9031 driver flips full-size pages and programs
+    # MC_FB_LOCATION from half the BAR size. Both pages must fit.
     from .radeon_modes import large_gl_mode
-    large = (machine.meta.get("radeon_large_gl") is True and profile_of(machine) == "win98"
-             and large_gl_mode(panel_modes(machine)))
+    large = machine.meta.get("radeon_large_gl") is True and large_gl_mode(panel_modes(machine))
+    aperture = f"x-linear-aper-size={256 * 1024 * 1024}," if large and profile_of(machine) == "win95" else ""
     # Advertise the landscape limit and portrait timings over analogue DDC.
     # These bounds belong to the emulated CRT, independent of the host panel.
-    return (f"ati-vga,id=rv,model=rv100,vgamem_mb={128 if large else 64},xres=2560,yres=1600,"
+    return (f"ati-vga,id=rv,model=rv100,vgamem_mb={128 if large else 64},{aperture}xres=2560,yres=1600,"
             f"xmax=2560,ymax=2560,addr=0x2,romfile={bios}")
 
 

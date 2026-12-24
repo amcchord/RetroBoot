@@ -271,13 +271,21 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
             for w, h in modes:
                 argv = build_argv(pc, values, paths, {"mode": [w, h]}, LaunchOptions())
                 self.assertIn(f"rb-display,id=rbdisp,width={w},height={h}", argv)
-            self.assertEqual(pc.meta.get("radeon_large_gl"), True if win == "98" else None)
+            self.assertIs(pc.meta.get("radeon_large_gl"), True)
 
             def vram():
                 argv = build_argv(pc, values, paths, mode, LaunchOptions())
                 return next(a for a in argv if a.startswith("ati-vga,"))
 
-            self.assertIn("vgamem_mb=128," if win == "98" else "vgamem_mb=64,", vram())
+            self.assertIn("vgamem_mb=128,", vram())
+            self.assertEqual("x-linear-aper-size=268435456," in vram(), win == "95")
+            with mock.patch.dict(pc.meta["source"], archive_sha256=radeon_install.ARCHIVES[
+                    "win-98-base-v5" if win == "95" else "win-95-base-v5"]):
+                self.assertIn("vgamem_mb=64,", vram())
+                self.assertNotIn("x-linear-aper-size=", vram())
+            del pc.meta["radeon_large_gl"]
+            self.assertIn("vgamem_mb=64,", vram())
+            self.assertNotIn("x-linear-aper-size=", vram())
             for flag in (None, "true", 1):
                 pc.meta["radeon_large_gl"] = flag
                 self.assertIn("vgamem_mb=64,", vram())

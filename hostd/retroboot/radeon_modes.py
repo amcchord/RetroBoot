@@ -70,7 +70,7 @@ class PreparedPanel:
 
 
 def large_gl_mode(sizes):
-    """The Win98 ICD already accepts both dimensions up to 2560."""
+    """Both factory OpenGL drivers already accept dimensions up to 2560."""
     return any(panel_size(w, h) and max(w, h) > 2560 for w, h in sizes)
 
 
