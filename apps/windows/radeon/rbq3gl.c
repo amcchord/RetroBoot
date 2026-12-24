@@ -113,10 +113,28 @@ static void backdrop(const GLuint *indices)
     double unit = height / 480.0;
     if (!menu && x == 0 && y == 0 && near_pixel(r, 640 * unit) && near_pixel(b, height)) {
         /* Clear both margins when opening the main menu over a level. */
-        glPushAttrib(GL_COLOR_BUFFER_BIT);
-        glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glPopAttrib();
+        if (width > 2048) {
+            /* A compact 9165 back buffer does not cover the full GL
+             * target. Draw black with the current screen projection
+             * before fitting the menu so both margins are overwritten. */
+            glPushAttrib(GL_ENABLE_BIT | GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT);
+            glDisable(GL_TEXTURE_2D);
+            glDisable(GL_ALPHA_TEST);
+            glDisable(GL_BLEND);
+            glDisable(GL_CULL_FACE);
+            glDisable(GL_DEPTH_TEST);
+            glDisable(GL_FOG);
+            glDisable(GL_SCISSOR_TEST);
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glColor4ub(0, 0, 0, 255);
+            glRecti(0, 0, width, height);
+            glPopAttrib();
+        } else {
+            glPushAttrib(GL_COLOR_BUFFER_BIT);
+            glClearColor(0, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glPopAttrib();
+        }
         menu = 1;
     } else if (!menu && near_pixel(x, 87 * unit) && near_pixel(y, 74 * unit) &&
                near_pixel(r, 553 * unit) && near_pixel(b, 406 * unit)) {

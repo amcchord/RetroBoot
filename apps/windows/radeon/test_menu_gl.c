@@ -11,7 +11,11 @@ typedef void *HINSTANCE, *LPVOID, *HDC;
 typedef unsigned DWORD, GLenum, GLuint;
 typedef int BOOL, GLsizei;
 typedef float GLfloat;
-enum { GL_FLOAT, GL_UNSIGNED_INT, GL_TRIANGLES, GL_PROJECTION, GL_MODELVIEW, GL_COLOR_BUFFER_BIT };
+enum { GL_FLOAT, GL_UNSIGNED_INT, GL_TRIANGLES, GL_PROJECTION, GL_MODELVIEW };
+enum { GL_COLOR_BUFFER_BIT = 1, GL_CURRENT_BIT = 2, GL_ENABLE_BIT = 4 };
+enum { GL_TRUE = 1 };
+enum { GL_TEXTURE_2D = 1, GL_ALPHA_TEST = 2, GL_BLEND = 4,
+       GL_CULL_FACE = 8, GL_DEPTH_TEST = 16, GL_FOG = 32, GL_SCISSOR_TEST = 64 };
 
 static int viewport[4], scissor[4], clears, draws, pushed;
 static double right, top, bottom;
@@ -28,10 +32,38 @@ static void glOrtho(double l, double r, double b, double t, double n, double f)
     assert(!l && !n && f == 1);
     right = r; bottom = b; top = t;
 }
-static void glPushAttrib(int a) { assert(a == GL_COLOR_BUFFER_BIT); ++pushed; }
-static void glPopAttrib(void) { assert(--pushed == 0); }
+static int rects, disabled, opaque, writable;
+static void glPushAttrib(int a)
+{
+    assert(!pushed);
+    assert(a == GL_COLOR_BUFFER_BIT ||
+           a == (GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT | GL_CURRENT_BIT));
+    pushed = a;
+    disabled = opaque = writable = 0;
+}
+static void glDisable(int cap) { assert(pushed & GL_ENABLE_BIT); disabled |= cap; }
+static void glColor4ub(int r, int g, int b, int a)
+{
+    assert(pushed & GL_CURRENT_BIT);
+    opaque = !r && !g && !b && a == 255;
+}
+static void glColorMask(int r, int g, int b, int a)
+{
+    assert(pushed & GL_COLOR_BUFFER_BIT);
+    writable = r && g && b && a;
+}
+static void glRecti(int x, int y, int w, int h)
+{
+    assert(opaque && writable);
+    assert(disabled == (GL_TEXTURE_2D | GL_ALPHA_TEST | GL_BLEND | GL_CULL_FACE |
+                        GL_DEPTH_TEST | GL_FOG | GL_SCISSOR_TEST));
+    assert(!x && !y && w == viewport[2] && h == viewport[3]);
+    assert(right == w && bottom == h && !top);
+    ++rects;
+}
+static void glPopAttrib(void) { assert(pushed); pushed = 0; }
 static void glClearColor(float r, float g, float b, float a) { assert(!r && !g && !b && a == 1); }
-static void glClear(int a) { assert(a == GL_COLOR_BUFFER_BIT); ++clears; }
+static void glClear(int a) { assert(a == GL_COLOR_BUFFER_BIT && pushed == a); ++clears; }
 static void glLoadIdentity(void) {}
 static void glMatrixMode(int m) { assert(m == GL_PROJECTION || m == GL_MODELVIEW); }
 static void glDrawElements(GLenum p, int n, GLenum t, const void *indices)
@@ -66,11 +98,14 @@ static void layer(int w, int h)
 
 static void check(int w, int h)
 {
-    int narrow = 3 * w < 4 * h, before = clears;
+    int narrow = 3 * w < 4 * h;
+    int expected_clears = clears + (narrow && w <= 2048);
+    int expected_rects = rects + (narrow && w > 2048);
     float u = h / 480.f;
     layer(w, h);
     rect(0, 0, 640 * u, h);
-    assert(menu == narrow && clears == before + narrow);
+    assert(menu == narrow && !pushed);
+    assert(clears == expected_clears && rects == expected_rects);
     if (narrow) {
         assert(fabs(right - h * 4. / 3) < 0.00001);
         assert(fabs(top + bottom - h) < 0.00001);
@@ -90,7 +125,8 @@ static void check(int w, int h)
     rect(0, 0, 32, 32); /* Ordinary HUD */
     assert(!menu);
     rect(87 * u, 74 * u, 553 * u, 406 * u); /* Pause */
-    assert(menu == narrow && clears == before + narrow);
+    assert(menu == narrow && !pushed);
+    assert(clears == expected_clears && rects == expected_rects);
     rbSwapBuffers(NULL);
     layer(w, h);
     assert(!menu && right == w && !pushed);
@@ -104,6 +140,7 @@ int main(void)
         check(w, h);
         ++count;
     }
-    printf("%d modes, %d draws, %d clears\n", count, draws, clears);
+    printf("modes=%d draws=%d clears=%d rectangles=%d\n",
+           count, draws, clears, rects);
     return 0;
 }

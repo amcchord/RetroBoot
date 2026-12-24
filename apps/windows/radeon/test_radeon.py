@@ -589,7 +589,12 @@ class RadeonTest(unittest.TestCase):
                             Path(__file__).with_name("test_menu_gl.c"), "-o", check, "-lm"], check=True)
             result = subprocess.check_output([check], text=True,
                                              input="".join(f"{w} {h}\n" for w, h in sizes))
-        self.assertEqual(result.strip(), "104 modes, 335 draws, 23 clears")
+            # Cross the compact buffer limit and the 4:3 menu threshold independently.
+            large = subprocess.check_output([check], text=True, input=(
+                "2048 3840\n2049 2733\n2160 3840\n2160 1620\n3840 2160\n"
+            ))
+        self.assertEqual(result.strip(), "modes=104 draws=335 clears=23 rectangles=0")
+        self.assertEqual(large.strip(), "modes=5 draws=18 clears=1 rectangles=2")
 
     @unittest.skipUnless(all(shutil.which("i686-w64-mingw32-" + tool)
                              for tool in ("gcc", "nm", "objdump")), "i686 MinGW required")

@@ -967,8 +967,23 @@ complete menu. Start responded after quitting and Windows shut down.
 
 These were desktop and game checks with TCG, software host GL and audio
 disabled. The native synthetic test covers the 104 standard sizes,
-including 23 narrower than 4:3. The 7.7.0 downloads do not contain this
-driver.
+including 23 narrower than 4:3. Five additional cases cover widths
+on both sides of the 2048-pixel limit and the 4:3 boundary. The 7.7.0
+downloads do not contain this driver.
+
+At 2160 × 3840, clearing the compact back buffer left fragments in
+the upper margin. When the main menu needs fitting and the width
+exceeds 2048, the driver draws an opaque black rectangle using the
+original full-screen projection before fitting the backdrop. It restores
+the previous GL state before drawing the UI. Keep the ordinary clear
+on smaller widths. The pause panel must leave the game visible.
+
+For the 2160 × 3840 test, capture the main menu, press Enter to show
+Choose Level, then press Escape to return. With the pointer at the
+initial position, the first 1000 rows and rows 2800 through 3839 must
+be black. Exclude the animated pointer and the highlighted choice
+when comparing the rest of the image. The corrected Windows 98 SE
+driver passed this check on VM 301 with software GL.
 
 #### Local Play mouse input
 
