@@ -1257,6 +1257,7 @@ on a disposable PC. Capture its standard error privately. Each
 | `clears` | Cumulative depth clears issued by the device |
 | `next` | The next direct copy is ready to request another read when this one lands |
 | `lead_rows` | Rows written to VRAM and a display slot before queuing the next read |
+| `compute` | A GLES compute shader packed the visible pixels for this read |
 | `worker` | Worker starts the read after processing earlier commands |
 | `ready` | Worker publishes the pixels after the transfer |
 | `land`, `end` | Device starts and finishes updating guest VRAM and tracking the page |
@@ -1465,6 +1466,31 @@ the presenter after a slot has been prepared. Hold all three
 slots, issue a batch of three copies and release just one slot.
 Verify the old frames before release, the latest pixels after release
 and the unchanged guest row padding.
+
+#### Experimental GPU packing
+
+On a disposable Windows PC, `RB_RADEON_COMPUTE_PACK=1` enables a
+GLES 3.1 compute shader for direct, packed reads of at least
+16 MiB with an exact match between the source texture and the
+visible dimensions. It needs the persistent mapping path. A
+32 × 4 group writes one BGRA word per pixel into the existing
+pixel buffer. The group checks both edges. Padded Windows rows
+still use the original pitch when the CPU stores the frame.
+
+Use `RB_RADEON_TRACE=1` and check `compute=1` on the read records.
+With `--kvm-flips`, pass `--expect-compute-pack active` to require
+the shader on both direct 4K tests. Repeat with
+`--expect-compute-pack fallback` and the environment variable
+unset. Mesa can also exercise the fallback with the shader
+requested and either `MESA_GLES_VERSION_OVERRIDE=3.0` or
+`MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage`.
+
+The default is `ReadPixels`. If the shader cannot be linked or
+dispatched, the renderer retries the transfer from the original
+target and disables the shader. Both paths wait for the same
+completion fence before exposing any mapped pixels.
+
+#### Transfer lifetime
 
 There is only one outstanding transfer. A second read or a synchronous
 command drains it. If both slots are held or setup fails, the ordinary

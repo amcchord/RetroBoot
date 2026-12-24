@@ -1026,7 +1026,8 @@ def check_game_mouse(qemu, support):
     print('Win98 game mouse selection, timeout and desktop restore passed')
 
 
-def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct=False):
+def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct=False,
+                      expect_compute=None):
     """Delay releases and check that each submitted scanout stays immutable."""
     import mmap
     import time
@@ -1276,6 +1277,10 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 jobs = [dict(re.findall(r"(\w+)=(\d+)", line))
                         for line in trace.splitlines() if line.startswith("RBRADEON read ")]
                 assert len(jobs) == 7, trace
+                if expect_compute is not None:
+                    expected = int(expect_compute == 'active')
+                    assert all(int(j["compute"]) == expected for j in jobs), jobs
+                assert all(j["compute"] == "0" or j["mapped"] == "1" for j in jobs)
                 assert 0 < int(jobs[1]["first_draw"]) <= int(jobs[1]["flush"]) <= int(jobs[1]["worker"])
                 assert int(jobs[2]["flush"]) == 0
                 if int(jobs[1]["mapped"]) and int(jobs[2]["mapped"]):
@@ -2066,6 +2071,8 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     parser.add_argument('--kvm-flips', action='store_true',
                         help='also check real CPU writes during packed flips on a KVM host')
+    parser.add_argument('--expect-compute-pack', choices=('active', 'fallback'),
+                        help='require the selected packing path on direct 4K copies')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')
     parser.add_argument('--expect-flip-readback', choices=('persistent', 'fallback'),
@@ -2074,6 +2081,8 @@ if __name__ == '__main__':
                         choices=('modes', 'portrait', 'slots', 'wide', 'flips', 'card', 'mouse'),
                         help='run selected device checks only, repeat to combine (default: all)')
     args = parser.parse_args()
+    if args.expect_compute_pack and not args.kvm_flips:
+        parser.error('--expect-compute-pack requires --kvm-flips')
     if args.expect_flip_readback and args.group and 'flips' not in args.group and not args.kvm_flips:
         parser.error('--expect-flip-readback requires flips checks or --kvm-flips')
     if args.expect_wide_readback and args.group and 'wide' not in args.group and not args.kvm_flips:
@@ -2125,7 +2134,8 @@ if __name__ == '__main__':
     if args.kvm_flips:
         for width, height in ((2160, 3840), (3840, 2160)):
             check_frame_slots(args.qemu, args.support, width=width, height=height,
-                              padding=(-width) % 64, direct=True)
+                              padding=(-width) % 64, direct=True,
+                              expect_compute=args.expect_compute_pack)
         # Both cross the old 16 MiB cutoff. The portrait case also
         # checks the merge reference and the last 16 padding pixels.
         for width, height in ((3840, 2160), (2160, 3840)):
