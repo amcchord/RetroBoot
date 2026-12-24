@@ -85,8 +85,14 @@ class GameSession:
                 log = (self.out / "dbg").read_text(encoding="latin-1")
                 if "failed " in log:
                     raise ValueError(log)
-                if log.endswith("\nend\n"):
-                    if log != "begin ready\nend\n":
+                # Windows starts the optional Radeon diagnostic and READY
+                # independently. Accept one complete startup notification
+                # in either order, preserving every other record.
+                records = log.splitlines(keepends=True)
+                if "VGA ready\n" in records:
+                    records.remove("VGA ready\n")
+                if records and records[-1] == "end\n":
+                    if records != ["begin ready\n", "end\n"]:
                         raise ValueError("Install the READY startup helper for game tests")
                     break
                 time.sleep(0.3)

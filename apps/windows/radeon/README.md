@@ -12,6 +12,12 @@ python3 apps/windows/radeon/stage.py --windows 98 --adapter 0001 \
   --helper "$WORK/helper/RBDISP9X.EXE" --output "$WORK/test.img" --quake3
 ```
 
+For a private Windows 98 SE DOS return test, append `--trace-vga` after
+`98` when building the helper. Attach a separate QEMU debugcon log to the
+test session. The helper writes a startup line and the status of each
+desktop repaint request. Omit the flag for a regular image. See the
+[VGA handoff check](../../../docs/dev/windows-radeon.md#repeated-mode-changes-on-windows-98-se).
+
 Omit `--quake3` unless the demo is already installed at C:\Q3ADEMO on the matching Windows 98 factory volume. The additional Games shortcut uses system OpenGL at 1024 × 768. The 3dfx shortcuts remain unchanged. The optional `--dma` flag applies only to the pre-DMA Windows 98 factory layout with its original first-boot registry importer. For Windows 95 select 95 in both steps, select the actual adapter and omit the optional switches.
 
 Use `--single-model` with `--quake3` to limit pauses when new opponents join. This adds `+set cg_forceModel 1` to the shortcut. All players use the same model. The game can save this setting. Use `/cg_forceModel 0` in the console to restore different player models and remove the option from the shortcut to keep them on the next launch.

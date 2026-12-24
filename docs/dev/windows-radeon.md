@@ -655,10 +655,20 @@ is active or the shell is missing. After ten seconds it discards the
 request. This only invalidates the desktop and its child windows.
 It cannot restart a stalled driver or confirm a clean DOS exit.
 
+If `RedrawWindow` fails, the next 400 ms poll can retry within the same
+ten-second window. A successful request ends the attempts. For a diagnostic
+image build the helper with `98 --trace-vga`. In the debugcon log,
+`VGA ready` confirms the helper polled the device. `VGA return` means it
+observed a changed counter. `VGA repaint requested` means the window
+manager accepted the request. Confirm the result with a responsive Start
+menu, both requested sizes and shutdown. If the counter advanced but the
+helper logged no return, check whether the timer resumed.
+
 Use the VGA handoff and VESA bank checks in `qtest_x86_radeon.py` to
 exercise A0000, B0000, B8000, the plane write mask and transitions
-between banks. [Windows 98 SE DOS exit](windows-radeon-games.md#windows-98-se-dos-exit)
-also needs a real guest check.
+between banks. The [Windows 98 SE DOS exit](windows-radeon-games.md#windows-98-se-dos-exit)
+test records two successful fullscreen returns on the same boot with
+the diagnostic helper. Keep both exits in recovery checks.
 
 For a 9138 image staged with `--expand-modes`, pass
 `--radeon-matrix --display-9138 --expand-modes` to `capture_modes.py`.
@@ -781,8 +791,11 @@ same Y. The next build reconstructs the strip from its wrapped
 primary clip when both pairs of X coordinates match the rectangle,
 culling is disabled and the clear passes the depth-only checks.
 The new device case places a model behind the prior scene depth.
-It failed at row 2304 before this change and now passes. Check the
-icons in a moving game on the next combined Windows visit.
+It failed at row 2304 before this change and now passes. On a later
+1440 × 2560 turn, 683,412 of the bottom 737,280 pixels changed luminance.
+Part of the player icon was visible behind the weapon in some captures.
+The ammo icon was missing and the main menu still clipped on the right.
+A moving scene alone cannot verify the status display.
 
 #### Earlier 97-size profile
 
@@ -918,6 +931,28 @@ rectangle or quad uses temporary space for six vertices through the
 batch copy. In `qtest_x86_radeon.py`, run `check_command_fetch` with the
 queue, GART and draw checks to exercise mapping changes, nested buffers,
 byte order, read failure, retry and register state on RV100 and R100.
+
+### Texture layouts and projected vertices
+
+The PC renderer stores mip offsets and pitches with the upload command.
+Each device caches 64 power-of-two layouts by format, dimension exponents,
+micro-tile alignment and last mip level. A change of address, residency,
+byte order or content still takes the normal texture lookup and dirty
+checks. Non-power-of-two images use the programmed pitch directly. The
+render thread owns the pixel snapshot and reuses its conversion buffer
+after uploading each level.
+
+For the two common float vertex formats, `0x80004087` and `0x80004387`,
+the immediate packet decoder selects the one- or two-texture variant before
+the vertex loop. Both use the same field conversion as the general path.
+The color order and coordinate flags still come from the live device.
+
+Use `check_mip_layouts` and `check_projected_vertices` in
+[qtest_x86_radeon.py](../../emulator/tests/qtest_x86_radeon.py) on RV100
+and R100. Check the last mip with both row alignments, switching pitch
+at one address, a texel rewrite, the two projected texture coordinates
+and both color orders. Include the compressed texture and draw batch
+checks for changes to upload ownership.
 
 ### Ring and game checks
 

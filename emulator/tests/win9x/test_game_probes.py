@@ -1,5 +1,6 @@
 """Fixture-free checks for the private Win9x capture runners."""
 import argparse
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -775,6 +776,26 @@ class VGATests(unittest.TestCase):
 
 
 class DesktopTests(unittest.TestCase):
+    @patch("game_session.time.sleep")
+    def test_optional_vga_trace_still_requires_ready(self, sleep):
+        with TemporaryDirectory() as tmp:
+            session = GameSession.__new__(GameSession)
+            session.out = Path(tmp)
+            session.q = nullcontext()
+            session.wait_mode = Mock()
+            ready = ["begin ready\n", "end\n"]
+            for index in range(3):
+                lines = ready.copy()
+                lines.insert(index, "VGA ready\n")
+                (session.out / "dbg").write_text("".join(lines))
+                with session.desktop():
+                    session.wait_mode.assert_called_with("desktop", (1024, 768))
+            for bad in ("VGA ready\nend\n", "VGA ready\nVGA ready\nbegin ready\nend\n",
+                        "unrelated\nbegin ready\nend\n", "failed test\nend\n"):
+                (session.out / "dbg").write_text(bad)
+                with self.assertRaises(ValueError), session.desktop():
+                    self.fail("Expected a failed startup")
+
     @patch("game_session.time.sleep")
     def test_dos_frame_without_start_is_not_the_restored_desktop(self, sleep):
         with TemporaryDirectory() as tmp:

@@ -31,6 +31,30 @@ For a card comparison, match the system, game settings, map, input,
 display and power policy. Keep the full play window and count skipped
 refreshes and repeated samples separately.
 
+## Choosing a card for Quake III
+
+Prefer Radeon system OpenGL for Quake III on a prepared PC image.
+Keep the Voodoo2 for Glide. For a comparison, separate shared modes
+from sizes where one game driver failed to launch.
+
+We replayed saved physical traces from the same 640 × 480, 16-bit
+match procedure. Both cards changed the sampled display on every
+refresh. The last two columns measure the median time between receipt
+of a display update and a completed flip. This excludes input and
+game rendering.
+
+| PC | Changed samples / flips per card | Radeon | Voodoo2 |
+| --- | ---: | ---: | ---: |
+| SER9 | 3,590 / 3,590 | 19.09 ms | 21.17 ms |
+| X1 | 3,593 / 3,593 | 19.12 ms | 21.06 ms |
+
+In separate [Radeon preset runs](#all-12-quake-iii-presets-on-the-expanded-9138-image),
+800 × 600 changed on every refresh for about 18 seconds on both PCs.
+On the tested Windows 98 SE disk the Quake III 3dfx driver failed to
+start at that size. Record this as a launch failure. Other Voodoo2
+games can use 800 × 600. These tests establish neither a general
+resolution limit nor an uncapped frame rate advantage.
+
 ## December 23 physical play
 
 The [game procedure](windows-radeon.md#extended-desktop-and-game-tests)
@@ -1396,8 +1420,15 @@ In one combined Windows 98 SE session, both launches showed 12 distinct
 resized to 800 × 600 and back. The second return timed out after
 45 polls. The saved desktop images were black. The ring read and write pointers matched and the
 sampled display words were zero. We saw no fault dialog. The harness
-ended the guest. The later helper's [VGA return check](windows-radeon.md#repeated-mode-changes-on-windows-98-se)
-has yet to run in Windows.
+ended the guest.
+
+A later KVM session with the [VGA return check](windows-radeon.md#repeated-mode-changes-on-windows-98-se)
+and queue storage completed both fullscreen exits in one boot.
+Each game showed 12 different 640 × 400 frames. The helper observed
+both returns and Windows accepted both repaint requests. After each
+exit Start opened, the desktop changed to 800 × 600 and returned to
+1024 × 768. Windows then shut down cleanly. This is one successful
+pair on a disposable 98 SE disk. The earlier fault was intermittent.
 
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.

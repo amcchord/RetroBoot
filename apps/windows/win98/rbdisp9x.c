@@ -274,6 +274,19 @@ static BOOL apply_display_mode(DWORD target_w, DWORD target_h) {
 }
 
 #if defined(RB_RADEON) && !defined(RB_WINDOWS95)
+/* Optional debugcon output for a disposable image. Never send window
+ * names, user input or other desktop contents to the host. */
+#ifdef RB_VGA_TRACE
+static void trace_vga(const char *message) {
+    for (; *message; message++) {
+        __asm__ __volatile__("outb %b0, $0xe9" : : "a" (*message));
+    }
+    __asm__ __volatile__("outb %b0, $0xe9" : : "a" ('\n'));
+}
+#else
+#define trace_vga(message) ((void)0)
+#endif
+
 /* RBDISP9X can be suspended while DOS owns VGA. Windows may return to
  * the original resolution with no invalid desktop region and a cleared
  * framebuffer. Ask windows to repaint once after the switch settles.
@@ -287,6 +300,7 @@ static void repaint_after_vga(unsigned short flags) {
 
     if (!initialized) {
         previous = current;
+        trace_vga("VGA ready");
         initialized = TRUE;
         return;
     }
@@ -297,20 +311,35 @@ static void repaint_after_vga(unsigned short flags) {
     if (previous != current) {
         previous = current;
         changed = now;
+        trace_vga("VGA return");
         pending = TRUE;
         return;
     }
     if (now - changed >= 10000) {
+        trace_vga("VGA timeout");
         pending = FALSE;
         return;
     }
-    if (now - changed < 2 * POLL_INTERVAL_MS || (flags & RB_FLAG_VOODOO2) ||
-        is_fullscreen_app_active() || !FindWindowA("Shell_TrayWnd", NULL)) {
+    if (now - changed < 2 * POLL_INTERVAL_MS) {
         return;
     }
-    pending = FALSE;
-    RedrawWindow(NULL, NULL, NULL,
-                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+    if ((flags & RB_FLAG_VOODOO2) || is_fullscreen_app_active()) {
+        trace_vga("VGA fullscreen");
+        return;
+    }
+    if (!FindWindowA("Shell_TrayWnd", NULL)) {
+        trace_vga("VGA shell absent");
+        return;
+    }
+    /* A failed invalidation queues no work. Retry on the next poll
+     * while the same handoff is pending, up to the deadline above. */
+    if (RedrawWindow(NULL, NULL, NULL,
+                     RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN)) {
+        trace_vga("VGA repaint requested");
+        pending = FALSE;
+    } else {
+        trace_vga("VGA repaint failed");
+    }
 }
 #endif
 
