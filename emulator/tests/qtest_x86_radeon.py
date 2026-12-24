@@ -1642,18 +1642,23 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
             card.close()
 
 
-def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=False):
+def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=False,
+                   expect_readback=None):
     """Alternate targets, then check display damage and render target reuse."""
     with TemporaryDirectory() as path:
         shot = Path(path) / 'front.ppm'
         sample = 8 * width + 8
         front = 0x400000
-        stride = width * height * 4
+        pitch = (width + 63) & ~63
+        stride = pitch * height * 4
+        vram_mb = 64 if front + 2 * stride > (32 << 20) else 32
+        address = PCRadeon.BAR0 + front + 4 * (8 * pitch + 8)
         tail = PCRadeon.BAR0 + front + stride - 4
         edit = 0xff55aacc
         extra = ('-bios', store_program(Path(path), tail, edit)) if kvm else ()
         card = PCRadeon(qemu, support, Path(path), 'rv100',
-                        accel='kvm' if kvm else 'tcg', extra=extra)
+                        accel='kvm' if kvm else 'tcg', extra=extra,
+                        vram_mb=vram_mb)
 
         def pixel():
             card.qmp.cmd('screendump', filename=str(shot))
@@ -1663,12 +1668,21 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
 
         try:
             card.init_card()
+            if vram_mb == 64:
+                card.reg(0x148, 0x03ff0000)
             card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
             card.reg(0x208, ((height - 1) << 16) | (height + 32))
-            card.reg(0x22c, width // 8)
-            card.reg(0x1c48, width)
-            card.reg(0x1c44, ((height - 1) << 16) | (width - 1))
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x1c48, pitch | (1 << 16 if height > 2048 else 0))
+            card.reg(0x1c44, (((height - 1) & 0x7ff) << 16) | (width - 1))
+            # The first tall target also needs its paired scanout to
+            # recover the driver's wrapped bottom edge.
+            card.reg(0x224, front + stride)
             card.reg(0x54, 0)  # CRTC_EXT_CNTL enables the VGA output after reset.
+            if height > 2048:
+                # The Windows viewport ends at the bottom of the page.
+                top = height - 2047.625
+                card.TRI_1TEX = [(x, top + y, u, v) for x, y, u, v in card.TRI_1TEX]
             colors = (0xff33bb44, 0xff8822cc, 0xff1982cf)
             for i, color in enumerate(colors):
                 card.set_tex_argb(i, color)
@@ -1680,13 +1694,19 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
                 card.reg(0x224, target)
             # Flip back once more before the final synchronization. Check
             # the front, a CPU edit to it and the preceding page in turn.
+            if pitch != width:
+                # A CPU store in the last hidden column must invalidate
+                # the previous comparison and survive the next redraw.
+                card.write(tail, struct.pack('<I', edit))
             card.reg(0x1c40, front)
             card.draw_one(0, sync=False)
             card.reg(0x224, front)
             card.rreg(0x0e40)
-            color = card.rword(card.BAR0 + front + 4 * sample)
+            color = card.rword(address)
             assert color == colors[0], (hex(color), card.stats_raw())
             assert pixel() == colors[0] & 0xffffff
+            if pitch != width:
+                assert card.rword(tail) == edit, 'lost CPU write in row padding'
             if kvm:
                 # A qtest write alone cannot exercise KVM's CPU dirty log.
                 # Edit a pixel outside the next triangle, either side of a
@@ -1705,22 +1725,31 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
                 card.draw_one(1, sync=False)
                 card.reg(0x224, front)
                 card.rreg(0x0e40)
-                assert card.rword(card.BAR0 + front + 4 * sample) == colors[1]
+                assert card.rword(address) == colors[1]
                 assert pixel() == colors[1] & 0xffffff
                 assert card.rword(tail) == edit, 'lost KVM CPU write'
                 print(f'KVM store survived redraw, intervening refresh={refresh}')
-            card.write(card.BAR0 + front + 4 * sample, struct.pack('<I', 0xffee1133))
+            card.write(address, struct.pack('<I', 0xffee1133))
             assert pixel() == 0xee1133
             card.reg(0x224, front + stride)
             assert pixel() == colors[2] & 0xffffff
             after = card.stats()
             assert after['rb_scanout'] >= before['rb_scanout'] + 49, after
             assert after['flips'] >= before['flips'] + 49, after
-            packed = after.get('packed_reads', 0)
-            assert 0 <= packed <= after['rb_scanout'], after
+            packed = after['packed_reads'] - before['packed_reads']
+            assert 0 <= packed <= after['rb_scanout'] - before['rb_scanout'], after
             if stride < 1024 * 1024:
                 assert packed == 0
-            print(f'RV100 {width}x{height} flips, {packed} packed reads')
+            mapped = after['persistent_reads'] - before['persistent_reads']
+            assert 0 <= mapped <= packed, after
+            if stride < 1024 * 1024 or expect_readback == 'fallback':
+                assert mapped == 0, after
+            elif expect_readback == 'persistent':
+                assert mapped == (50 if kvm else 49), after
+            # Of the first 48 draws, only the first on each page
+            # needs an upload. The CPU edits can invalidate later draws.
+            assert after['upload_skips'] >= before['upload_skips'] + 46, after
+            print(f'RV100 {width}x{height} flips, {packed} packed, {mapped} persistent')
         finally:
             card.close()
 
@@ -1791,10 +1820,14 @@ if __name__ == '__main__':
                         help='also check real CPU writes during packed flips on a KVM host')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')
+    parser.add_argument('--expect-flip-readback', choices=('persistent', 'fallback'),
+                        help='require the selected readback path for large page flips')
     parser.add_argument('--group', action='append',
                         choices=('modes', 'portrait', 'slots', 'wide', 'flips', 'card', 'mouse'),
                         help='run selected device checks only, repeat to combine (default: all)')
     args = parser.parse_args()
+    if args.expect_flip_readback and args.group and 'flips' not in args.group and not args.kvm_flips:
+        parser.error('--expect-flip-readback requires flips checks or --kvm-flips')
     if args.expect_wide_readback and args.group and 'wide' not in args.group and not args.kvm_flips:
         parser.error('--expect-wide-readback requires wide checks or --kvm-flips')
     if not args.group or 'mouse' in args.group:
@@ -1826,13 +1859,16 @@ if __name__ == '__main__':
                           expect_readback=args.expect_wide_readback)
     if not args.group or 'flips' in args.group:
         check_pc_flips(args.qemu, args.support)
-        check_pc_flips(args.qemu, args.support, 1600, 1200)
+        for width, height in ((1600, 1200), (1440, 2560)):
+            check_pc_flips(args.qemu, args.support, width, height,
+                           expect_readback=args.expect_flip_readback)
     if args.kvm_flips:
         for width, unused in ((2560, 0), (2560, 2), (2160, 2), (2160, 0)):
             check_wide_target(args.qemu, args.support, width, kvm=True, unused_rows=unused,
                               expect_readback=args.expect_wide_readback)
         for refresh in (False, True):
-            check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
+            check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh,
+                           expect_readback=args.expect_flip_readback)
     if not args.group or 'card' in args.group:
         for variant in ('rv100', 'r100'):
             exercise(args.qemu, args.support, variant)

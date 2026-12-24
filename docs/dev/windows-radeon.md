@@ -1024,6 +1024,21 @@ death and respawn trial reached a low of 47. During the two seconds
 after the death key the presenter received only 100 guest updates.
 Keep the ordinary match and the separate respawn trial in the report.
 
+A third X1 match used mapped page flips. At 1440 × 2560 all 4200
+Radeon updates used the mapping, and the display changed on all 3587
+completed flips in 59.835 seconds. Six refreshes were missed between
+1.65 and 2.22 seconds. The average was 59.95 changes per second and
+the lowest rolling second had 54. The separate respawn trial missed
+11 refreshes and also reached a low of 54. The bot encounters and
+the number of draws per frame varied across matches.
+
+From the death key to the attack key the guest requested 111 flips
+in 2.004 seconds. The renderer completed 111 mapped reads and the
+presenter received 111 updates. No new flip waited for a previous
+transfer. The game sent 2973 draw commands per frame in this interval,
+up from 711 just before death. Several commands can share one host
+draw. Use the panel trace for the frame rate a player sees.
+
 #### Earlier 97-size profile
 
 Both systems accepted all 97 desktop sizes and the five smaller game
@@ -1232,12 +1247,20 @@ pixel on the display before any further guest command or vblank.
 
 On hosts with [GL_EXT_buffer_storage](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_buffer_storage.txt),
 the renderer can keep two coherent pack buffers mapped for direct
-transfers of at least 1 MiB. It issues the read before the next draw
-and waits for a fence before publishing the pixels. The device copies
-them straight into guest VRAM. When the last frame is unchanged,
-the device can keep that mapping as the reference
-for merging any CPU writes during the next read. It releases the slot
-after the merge or when it discards that surface.
+copies and full RV100 page flips of at least 1 MiB. It issues the read
+before the next draw and waits for a fence before publishing the
+pixels. The device copies them straight into guest VRAM. For a direct
+copy, the device can keep an unchanged frame as the reference for
+merging CPU writes during the next read. It releases the slot after
+the merge or when it discards that surface.
+
+For a flip the target itself remains available for the next draw.
+The renderer reads the entire 32-bit pitch, including any columns
+outside the display. Pages up to 16 MiB qualify when the address,
+height and pitch match the scanout and no byte swap is needed.
+The device keeps the completed frame to check for CPU edits before
+reusing the GL target. It releases the mapping before reading that
+page again. A direct copy can still use a shorter, visible row.
 
 There is only one outstanding transfer. A second read or a synchronous
 command drains it. If both slots are held or setup fails, the ordinary
@@ -1258,6 +1281,14 @@ Repeat with the environment variable
 `--expect-wide-readback fallback` to require both counters to be zero.
 The tests check a redraw submitted with the copy, the previous image
 on the front buffer and a CPU edit.
+
+Use `--group flips --expect-flip-readback persistent` to require
+49 mapped reads on each pair of alternating pages at 1600 × 1200
+and 1440 × 2560. The portrait check writes to the last hidden column
+of the 1472-pixel row, redraws the page and checks that the edit
+survives. With the extension disabled, use
+`--group flips --expect-flip-readback fallback` to check the same
+pixels without mapped reads. The 64 × 64 control bypasses both paths.
 
 Test the guest as well. Start a Quake III bot match at
 1024 × 768, quit to the desktop, open Start, then run the game again
