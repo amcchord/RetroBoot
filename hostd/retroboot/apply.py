@@ -87,7 +87,12 @@ class ApplyEngine:
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
         # The presenter normally sends a resize at connect. Win16 must keep
         # the startup mailbox intact until its display driver reads it.
-        panel_modes = winpc.panel_modes(machine)
+        # Pending adapter changes must not send Radeon widths to a running
+        # VGA driver. Select the new adapter only at the next clean start.
+        sup = getattr(self.app, "supervisor", None)
+        running = getattr(sup, "active", False) and getattr(sup, "family", None) == "winpc"
+        current = getattr(self.app.graphics, "running_winpc_radeon", None) if running else None
+        panel_modes = winpc.panel_modes(machine, radeon=current)
         boot_only = winpc.native_311(machine)
         if boot_only:
             gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"), a["display.pixel_scale"])
@@ -295,7 +300,7 @@ class ApplyEngine:
             await self.push_set_config()
             await self.push_display()       # a 68k Mac's screen can be 512 x 384 (display.py)
             await self.update_boot_display(why="startup disk")
-        elif "display.win311_size" in keys or "display.pixel_scale" in keys:
+        elif any(key in keys for key in ("display.win311_size", "display.pixel_scale", "display.winpc_3d")):
             await self.push_display()
             if "display.pixel_scale" in keys:
                 await self.update_boot_display()

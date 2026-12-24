@@ -974,11 +974,12 @@ class WebServer:
         return self.jobres(self.begin(lambda: self.hostd.restore_job(m.id, cp["id"], origin="web")))
 
     async def machines_settings_get(self, request):
-        from .. import g5_graphics
+        from .. import g5_graphics, winpc
         m = self._machine(request)
         gl_avail = g5_graphics.hardware_ready() if m.g5 else self.hostd.graphics.capable()
         return web.json_response({"machine": m.id, "family": m.family, "guest_os": m.guest_os,
                                   "settings": self.hostd.machine_settings(m.id),
+                                  "winpc_radeon": m.winpc and winpc.radeon_prepared(m),
                                   "gl_available": gl_avail})
 
     async def machines_settings_patch(self, request):

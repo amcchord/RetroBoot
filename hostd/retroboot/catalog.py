@@ -123,6 +123,10 @@ def validate_entry(e) -> dict:
             "archiveBytes", "installedBytes", "sha256", "diskCapacityBytes", "requiredStorageBytes",
             "machineFamily", "guestOS", "osBuild")
     out = {k: e[k] for k in keep if k in e}
+    if "win9xDisplay" in e:
+        if fam != "windowsPC" or profile not in ("win95", "win98") or e["win9xDisplay"] != "radeon7000":
+            raise ImportError_("Invalid Windows display profile.", "invalid_catalog")
+        out["win9xDisplay"] = e["win9xDisplay"]
     if isinstance(e.get("tags"), list):
         out["tags"] = [str(x) for x in e["tags"] if isinstance(x, str)][:16]
     if isinstance(e.get("highlights"), list):

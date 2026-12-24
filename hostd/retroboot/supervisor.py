@@ -2885,6 +2885,8 @@ class Supervisor:
             # height + 1 detour would ask Windows to select an unsupported mode.
             if winpc.resize_note(self.machine):
                 return False
+            if not getattr(self.app.graphics, "running_winpc_radeon", False):
+                width -= width % 8
             path = "/machine/peripheral/rbdisp"
             try:
                 await qmp.execute("qom-set", {"path": path, "property": "host-resize-request",

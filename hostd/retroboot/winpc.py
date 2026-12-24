@@ -120,7 +120,11 @@ async def install_pc_bios(store, entry: dict, catalog_url: str, *, accepted: boo
     """Use the separate verified firmware download for the selected factory images."""
     from . import roms
 
-    if entry.get("id") not in RADEON_IMAGES or catalog_url not in (
+    # Original 7.7 catalogs predate the explicit driver capability. Future
+    # editions can declare it without adding versioned IDs to this list.
+    prepared = (entry.get("machineFamily") == "windowsPC" and entry.get("guestOS") in ("win95", "win98")
+                and entry.get("win9xDisplay") == "radeon7000")
+    if (not prepared and entry.get("id") not in RADEON_IMAGES) or catalog_url not in (
         "https://mcchord.net/retroboot-downloads/catalog-7.7.json",
         "https://mcchord.net/retroboot-lab/catalog-7.7.json",
     ):
@@ -142,13 +146,26 @@ def native_311(machine: "Machine | None") -> bool:
             and profile_of(machine) == "win311")
 
 
-def panel_modes(machine: "Machine | None") -> tuple[tuple[int, int], ...]:
+def radeon_prepared(machine: "Machine | None") -> bool:
+    """The validated disk template identifies the installed Windows driver."""
+    template = (getattr(machine, "meta", None) or {}).get("template")
+    return (isinstance(template, dict) and template.get("win9xDisplay") == "radeon7000"
+            and profile_of(machine) in ("win95", "win98"))
+
+
+def radeon_selected(machine: "Machine | None") -> bool:
+    """Auto and legacy on/off keep the original primary display adapter."""
+    return radeon_prepared(machine) and machine.settings().get("winpc_3d") not in ("voodoo", "none")
+
+
+def panel_modes(machine: "Machine | None", *, radeon: bool | None = None) -> tuple[tuple[int, int], ...]:
     """Extra desktop modes verified on this particular Windows disk."""
     meta = getattr(machine, "meta", None) or {}
     rows = meta.get("radeon_panel_modes")
-    template = meta.get("template")
-    if (not isinstance(rows, list) or not rows or not isinstance(template, dict)
-            or template.get("win9xDisplay") != "radeon7000" or profile_of(machine) not in ("win95", "win98")):
+    # VGA uses eight-pixel alignment, including on a 1366-wide panel.
+    if radeon is None:
+        radeon = radeon_selected(machine)
+    if not isinstance(rows, list) or not rows or not radeon or not radeon_prepared(machine):
         return ()
     from .radeon_install import ARCHIVES, SPARE
     from .radeon_modes import panel_size
@@ -257,7 +274,10 @@ def resolve_3d(machine: "Machine | None", settings: dict | None = None, *,
     spec = PROFILES[profile]
     per = machine.settings() if machine is not None else {}
     mode = per.get("winpc_3d") or (settings or {}).get("display.winpc_3d", "auto")
-    if mode not in ("auto", "on", "off"):
+    # Only the legacy Voodoo switches can apply globally. An adapter
+    # selection belongs to one disk and must never leak to another PC.
+    from .schema import WINPC_3D_CHOICES
+    if mode not in (WINPC_3D_CHOICES if per.get("winpc_3d") else ("auto", "on", "off")):
         mode = "auto"
 
     if not spec["supports_3d"]:
@@ -269,7 +289,10 @@ def resolve_3d(machine: "Machine | None", settings: dict | None = None, *,
             "renderer": "Standard VGA" if native_311(machine) else "Cirrus GD5446",
             "reason": "3dfx Voodoo2 requires Windows 95 or Windows 98.",
         }
-    if mode == "off":
+    if mode in ("off", "none", "ati"):
+        if radeon_selected(machine):
+            return {"enabled": False, "requested": mode, "gl": False, "card": "radeon",
+                    "renderer": "ATI Radeon 7000", "reason": None}
         return {
             "enabled": False,
             "requested": mode,
@@ -382,9 +405,9 @@ def in_argv(argv: list[str]) -> bool:
 
 def _radeon_device(machine: "Machine", paths: "Paths", features: set[str]) -> str | None:
     """Only templates prepared with the Windows ATI driver request this adapter."""
-    template = machine.meta.get("template")
-    if (profile_of(machine) not in ("win95", "win98") or not isinstance(template, dict)
-            or template.get("win9xDisplay") != "radeon7000"):
+    if not radeon_selected(machine):
+        if machine.settings().get("winpc_3d") == "ati" and profile_of(machine) in ("win95", "win98"):
+            raise MachineUnavailable("This Windows disk needs the ATI Radeon 7000 driver.")
         return None
     if not {RADEON_FEATURE, RB_DISPLAY_FEATURE} <= features:
         raise MachineUnavailable("This PC needs an x86 emulator package with Radeon 7000 and desktop resize support.")
@@ -480,6 +503,8 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
         else:
             gw, gh = guest_geometry(display, settings.get("display.guest_size", "auto"),
                                     settings.get("display.pixel_scale", "auto"), WINPC, panel_modes=panel_modes(machine))
+        if not radeon:
+            gw -= gw % 8
         args += ["-device", f"rb-display,id=rbdisp,width={gw},height={gh}"]
 
     slots = spec["pci_slots"]

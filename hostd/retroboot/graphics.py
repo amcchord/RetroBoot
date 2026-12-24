@@ -526,6 +526,7 @@ class Graphics:
         self._probe_task: asyncio.Task | None = None
         self.running: str | None = None          # the card of the running session
         self.running_winpc_gl = False
+        self.running_winpc_radeon = False
         self.running_g5: dict | None = None      # resolved G5 card/GL state of the running session
         self._pushed_startup: tuple | None = None
 
@@ -883,10 +884,12 @@ class Graphics:
                 is_zero2w=is_zero,
                 pkg_features=winpc.package_features(x86_pkg) or None,
             )
-            running_card = self.running if self.app.supervisor.active and self.running in ("cirrus", "std", "voodoo2") else None
+            cards = ("cirrus", "std", "voodoo2", "radeon")
+            running_card = self.running if self.app.supervisor.active and self.running in cards else None
+            radeon = self.running_winpc_radeon if running_card else winpc.radeon_selected(m)
             card = running_card or r3d["card"]
             use_gl = self.running_winpc_gl if running_card else r3d["gl"]
-            renderer = {"cirrus": "Cirrus GD5446", "std": "Standard VGA",
+            renderer = {"cirrus": "Cirrus GD5446", "std": "Standard VGA", "radeon": "ATI Radeon 7000",
                         "voodoo2": "3dfx Voodoo2 (OpenGL requested)" if use_gl else "3dfx Voodoo2 (Software)"}[card]
             return {
                 "capable": winpc.package_capable(x86_pkg),
@@ -896,6 +899,8 @@ class Graphics:
                 "effective": r3d["card"],
                 "card": card,
                 "running": running_card,
+                "radeon_enabled": radeon,
+                "primary_card": "radeon" if radeon else "cirrus" if card == "cirrus" else "std",
                 "voodoo2_enabled": card == "voodoo2",
                 "voodoo2_gl": use_gl,  # launch request, not proof of offload
                 "gl_available": bool(gl.get("ok")),
@@ -1151,16 +1156,19 @@ class Graphics:
         self.running = card
         self.running_g5 = g5_state
         self.running_winpc_gl = False
+        self.running_winpc_radeon = False
 
     def launched_winpc(self, argv: list[str]) -> None:
         """Retain the running configuration while edits await the next boot."""
-        for option, value in zip(argv, argv[1:]):
-            if option == "-device" and value.split(",", 1)[0] == "voodoo2":
-                self.launched("voodoo2")
-                self.running_winpc_gl = "gl=on" in value.split(",")
-                return
-        self.launched(next((value for option, value in zip(argv, argv[1:])
-                            if option == "-vga" and value in ("std", "cirrus")), "std"))
+        from . import winpc_gpu
+        radeon = winpc_gpu.radeon(argv)
+        voodoo = next((value for option, value in zip(argv, argv[1:])
+                       if option == "-device" and value.split(",", 1)[0] == "voodoo2"), None)
+        primary = "radeon" if radeon else next((value for option, value in zip(argv, argv[1:])
+                                               if option == "-vga" and value in ("std", "cirrus")), "std")
+        self.launched("voodoo2" if voodoo else primary)
+        self.running_winpc_radeon = radeon
+        self.running_winpc_gl = bool(voodoo and "gl=on" in voodoo.split(","))
 
     # --- installing ATI's software (rbguestprep.ati) ---------------------------------
     def _ati_module(self):

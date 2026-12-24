@@ -801,6 +801,7 @@ class Hostd:
         if display_machine is None:
             active = self.settings.applied.get("machine.active")
             display_machine = next((m for m in machines if m.id == active), None)
+        current = getattr(self.graphics, "running_winpc_radeon", None) if self.supervisor.active else None
         return schema.ValidationContext(machines={m.id for m in machines},
                                         machine_names={m.id: m.name for m in machines},
                                         machine_families={m.id: m.family for m in machines},
@@ -819,7 +820,7 @@ class Hostd:
                                         values=dict(self.settings.desired),
                                         display_family=self.apply_engine.display_family(),
                                         win311_native=winpc.native_311(display_machine),
-                                        radeon_panel_modes=winpc.panel_modes(display_machine),
+                                        radeon_panel_modes=winpc.panel_modes(display_machine, radeon=current),
                                         winpc_resize_note=winpc.resize_note(display_machine),
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
@@ -984,7 +985,8 @@ class Hostd:
         family = m.family if m else None
         if disp.get("mode"):
             w, h = int(disp["mode"][0]), int(disp["mode"][1])
-            panel_modes = winpc.panel_modes(m)
+            current = self.graphics.running_winpc_radeon if sup.active else None
+            panel_modes = winpc.panel_modes(m, radeon=current)
             scale_family = dpolicy.WIN311_PROFILE if winpc.native_311(m) else family
             # The presenter reports the scale in effect; compute it for older presenters.
             disp["scale"] = disp.get("scale") or dpolicy.effective_scale(

@@ -28,7 +28,7 @@ from typing import Any
 from .audio import qemu_audiodev, screamer_args
 from .config import Paths
 from .display import GUEST_MAX, GUEST_MIN, guest_geometry, guest_limits, suggested_scale  # noqa: F401 (re-exported)
-from .schema import MACHINE_ID_RE
+from .schema import MACHINE_ID_RE, WINPC_3D_CHOICES
 from .util import atomic_write_json, read_json, wall
 
 CRITICAL_PACKAGE_FILES = ("bin/qemu-system-ppc", "share/qemu/openbios-ppc",
@@ -700,7 +700,6 @@ _OLDWORLD_RAM_CHOICES = (64, 128, 256, 512)
 _COMPACT_MODELS = ("mac128k", "mac512k", "macplus", "macse", "macclassic")
 _WINPC_RAM_CHOICES = ("auto", 16, 32, 64, 128, 256, 512)
 _WINPC_CPUS = ("486", "pentium", "pentium2")
-_WINPC_3D_MODES = ("auto", "on", "off")
 _WIN98_ACCEL_MODES = ("auto", "tcg", "kvm")
 _VALID_GRAPHICS = ("vga", "ati-radeon")
 _VALID_G5_GRAPHICS = ("ati-radeon9800", "ati-radeon7000", "standard")
@@ -743,8 +742,11 @@ def default_machine_settings(machine: Machine, *, recommended_settings: dict | N
         if machine.guest_os == "win98":
             out["winpc_accel"] = "auto"
         mode_3d = rs.get("winpc_3d") or tpl.get("winpc3D") or "auto"
-        out["winpc_3d"] = mode_3d if mode_3d in _WINPC_3D_MODES else "auto"
-        if machine.guest_os == "win311" and out["winpc_3d"] == "on":
+        from . import winpc
+        if mode_3d == "ati" and not winpc.radeon_prepared(machine):
+            mode_3d = "auto"
+        out["winpc_3d"] = mode_3d if mode_3d in WINPC_3D_CHOICES else "auto"
+        if machine.guest_os == "win311" and out["winpc_3d"] not in ("auto", "off"):
             out["winpc_3d"] = "off"
         if rs.get("guest_adapter") in _VALID_ADAPTERS:
             out["guest_adapter"] = rs["guest_adapter"]
@@ -889,10 +891,13 @@ def validate_machine_settings(machine: Machine, changes: dict, *, host_ram_mb: i
                 raise ValueError(f"Windows PC memory must be 'auto' or one of {[c for c in valid if isinstance(c, int)]} MB.")
             merged["winpc_ram_mb"] = v
         elif machine.winpc and k == "winpc_3d":
-            if v not in _WINPC_3D_MODES:
-                raise ValueError("3dfx Voodoo2 3D must be auto, on, or off.")
-            if v == "on" and machine.guest_os == "win311":
-                raise ValueError("3dfx Voodoo2 requires Windows 95 or Windows 98.")
+            from . import winpc
+            if v not in WINPC_3D_CHOICES:
+                raise ValueError("Choose a Windows graphics card.")
+            if machine.guest_os == "win311" and v not in ("auto", "off"):
+                raise ValueError("ATI Radeon and 3dfx Voodoo2 require Windows 95 or Windows 98.")
+            if v == "ati" and not winpc.radeon_prepared(machine):
+                raise ValueError("This Windows disk needs the ATI Radeon 7000 driver.")
             merged["winpc_3d"] = v
         elif machine.winpc and k == "winpc_accel":
             if v not in _WIN98_ACCEL_MODES:

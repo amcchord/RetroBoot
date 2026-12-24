@@ -118,7 +118,8 @@ MOUSE_DPI_MAX = 100000
 QUADRA_RAM_CHOICES = (64, 128, 256)
 QUADRA_RAM_DEFAULT = 128
 WINPC_RAM_CHOICES = ("auto", 16, 32, 64, 128, 256, 512)
-WINPC_3D_CHOICES = ("auto", "on", "off")
+# The original on/off values control only the secondary Voodoo2.
+WINPC_3D_CHOICES = ("auto", "ati", "voodoo", "none", "on", "off")
 # Settings that apply to one kind of Mac only (Setting.families): the web page and the panel
 # show them for the startup Mac's family; the values stay for the other family's Macs.
 POWERMAC_ONLY = ("powermac",)
@@ -1138,10 +1139,10 @@ SETTINGS: tuple[Setting, ...] = (
        apply=GUEST_RESTART, group="display", label="Graphics card", families=POWERMAC_ONLY,
        help=GRAPHICS_HELP),
     _s(key="display.winpc_3d", type="enum", default="auto", choices=WINPC_3D_CHOICES,
-       choice_labels={"auto": "Automatic (Voodoo2 when supported)", "on": "On (3dfx Voodoo2)",
-                      "off": "Off (2D VGA only)"},
-       apply=GUEST_RESTART, group="display", label="3dfx Voodoo2 3D", families=WINPC_ONLY,
-       help="Emulated 3dfx Voodoo2 3D accelerator for Windows 95 and Windows 98."),
+       choice_labels={"auto": "Automatic", "ati": "ATI Radeon 7000", "voodoo": "3dfx Voodoo2",
+                      "none": "None (2D only)", "on": "Voodoo2 on (legacy)", "off": "Voodoo2 off (legacy)"},
+       apply=GUEST_RESTART, group="display", label="Windows graphics", families=WINPC_ONLY,
+       help="Choose a graphics card in the Windows 95 or Windows 98 machine’s Options. Restart Windows to apply."),
     _s(key="display.host_mode", type="host_mode", default="auto", apply=LIVE, confirm=15,
        capability="display_modes", group="display", label="Display resolution",
        help="The physical display mode. You have 15 seconds to keep a new mode before it reverts."),
