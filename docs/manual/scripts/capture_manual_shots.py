@@ -316,6 +316,7 @@ GROUP_F_SHOTS = [
     (f"web-win98-{page}.png", f"/#/{page}", (1280, 1080 if page == "machine" else 820), 2, True)
     for page in ("overview", "machine", "network", "storage", "display", "sound", "diagnostics")
 ] + [
+    ("web-win98-update.png", "/#/update", (1240, 590), 2, True),
     ("web-win98-options.png", "/win98-options.html#/storage", (1280, 820), 2, True),
     ("web-win98-mobile.png", "/#/overview", (390, 844), 2, True),
     ("web-win98-pairing.png", "/#/overview", (1280, 820), 2, False),
@@ -389,11 +390,11 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
-PREVIOUS_BUILD = "7.7.0-20261224T021315Z-411216b2"
+CURRENT_BUILD = "7.7.2-20261224T172320Z-320ab283"
+PREVIOUS_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
 
 
-def manual_update_status() -> dict:
+def manual_update_status(*, offer: bool = False) -> dict:
     from datetime import datetime, timedelta
 
     def entry(build_id):
@@ -409,21 +410,26 @@ def manual_update_status() -> dict:
         for item, stamp in ((current, installed), (previous, earlier))
     ]
     url = "https://mcchord.net/retroboot-downloads/feed.json"
+    latest = dict(current, bytes=617_041_920, notes=(
+        "Fixes Windows startup on x86-64 PCs running RetroBoot 7.7.1. "
+        "Install the normal update to keep your Windows disks, applications and settings. "
+        "No new Windows download is needed."
+    ))
     return {
         "available": True,
         "reason": None,
-        "current": dict(current, flavor="product", slot="a"),
+        "current": dict(previous if offer else current, flavor="product", slot="a"),
         "boot": {"kind": "normal", "committed": True},
         "staged": None,
-        "previous": dict(previous, newer=False, update_capable=True, slot="b"),
-        "last_result": history[0],
-        "history": history,
+        "previous": None if offer else dict(previous, newer=False, update_capable=True, slot="b"),
+        "last_result": None if offer else history[0],
+        "history": [] if offer else history,
         "usb": [],
         "check": {
             "at": (installed + timedelta(minutes=5)).isoformat() + "Z",
             "url": url,
-            "found": None,
-            "latest": dict(current, bytes=615_802_880, notes=None),
+            "found": latest if offer else None,
+            "latest": latest,
         },
         "url": url,
         "can_install": True,
@@ -434,6 +440,17 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
     sys.path.insert(0, str(WORKTREE / "web" / "dev"))
     import mock_server  # noqa: E402
     from retroboot import __version__, schema as hschema  # noqa: E402
+
+    def version_rows(version: str, *, windows: bool = False) -> dict:
+        return {
+            "RetroBoot service": version,
+            "Display service": "1",
+            "Emulator": "QEMU v11.0.2",
+            "Package manifest": "sha256:07bbb8baebee2dd5" if windows else "sha256:7d1e9c0b4a…31f0",
+            "68k emulator": "QEMU v11.0.2",
+            "G5 emulator": "QEMU unknown",
+            "Settings schema": str(hschema.SCHEMA_VERSION),
+        }
 
     args = mock_server.parser().parse_args([
         "--profile", "laptop",
@@ -447,12 +464,21 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
         desktop = (WORKTREE / "docs" / "images" / "manual" / "win98-deluxe-desktop.png").read_bytes()
 
         class ManualPC(mock_server.Mock):
+            show_update = False
+
             def screenshot(self, what):
                 return desktop
 
             def status_json(self):
                 status = super().status_json()
-                status["host"]["version"] = status["versions"]["RetroBoot"] = __version__
+                version = __version__
+                if self.show_update:
+                    status["update"] = manual_update_status(offer=True)
+                    version = status["update"]["current"]["version"]
+                    status["guest"].update(state="failed", responsive=None, content=False,
+                                           detail="Windows stopped unexpectedly.")
+                status["host"]["version"] = version
+                status["versions"] = version_rows(version, windows=True)
                 return status
 
             def network_json(self):
@@ -462,6 +488,7 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
 
         args.theme, args.win98 = "win98", str(win98_bundle)
         m = ManualPC(args)
+        m.logs["hostd"] = [line.replace("0.2.0-dev", __version__) for line in m.logs["hostd"]]
         m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v6")
         m.desired["display.guest_size"] = m.applied["display.guest_size"] = "1024x768"
         m.catalog = [e for e in m.catalog if e.get("machine_family") == "winpc"]
@@ -752,19 +779,7 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
             d["guest"]["family"] = active_m.get("family", "powermac")
             d["guest"]["cpu"] = active_m.get("cpu_label")
             d["graphics"]["family"] = active_m.get("family", "powermac")
-        d["versions"] = {
-            "RetroBoot": __version__,
-            "RetroBoot service": __version__,
-            "Display service": __version__,
-            "Emulator": "QEMU 11.0.2 + ClassicMac patches",
-            "G5 emulator": "QEMU 11.0.2 (PowerMac7,3)",
-            "68k emulator": "QEMU 11.0.2 (Quadra 800)",
-            "Host kernel": "6.12.121+deb13-amd64",
-            "Image": "retroboot-" + CURRENT_BUILD,
-            "Previous slot": PREVIOUS_BUILD,
-            "Package manifest": "sha256:7d1e9c0b4a…31f0",
-            "Settings schema": str(m.schema_version),
-        }
+        d["versions"] = version_rows(__version__)
         d["update"] = update_status
         return d
 
@@ -958,7 +973,9 @@ def capture_web_group(platinum_bundle: Path | None = None, win98_bundle: Path | 
                 if route == "/#/machine":
                     for key in ("system.lid_battery", "system.lid_ac"):
                         m.desired[key] = m.applied[key] = "suspend"
-                if not win98_bundle:
+                if win98_bundle:
+                    m.show_update = route == "/#/update"
+                else:
                     active = {"web-machine.png": "osx-tiger", "web-display.png": "os81-deluxe-v2"}.get(
                         out_name, "os922-mega-deluxe-v7")
                     m.caps["second_display"] = out_name == "web-display.png"
@@ -1205,7 +1222,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
     try:
         pkg = helpers.make_package(root)
         man = json.loads((pkg / "manifest.json").read_text())
-        man["sources"] = {"qemu": {"tag": "v9.2.0-rb18"}}
+        man["sources"] = {"qemu": {"tag": "v11.0.2"}}
         (pkg / "manifest.json").write_text(json.dumps(man))
         helpers.make_m68k_package(root)
         # 1. Mac OS 9.2.2 Mega Deluxe v7
@@ -1383,7 +1400,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             upd_panel.SoftwareUpdate._auto_check = orig_auto_check  # type: ignore[method-assign]
         su.scanning = False
         su_doc = su.doc()
-        request = upd_panel.ConfirmRestartUpdate(p, "7.7.1")
+        request = upd_panel.ConfirmRestartUpdate(p, manual_update_status()["current"]["version"])
         offer = {"guest": "Windows 3.11 for Workgroups Deluxe", "token": "sample"}
         blocked = upd_panel.UpdateBlocked(p, request, offer)
         force = upd_panel.UpdateBlocked(p, request, offer, confirming=True)

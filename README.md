@@ -15,6 +15,8 @@ Press the power button on a ThinkPad and watch Mac OS 9 boot straight to the Fin
 
 ## One laptop, several startup disks
 
+If Windows stops at startup on RetroBoot 7.7.1, [update to 7.7.2](docs/manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). Keep your existing Windows disk.
+
 You can keep Mac OS 9 and Windows 98 on the same laptop. Press **Ctrl+Alt+Delete** to open RetroBoot, choose **Startup Disk** and pick what boots next. Each system keeps its own files and saved games. On x86-64 PCs, new [Windows 95 and 98 SE downloads](docs/manual/14-windows-311-95-98.md#radeon-7000-pci) use Radeon 7000 graphics and retain Voodoo2 for Glide games.
 
 The [disk library](docs/guide/disk-library.md) spans System 1.1 through Mac OS X Tiger. You can also run [Windows 3.11, 95 and 98 SE](docs/manual/14-windows-311-95-98.md) or set up an [Apple/Bandai Pippin](docs/manual/13-apple-bandai-pippin.md). [Windows 3.11 Mega Deluxe](docs/manual/14-windows-311-95-98.md#windows-311-mega-deluxe-v3) includes offline games, drawing, music and school activities.

@@ -40,6 +40,8 @@ Standard Linux distributions print kernel messages, initialize framebuffer conso
 | **`rbplatinum` v8** | `/usr/lib/retroboot/platinum/` | Runtime Platinum asset extractor. Extracts fonts, palettes, chrome sprites, brushed-metal assets, and authentic Mac icons (HFS+ Mac OS 9 and HFS Standard System 7.5.5 / Mac OS 8.1) from the user's own Mac OS disk into `/var/lib/retroboot/assets/platinum/`, falling back to built-in MIT art when no disk exists. |
 | **`guestprep`** | `/usr/lib/retroboot/guestprep/` | Offline disk preparer (`rbguestprep`). Runs before launch to check/repair Mac volumes (`fsck.hfsplus`) and Windows FAT16/FAT32 images (`fsck.fat -a`), set Energy Saver sleep to Never, configure DHCP TCP/IP & AirPort startup networks, disable AppleTalk, provision **`RetroBoot Printer`** (Color LaserWriter 12/600 PS), install `RetroBoot Idle` (68k), and place the Control Strip / ATI `radeon-3d` helpers. |
 
+**Windows startup firmware.** Before Windows can boot, the PC emulator runs as `rbguest` and reads firmware from its own package. RetroBoot 7.7.2 installs those files with read access for `rbguest`. The update builder checks access to the emulator, its directories and all seven required firmware files. The [startup fix for 7.7.1](11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771) leaves the Windows disks and drivers in place.
+
 ---
 
 ## Full Runtime Component & 5-Engine Architecture

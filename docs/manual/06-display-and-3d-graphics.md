@@ -40,13 +40,13 @@ Use **Sharp** for pixel art. RetroBoot repeats whole pixels and reuses rows when
 
 On x86 PCs running Windows, RetroBoot checks the guest screen every 4 ms while you move the pointer, click or type. It returns to the usual 16 ms interval when you scroll or after 120 ms without input. An idle desktop can refresh less often. The monitor keeps its selected refresh rate.
 
-On a 4K monitor, **Automatic** gives Windows 95 or 98 a 960 × 540 desktop at **4×**. Choose **2×** for 1920 × 1080. A [new Windows installation prepared for that display](14-windows-311-95-98.md#radeon-7000-pci) on RetroBoot 7.7.1 can also use **1×** for 3840 × 2160. The same setting on a portrait 4K display gives 2160 × 3840 if the driver has that size.
+On a 4K monitor, **Automatic** gives Windows 95 or 98 a 960 × 540 desktop at **4×**. Choose **2×** for 1920 × 1080. A [new Windows installation prepared for that display](14-windows-311-95-98.md#radeon-7000-pci) can also use **1×** for 3840 × 2160. The same setting on a portrait 4K display gives 2160 × 3840 if the driver has that size.
 
 Other Windows 95 and 98 disks keep their desktop limits of **2560 × 1600** in landscape and **1600 × 2560** in portrait. A saved 1× request above those limits falls back to a supported pixel size. Changing pixel size leaves the monitor resolution unchanged.
 
 On Windows 3.11 disks with the RetroBoot driver, select **Match display** or a fixed desktop size and restart Windows. With **Match display**, **Pixel Size** sets the desktop resolution at startup. Restart Windows after changing it. With a fixed size, Pixel Size changes how the desktop is drawn while Windows runs. On existing Cirrus disks use Windows Setup. All current Windows 95 and 98 catalog editions support live desktop resizing. For older images without the display helper, use Windows Display Properties. See [Windows display and games](14-windows-311-95-98.md).
 
-**Windows Radeon in RetroBoot 7.7.1.** Connect the display you plan to use before installing Windows 95 or 98 SE. A new installation can add desktop sizes for that display and its available pixel scales. See [Radeon 7000 PCI](14-windows-311-95-98.md#radeon-7000-pci) for the supported downloads and limits.
+**Windows Radeon.** Connect the display you plan to use before installing Windows 95 or 98 SE. A new installation can add desktop sizes for that display and its available pixel scales. See [Radeon 7000 PCI](14-windows-311-95-98.md#radeon-7000-pci) for the supported downloads and limits.
 
 On laptops with a supported backlight, open **Display & Input → Current Display** in a paired browser. **Built-in display brightness** affects only the built-in screen. Some panels round the percentage to the nearest available level.
 
@@ -170,11 +170,11 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## Windows Radeon 7000 PC video BIOS
 
-On x86-64 PCs running RetroBoot 7.7.0 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Keep **3dfx Voodoo2** for Glide games. Existing Windows disks retain their graphics configuration.
+On x86-64 PCs running RetroBoot 7.7.2 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Keep **3dfx Voodoo2** for Glide games. Existing Windows disks retain their graphics configuration.
 
 Online setup retrieves the PC video BIOS after you accept the software notice. For offline imports, install the BIOS first. Installing firmware alone cannot add the driver to an existing disk.
 
-The [new PC editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 desktop sizes. On RetroBoot 7.7.1, a new installation can use all 1366 columns of a 1366 × 768 display at **1×**. Earlier installations use 1360 columns. For 1440 × 2560 or 1600 × 2560, choose **1×** for a full portrait desktop. For OpenGL at 3840 × 2160 or 2160 × 3840 on RetroBoot 7.7.1, install Windows 95 or 98 SE with the 4K monitor connected. Individual games can offer fewer sizes. For Quake III, use landscape or install the [Local Play helper](14-windows-311-95-98.md#local-play-on-narrow-screens) for portrait play.
+The [new PC editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 desktop sizes. A new installation can use all 1366 columns of a 1366 × 768 display at **1×**. Installations made before 7.7.1 use 1360 columns. For 1440 × 2560 or 1600 × 2560, choose **1×** for a full portrait desktop. For OpenGL at 3840 × 2160 or 2160 × 3840, install Windows 95 or 98 SE with the 4K monitor connected. Individual games can offer fewer sizes. For Quake III, use landscape or install the [Local Play helper](14-windows-311-95-98.md#local-play-on-narrow-screens) for portrait play.
 
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 

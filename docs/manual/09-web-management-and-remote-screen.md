@@ -114,7 +114,7 @@ Use the local **Ctrl+Alt+Delete** panel to [save and restore a running Quadra](0
 
 <img src="../images/manual/web-recovery.png" width="760" alt="Web Recovery page showing clean and force power actions, Known Working Settings, and Recovery on the Computer">
 
-12. **Software Update (`#/update`)** checks for signed updates, accepts a `.rbu` file and shows download progress. **Restart to Update** keeps your machines and files. **Clean Update** erases them and keeps saved Wi-Fi networks. The panel and browser share the staged choice. If shutdown stalls, [check the guest before forcing it off](11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update).
+12. **Software Update (`#/update`)** checks for signed updates, accepts a `.rbu` file and shows download progress. On a small screen, choose **Updates**. You can [fix Windows startup on 7.7.1](11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771) while Windows is stopped. **Restart to Update** keeps your machines and files. **Clean Update** erases them and keeps saved Wi-Fi networks. The panel and browser share the staged choice. If shutdown stalls, [check the guest before forcing it off](11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update).
 
 <img src="../images/manual/web-update.png" width="760" alt="Web Software Update page showing current slot version, update check, manual bundle upload, and rollback controls">
 

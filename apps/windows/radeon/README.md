@@ -54,7 +54,7 @@ The builder updates timing records in a private copy of ATI2I9AG.DLL. It replace
 
 The combined profile supports up to 2560 × 1600 in landscape or 1600 × 2560 in portrait, with widths divisible by eight. Use host scaling for a 4K monitor. The driver does not change a game's built-in mode list.
 
-In RetroBoot 7.7.1, the PC installer can add up to eight sizes on Windows 95 or Windows 98 SE when installing a verified 7.7.0 download. It preserves every factory size. Connect the target display before importing the archive. This [one-time operation](../../../docs/dev/windows-radeon.md#panel-sizes-during-installation) runs on the extracted copy and does not apply to private builds with a different archive digest.
+Since RetroBoot 7.7.1, the PC installer can add up to eight sizes on Windows 95 or Windows 98 SE when installing a verified 7.7.0 download. It preserves every factory size. Connect the target display before importing the archive. This [one-time operation](../../../docs/dev/windows-radeon.md#panel-sizes-during-installation) runs on the extracted copy and does not apply to private builds with a different archive digest.
 
 With the scaled or combined profile, add `--panel 2944x1856` to the staging command to reserve the Windows sizes for that panel. Repeat `--panel` for each display or rotation you want the image to support. The builder keeps the original 57 desktop sizes and replaces unused supplemental timings as needed. It prints each substitution as `OLD=NEW`. Pass those pairs to the mode probe with `--replace-mode OLD=NEW`. Omit `--panel` when assigning the slots manually. Changing the set of installed timings requires a new private image.
 
@@ -78,7 +78,7 @@ PY
 
 The builder adds `C:\Q3ADEMO\RBQ3GL.DLL` to the new disk and selects `r_glDriver rbq3gl` on the Local Play shortcut only. Keep the Windows OpenGL library, demo executable and data archive intact. Existing disks and the released 7.7.0 images keep their original shortcuts. See [portrait menu checks](../../../docs/dev/windows-radeon.md#portrait-menus-in-local-play).
 
-Use the RetroBoot 7.7.1 emulator and presenter for mouse input. While Local Play is in front, the DLL requests relative PS/2 motion so that the game can recenter its pointer. Windows gets the USB tablet back after the game stops requesting it. This applies on landscape screens too when you build with `--fit-menus`.
+Use the RetroBoot 7.7.2 emulator and presenter for mouse input. While Local Play is in front, the DLL requests relative PS/2 motion so that the game can recenter its pointer. Windows gets the USB tablet back after the game stops requesting it. This applies on landscape screens too when you build with `--fit-menus`.
 
 For Windows 95 OpenGL above 2048 pixels, use `--combined-modes --wide-opengl` with the original 9031 installation. The builder checks the installed 9031 OpenGL library size and code layout and raises its format discovery limit to 2560 on the new disk. Use the matching emulator with support for [wide page flips](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes). An earlier emulator can show a clipped or blank frame. Leave off `--wide-opengl` for desktop-only changes.
 
@@ -146,7 +146,7 @@ On a separate unexpanded 9138 disk we tested these six substitutions together. E
 --replace-mode 1368x912=1024x480 --replace-mode 720x1280=856x480
 ```
 
-For a RetroBoot 7.7.1 Windows 95 or 98 SE panel test, use a fresh verified installation with the target monitor attached. The installer can extend the 9031 or 9165 OpenGL limit and assign 128 MiB for large modes. For 9031, verify that the launcher also requests a 256 MiB BAR so each aperture covers all 128 MiB. Check the registered panel modes and `radeon_large_gl` before testing a size above 2560. The Python helper `local_args(size, fit_menus=True)` can select an installed panel size up to 3840 × 2160 or 2160 × 3840 on that prepared copy. Use the exact width, including any final one to seven pixels. Include `RBQ3GL.DLL` for this shortcut. The factory `--local-size` option still requires a width divisible by eight and a mode in the factory profile.
+For a RetroBoot 7.7.2 Windows 95 or 98 SE panel test, use a fresh verified installation with the target monitor attached. The installer can extend the 9031 or 9165 OpenGL limit and assign 128 MiB for large modes. For 9031, verify that the launcher also requests a 256 MiB BAR so each aperture covers all 128 MiB. Check the registered panel modes and `radeon_large_gl` before testing a size above 2560. The Python helper `local_args(size, fit_menus=True)` can select an installed panel size up to 3840 × 2160 or 2160 × 3840 on that prepared copy. Use the exact width, including any final one to seven pixels. Include `RBQ3GL.DLL` for this shortcut. The factory `--local-size` option still requires a width divisible by eight and a mode in the factory profile.
 
 Use widths divisible by eight and a minimum of 640 × 480. The maximum is 2560 × 1600 in landscape and 1600 × 2560 in portrait with the combined profile. The older profiles limit portrait height to 1920. The driver may still reject an individual mode or pan a larger desktop. Verify each new combination with the guest running. Desktop timings do not add game modes to Quake III.
 

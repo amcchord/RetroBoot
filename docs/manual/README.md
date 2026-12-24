@@ -1,4 +1,4 @@
-# RetroBoot 7.7.1 User Manual
+# RetroBoot 7.7.2 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,10 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.7.2
+
+- [The 7.7.2 update](11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771) fixes a 7.7.1 startup failure affecting Windows 3.11, 95 and 98 SE on x86-64 PCs and Intel Macs. A normal update keeps your Windows disks, files and settings.
 
 ## Changes in RetroBoot 7.7.1
 

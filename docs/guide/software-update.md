@@ -1,10 +1,12 @@
 # Software Update
 
+If Windows stops at startup on RetroBoot 7.7.1, [update to 7.7.2](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). Windows can stay closed. Leave **Clean Update** off to keep your machines and files.
+
 **Run from USB** supports Software Update on sticks set up with the 7.6.1 PC ISO or later. Choose **Ctrl+Alt+Delete → Software Update → Check for Updates → Download and Install**. Save your work and choose **Restart to Update**. Keep the USB stick connected until startup finishes. Allow at least 2 GiB free for a typical PC update. Your systems, files and settings stay on the stick. Clean Update is unavailable in portable mode. After a successful update, **Go Back** starts the previous version with the same data.
 
 A 7.6.0 stick requires a [one-time upgrade](../guide/usb-760.md). Reflashing a used stick erases its contents.
 
-RetroBoot updates itself without erasing anything. Your Mac, its documents, your settings, Wi-Fi networks and paired browsers stay as they are. Mac OS keeps running while an update installs; at the end you choose **Restart to Update**, Mac OS shuts down the usual way, and the computer starts again with the new version: checkerboard, then Mac OS.
+A normal update keeps your machines, documents, settings, Wi-Fi networks and paired browsers. You can keep working while RetroBoot prepares the update. Save your work before choosing **Restart to Update**.
 
 If you use [Save States](../manual/05-everyday-use-and-peripherals.md#save-and-restore-a-game), save progress inside your game before updating. A different emulator build can prevent a state from loading. **Clean Update** erases saved states along with the machines.
 
@@ -12,9 +14,9 @@ Windows 98 SE Deluxe v5 and v6 include the **LEGO Island** sound fix. If speech 
 
 The version you had before stays on the computer. If the new one doesn't start properly, the computer goes back to the old one by itself, and you can also go back on purpose.
 
-<img src="../images/manual/web-update.png" width="760" alt="The web page's Software Update: This RetroBoot with the installed and previous versions and an Updated notice, Install an Update File with Choose Update File…, USB Disk with Look Again, Update Server with an available update and Download and Install, Previous Version with Go Back, History">
+<img src="../images/manual/web-update.png" width="760" alt="The web page's Software Update: This RetroBoot with the installed and previous versions and an Updated notice, Install an Update File with Choose Update File…, USB Disk with Look Again, Update Server with Check for Updates, Previous Version with Go Back, History">
 
-<sub>Rendered in RetroBoot's Platinum theme showing an active Software Update state.</sub>
+<sub>Software Update after installation, rendered with sample data in the Platinum theme.</sub>
 
 On the computer, the same controls are in **Ctrl+Alt+Delete ▸ Software Update…**:
 
@@ -22,13 +24,13 @@ On the computer, the same controls are in **Ctrl+Alt+Delete ▸ Software Update�
 
 ## Where updates come from
 
-An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-6.0.2-product.rbu` (x86-64 PC), `retroboot-update-6.0.2-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-6.0.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
+An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-7.7.2-product.rbu` (x86-64 PC), `retroboot-update-7.7.2-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-7.7.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
 
 | Way | How |
 | --- | --- |
 | **Web page** | Open the device's web page and choose **Software Update** (under Maintenance, or in the RetroBoot menu). Click **Choose Update File…** and pick the `.rbu` file |
 | **USB disk** | Copy the `.rbu` file to a USB disk (at the top level or in a folder named `RetroBoot`) and plug it in. On the computer, press **Ctrl+Alt+Delete**, then **Software Update…** and **Install from USB Disk**. On the web page, the file appears under *USB Disk* with an **Install** button; **Look Again** checks the disk again |
-| **Update server** | On the Software Update web page, enter the address of an update server (it must start with `https://`) and choose **Check for Updates**, then **Download and Install**. RetroBoot never checks or installs anything by itself |
+| **Update server** | Open **Software Update** in a paired browser. Leave the server address blank for the built-in list or enter a custom `https://` address. Choose **Check for Updates**, then **Download and Install** |
 
 ## Installing
 

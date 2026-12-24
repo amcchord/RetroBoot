@@ -6,15 +6,29 @@
 
 A 7.6.0 stick requires a [one-time upgrade](../guide/usb-760.md). Reflashing a used stick erases its contents.
 
+### Windows stops at startup on RetroBoot 7.7.1
+
+If an x86-64 PC or Intel Mac reports **Windows stopped unexpectedly** within seconds of starting Windows 3.11, 95 or 98 SE, check the RetroBoot version in **Overview**. In 7.7.1 the emulator can’t read some of its built-in firmware files. The fix applies to all installed Windows disks.
+
+1. Press **Ctrl+Alt+Delete** and open **Software Update**. In a paired browser, choose **Software Update** or **Updates**. Windows can stay stopped.
+2. If the update isn’t listed, choose **Check for Updates** or **Check Again**. For RetroBoot **7.7.2** or later, choose **Download and Install**. Leave **Clean Update** off. It erases machines and files.
+3. Choose **Restart to Update** and confirm. If Windows doesn’t start automatically, choose **Start Windows** in **Overview**.
+
+<img src="../images/manual/web-win98-update.png" width="760" alt="Software Update in a paired browser with RetroBoot 7.7.1 installed and Download and Install available for 7.7.2">
+
+*Paired browser example with simulated data. Choose **Download and Install** under **Update Server**.*
+
+Keep your Windows disk. You don’t need to download Windows again or replace the Radeon video BIOS. If the problem continues, open **Diagnostics** and choose **Capture Evidence** on the computer or **Collect Evidence** in the browser.
+
 ### Windows disks
 
-Use RetroBoot 7.7.0 or later for the [Windows 95 and 98 SE Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) on an x86-64 PC. Install a new edition as a separate PC and copy your files. An update alone leaves the existing video adapter and Windows driver in place. Raspberry Pi and Gemini retain the earlier VGA editions. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
+Use RetroBoot 7.7.2 or later for the [Windows 95 and 98 SE Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) on an x86-64 PC. To switch an older installation to Radeon, install a new edition as a separate PC and copy your files. An update alone leaves the existing video adapter and Windows driver in place. Raspberry Pi and Gemini retain the earlier VGA editions. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
-The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
+A normal update keeps the device settings and saved games on each Windows disk. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
 Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v6 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v6 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v4 for Encarta 97 or Windows 98 SE Deluxe v6 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
 
-RetroBoot is built so that neither an update nor a frozen Mac OS can strand your computer or expose a Linux terminal. System updates write into a separate inactive system slot while Mac OS keeps running, disk repairs snapshot your disk first, and every failure produces a classic Platinum alert with a redacted evidence ID.
+System updates write to a separate, inactive system slot. If the new version fails to start, RetroBoot can return to the previous version. See [Trial boot and rollback](#staging-live-progress-trial-boot-and-rollback).
 
 ---
 
@@ -75,7 +89,7 @@ The update removes **Stand by** from the Windows shutdown dialog. You can still 
 
 ## Software Updates
 
-RetroBoot updates its own Linux system, emulator packages, presenter, and web management service without touching your Macs, documents, Wi-Fi networks, or settings.
+A normal update replaces RetroBoot and its emulators while keeping your machines, documents, Wi-Fi networks and settings.
 
 <table>
 <tr>
@@ -86,7 +100,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.7.1-product.rbu` (x86-64 PC), `retroboot-update-7.7.1-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.7.1-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.7.1-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.7.2-product.rbu` (x86-64 PC), `retroboot-update-7.7.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.7.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.7.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
@@ -106,7 +120,7 @@ Before writing anything, `hostd` verifies `manifest.sig` against trusted public 
 
 ### Three Ways to Deliver an Update
 
-RetroBoot never checks or downloads updates automatically in the background; it checks only when you ask.
+When you open **Software Update** on the computer, RetroBoot checks for updates. It skips this check if it ran within the last ten minutes or an update is ready to install. In a paired browser, choose **Check for Updates**. RetroBoot waits for you to start the download.
 
 1. **Update Server (`https://`):**
    On **Ctrl+Alt+Delete → Software Update…** (or the web **Software Update** page), choose **Check for Updates**. By default, RetroBoot checks the public RetroBoot update feed (`https://mcchord.net/retroboot-downloads/feed.json`, which separates PC `updates` from Raspberry Pi and Gemini `platform_updates` matched strictly by architecture, board, and model), or uses your RetroBoot downloads sign-in / custom `https://` feed URL (`update.url`, `retroboot-feed/1` JSON format). Click **Download and Install** when a newer matching bundle appears.
@@ -120,27 +134,27 @@ RetroBoot never checks or downloads updates automatically in the background; it 
 ```mermaid
 stateDiagram-v2
     [*] --> Committed_A : "Active Slot (rb_active=a)"
-    Committed_A --> Writing_B : "Install .rbu (Mac OS stays running)"
+    Committed_A --> Writing_B : "Install .rbu (guest can stay running)"
     Writing_B --> Staged_B : "Files verified & host state carried"
     Writing_B --> Committed_A : "Power loss or verify error (slot A untouched)"
     Staged_B --> Committed_A : "Don't Install clicked"
     Staged_B --> Trial_B : "Restart to Update (rb_next=b, rb_tries=1 / tryboot)"
-    Trial_B --> Committed_B : "Mac OS first content OR deliberate panel wait"
-    Trial_B --> FellBack_A : "Guard 300s timeout, Mac failure, or power cut"
+    Trial_B --> Committed_B : "Guest shows content or waits in the panel"
+    Trial_B --> FellBack_A : "Guard 300s timeout, guest failure, or power cut"
     FellBack_A --> Staged_B : "Try Again offered"
     Committed_B --> Committed_A : "Go Back to Previous Version"
 ```
 
 1. **Background staging with live progress:**
-   While you keep using Mac OS, `hostd` formats the inactive slot (`mkfs.ext4`), copies `root.sqfs` at idle CPU/I/O priority (`ionice -c 3 nice -n 19`, bandwidth-limited to `32768 KB/s`), verifies every file, carries over host identity/Wi-Fi/SSH keys, and updates `slots.env`. Both the local panel and web UI display live transfer speed and ETA (`TransferMeter`).
+   The guest can stay running or stopped. `hostd` formats the inactive slot (`mkfs.ext4`), copies `root.sqfs` at idle CPU/I/O priority (`ionice -c 3 nice -n 19`, bandwidth-limited to `32768 KB/s`), verifies every file, carries over host identity/Wi-Fi/SSH keys, and updates `slots.env`. Both the local panel and web UI display live transfer speed and ETA (`TransferMeter`).
 2. **Restart to Update:**
    Leave **Clean Update** unchecked to keep your machines, files and settings. Choose **Restart to Update** and confirm. RetroBoot asks the running system to shut down. Save any open documents. RetroBoot waits for the machine to stop and release its disks before it schedules a single trial boot. **Don’t Install** removes the pending update.
 3. **Trial boot and health commit:**
    `retroboot-slot-guard.service` monitors the new slot with a **300-second** boot deadline. `hostd` commits the new slot (`rb_active=<new>`, `rb_next=""`, `rb_tries=0`, `rb_other_ok=1`, writes `/run/retroboot/update/healthy.json`) as soon as either:
-   - Mac OS shows genuine first content (`guest_content`), or
-   - Mac OS was deliberately held stopped/paused in the local panel (`update_panel_health_s`).
+   - The selected system shows its first screen content (`guest_content`), or
+   - The local panel stays open with the selected system deliberately stopped or paused and no startup failure (`update_panel_health_s`).
 4. **Automatic rollback and Go Back:**
-   If the trial slot fails to start Mac OS, crashes, loses power, or exceeds the 300 s slot-guard deadline, the next boot automatically returns to the previous slot with all your Macs and settings intact, and offers **Try Again**. At any time later, you can choose **Go Back to \<version\>…** (or **Switch to \<version\>…** to return forward).
+   If the selected system fails to start, the trial crashes, power is lost or the 300-second deadline expires, RetroBoot starts the previous version on the next boot and offers **Try Again**. A normal update keeps all machines and settings. At any time later, you can choose **Go Back to \<version\>…** (or **Switch to \<version\>…** to return forward).
 5. **Updating via the Installer USB Disk:**
    Systems running very old builds (pre-0.3.0) or unslotted installs can boot the RetroBoot installer medium, select the existing RetroBoot disk, and choose **Update** (next to **Erase and Install…**) to upgrade in place while preserving Macs, documents, and settings. *(Verified across 17 lab VM tests including forced power cuts and bad signatures in `image/reports/update-2026-10-11.md`; forced rollback behavior on real laptop firmware has not been tested in the lab yet.)*
 

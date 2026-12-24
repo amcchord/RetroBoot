@@ -8,18 +8,18 @@ You can install RetroBoot onto an x86-64 PC, an Intel Mac, a Raspberry Pi 4/5/40
 
 ## Step 1: Download & Verify RetroBoot
 
-Match the version in each command to the file you downloaded. Verify the image against the [7.7.1 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.1).
+Match the version in each command to the file you downloaded. Verify the image against the [7.7.2 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.2).
 
-Download the release image and its `.sha256` checksum file from the [RetroBoot 7.7.1 downloads portal](https://mcchord.net/retroboot-downloads/). Choose **Product** (`-product`) builds for everyday use; **Debug** (`-debug`) builds are only for developer SSH and serial-console bring-up.
+Download the release image and its `.sha256` checksum file from the [RetroBoot 7.7.2 downloads portal](https://mcchord.net/retroboot-downloads/). Choose **Product** (`-product`) builds for everyday use; **Debug** (`-debug`) builds are only for developer SSH and serial-console bring-up.
 
 | Target Platform | File / URL | Medium & Notes |
 | --- | --- | --- |
-| **x86-64 PC & Intel Mac** | `retroboot-installer-7.7.1-product.iso` | Hybrid 64-bit/32-bit UEFI (36 MB FAT32 ESP with `BOOTIA32.EFI` + `BOOTX64.EFI`) + Legacy BIOS installer ISO; **required on 2006–2007 32-bit EFI Intel Macs** |
-| **Universal (x86-64 PC + Raspberry Pi 4/5)** | `retroboot-installer-7.7.1-universal-product.img.xz` | Single MBR raw image (`0x0c` for Pi 4 compatibility) booting 64-bit/32-bit UEFI & BIOS PCs plus Pi 4/5 from USB or microSD |
-| **Raspberry Pi 4 / 5 / 400 / CM4 / CM5** | `retroboot-7.7.1-rpi-product.img.xz` | Ready-to-flash GPT SD/SSD image (or use Raspberry Pi Imager feed below) |
+| **x86-64 PC & Intel Mac** | `retroboot-installer-7.7.2-product.iso` | Hybrid 64-bit/32-bit UEFI (36 MB FAT32 ESP with `BOOTIA32.EFI` + `BOOTX64.EFI`) + Legacy BIOS installer ISO; **required on 2006–2007 32-bit EFI Intel Macs** |
+| **Universal (x86-64 PC + Raspberry Pi 4/5)** | `retroboot-installer-7.7.2-universal-product.img.xz` | Single MBR raw image (`0x0c` for Pi 4 compatibility) booting 64-bit/32-bit UEFI & BIOS PCs plus Pi 4/5 from USB or microSD |
+| **Raspberry Pi 4 / 5 / 400 / CM4 / CM5** | `retroboot-7.7.2-rpi-product.img.xz` | Ready-to-flash GPT SD/SSD image (or use Raspberry Pi Imager feed below) |
 | **Raspberry Pi Imager Feed** | `https://mcchord.net/retroboot-downloads/rpi-imager.json` | Custom OS list URL for Raspberry Pi Imager (`"init_format": ""` disables OS customization) |
-| **Raspberry Pi Zero 2 W (512 MB)** | `retroboot-7.7.1-rpi-zero2w-product.img.xz` | Ready-to-flash 4-partition MBR SD image tuned for 68040 System 7.5.5 & Mac OS 8.1 plus Windows 3.11 / 95 (with A/B `tryboot` updates, OTG mouse fix, `brcmfmac` Wi-Fi tuning & RetroBoot Idle 1.1) |
-| **Planet Computers Gemini PDA** | `retroboot-7.7.1-gemini.tar` | Tarball extracted under Gemian; installs A/B slots (`/retroboot`, `/retroboot-b`, `/retroboot-data`) + `boot.img` via `gemini-install.sh` |
+| **Raspberry Pi Zero 2 W (512 MB)** | `retroboot-7.7.2-rpi-zero2w-product.img.xz` | Ready-to-flash 4-partition MBR SD image tuned for 68040 System 7.5.5 & Mac OS 8.1 plus Windows 3.11 / 95 (with A/B `tryboot` updates, OTG mouse fix, `brcmfmac` Wi-Fi tuning & RetroBoot Idle 1.1) |
+| **Planet Computers Gemini PDA** | `retroboot-7.7.2-gemini.tar` | Tarball extracted under Gemian; installs A/B slots (`/retroboot`, `/retroboot-b`, `/retroboot-data`) + `boot.img` via `gemini-install.sh` |
 
 ### Verify SHA-256 Checksums
 
@@ -28,20 +28,20 @@ Always verify your download before flashing:
 **macOS (Terminal):**
 
 ```sh
-shasum -a 256 -c retroboot-installer-7.7.1-product.iso.sha256
+shasum -a 256 -c retroboot-installer-7.7.2-product.iso.sha256
 ```
 
 **Linux (Terminal):**
 
 ```sh
-sha256sum -c retroboot-installer-7.7.1-product.iso.sha256
+sha256sum -c retroboot-installer-7.7.2-product.iso.sha256
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-Get-FileHash .\retroboot-installer-7.7.1-product.iso -Algorithm SHA256
-Get-Content .\retroboot-installer-7.7.1-product.iso.sha256
+Get-FileHash .\retroboot-installer-7.7.2-product.iso -Algorithm SHA256
+Get-Content .\retroboot-installer-7.7.2-product.iso.sha256
 ```
 
 Confirm the printed 64-character hexadecimal digest matches the `.sha256` file identically.
@@ -58,13 +58,13 @@ RetroBoot installation media use hybrid partition tables (`RBINSTEFI` FAT32 + `R
 ### Option A: balenaEtcher (Windows, macOS, Linux)
 
 1. Open **balenaEtcher** and click **Flash from file**.
-2. Select `retroboot-installer-7.7.1-product.iso`, `retroboot-installer-7.7.1-universal-product.img.xz`, or the Raspberry Pi `.img.xz` directly (Etcher decompresses `.xz` automatically).
+2. Select `retroboot-installer-7.7.2-product.iso`, `retroboot-installer-7.7.2-universal-product.img.xz`, or the Raspberry Pi `.img.xz` directly (Etcher decompresses `.xz` automatically).
 3. Click **Select target**, choose your USB stick or microSD card, and click **Flash!**.
 
 ### Option B: Raspberry Pi Imager (Recommended for Raspberry Pi)
 
 1. Open **Raspberry Pi Imager**.
-2. To load RetroBoot's curated feed directly, pass `--repo https://mcchord.net/retroboot-downloads/rpi-imager.json` when launching Imager (or add it under custom repositories), then pick **RetroBoot 7.7.1**.
+2. To load RetroBoot's curated feed directly, pass `--repo https://mcchord.net/retroboot-downloads/rpi-imager.json` when launching Imager (or add it under custom repositories), then pick **RetroBoot 7.7.2**.
    - Alternatively, click **Choose OS → Use custom** and select your downloaded `.img.xz` file manually.
 3. Choose your microSD card under **Choose Storage** (16 GB or larger).
 4. **Leave OS Customisation OFF.** The `rpi-imager.json` feed disables Imager's customization dialog automatically (`"init_format": ""`); if flashing manually, click **No** when prompted to apply OS customisation so Imager does not alter `cmdline.txt`.
@@ -76,7 +76,7 @@ RetroBoot installation media use hybrid partition tables (`RBINSTEFI` FAT32 + `R
 
 ### Option D: Rufus on Windows (DD Image Mode Required)
 
-1. Open **Rufus**, select your USB drive under **Device**, and click **SELECT** to pick `retroboot-installer-7.7.1-product.iso` (or an extracted `.img`).
+1. Open **Rufus**, select your USB drive under **Device**, and click **SELECT** to pick `retroboot-installer-7.7.2-product.iso` (or an extracted `.img`).
 2. Click **START**.
 3. When Rufus displays the *ISOHybrid image detected* prompt, **always choose `Write in DD Image mode`** and click **OK**. (Choosing *ISO Image mode* breaks hybrid UEFI/BIOS boot and `RBINSTEFI`.)
 
@@ -88,9 +88,9 @@ RetroBoot installation media use hybrid partition tables (`RBINSTEFI` FAT32 + `R
 diskutil list
 diskutil unmountDisk /dev/diskN
 # For .iso:
-sudo dd if=retroboot-installer-7.7.1-product.iso of=/dev/rdiskN bs=4m
+sudo dd if=retroboot-installer-7.7.2-product.iso of=/dev/rdiskN bs=4m
 # Or for .img.xz (requires xz installed):
-xz -dc retroboot-installer-7.7.1-universal-product.img.xz | sudo dd of=/dev/rdiskN bs=4m
+xz -dc retroboot-installer-7.7.2-universal-product.img.xz | sudo dd of=/dev/rdiskN bs=4m
 diskutil eject /dev/diskN
 ```
 
@@ -99,9 +99,9 @@ diskutil eject /dev/diskN
 ```sh
 lsblk -o NAME,SIZE,MODEL,TRAN
 # For .iso:
-sudo dd if=retroboot-installer-7.7.1-product.iso of=/dev/sdX bs=4M conv=fsync status=progress
+sudo dd if=retroboot-installer-7.7.2-product.iso of=/dev/sdX bs=4M conv=fsync status=progress
 # Or for .img.xz:
-xzcat retroboot-7.7.1-rpi-product.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
+xzcat retroboot-7.7.2-rpi-product.img.xz | sudo dd of=/dev/sdX bs=4M conv=fsync status=progress
 sync
 ```
 
@@ -118,8 +118,8 @@ Before booting the installer on an x86-64 PC or Intel Mac:
   - Set **Secure Boot = Disabled / Off** (RetroBoot's GRUB bootloader and kernel are not Secure Boot signed).
   - Set **Fast Boot = Disabled / Off** (ensures USB keyboards, mice, and flash drives initialize reliably at power-on).
   - Open the one-time boot menu at startup (`F12`, `F11`, `F10`, `F8`, or `Esc` depending on motherboard/laptop vendor) and select your flashed USB stick (UEFI or Legacy BIOS).
-- **Intel Mac:** Hold the **Option (`⌥`)** key immediately after powering on, then select **EFI Boot** from the Mac Startup Manager. RetroBoot's PC `.iso` includes both 64-bit (`BOOTX64.EFI`) and 32-bit (`BOOTIA32.EFI` + `efi_uga`) UEFI loaders inside a spec-compliant 36 MB FAT32 EFI System Partition (`EF00`), so **2006–2007 Core 2 Duo Macs with 32-bit EFI should flash `retroboot-installer-7.7.1-product.iso`** rather than the Universal `.img.xz` (which uses MBR `0x0c` for Raspberry Pi 4 compatibility); earlier 32-bit-only Core Duo / Core Solo CPUs cannot run RetroBoot's `x86_64` kernel.
-- **Raspberry Pi 4:** Verify your Pi 4 bootloader EEPROM is dated **2020-09-03 or newer** before booting the GPT SD card (`retroboot-7.7.1-rpi-product.img.xz`). If you have an older EEPROM, run Raspberry Pi Imager's *Misc utility images → Bootloader* update first. (The Universal `.img.xz` uses MBR and boots on any Pi 4 EEPROM.)
+- **Intel Mac:** Hold the **Option (`⌥`)** key immediately after powering on, then select **EFI Boot** from the Mac Startup Manager. RetroBoot's PC `.iso` includes both 64-bit (`BOOTX64.EFI`) and 32-bit (`BOOTIA32.EFI` + `efi_uga`) UEFI loaders inside a spec-compliant 36 MB FAT32 EFI System Partition (`EF00`), so **2006–2007 Core 2 Duo Macs with 32-bit EFI should flash `retroboot-installer-7.7.2-product.iso`** rather than the Universal `.img.xz` (which uses MBR `0x0c` for Raspberry Pi 4 compatibility); earlier 32-bit-only Core Duo / Core Solo CPUs cannot run RetroBoot's `x86_64` kernel.
+- **Raspberry Pi 4:** Verify your Pi 4 bootloader EEPROM is dated **2020-09-03 or newer** before booting the GPT SD card (`retroboot-7.7.2-rpi-product.img.xz`). If you have an older EEPROM, run Raspberry Pi Imager's *Misc utility images → Bootloader* update first. (The Universal `.img.xz` uses MBR and boots on any Pi 4 EEPROM.)
 
 ### VirtualBox VM Setup (6.0 & 7.1+)
 
@@ -128,7 +128,7 @@ When testing RetroBoot inside Oracle VirtualBox on an `x86_64` host:
 - **Use a 64-bit Linux profile & `VMSVGA` graphics:** Pick **Debian (64-bit)** or **Other Linux (64-bit)** with `>= 1024 MiB` RAM (`2048 MiB+` recommended), **I/O APIC enabled**, **VMSVGA** graphics controller with **128 MB Video Memory** (avoid **VBoxVGA** and **VBoxSVGA**, which are 2D-only for RetroBoot and can flash on mouse movement), and an `>= 8 GiB` target VDI/VMDK. Do **not** pick 32-bit templates such as **Mac OS X (32-bit)**.
   - **VirtualBox 3D Acceleration (`SVGA3D`):** On **VirtualBox 7.0 or newer**, selecting **VMSVGA** + **Enable 3D Acceleration** + **128 MB Video Memory** exposes a real Mesa **SVGA3D** render node (`vmwgfx`), enabling hardware 3D acceleration for ATI Radeon emulation. VirtualBox **6.0** `VMSVGA` lacks full Linux SVGA3D render-node support, so RetroBoot safely uses built-in software graphics and explains why in **Diagnostics** and **Display & Sound**.
   - **Built-in mainline drivers (no Guest Additions ISO needed):** Debian 13 dropped `virtualbox-guest-utils` and RetroBoot runs without X11 or Wayland, relying on mainline kernel drivers (`vboxguest`, `vmwgfx`, `vboxvideo`) surfaced in **Diagnostics**. Never run `VBoxLinuxAdditions.run`; transfer files with **RetroBoot Share** or **Web Files**.
-- **Attach ISO or SATA/IDE disk:** `retroboot-installer-7.7.1-product.iso` or a raw VMDK wrapping the extracted `.img` (`VBoxManage internalcommands createrawvmdk`) on SATA or IDE boots cleanly in both UEFI and Legacy BIOS modes.
+- **Attach ISO or SATA/IDE disk:** `retroboot-installer-7.7.2-product.iso` or a raw VMDK wrapping the extracted `.img` (`VBoxManage internalcommands createrawvmdk`) on SATA or IDE boots cleanly in both UEFI and Legacy BIOS modes.
 - **USB stick / Universal `.img` caveat:** VirtualBox's UEFI firmware loads USB 2.0 (`EhciDxe`) and USB 3.0 (`XhciDxe`) drivers, **not** USB 1.1 (`OhciDxe`). If you attach the `.img` via VirtualBox virtual USB with OHCI left enabled, VirtualBox UEFI stops at `No bootable option` / `UEFI Interactive Shell` (`Error. No mapping found`). Enable **USB 2.0 (EHCI)** or **USB 3.0 (xHCI)** *with OHCI disabled*, or attach via ISO/SATA instead.
 - **Recovery keys in a VM window:** VirtualBox does not pass **Ctrl+Alt+Delete** from the keyboard. Use **Input → Keyboard → Insert Ctrl-Alt-Del** (or **Host+Delete**; Host is Right Ctrl by default) to open the RetroBoot window, then optionally pick **Control-Shift-Delete**, **F12**, **F13**, or **Pause/Break** under **Display & Sound → Keyboard → Recovery keys** (see [Chapter 11](11-updates-recovery-and-troubleshooting.md#recovery-key-chord-ctrlaltdelete)).
 - **Mac OS X 10.2 Jaguar and Mouse Integration:** RetroBoot `5.2.1` and later move Jaguar's cursor with VirtualBox's **Mouse Integration** pointer. RetroBoot `5.2.0` and earlier cannot; untick **Input → Mouse Integration** there (see the FAQ in [Chapter 11](11-updates-recovery-and-troubleshooting.md#frequently-asked-questions)).
@@ -166,12 +166,12 @@ RetroBoot imports `network.conf` automatically into root-only `0600` NetworkMana
 
 ```mermaid
 flowchart TD
-    DL["Download & Verify RetroBoot 7.7.1 (SHA-256)"] --> Target{"Select Hardware Target"}
+    DL["Download & Verify RetroBoot 7.7.2 (SHA-256)"] --> Target{"Select Hardware Target"}
 
     Target -->|"x86-64 PC or Intel Mac"| ISO["Flash product.iso (Etcher / Rufus DD / Fedora Media Writer / dd)"]
     Target -->|"Dual-Arch Stick or Pi 4/5 Free Space"| Univ["Flash universal-product.img.xz"]
     Target -->|"Raspberry Pi 4/5 or Zero 2 W SD Card"| PiSD["Flash rpi-product or zero2w-product (Pi Imager / Etcher / dd)"]
-    Target -->|"Planet Computers Gemini PDA"| Gem["Extract retroboot-7.7.1-gemini.tar under Gemian"]
+    Target -->|"Planet Computers Gemini PDA"| Gem["Extract retroboot-7.7.2-gemini.tar under Gemian"]
 
     ISO --> OptWifi["Optional: Add retroboot/network.conf to RBINSTEFI"]
     Univ --> OptWifi
@@ -288,7 +288,7 @@ The chosen system starts after restart. If no systems installed, [choose one on 
 
 ## Universal Raw USB / SD Installer
 
-`retroboot-installer-7.7.1-universal-product.img.xz` combines an MBR partition table with a `512 MiB` FAT32 partition (`RBINSTEFI`) containing Raspberry Pi boot firmware/kernel plus both `EFI/BOOT/BOOTX64.EFI` (64-bit UEFI) and `EFI/BOOT/BOOTIA32.EFI` (32-bit UEFI with `efi_uga`) for PCs, followed by an ISO 9660 payload partition (`RETROBOOT`) holding both `x86_64` and `aarch64` squashfs roots. *(2006–2007 32-bit EFI Intel Macs should use `retroboot-installer-7.7.1-product.iso`, whose GPT 36 MB FAT32 ESP is compatible with Apple's 32-bit EFI firmware while keeping Universal MBR `0x0c` intact for Raspberry Pi 4.)*
+`retroboot-installer-7.7.2-universal-product.img.xz` combines an MBR partition table with a `512 MiB` FAT32 partition (`RBINSTEFI`) containing Raspberry Pi boot firmware/kernel plus both `EFI/BOOT/BOOTX64.EFI` (64-bit UEFI) and `EFI/BOOT/BOOTIA32.EFI` (32-bit UEFI with `efi_uga`) for PCs, followed by an ISO 9660 payload partition (`RETROBOOT`) holding both `x86_64` and `aarch64` squashfs roots. *(2006–2007 32-bit EFI Intel Macs should use `retroboot-installer-7.7.2-product.iso`, whose GPT 36 MB FAT32 ESP is compatible with Apple's 32-bit EFI firmware while keeping Universal MBR `0x0c` intact for Raspberry Pi 4.)*
 
 - **On an x86-64 PC or Intel Mac:** Installs on a separate internal or external disk (`>= 8 GiB`).
 - **On a Raspberry Pi 4 / 5:** Lets you install either onto **another disk** (such as a USB SSD or second SD card via `--mode disk`), or directly into the **free space at the end of the same SD card/USB stick** (`--mode free-space`). In free-space mode, RetroBoot keeps the installer's partitions intact and saves its configuration as `tryboot.txt`, allowing you to re-enter the installer once at any time via **Recovery → Start Installer…**.
@@ -297,7 +297,7 @@ The chosen system starts after restart. If no systems installed, [choose one on 
 
 ## Raspberry Pi 4/5 & Pi Zero 2 W SD Installation
 
-When flashing the dedicated Raspberry Pi SD images (`retroboot-7.7.1-rpi-product.img.xz` or `retroboot-7.7.1-rpi-zero2w-product.img.xz`), no separate PC-style installation step is required:
+When flashing the dedicated Raspberry Pi SD images (`retroboot-7.7.2-rpi-product.img.xz` or `retroboot-7.7.2-rpi-zero2w-product.img.xz`), no separate PC-style installation step is required:
 
 1. Flash the `.img.xz` to a **16 GB+** microSD card using Raspberry Pi Imager (with OS Customisation **OFF**), balenaEtcher, or `dd`.
 2. *(Optional)* Before inserting the card into the Pi, edit `retroboot/network.conf` for Wi-Fi or copy a display preset from `retroboot/displays/` to `retroboot/display.txt` (see `DISPLAY-SETUP.txt` on the `RETROBOOT` FAT partition).
@@ -321,12 +321,12 @@ When flashing the dedicated Raspberry Pi SD images (`retroboot-7.7.1-rpi-product
 
 RetroBoot runs on the Gemini PDA as an A/B dual-boot layout (`/retroboot` for slot `a`, `/retroboot-b` for slot `b`, and shared persistent `/retroboot-data` bind-mounted onto `/var/lib/retroboot`) inside Gemian's `PARTNAME=linux` (p29) partition, leaving Gemian intact and keeping a hardware-safe 3-boot fallback (`/.retroboot-boot-attempts` -> `para=boot-recovery` -> Gemian).
 
-1. Boot into **Gemian**, download or copy `retroboot-7.7.1-gemini.tar` onto the device, verify its SHA-256 checksum, and extract it:
+1. Boot into **Gemian**, download or copy `retroboot-7.7.2-gemini.tar` onto the device, verify its SHA-256 checksum, and extract it:
 
    ```sh
-   sha256sum -c retroboot-7.7.1-gemini.tar.sha256
-   tar -xf retroboot-7.7.1-gemini.tar
-   cd retroboot-7.7.1-gemini
+   sha256sum -c retroboot-7.7.2-gemini.tar.sha256
+   tar -xf retroboot-7.7.2-gemini.tar
+   cd retroboot-7.7.2-gemini
    ```
 
 2. Verify payload hashes before modifying any partitions:

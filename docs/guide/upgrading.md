@@ -1,10 +1,12 @@
-# Upgrade to RetroBoot 7.7.0
+# Upgrade to RetroBoot 7.7.2
+
+If Windows stops at startup on RetroBoot 7.7.1, [use Software Update](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). You can update while Windows is stopped. Keep **Clean Update** off to preserve your machines.
 
 **Run from USB** supports Software Update on sticks set up with the 7.6.1 PC ISO or later. Choose **Ctrl+Alt+Delete → Software Update → Check for Updates → Download and Install**. Save your work and choose **Restart to Update**. Keep the USB stick connected until startup finishes. Allow at least 2 GiB free for a typical PC update. Your systems, files and settings stay on the stick. Clean Update is unavailable in portable mode. After a successful update, **Go Back** starts the previous version with the same data.
 
 A 7.6.0 stick requires a [one-time upgrade](../guide/usb-760.md). Reflashing a used stick erases its contents.
 
-Use the version shown in Software Update or on the downloads portal. For a signed 7.7.0 bundle, match the platform and Product or Debug edition, then verify the file against the [7.7.0 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.0).
+Use the version shown in Software Update or on the downloads portal. For a signed 7.7.2 bundle, match the platform and Product or Debug edition, then verify the file against the [7.7.2 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.2).
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -29,9 +31,9 @@ In Windows 3.11, select **Match display** and choose a pixel size. Restart Windo
 
 **Scorched Earth** — Shut Windows down normally, then start it again. On supported Deluxe and Mega Deluxe disks, RetroBoot adds missing defaults and updates the original Windows 95 and 98 shortcuts. It keeps custom settings and shortcuts. [Launch the game or reset its preferences](../manual/14-windows-311-95-98.md#scorched-earth).
 
-Use RetroBoot 7.5.0 or later for the current Windows 95 and 98 downloads. Windows 3.11 requires 7.3.0 or later. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
+For the current [Windows 95 and 98 SE Radeon editions](../manual/14-windows-311-95-98.md#radeon-7000-pci) on x86-64 PCs, use RetroBoot 7.7.2 or later. Windows 3.11 requires 7.3.0 or later. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
-The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
+A normal update keeps the device settings and saved games on each Windows disk. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
 Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v6 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](../manual/14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v6 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v4 for Encarta 97 or Windows 98 SE Deluxe v6 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
 
@@ -39,8 +41,8 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 
 On the Intel Surface Laptop 3 model 1872, closing the lid now suspends the computer by default. Check **Battery** for separate [battery and adapter settings](../manual/05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays).
 
-1. Open **Ctrl+Alt+Delete → Software Update…** (or **Software Update** in the paired browser) and choose **Check for Updates**, then select `7.7.0` matching your installed flavor (`Product` or `Debug`).
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.7.0-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+1. Press **Ctrl+Alt+Delete** and open **Software Update**. In a paired browser, choose **Software Update** or **Updates**. Choose **Check for Updates**, then **Download and Install**.
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.7.2-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -66,7 +68,7 @@ Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading fr
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.7.0-rpi-zero2w-product.img.xz` (or `retroboot-7.7.0-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.7.2-rpi-zero2w-product.img.xz` (or `retroboot-7.7.2-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -78,12 +80,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.7.0-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.7.2-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.7.0` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.7.0-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.7.2` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.7.2-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.7.0-gemini
+cd retroboot-7.7.2-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

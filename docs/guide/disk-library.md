@@ -1,6 +1,8 @@
 # Mac & Windows disk library
 
-RetroBoot **7.7.1** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+RetroBoot **7.7.2** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+
+If Windows stops at startup on RetroBoot 7.7.1, [update RetroBoot](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). You can keep the disk you already downloaded.
 
 **Laptop downloads.** New Mac OS 9.2.2 Deluxe v11, SuperDeluxe v8 and Mega Deluxe v7 catalog installs start with After Dark off on computers with a battery. [Screen saver settings](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use)
 
