@@ -28,6 +28,22 @@ BIOS. The archive contains Windows and the installed driver. Keep it
 out of source control and public release assets. The BIOS is installed
 separately. An older importer may discard the adapter selection.
 
+## Preparing future Windows 95 and 98 SE downloads
+
+Install both the ATI Radeon 7000 and 3dfx Voodoo2 drivers and keep the
+standard VGA desktop driver. Set `"win9xDisplay": "radeon7000"` in both
+the archive's `config.json` and the official catalog entry. The installer
+uses the catalog field to fetch the separate BIOS with the user's consent.
+The disk template tells Startup Disk that the ATI driver is present.
+The original 7.7 downloads also have a catalog ID fallback.
+
+Before publishing a revision, boot a writable copy in Automatic, ATI,
+Voodoo2 and None. Switch back to ATI on the same disk. Check the desktop
+size, pointer, keyboard input and clean shutdown on every boot. Verify
+the selected 3D device with the Windows graphics probe and check that
+None has no 3D HAL. Keep a new driver or SYSTEM.INI binary out of the
+startup repair allowlist until it has been tested separately.
+
 For a private Windows 98 SE DOS return test, append `--trace-vga` after
 `98` when building the helper. Attach a separate QEMU debugcon log to the
 test session. The helper writes a startup line and the status of each
