@@ -639,18 +639,33 @@ RB_SCALE_AVX2 static inline __m256i quad_pixels(const struct tap_quad *q, const 
     return _mm256_srli_epi16(_mm256_maddubs_epi16(weights, pairs), 8);
 }
 
-RB_SCALE_AVX2 static void reduce_row(const rb_layout *l, uint32_t *out,
+RB_SCALE_AVX2 static inline void reduce_eight(uint32_t *out, const uint32_t *row,
+                                             const struct tap_group *g)
+{
+    __m256i lo = quad_pixels(g->quad, row);
+    __m256i hi = quad_pixels(g->quad + 1, row);
+    __m256i px = _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), 0xd8);
+    px = _mm256_xor_si256(px, _mm256_set1_epi8(-128));
+    px = _mm256_and_si256(px, _mm256_loadu_si256((const __m256i *)g->mask));
+    _mm256_storeu_si256((__m256i *)out, px);
+}
+
+RB_SCALE_AVX2 static void reduce_row(const rb_layout *l, uint32_t *restrict out,
                                      const uint32_t *row, rb_rect r, const struct tap_group *groups)
 {
     int i = 0;
-    for (; i + 8 <= r.w; i += 8, groups++) {
-        __m256i lo = quad_pixels(groups->quad, row);
-        __m256i hi = quad_pixels(groups->quad + 1, row);
-        __m256i px = _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), 0xd8);
-        px = _mm256_xor_si256(px, _mm256_set1_epi8(-128));
-        px = _mm256_and_si256(px, _mm256_loadu_si256((const __m256i *)groups->mask));
-        _mm256_storeu_si256((__m256i *)(out + i), px);
+    /* At an integral step per eight outputs, build_axis repeats the
+     * same fractional positions even when damage starts mid-period.
+     * Reuse the first shuffle and weights. Leave the last full group
+     * to its own taps because its loads may be clamped to the edge. */
+    if ((8L * l->src_w) % l->dst.w == 0) {
+        int step = (8L * l->src_w) / l->dst.w;
+        const uint32_t *p = row;
+        for (; i + 16 <= r.w; i += 8, p += step)
+            reduce_eight(out + i, p, groups);
     }
+    for (; i + 8 <= r.w; i += 8)
+        reduce_eight(out + i, row, groups + i / 8);
     for (; i < r.w; i++) {
         int x = r.x - l->dst.x + i;
         out[i] = lerp_px(row[l->x0[x]], row[l->x1[x]], l->xw[x]);

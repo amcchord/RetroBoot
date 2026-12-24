@@ -813,6 +813,10 @@ int main(void)
      * 8-pixel groups at the right edge, and the 32-row cutoff. */
     check_fit_pixels(8, 32, 9, 36);
     check_fit_pixels(16, 32, 32, 64);
+    /* Repeating eight-pixel filters, including 2160 to 1728 (10:8).
+     * Check all damage phases and the clamped final source load. */
+    for (int step = 9; step <= 16; step++)
+        check_fit_pixels(136, 80, 17 * step, 10 * step);
     check_fit_pixels(63, 31, 105, 51);
     check_fit_pixels(63, 33, 105, 55);
     check_fit_pixels(513, 57, 515, 57);
