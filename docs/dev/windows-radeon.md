@@ -1174,6 +1174,40 @@ batch copy. In `qtest_x86_radeon.py`, run `check_command_fetch` with the
 queue, GART and draw checks to exercise mapping changes, nested buffers,
 byte order, read failure, retry and register state on RV100 and R100.
 
+### Draw batches and timing
+
+Small draws share one vertex upload, with up to 32 runs or 384
+vertices per batch. Consecutive batches keep the last raster, shader
+and texture state. The worker copies the final state before returning
+the storage to the producer. A clear, texture upload, readback or
+other non-draw command ends that sequence. At most 16 finished
+allocations wait in the queue for reuse. The producer can hold one
+spare. Larger draws use separate allocations.
+
+Read `x-accel-stats` before and after a section of play. The counters
+are cumulative. Reading them leaves queued work in flight.
+
+| Counter | What it measures |
+|---|---|
+| `draws3d` | Guest draws sent to the renderer |
+| `draw_runs` | Host draw calls queued after combining compatible triangles |
+| `draw_batches` | Queued vertex uploads |
+| `reused_batches` | Batches started using returned storage |
+| `ring_ns` | Time handling ring submissions, including command fetch, indirect buffers and waits |
+| `draw_ns` | Worker time issuing vertex uploads and draws, including time blocked inside GL |
+| `land_ns` | Device time copying and merging completed asynchronous reads |
+
+Timing counters use elapsed nanoseconds. A ring submission can land a
+completed frame while the worker processes other draws. The times
+overlap and cannot be added to obtain frame time. A GL call can
+return before the GPU finishes. Use the physical display trace for
+visible frame timing and the counters to locate expensive stages.
+
+Run `qtest_x86_radeon.py --group card` with the normal QEMU and
+support paths. The batch test changes the scissor and texture at
+each pixel, inserts a 390-vertex draw between batches and checks
+all 129 pixels after each of three passes on RV100 and R100.
+
 ### Texture layouts and projected vertices
 
 The PC renderer stores mip offsets and pitches with the upload command.

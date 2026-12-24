@@ -258,6 +258,42 @@ def check_draw_batches(card):
     assert card.draw_one(1) == 0xff34789a
 
 
+def check_batch_reuse(card):
+    """Exercise the last state of a batch after its storage can be reused."""
+    colors = (0xff13b582, 0xffe53a77)
+    card.set_single_tex_mode()
+    for index, color in enumerate(colors):
+        card.set_tex_argb(index, color)
+        assert card.draw_one(index) == color
+    card.reg(0x26f0, 1 << 28)
+    card.reg(0x1c38, 0x1012)
+    before = card.stats()
+    # Each pixel needs its own scissor. The oversized draw goes between
+    # normal batches. A readback separates passes and invalidates GL state.
+    for turn in range(3):
+        commands = []
+        for i in range(129):
+            corner = (i // 32 << 16) | (i % 32)
+            commands += card.pkt0(0x1cd8, [corner, corner])
+            commands += card.pkt0(0x1c5c, [card.tex_mc((turn + i) & 1)])
+            vertices = card.TRI_1TEX * (130 if i == 64 else 1)
+            commands += card.pkt3_draw_immd(1 << 7, 4, vertices)
+        card.exec_ib(commands)
+        card.sync_and_sample()
+        pixels = struct.unpack('<320I', card.read(card.BAR0 + card.FB_MC, 1280))
+        for i in range(129):
+            pixel = pixels[i // 32 * 64 + i % 32]
+            assert pixel == colors[(turn + i) & 1], (turn, i, hex(pixel))
+    after = card.stats()
+    assert after['draws3d'] - before['draws3d'] == 387, after
+    assert after['draw_runs'] - before['draw_runs'] == 387, after
+    assert after['draw_batches'] - before['draw_batches'] == 15, after
+    assert after['reused_batches'] > before['reused_batches'], after
+    assert after['draw_ns'] > before['draw_ns'], after
+    card.reg(0x26f0, 0)
+    card.set_single_tex_mode()
+
+
 def check_batch_state(card):
     # Prime both textures so no upload separates the following draws.
     # Change scissor, alpha threshold and texture independently.
@@ -424,6 +460,7 @@ def check_command_queues(card):
     assert [card.rreg(scratch + i * 4) for i in range(3)] == [0x1234, 0x5678, 0x9abc]
     # The Windows display driver restores WPTR and then the ring base on
     # a mode switch. Only the next two new words should be consumed.
+    before_ns = card.stats()['ring_ns']
     before = card.stats()['ring_dw']
     card.reg(0x714, 1)
     card.reg(0x700, ring)
@@ -432,6 +469,7 @@ def check_command_queues(card):
     card.reg(0x714, 3)
     assert card.rreg(0x710) == 3 and card.rreg(scratch) == 0xabcd
     assert card.stats()['ring_dw'] == before + 2
+    assert card.stats()['ring_ns'] > before_ns
     card.reg(0x71c, 0)
     card.reg(0x700, 0)
     card.reg(0x704, 0)
@@ -1800,6 +1838,7 @@ def exercise(qemu, support, model):
             card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
             assert card.sync_and_sample() == 0xffcc4422
             check_draw_batches(card)
+            check_batch_reuse(card)
             check_batch_state(card)
             check_batch_bindings(card)
             check_blending(card)
