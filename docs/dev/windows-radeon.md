@@ -1038,6 +1038,14 @@ reductions through 4:1. The two windows share a permutation, with
 bit three of each index selecting the window. Both reads stay within
 the source row. Larger reductions keep the general sampling path.
 
+Above 2:1 through 4:1, the prepared filter now combines the
+horizontal and vertical passes in registers. Truncate each
+horizontal channel before the vertical blend to preserve the
+original bilinear result. A zero weight still selects the
+original pixel. Smaller reductions keep the existing default
+and the optional paired row setting. Use `test_scale` for
+the scalar comparison, clipped areas and padded rows.
+
 Run the [scaling benchmark](../../presenter/tools/scale_bench.c)
 to measure the CPU work independently. At 1440 × 2560 the median
 time for this step on the X1 fell from 4.51 to 1.69 ms. At

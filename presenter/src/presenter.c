@@ -310,6 +310,7 @@ struct presenter {
     double trace_last_gx, trace_last_gy;
     bool trace_pointer_seen;
     bool trace_hash_disabled;
+    uint64_t trace_scale_us; /* guest rendering since the last successful main flush */
     struct rb_source_grid trace_source;
     struct rb_motion_grid trace_motion;
     struct rb_sample_row trace_row;
@@ -1101,10 +1102,13 @@ static void compose_guest(struct presenter *p, rb_rect r)
                 fill_solid(p, b, band_px);
         }
     }
+    uint64_t scale_start = (getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW")) ? rb_mono_us() : 0;
     if (p->guest.frame_slot)
         rb_frame_render(&p->frame_scale, &p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
     else
         rb_layout_render(&p->layout, p->shadow, p->W, p->guest.px, p->guest.stride_px, r);
+    if (scale_start)
+        p->trace_scale_us += rb_mono_us() - scale_start;
     compose_crt_bezel(p, r, d);
     rb_cursor_compose(&p->layout, p->shadow, p->W, &p->guest, r);
 }
@@ -1768,18 +1772,26 @@ static void present(struct presenter *p)
         return;
     }
     bool first = !p->out.on_screen;
-    if (getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW")) {
+    bool trace = getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW");
+    if (trace) {
         p->out.trace_presenter_epoch_ms = p->start_mono_ms;
         p->out.trace_guest_pid = p->guest.pid;
     }
+    uint64_t flush_start = trace ? rb_mono_us() : 0;
     int rc = rb_output_flush(&p->out, p->shadow, p->W);
     if (rc > 0) {
+        /* Keep the grid before its submit record for trace readers, but
+         * timestamp the flush return before either observer runs. */
+        uint64_t submitted = trace ? rb_mono_us() : 0;
         trace_submitted_row(p);
         trace_submitted_buffer(p);
-        if (getenv("RB_PRESENT_TRACE") || getenv("RB_PRESENT_TRACE_ROW"))
-            fprintf(stderr, "RBPRESENT {\"stage\":\"submit\",\"us\":%llu,\"guest_pid\":%u,\"seq\":%u,\"present\":%llu,\"scene\":%d,\"pending\":%d}\n",
-                    (unsigned long long)rb_mono_us(), p->guest.pid, p->guest.last_seq,
-                    (unsigned long long)p->out.presents, p->scene, p->out.pending);
+        if (trace)
+            fprintf(stderr, "RBPRESENT {\"stage\":\"submit\",\"us\":%llu,\"guest_pid\":%u,\"seq\":%u,"
+                    "\"present\":%llu,\"scene\":%d,\"pending\":%d,\"scale_us\":%llu,\"flush_us\":%llu}\n",
+                    (unsigned long long)submitted, p->guest.pid, p->guest.last_seq,
+                    (unsigned long long)p->out.presents, p->scene, p->out.pending,
+                    (unsigned long long)p->trace_scale_us, (unsigned long long)(submitted - flush_start));
+        p->trace_scale_us = 0;
         p->last_flush_us = now;
         p->present_ring[p->present_head++ % 128] = now;
         if (p->damage_pending_us) {

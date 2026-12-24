@@ -80,6 +80,7 @@ def measure(lines, start, end):
     damage_counts = {}
     first_frame = None
     ready_to_submit, damage_to_flip = [], []
+    scaling, flushing = [], []
     flips, changed, costs, ticks = [], [], [], []
     localized = 0
     pairs = []
@@ -162,6 +163,12 @@ def measure(lines, start, end):
                 if ready <= submit["us"] and received <= stamp:
                     ready_to_submit.append(submit["us"] - ready)
                     damage_to_flip.append(stamp - received)
+                    if "scale_us" in submit or "flush_us" in submit:
+                        scale, flush = submit.get("scale_us"), submit.get("flush_us")
+                        if any(type(x) is not int or x < 0 for x in (scale, flush)):
+                            raise ValueError("Invalid presenter timings")
+                        scaling.append(scale)
+                        flushing.append(flush)
             last_flip = r
             if first_frame is None:
                 # Input can start while a previously submitted flip is pending.
@@ -218,6 +225,7 @@ def measure(lines, start, end):
                 first_frame=first_frame,
                 ready_to_submit_ms=timing_ms(ready_to_submit),
                 damage_to_flip_ms=timing_ms(damage_to_flip),
+                scale_ms=timing_ms(scaling), flush_ms=timing_ms(flushing),
                 skipped_between_flips=sum(skipped), changed=len(changed),
                 source_pairs=source_pairs, source_changed=len(source_updates),
                 max_source_gap_ms=source_gap_ms,

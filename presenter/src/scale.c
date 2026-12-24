@@ -756,7 +756,7 @@ RB_SCALE_AVX2 static inline void store_blend(uint32_t *out, __m256i a, __m256i b
  * filtered pixels twice. Never cross the damage or worker boundary. */
 RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
                                     const uint32_t *src, int ss, rb_rect r,
-                                    const struct tap_plan *plan)
+                                    const struct tap_plan *plan, bool wide)
 {
     for (int y = r.y; y < r.y + r.h; y++) {
         int ry = y - l->dst.y;
@@ -778,13 +778,13 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
         int i = 0;
         for (; i + 8 <= r.w; i += 8) {
             const struct tap_quad *q = plan->groups[i / 8].quad;
-            __m256i m0 = quad_pixels(q, mid, false);
-            __m256i m1 = quad_pixels(q + 1, mid, false);
-            store_blend(d + i, pair_blend(quad_pixels(q, top, false), m0, w),
-                                pair_blend(quad_pixels(q + 1, top, false), m1, w));
+            __m256i m0 = quad_pixels(q, mid, wide);
+            __m256i m1 = quad_pixels(q + 1, mid, wide);
+            store_blend(d + i, pair_blend(quad_pixels(q, top, wide), m0, w),
+                                pair_blend(quad_pixels(q + 1, top, wide), m1, w));
             if (pair)
-                store_blend(d + ds + i, pair_blend(m0, quad_pixels(q, bot, false), v),
-                                         pair_blend(m1, quad_pixels(q + 1, bot, false), v));
+                store_blend(d + ds + i, pair_blend(m0, quad_pixels(q, bot, wide), v),
+                                         pair_blend(m1, quad_pixels(q + 1, bot, wide), v));
         }
         for (; i < r.w; i++) {
             int x = r.x - l->dst.x + i;
@@ -834,12 +834,13 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
 #ifdef RB_SCALE_AVX2
     if (__builtin_cpu_supports("avx2"))
         plan = prepare_taps(l, r);
-    /* Lab comparison only. Lower scaling time did not consistently
-     * improve physical presentation on the X1. Keep the existing path
-     * unless the benchmark explicitly requests paired rows. */
-    const char *paired = plan ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
-    if (paired && l->src_w <= 2L * l->dst.w && !strcmp(paired, "1")) {
-        reduce_fit(l, dst, dst_stride, src, src_stride, r, plan);
+    /* Above 2:1 the filter usually sees distinct input rows. Keep
+     * both horizontal results in registers for the vertical pass.
+     * Smaller reductions retain their optional shared-row test. */
+    bool wide = plan && l->src_w > 2L * l->dst.w;
+    const char *paired = plan && !wide ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
+    if (wide || (paired && !strcmp(paired, "1"))) {
+        reduce_fit(l, dst, dst_stride, src, src_stride, r, plan, wide);
         free(plan);
         free(lines);
         return;

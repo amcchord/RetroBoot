@@ -197,6 +197,26 @@ class GameFramesTest(unittest.TestCase):
         self.assertEqual(ready["median"], (4466 + 15461) / 2000)
         self.assertEqual(result["damage_to_flip_ms"]["maximum"], 17.232)
 
+    def test_output_costs_exclude_sampling_and_follow_the_completed_frame(self):
+        prior = frame(1, 990000, "A")
+        current = frame(2, 1006666, "B")
+        damage = dict(stage="damage", us=1001000, seq=2, guest_pid=90)
+        events = prior + [damage] + current
+        self.assertIsNone(replay(events)["scale_ms"])
+        current[0].update(us=1005470, hash_us=750)
+        current[1].update(scale_us=1200, flush_us=610)
+        result = replay(events)
+        self.assertEqual(result["ready_to_submit_ms"]["median"], 4.466)
+        self.assertEqual(result["scale_ms"]["median"], 1.2)
+        self.assertEqual(result["flush_ms"]["median"], 0.61)
+        damage["seq"] = 1
+        self.assertIsNone(replay(events)["flush_ms"])
+        damage["seq"] = 2
+        for cost in (-1, True, None):
+            current[1]["scale_us"] = cost
+            with self.assertRaises(ValueError):
+                replay(events)
+
     def test_missing_or_unrelated_damage_has_no_timing(self):
         for virtual in (False, True):
             for seq, pid in [(1, 90), (2, 51), (2, 90)]:

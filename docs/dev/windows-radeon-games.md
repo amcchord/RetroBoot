@@ -1847,11 +1847,24 @@ FPS, device counters, virtual output and physical display results separate.
 
 On physical runs, `ready_to_submit_ms` starts at the later of two
 events. RetroBoot receives the matching guest update and the previous
-flip callback releases the display slot. The interval ends at submission.
-It includes scheduling and copying. Composition can begin before the
+flip callback releases the display slot. The interval ends when
+the main display flush returns, before tracing pixels. The
+`submit` record follows the pixel record so its timestamp can
+be earlier than the preceding line. In older builds the timestamp
+included sampling and writing the sample record.
+
+The interval includes scheduling and copying. Composition can begin before the
 slot becomes free. The separate `damage_to_flip_ms` interval runs from
 the matching guest update to the kernel timestamp of the completed flip.
 It includes waiting for refresh. Neither measures input to photon latency.
+
+On matched physical frames, `scale_ms` gives the cumulative time
+rendering guest rectangles into the shadow buffer since the last
+successful main display flush. It includes work on coalesced
+updates. `flush_ms` measures the successful flush call including
+copying and submitting the buffer. These values can overlap the
+wait for a previous flip or the ready-to-submit interval. Avoid
+adding them. Virtual runs and older traces have no breakdown.
 
 The `first_frame` record shows the first completed flip in the interval.
 Its `submit_offset_us` and `flip_offset_us` are relative to the start of

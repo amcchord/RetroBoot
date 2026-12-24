@@ -850,6 +850,10 @@ int main(void)
     check_fit_pixels(608, 76, 1440, 180);
     check_fit_pixels(608, 76, 2160, 270);
     check_fit_pixels(8, 40, 17, 85);      /* smallest wide load */
+    /* Odd widths and exact samples with a partial final vector.
+     * Use the independent two-pass scalar result for every channel. */
+    for (int extra = 1; extra <= 81; extra++)
+        check_fit_pixels(41, 37, 82 + extra, 74 + extra * 37 / 41);
     check_fit_pixels(65, 42, 195, 126);   /* zero weights and scalar tail */
     check_fit_pixels(121, 44, 484, 176);  /* 4:1 limit */
     check_fit_pixels(121, 44, 485, 176);  /* generic fallback */
