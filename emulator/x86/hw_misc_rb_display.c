@@ -11,6 +11,9 @@
  */
 
 #include "qemu/osdep.h"
+#include "qapi/qapi-commands-ui.h"
+#include "ui/console.h"
+#include "ui/input.h"
 #include "qapi/error.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/display/voodoo2.h"
@@ -26,6 +29,9 @@
 #define RBDISP_REG_ACK        0x08
 #define RBDISP_REG_FLAGS      0x0a
 #define RBDISP_REG_VGA_RETURNS 0x0c
+
+#define RBDISP_REG_GAME_MOUSE 0x0e
+#define RBDISP_MOUSE_REQUEST  0x4d52
 
 #define RBDISP_FLAG_PENDING   0x0001u
 #define RBDISP_FLAG_VOODOO2   0x0002u
@@ -90,9 +96,68 @@ static uint16_t rbdisp_flags_word(const RBDisplayState *s)
     return f;
 }
 
+/* A fullscreen game that recentres the pointer needs PS/2 motion and
+ * buttons together. Only borrow the stock tablet. A crashed game, lost
+ * focus or return to the desktop stops refreshing the request. */
+static bool rbdisp_game_mouse(Object *obj, Error **errp)
+{
+    return RB_DISPLAY(obj)->game_mouse;
+}
+
+static void rbdisp_mouse_mode(RBDisplayState *s, bool enable)
+{
+    g_autoptr(MouseInfoList) mice = qmp_query_mice(NULL);
+    int current = -1, tablet = -1, ps2 = -1;
+
+    for (MouseInfoList *it = mice; it; it = it->next) {
+        MouseInfo *m = it->value;
+        if (m->current) {
+            current = m->index;
+        }
+        if (m->absolute && !strcmp(m->name, "QEMU HID Tablet")) {
+            tablet = tablet == -1 ? m->index : -2;
+        } else if (!m->absolute && !strcmp(m->name, "QEMU PS/2 Mouse")) {
+            ps2 = ps2 == -1 ? m->index : -2;
+        }
+    }
+    if (enable) {
+        if (tablet < 0 || ps2 < 0 || current != tablet) {
+            return;
+        }
+        s->tablet_id = tablet;
+        s->mouse_id = ps2;
+    } else if (current != s->mouse_id || tablet != s->tablet_id) {
+        /* Never override another selection or a replacement device. */
+        s->game_mouse = false;
+        return;
+    }
+
+    /* Release buttons on their original device before changing routes.
+     * The display gets the game flag synchronously via the mode notifier. */
+    qemu_input_queue_btn(NULL, INPUT_BUTTON_LEFT, false);
+    qemu_input_queue_btn(NULL, INPUT_BUTTON_MIDDLE, false);
+    qemu_input_queue_btn(NULL, INPUT_BUTTON_RIGHT, false);
+    qemu_input_event_sync();
+    s->game_mouse = enable;
+    if (!qemu_mouse_set(enable ? ps2 : tablet, NULL)) {
+        s->game_mouse = false;
+    }
+    rbdisp_trace(s, "game mouse %s", s->game_mouse ? "PS/2" : "tablet");
+}
+
+static void rbdisp_mouse_end(void *opaque)
+{
+    RBDisplayState *s = opaque;
+    if (s->game_mouse) {
+        rbdisp_mouse_mode(s, false);
+    }
+}
+
 static uint16_t rbdisp_read_word(const RBDisplayState *s, hwaddr word_off)
 {
     switch (word_off) {
+    case RBDISP_REG_GAME_MOUSE:
+        return RBDISP_MOUSE_REQUEST;
     case RBDISP_REG_MAGIC:
         return RB_DISPLAY_MAGIC;
     case RBDISP_REG_SERIAL:
@@ -137,6 +202,16 @@ static void rbdisp_ioport_write(void *opaque, hwaddr addr, uint64_t val,
                                 unsigned size)
 {
     RBDisplayState *s = opaque;
+
+    if (addr == RBDISP_REG_GAME_MOUSE && size == 2 && val == RBDISP_MOUSE_REQUEST) {
+        if (!s->game_mouse) {
+            rbdisp_mouse_mode(s, true);
+        }
+        if (s->game_mouse) {
+            timer_mod(s->mouse_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 1500);
+        }
+        return;
+    }
 
     for (unsigned i = 0; i < size; i++) {
         hwaddr a = addr + i;
@@ -214,6 +289,8 @@ static void rbdisp_reset(DeviceState *dev)
 {
     RBDisplayState *s = RB_DISPLAY(dev);
 
+    timer_del(s->mouse_timer);
+    rbdisp_mouse_end(s);
     /* Preserve host-requested size/serial across guest soft reboots; clear
      * ack_serial so the guest helper re-validates the mode on restart. */
     s->ack_serial = 0;
@@ -225,11 +302,20 @@ static void rbdisp_realize(DeviceState *dev, Error **errp)
     ISADevice *isa = ISA_DEVICE(dev);
 
     s->ack_serial = 0;
+    s->mouse_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, rbdisp_mouse_end, s);
     s->serial = (s->width > 0 && s->height > 0) ? 1 : 0;
 
     memory_region_init_io(&s->io, OBJECT(s), &rbdisp_io_ops, s, "rb-display",
                           RB_DISPLAY_IO_LEN);
     isa_register_ioport(isa, &s->io, s->iobase);
+}
+
+static void rbdisp_unrealize(DeviceState *dev)
+{
+    RBDisplayState *s = RB_DISPLAY(dev);
+    timer_free(s->mouse_timer);
+    s->mouse_timer = NULL;
+    rbdisp_mouse_end(s);
 }
 
 static const VMStateDescription vmstate_rb_display = {
@@ -257,12 +343,14 @@ static void rbdisp_class_init(ObjectClass *klass, const void *data)
 {
     DeviceClass *dc = DEVICE_CLASS(klass);
 
+    dc->unrealize = rbdisp_unrealize;
     dc->realize = rbdisp_realize;
     device_class_set_legacy_reset(dc, rbdisp_reset);
     dc->vmsd = &vmstate_rb_display;
     dc->desc = "RetroBoot x86 Dynamic Display Resize Device";
     set_bit(DEVICE_CATEGORY_DISPLAY, dc->categories);
     device_class_set_props(dc, rbdisp_properties);
+    object_class_property_add_bool(klass, "x-game-mouse", rbdisp_game_mouse, NULL);
     object_class_property_add_str(klass, "host-resize-request",
                                   rbdisp_resize_get, rbdisp_resize_set);
 }

@@ -909,6 +909,83 @@ def check_double_scan(qemu, support):
             card.close()
 
 
+def check_game_mouse(qemu, support):
+    """Request relative game input, renew it and let the guest stop sending."""
+    import json
+
+    with TemporaryDirectory() as path, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        endpoint = str(Path(path) / 'display')
+        listener.bind(endpoint)
+        listener.listen()
+        listener.settimeout(5)
+        card = PCRadeon(qemu, support, Path(path), 'rv100', accel='qtest',
+                        display='retroboot,socket=' + endpoint,
+                        extra=('-usb', '-device', 'usb-tablet', '-device', 'rb-display,id=disp'))
+
+        def mice():
+            return card.qmp.cmd('query-mice')
+
+        def active():
+            return next(m['index'] for m in mice() if m['current'])
+
+        # qemu_mouse_set and qemu_input_handler_activate can both notify
+        # the display. Compare transitions, skipping only exact duplicates.
+        previous = None
+
+        def event(conn):
+            nonlocal previous
+            for _ in range(40):
+                packet = conn.recv(4096)
+                kind, length = struct.unpack_from('=II', packet)
+                assert len(packet) == 8 + length
+                if kind == 4:
+                    msg = json.loads(packet[8:])
+                    if msg.get('event') == 'pointer-mode' and msg != previous:
+                        previous = msg
+                        return msg
+            raise AssertionError('Missing pointer mode')
+
+        def select(index):
+            card.qmp.cmd('human-monitor-command', **{'command-line': f'mouse_set {index}'})
+
+        try:
+            # The card harness starts paused. Enable virtual timer callbacks
+            # on the qtest accelerator before advancing its clock.
+            card.qmp.cmd('cont')
+            tablet, = [m['index'] for m in mice() if m['name'] == 'QEMU HID Tablet']
+            ps2, = [m['index'] for m in mice() if m['name'] == 'QEMU PS/2 Mouse']
+            with listener.accept()[0] as conn:
+                conn.settimeout(4)
+                initial = event(conn)
+                if initial['relative']:
+                    select(tablet)
+                    assert not event(conn)['relative']
+                assert active() == tablet
+                assert card.command('inw 0x531e') == 0x4d52
+                card.command('outb 0x531e 0x52')
+                card.command('outw 0x531e 0xffff')
+                assert active() == tablet
+                card.command('outw 0x531e 0x4d52')
+                assert active() == ps2
+                assert event(conn) == {'event': 'pointer-mode', 'relative': True, 'game': True}
+                card.command('clock_step 1000000000')
+                card.command('outw 0x531e 0x4d52')
+                card.command('clock_step 1000000000')
+                assert active() == ps2
+                card.command('clock_step 501000000')
+                assert active() == tablet
+                assert not event(conn)['relative']
+                # A prior PS/2 selection belongs to another application.
+                select(ps2)
+                assert event(conn) == {'event': 'pointer-mode', 'relative': True}
+                card.command('outw 0x531e 0x4d52')
+                card.command('clock_step 2000000000')
+                assert active() == ps2
+        finally:
+            card.close()
+    print('Win98 game mouse selection, timeout and desktop restore passed')
+
+
 def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
     """Delay releases and check that each submitted scanout stays immutable."""
     import mmap
@@ -1680,11 +1757,13 @@ if __name__ == '__main__':
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')
     parser.add_argument('--group', action='append',
-                        choices=('modes', 'portrait', 'slots', 'wide', 'flips', 'card'),
+                        choices=('modes', 'portrait', 'slots', 'wide', 'flips', 'card', 'mouse'),
                         help='run selected device checks only, repeat to combine (default: all)')
     args = parser.parse_args()
     if args.expect_wide_readback and args.group and 'wide' not in args.group and not args.kvm_flips:
         parser.error('--expect-wide-readback requires wide checks or --kvm-flips')
+    if not args.group or 'mouse' in args.group:
+        check_game_mouse(args.qemu, args.support)
     if not args.group or 'modes' in args.group:
         check_pll(args.qemu, args.support)
         check_double_scan(args.qemu, args.support)

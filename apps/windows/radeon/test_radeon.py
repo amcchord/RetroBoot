@@ -589,7 +589,7 @@ class RadeonTest(unittest.TestCase):
             dll.write_bytes(stage.menu_gl.build())
             info = subprocess.check_output(["i686-w64-mingw32-objdump", "-p", dll], text=True)
         self.assertEqual({line.split()[-1].lower() for line in info.splitlines() if "DLL Name:" in line},
-                         {"gdi32.dll", "opengl32.dll"})
+                         {"gdi32.dll", "opengl32.dll", "kernel32.dll", "user32.dll"})
         self.assertRegex(info, r"MajorSubsystemVersion\s+4\b")
         exports = info.split("Export Address Table --")[-1]
         for name in stage.menu_gl.WRAPPED | stage.menu_gl.GDI | {"glBegin", "wglGetProcAddress"}:

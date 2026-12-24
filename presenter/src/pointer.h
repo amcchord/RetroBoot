@@ -65,6 +65,7 @@ struct rb_pointer_router {
     bool legacy_mouse;
     bool relative_supported;
     bool relative_pointer;
+    bool game_mouse; /* Explicit PS/2 request from a foreground Win98 game. */
     bool relative_only, extended;
     int main_x, main_y; /* Origin in the combined Remote Screen surface. */
     bool native_cursor;
@@ -82,10 +83,10 @@ struct rb_pointer_router {
 
 static inline bool rb_pointer_abs_as_relative(const struct rb_pointer_router *r)
 {
-    return (r->relative_only || r->extended) && r->relative_pointer;
+    return (r->relative_only || r->extended || (r->winpc && r->game_mouse)) && r->relative_pointer;
 }
 
-void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative);
+void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative, bool game);
 bool rb_pointer_router_report(const struct rb_pointer_router *r, struct rb_pointer_delta *pending,
                               struct rb_pointer_delta *frac, int32_t *x, int32_t *y);
 void rb_pointer_router_set_classic(struct rb_pointer_router *r, bool classic_guest);

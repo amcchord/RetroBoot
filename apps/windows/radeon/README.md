@@ -64,6 +64,8 @@ For a fixed size narrower than 4:3, the builder compiles the [Local Play MiniGL 
 
 The builder adds `C:\Q3ADEMO\RBQ3GL.DLL` to the new disk and selects `r_glDriver rbq3gl` on the Local Play shortcut only. Keep the Windows OpenGL library, demo executable and data archive intact. Existing disks and the released 7.7.0 images keep their original shortcuts. See [portrait menu checks](../../../docs/dev/windows-radeon.md#portrait-menus-in-local-play).
 
+Use the matching development emulator and presenter for mouse input. While Local Play is in front, the DLL requests relative PS/2 motion so that the game can recenter its pointer. Windows gets the USB tablet back after the game stops requesting it. This applies on landscape screens too when you build with `--fit-menus`.
+
 For Windows 95 OpenGL above 2048 pixels, use `--combined-modes --wide-opengl` with the original 9031 installation. The builder checks the installed 9031 OpenGL library size and code layout and raises its format discovery limit to 2560 on the new disk. Use the matching emulator with support for [wide page flips](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes). An earlier emulator can show a clipped or blank frame. Leave off `--wide-opengl` for desktop-only changes.
 
 ## Windows 98 SE low game resolutions

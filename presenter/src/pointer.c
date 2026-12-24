@@ -206,11 +206,13 @@ bool rb_pointer_native(struct rb_pointer_delta *remainder, const struct rb_mouse
     return rb_pointer_relative(remainder, mouse->dx, mouse->dy, gain, dpi / 200, x, y);
 }
 
-void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative)
+void rb_pointer_router_mode(struct rb_pointer_router *r, bool relative, bool game)
 {
     r->relative_supported = true;
-    if (r->relative_pointer == relative)
+    game = relative && game;
+    if (r->relative_pointer == relative && r->game_mouse == game)
         return;
+    r->game_mouse = game;
     r->relative_pointer = relative;
     r->mouse_remainder = r->relative_remainder = (struct rb_pointer_delta){0};
     /* Do not deliver stale PS/2 deltas after VMMouse starts. Leave queued

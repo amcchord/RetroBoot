@@ -143,8 +143,36 @@ void WINAPI rbDrawElements(GLenum primitive, GLsizei n, GLenum type, const void 
     glDrawElements(primitive, n, type, indices);
 }
 
+#ifndef RB_GL_TEST
+/* Win98's Win32 mouse fallback recentres the cursor every frame. Restrict
+ * the relative mouse request to an active game window and an rb-display
+ * that implements it. The device returns to the tablet on timeout. */
+static void game_mouse(HDC dc)
+{
+    static DWORD last;
+    DWORD now = GetTickCount();
+    HWND window;
+    unsigned short id;
+    if (now - last < 250)
+        return;
+    last = now;
+    window = WindowFromDC(dc);
+    if (!window || window != GetForegroundWindow() || IsIconic(window))
+        return;
+    __asm__ __volatile__("inw %1, %0" : "=a"(id) : "d"((unsigned short)0x5310));
+    if (id != 0x5242)
+        return;
+    __asm__ __volatile__("inw %1, %0" : "=a"(id) : "d"((unsigned short)0x531e));
+    if (id == 0x4d52)
+        __asm__ __volatile__("outw %0, %1" : : "a"(id), "d"((unsigned short)0x531e));
+}
+#endif
+
 BOOL WINAPI rbSwapBuffers(HDC dc)
 {
+#ifndef RB_GL_TEST
+    game_mouse(dc);
+#endif
     menu = overlay = 0;
     quad = NULL;
     return SwapBuffers(dc);

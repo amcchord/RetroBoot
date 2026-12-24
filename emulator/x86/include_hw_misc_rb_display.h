@@ -8,6 +8,7 @@
 #define HW_MISC_RB_DISPLAY_H
 
 #include "hw/isa/isa.h"
+#include "qemu/timer.h"
 #include "qom/object.h"
 
 #define TYPE_RB_DISPLAY "rb-display"
@@ -26,6 +27,9 @@ typedef struct RBDisplayState {
     uint16_t height;
     uint16_t serial;
     uint16_t ack_serial;
+    QEMUTimer *mouse_timer;
+    int tablet_id, mouse_id;
+    bool game_mouse;
     bool trace;
 } RBDisplayState;
 

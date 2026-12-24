@@ -919,9 +919,46 @@ complete menu. Start responded after quitting and Windows shut down.
 
 These were desktop and game checks with TCG, software host GL and audio
 disabled. The native synthetic test covers the 104 standard sizes,
-including 23 narrower than 4:3. Physical performance, mouse targeting
-and other menus need separate evidence. The 7.7.0 downloads do not
-contain this driver.
+including 23 narrower than 4:3. The 7.7.0 downloads do not contain this
+driver.
+
+#### Local Play mouse input
+
+The demo fell back to the Win32 mouse on Windows 98 SE. At 1280 × 1024
+the cursor moved to the lower right when the USB tablet sent repeated
+absolute positions offset from center. Clicking missed Single Player.
+With the PS/2 mouse selected, both sixteen larger movements and eighty
+smaller ones reached Single Player and opened Choose Level.
+
+The new MiniGL driver checks for a foreground game window when swapping
+buffers. At most once per 250 ms, it reads the RetroBoot display ID
+at 0x5310 and the game mouse ID at 0x531e. If both match it writes
+0x4d52 to 0x531e. Only this word request can borrow the active tablet.
+The emulator requires one USB tablet and one PS/2 mouse. It releases
+the primary buttons on the old device, selects PS/2 and includes
+`"game": true` in the relative pointer notification to the presenter.
+An ordinary PS/2 notification alone keeps the Windows 98 desktop rules.
+The selection expires after 1500 ms of virtual time without a request.
+The emulator restores the same tablet if the same mouse is still active.
+Earlier emulators return zero at the new register.
+
+The automatic switch passed both input sequences in another Windows
+98 SE Deluxe v10 session. The tablet was current before startup and
+again after exit. Start opened and closed. This test sent QMP mouse
+events and used no physical mouse. The device test checks the display
+socket, timeout, renewal and an existing PS/2 selection independently.
+The presenter test sends motion past the right edge of a scaled desktop.
+
+```sh
+python3 emulator/tests/qtest_x86_radeon.py --qemu "$QEMU" --support "$SUPPORT" --group mouse
+```
+
+A separate X1 match used the previous MiniGL build with keyboard input.
+At 2560 × 1600 on a 1920 × 1080 panel all 3593 flips changed during
+59.836 seconds of q3dm7. In a separate respawn trial 600 of 601 changed.
+The first flip in that trial had already been submitted before the
+movement keys went down. The comparison still counts the repeat.
+The mouse-enabled build has lab coverage only.
 
 #### Earlier 97-size profile
 

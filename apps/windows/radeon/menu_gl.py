@@ -48,6 +48,6 @@ def build():
             "-shared", "-s", "-Wl,--entry,_start@12,--major-subsystem-version,4,"
             "--minor-subsystem-version,0,--no-insert-timestamp", "-o", DLL,
             Path(__file__).resolve().with_name("rbq3gl.c"), definition.name,
-            "-lopengl32", "-lgdi32", "-lgcc",
+            "-lopengl32", "-lgdi32", "-luser32", "-lkernel32", "-lgcc",
         ], cwd=tmp, check=True)
         return out.read_bytes()

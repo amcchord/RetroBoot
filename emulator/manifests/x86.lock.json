@@ -244,9 +244,9 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-display-resize.patch",
-      "sha256": "cf75fbd420b37b243de892023bd533fc16b655d3b917c3b5d2d726a799b0fa0a",
+      "sha256": "8ebd158932c623056e37fa14b268f0f57e775fa1d22f07ea81ec46a68f574992",
       "shared_with_ppc": false,
-      "purpose": "RetroBoot x86 dynamic display resize ISA device (rb-display, ioport 0x5310..0x531F) and ui/retroboot.c fallback",
+      "purpose": "RetroBoot x86 dynamic display resize ISA device (rb-display, ioport 0x5310..0x531F) and game mouse routing",
       "files": [
         "hw/misc/meson.build",
         "hw/misc/rb_display.c",

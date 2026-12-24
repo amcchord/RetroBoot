@@ -3546,6 +3546,7 @@ static void guest_connected(void *data)
     p->ptr.pointer_sent = false;
     p->ptr.pointer_dirty = false;
     p->ptr.relative_pointer = false;
+    p->ptr.game_mouse = false;
     p->ptr.relative_supported = false;
     p->ptr.native_cursor = false;
     p->ptr.relative_remainder = (struct rb_pointer_delta){0};
@@ -3595,6 +3596,7 @@ static void guest_disconnected(void *data, const char *reason)
     p->pen_buttons = 0;
     rel_reset(p);
     p->ptr.relative_pointer = false;
+    p->ptr.game_mouse = false;
     p->ptr.relative_remainder = (struct rb_pointer_delta){0};
     rb_timer_arm(p->content_timer, 0);
     rb_timer_arm(p->resize_timer, 0);
@@ -3859,7 +3861,8 @@ static void guest_event(void *data, const char *json, size_t len)
     }
     const cJSON *relative = cJSON_GetObjectItemCaseSensitive(obj, "relative");
     if (cJSON_IsString(event) && !strcmp(event->valuestring, "pointer-mode") && cJSON_IsBool(relative)) {
-        rb_pointer_router_mode(&p->ptr, cJSON_IsTrue(relative));
+        const cJSON *game = cJSON_GetObjectItemCaseSensitive(obj, "game");
+        rb_pointer_router_mode(&p->ptr, cJSON_IsTrue(relative), cJSON_IsTrue(game));
     }
     char *s = cJSON_PrintUnformatted(obj);
     tl_add(p, "guest_event", "%.100s", s ? s : "?");

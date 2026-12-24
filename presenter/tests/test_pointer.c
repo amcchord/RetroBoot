@@ -295,13 +295,13 @@ static void test_classic_trackpad(void)
     };
     bool pending = false;
     uint32_t type = 0, x = 0, y = 0;
-    rb_pointer_router_mode(&r, false);
+    rb_pointer_router_mode(&r, false, false);
     rb_pointer_router_motion(&r, &g, true, true, 640, 480, 6, -6, 3, NULL, &pending);
     CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &pending));
     CHECK(recv_guest_msg(sv[1], &type, &x, &y));
     CHECK(type == RBD_POINTER_ABS && x == 639 && y == 0);
 
-    rb_pointer_router_mode(&r, true);
+    rb_pointer_router_mode(&r, true, false);
     for (int i = 0; i < 2; i++) {
         rb_pointer_router_motion(&r, &g, true, true, 640, 480, 1, -1, 3, NULL, &pending);
         CHECK(!pending && !r.pointer_dirty);
@@ -324,7 +324,7 @@ static void test_classic_trackpad(void)
     /* Without a relative device, or with Legacy tracking disabled, the
      * tablet continues to provide positions. */
     for (int i = 0; i < 2; i++) {
-        rb_pointer_router_mode(&r, i == 1);
+        rb_pointer_router_mode(&r, i == 1, false);
         rb_pointer_router_set_legacy_mouse(&r, i == 0);
         rb_pointer_router_motion(&r, &g, true, true, 640, 480, 6, 4, 3, NULL, &pending);
         CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &pending));
@@ -350,7 +350,7 @@ static void test_vmmouse_fallback(void)
     int32_t x, y;
 
     /* A game using PS/2 must keep turning even at the desktop boundary. */
-    rb_pointer_router_mode(&r, true);
+    rb_pointer_router_mode(&r, true, false);
     rb_pointer_router_motion(&r, &g, true, true, 640, 480, 40, -12, 2, &mouse, &need_rel);
     CHECK(!need_rel && !r.native_cursor && !r.pointer_dirty);
     CHECK(recv_guest_msg(sv[1], &type, &a, &b));
@@ -365,12 +365,12 @@ static void test_vmmouse_fallback(void)
     CHECK(need_rel && r.rel_pending.x == -200 && r.rel_pending.y == 10);
     CHECK(rb_pointer_router_report(&r, &r.rel_pending, &r.rel_frac, &x, &y));
     CHECK(x == -127 && y == 10);
-    rb_pointer_router_mode(&r, true); /* a duplicate notification loses nothing */
+    rb_pointer_router_mode(&r, true, false); /* a duplicate notification loses nothing */
     CHECK(r.rel_pending.x == -73 && r.rel_pending.y == 0);
 
     /* Driver activation cancels the remaining PS/2 motion, then VMMouse
      * receives one absolute coordinate pair, with no extra motion. */
-    rb_pointer_router_mode(&r, false);
+    rb_pointer_router_mode(&r, false, false);
     CHECK(!rb_pointer_router_report(&r, &r.rel_pending, &r.rel_frac, &x, &y));
     rb_pointer_router_motion_abs(&r, true, 255, 99);
     CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &need_rel));
@@ -380,7 +380,7 @@ static void test_vmmouse_fallback(void)
     CHECK(!recv_guest_msg(sv[1], &type, &a, &b));
 
     /* Return to a relative DOS mouse after the Windows driver stopped. */
-    rb_pointer_router_mode(&r, true);
+    rb_pointer_router_mode(&r, true, false);
     rb_pointer_router_motion_abs(&r, true, 265, 99);
     CHECK(rb_pointer_router_send(&r, &g, true, 640, 480, &need_rel));
     CHECK(need_rel && r.rel_pending.x == 10 && r.rel_pending.y == 0);
@@ -471,7 +471,25 @@ static void test_win98_usb_tablet_routing(void)
     CHECK_EQ(type, RBD_POINTER_ABS);
     CHECK_EQ(a, 552u);
     CHECK_EQ(b, 404u);
+
+    /* Only a game request opts Win98 into relative motion. Moving past
+     * the desktop edge must continue turning, even on a scaled panel. */
     r.relative_pointer = false;
+    struct rb_pointer_router game = r;
+    rb_pointer_router_mode(&game, true, true);
+    CHECK(rb_pointer_abs_as_relative(&game));
+    game.gx = 1023;
+    rb_pointer_router_motion(&game, &g, true, true, 1024, 768, 40, 20, 2.0, &mouse, &need_rel);
+    CHECK(recv_guest_msg(sv[1], &type, &a, &b));
+    CHECK_EQ(type, RBD_POINTER_REL);
+    CHECK_EQ(a, 20u);
+    CHECK_EQ(b, 10u);
+    rb_pointer_router_mode(&game, true, false);
+    CHECK(!rb_pointer_abs_as_relative(&game));
+    rb_pointer_router_mode(&game, true, true);
+    rb_pointer_router_mode(&game, false, true);
+    CHECK(!rb_pointer_abs_as_relative(&game));
+    CHECK(!game.game_mouse);
 
     /* Switching from a classic guest (native_cursor=true, non-zero mouse_remainder)
      * to classic_guest=false must reset native_cursor and mouse_remainder immediately. */
