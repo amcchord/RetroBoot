@@ -246,11 +246,16 @@ commands from the guest. Tests no longer seed registers through qtest.
   Cache common shader variants and bound the queued draw data. A repeated
   scanout offset with an unchanged pending generation needs no new fence.
 * Within a vertex upload, reuse the viewport, raster state, program and
-  uniforms for adjacent draws when their inputs match. Keep texture and
-  sampler selection per draw. A change from the generic shader to a
-  specialized one reloads all uniforms. Drop the saved state at the end
-  of the batch. The device check `check_batch_state` changes scissor,
-  alpha threshold and texture independently before one readback.
+  uniforms for adjacent draws when their inputs match. Look up a generic
+  shader on every use until it specializes. A program change reloads all
+  uniforms. Within the batch, remember the last target and bound texture
+  for each unit. A target change can allocate a texture, so invalidate
+  the bindings on every target lookup. Check sampler state on every draw
+  because two units can refer to the same texture. Drop the saved state
+  at the end of the batch. The device check `check_batch_state` changes
+  scissor, alpha threshold and texture independently. The companion
+  `check_batch_bindings` exercises specialization, changing wrap modes,
+  a texture shared by two units and a second render target.
 * The Win9x guest uses one vCPU. Synchronize KVM writes on the first
   texture lookup of a submission and retire imported VRAM bits in KVM.
   QEMU retains its own dirty bits for display and texture consumers.
@@ -816,6 +821,23 @@ It failed at row 2304 before this change and now passes. On a later
 Part of the player icon was visible behind the weapon in some captures.
 The ammo icon was missing and the main menu still clipped on the right.
 A moving scene alone cannot verify the status display.
+
+#### Portrait status icons after 7.7.0
+
+The Windows 98 SE OpenGL trace showed one clamped edge on each icon's
+depth clear. At 1440 × 2560 the driver sent a bottom of 2047.625 and
+a top of 2304 or 2240. The clip contained the low eleven bits of each
+edge. The renderer now recovers the top from the bottom-aligned
+viewport, checks both horizontal endpoints and the actual top vertices,
+and restores only the clamped bottom. A top before row 2048 can stay
+intact while the bottom wraps.
+
+The new `check_tall_depth` cases cover tops at 1976, 2047, 2048, 2240
+and 2304 and inspect the pixels just outside each rectangle. The earlier
+emulator failed at row 2304. Both status icons were visible before and
+after a q3dm7 turn on a fresh 98 SE Deluxe v10 copy with the new renderer.
+The demo still clips its main menu. Use a landscape game mode to see
+all the options.
 
 #### Earlier 97-size profile
 

@@ -868,7 +868,7 @@ index ab6a9e8..a4c5a42 100644
          qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
                        "implemented\n", op, n);
 diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
-index 8858bd9..49774cb 100644
+index 8858bd9..deecd3d 100644
 --- a/hw/display/ati_3d.c
 +++ b/hw/display/ati_3d.c
 @@ -19,10 +19,14 @@
@@ -1875,7 +1875,7 @@ index 8858bd9..49774cb 100644
                  e->source_gen = source_gen;
                  e->vram_clean = false;
                  t->tex_copies++;
-@@ -1603,16 +2079,90 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
+@@ -1603,16 +2079,101 @@ static void decode_texture(ATIVGAState *s, int u, ATITexUnit *tu)
          if (!hit || e->source_gen || e->gen != hash) {
              e->source_gen = 0;
              e->gen = hash;
@@ -1892,6 +1892,16 @@ index 8858bd9..49774cb 100644
      }
  }
 
++/* The inclusive bottom edge of a tall page is stored modulo 2048.
++ * For a bottom-aligned subview shorter than 2048 rows, only a top
++ * at or below that wrapped value belongs to the next 2048 rows. */
++static unsigned tall_inset_top(uint32_t tl, uint32_t wh)
++{
++    unsigned y = tl >> 16;
++
++    return y <= (wh >> 16) ? y + 2048 : y;
++}
++
 +static unsigned restore_viewport(ATIVGAState *s, ATIDrawState *st, uint32_t wh)
 +{
 +    ATIImage *img = &st->color;
@@ -1922,8 +1932,9 @@ index 8858bd9..49774cb 100644
 +     * temporarily uses an identity transform instead.
 +     */
 +    bool inset = false;
++    unsigned top = tall_inset_top(tl, wh);
 +    if (tall && tl && (tl & 0xffff) < (wh & 0xffff) &&
-+        (wh & 0xffff) < width && (tl >> 16) < (wh >> 16)) {
++        (wh & 0xffff) < width && (tl >> 16) < 2048 && top < height) {
 +        float scale = RF(s, SE_VPORT_YSCALE);
 +        float center = RF(s, SE_VPORT_YOFFSET);
 +        bool depth = scale == 1 && center == 0 &&
@@ -1932,7 +1943,7 @@ index 8858bd9..49774cb 100644
 +                     (R(s, RB3D_ZSTENCILCNTL) & 0x40000070) == 0x40000070;
 +
 +        inset = depth || (fabsf(center - scale - height) < 0.01f &&
-+                          fabsf(center + scale - (2048 + (tl >> 16))) < 0.01f);
++                          fabsf(center + scale - top) < 0.01f);
 +    }
 +    tall &= inset || (flip && !tl);
 +    bool wide = (compact || flip) && width > 2048 && width <= 2560 &&
@@ -1955,7 +1966,7 @@ index 8858bd9..49774cb 100644
 +    }
 +    if (tall) {
 +        img->h = height;
-+        st->sc_y0 = inset ? 2048 + (tl >> 16) : 0;
++        st->sc_y0 = inset ? top : 0;
 +        st->sc_y1 = height - 1;
 +        return 0;
 +    }
@@ -1968,7 +1979,7 @@ index 8858bd9..49774cb 100644
  /* the colour target only (for clears) */
  static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
  {
-@@ -1631,10 +2181,11 @@ static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
+@@ -1631,10 +2192,11 @@ static bool decode_targets(ATIVGAState *s, ATIDrawState *st)
      st->color.swap = swap_code((cpitch >> 18) & 3) ^ aperture_swap(s, bpp * 8);
      st->color.w = cpitch & 0x1ff8;
      st->color.h = ((wh >> 16) & 0x7ff) + 1;
@@ -1981,7 +1992,7 @@ index 8858bd9..49774cb 100644
  {
      uint32_t rb3d = R(s, RB3D_CNTL), pp = R(s, PP_CNTL), se = R(s, SE_CNTL);
      uint32_t zs = R(s, RB3D_ZSTENCILCNTL), misc = R(s, PP_MISC);
-@@ -1661,6 +2212,32 @@ static bool decode_state(ATIVGAState *s, ATIDrawState *st)
+@@ -1661,6 +2223,32 @@ static bool decode_state(ATIVGAState *s, ATIDrawState *st)
      st->sc_x1 = (wh & 0x7ff);
      st->sc_y1 = (wh >> 16) & 0x7ff;
 
@@ -2014,7 +2025,7 @@ index 8858bd9..49774cb 100644
      if (rb3d & (1 << 8)) {          /* Z_ENABLE */
          st->depth_mc = R(s, RB3D_DEPTHOFFSET) & ~15u;
          st->depth_pitch = R(s, RB3D_DEPTHPITCH) & 0x1ff8;
-@@ -1802,8 +2379,8 @@ static inline float fl(uint32_t u)
+@@ -1802,8 +2390,8 @@ static inline float fl(uint32_t u)
      return v.f;
  }
 
@@ -2025,7 +2036,7 @@ index 8858bd9..49774cb 100644
  {
      uint32_t coord = R(s, SE_COORD_FMT), se = R(s, SE_CNTL);
      unsigned i = 0;
-@@ -1912,9 +2489,41 @@ static void decode_vertex(ATIVGAState *s, uint32_t f, const uint32_t *d,
+@@ -1912,9 +2500,41 @@ static void decode_vertex(ATIVGAState *s, uint32_t f, const uint32_t *d,
      }
  }
 
@@ -2068,7 +2079,7 @@ index 8858bd9..49774cb 100644
  {
      ATIVertex *o;
      unsigned k = 0;
-@@ -1928,26 +2537,26 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1928,26 +2548,26 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      case 6: *glprim = 0x0005; *out = (ATIVertex *)in; return n;  /* strip */
      case 12: *glprim = 0x0002; *out = (ATIVertex *)in; return n; /* loop */
      case 15: *glprim = 0x0006; *out = (ATIVertex *)in; return n; /* polygon */
@@ -2105,7 +2116,7 @@ index 8858bd9..49774cb 100644
          for (unsigned i = 0; i + 3 < n; i += 4) {
              o[k++] = in[i]; o[k++] = in[i + 1]; o[k++] = in[i + 2];
              o[k++] = in[i]; o[k++] = in[i + 2]; o[k++] = in[i + 3];
-@@ -1967,13 +2576,86 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1967,13 +2587,94 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      }
  }
 
@@ -2128,9 +2139,11 @@ index 8858bd9..49774cb 100644
 +        RF(s, SE_VPORT_YSCALE) != 1 || RF(s, SE_VPORT_YOFFSET) != 0) {
 +        return false;
 +    }
-+    uint32_t left = R(s, RE_TOP_LEFT) & 0x7ff;
-+    uint32_t right = (R(s, RE_WIDTH_HEIGHT) & 0x7ff) + 1;
-+    unsigned corners = 0, left_mask = 0;
++    uint32_t tl = R(s, RE_TOP_LEFT), wh = R(s, RE_WIDTH_HEIGHT);
++    uint32_t left = tl & 0x7ff;
++    uint32_t right = (wh & 0x7ff) + 1;
++    unsigned top = tl ? tall_inset_top(tl, wh) : 0;
++    unsigned corners = 0, left_mask = 0, bottom_mask = 0;
 +
 +    for (unsigned i = 0; i < n; i++) {
 +        unsigned side;
@@ -2145,9 +2158,16 @@ index 8858bd9..49774cb 100644
 +        } else {
 +            return false;
 +        }
-+        if (v[i].y >= 2047 && v[i].y <= 2048) {
++        /* The Win9x ICD can send the unclamped top of an icon's
++         * depth strip (e.g. 2304), but saturate its bottom at 2047.625.
++         * Match the exact original top, independent of the auxiliary
++         * scissor. Keep rows 2047 and 2048 distinct from the clamp. */
++        if (v[i].y == top) {
++            corners |= 1u << side;
++        } else if (v[i].y >= 2047 && v[i].y <= 2048) {
 +            corners |= 1u << (side + 2);
-+        } else if (fabsf(v[i].y) < 0.5f) {
++            bottom_mask |= 1u << i;
++        } else if (!tl && fabsf(v[i].y) < 0.5f) {
 +            corners |= 1u << side;
 +        } else {
 +            return false;
@@ -2155,7 +2175,7 @@ index 8858bd9..49774cb 100644
 +    }
 +    if (corners == 15) {
 +        for (unsigned i = 0; i < n; i++) {
-+            if (v[i].y >= 2047) {
++            if (bottom_mask & (1u << i)) {
 +                v[i].y = st->color.h;
 +            }
 +        }
@@ -2166,13 +2186,12 @@ index 8858bd9..49774cb 100644
 +     * only the two rectangle strip orderings and a wrapped primary clip.
 +     * Leave ordinary degenerate strips and the auxiliary scissor alone.
 +     */
-+    uint32_t top = R(s, RE_TOP_LEFT) >> 16;
-+    if (corners == 12 && st->sc_y0 >= 2048 && top < 2048 &&
-+        R(s, RE_TOP_LEFT) && !st->cull_enable &&
++    if (corners == 12 && top >= 2048 && st->sc_y0 >= top &&
++        tl && !st->cull_enable &&
 +        (left_mask == 3 || left_mask == 12 || left_mask == 5 || left_mask == 10)) {
 +        unsigned axis = (left_mask == 3 || left_mask == 12) ? 1 : 2;
 +        for (unsigned i = 0; i < n; i++) {
-+            v[i].y = (i & axis) ? 2048 + top : st->color.h;
++            v[i].y = (i & axis) ? top : st->color.h;
 +        }
 +        return true;
 +    }
@@ -2193,7 +2212,7 @@ index 8858bd9..49774cb 100644
      unsigned en;
 
      if (!t->r || !n) {
-@@ -1988,10 +2670,50 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1988,10 +2689,50 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                            "coordinates\n");
          }
      }
@@ -2246,7 +2265,7 @@ index 8858bd9..49774cb 100644
      trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
                        st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
      if (trace_event_get_state_backends(TRACE_ATI_3D_DRAW_VTX)) {
-@@ -2008,12 +2730,15 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -2008,12 +2749,15 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      }
      if (en) {
          ATITrack *target = track_acquire(s, &st.color);
@@ -2263,7 +2282,7 @@ index 8858bd9..49774cb 100644
          g_free(ev);
      }
  }
-@@ -2042,9 +2767,7 @@ static void draw_immd(ATIVGAState *s, const uint32_t *d, unsigned n)
+@@ -2042,9 +2786,7 @@ static void draw_immd(ATIVGAState *s, const uint32_t *d, unsigned n)
      vsz = vtx_dwords(vfmt);
      nv = MIN(vf >> 16, (n - 2) / vsz);
      v = vbuf(t, nv);
@@ -2274,7 +2293,7 @@ index 8858bd9..49774cb 100644
      draw(s, vfmt, vf, v, nv);
  }
 
-@@ -2066,7 +2789,10 @@ static void draw_vbuf(ATIVGAState *s, uint32_t vfmt, uint32_t vf,
+@@ -2066,7 +2808,10 @@ static void draw_vbuf(ATIVGAState *s, uint32_t vfmt, uint32_t vf,
      v = vbuf(t, nv);
      for (unsigned i = 0; i < nv; i++) {
          unsigned vi = idx ? idx[i] : i;
@@ -2286,7 +2305,7 @@ index 8858bd9..49774cb 100644
          /* vertex arrays are fetched with the CP's swap setting */
          for (unsigned k = 0; k < vsz; k++) {
              tmp[k] = (R(s, SE_CNTL_STATUS) & 3) == 2 ? ldl_be_p(&tmp[k])
-@@ -2125,7 +2851,9 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+@@ -2125,7 +2870,9 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
          t->mbuf = g_renew(uint32_t, t->mbuf, t->mbuf_cap);
      }
      buf = t->mbuf;
@@ -2297,7 +2316,7 @@ index 8858bd9..49774cb 100644
      for (size_t k = 0; k < ndw; k++) {
          buf[k] = be ? ldl_be_p(&buf[k]) : ldl_le_p(&buf[k]);
      }
-@@ -2152,42 +2880,58 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+@@ -2152,42 +2899,58 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
 
  /*
   * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
@@ -2373,7 +2392,7 @@ index 8858bd9..49774cb 100644
  void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
  {
      ATI3DState *t = s->r3d;
-@@ -2259,7 +3003,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -2259,7 +3022,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
          break;
      case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
@@ -2390,7 +2409,7 @@ index 8858bd9..49774cb 100644
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
-@@ -2283,6 +3035,9 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2283,6 +3054,9 @@ const char *ati_3d_stats(ATIVGAState *s)
               " tracks_retired=%" PRIu64 " gl_presents=%" PRIu64
               " present_waits=%" PRIu64 " cpu_merges=%" PRIu64
               " trap_arms=%" PRIu64 " trap_hits=%" PRIu64 " trap_reads=%" PRIu64
@@ -2400,7 +2419,7 @@ index 8858bd9..49774cb 100644
               " gl=%s",
               t->draws, t->verts, t->readbacks, t->uploads, t->texuploads,
               t->texhits, t->tex_live, t->tex_evictions,
-@@ -2292,6 +3047,8 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2292,6 +3066,8 @@ const char *ati_3d_stats(ATIVGAState *s)
               t->readbacks_joined, t->vblank_waits, t->vb_fetch, t->vb_idx,
               t->gl_fills, t->retired, t->gl_presents, t->present_waits,
               t->cpu_merges, t->trap_arms, t->trap_hits, t->trap_reads,
@@ -2409,7 +2428,7 @@ index 8858bd9..49774cb 100644
               t->r ? "on" : "off");
      return t->stats;
  }
-@@ -2308,6 +3065,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
+@@ -2308,6 +3084,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
      if (!t) {
          return;
      }
@@ -2421,7 +2440,7 @@ index 8858bd9..49774cb 100644
      tex_cache_init(t);
      if (t->r) {
          ati_glr_tex_reset(t->r);
-@@ -2325,6 +3087,22 @@ void ati_3d_exit(ATIVGAState *s)
+@@ -2325,6 +3106,22 @@ void ati_3d_exit(ATIVGAState *s)
      if (t->r) {
          ati_glr_finish(t->r);
      }
@@ -2444,7 +2463,7 @@ index 8858bd9..49774cb 100644
  }
 
  void ati_3d_init(ATIVGAState *s)
-@@ -2339,7 +3117,10 @@ void ati_3d_init(ATIVGAState *s)
+@@ -2339,7 +3136,10 @@ void ati_3d_init(ATIVGAState *s)
          info_report("ati: 3D engine disabled (RETROBOOT_ATI_3D=off)");
          return;
      }
@@ -2932,7 +2951,7 @@ index 4779e42..d7d2f9d 100644
 
  /* loads EGL/GLES and makes a context current in the calling thread */
 diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
-index fec3a4f..52a162e 100644
+index fec3a4f..3e4cdb3 100644
 --- a/hw/display/ati_glr.c
 +++ b/hw/display/ati_glr.c
 @@ -12,6 +12,9 @@
@@ -3617,7 +3636,59 @@ index fec3a4f..52a162e 100644
      }
      gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
      gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL,
-@@ -1004,20 +1387,21 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
+@@ -966,22 +1349,44 @@ static void glr_tex(ATIRenderer *r, GLRCmd *c)
+     t->min = t->mag = t->ws = t->wt = 0;
+ }
+
+-static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
++/* Texture bindings belong to units. Wrap and filter state belongs to
++ * the texture, which may be used simultaneously on several units. */
++typedef struct GLRBindings {
++    GLuint texture[3];
++    GLenum active;
++} GLRBindings;
++
++static void glr_tex_bind(ATIRenderer *r, GLRBindings *bindings,
++                         int unit, const ATITexUnit *u)
+ {
+     ATIGL *gl = &r->gl;
+     GLRTexture *t = (u->slot < ATI_TEX_SLOTS) ? &r->texs[u->slot] : NULL;
+     uint16_t min = u->min_filter;
+
+-    gl->ActiveTexture(GL_TEXTURE0 + unit);
+-    if (!t || !t->used || !t->tex || t->key != u->key) {
+-        gl->BindTexture(GL_TEXTURE_2D, 0);
+-        return;
+-    }
+-    gl->BindTexture(GL_TEXTURE_2D, t->tex);
++    GLenum active = GL_TEXTURE0 + unit;
++    GLuint name = t && t->used && t->key == u->key ? t->tex : 0;
+     if (u->levels <= 1 && min != GL_NEAREST && min != GL_LINEAR) {
+         min = (min == GL_NEAREST_MIPMAP_NEAREST || min == GL_NEAREST_MIPMAP_LINEAR)
+               ? GL_NEAREST : GL_LINEAR;
+     }
++    /* Zero also denotes an unknown binding at batch or target changes.
++     * Always unbind a stale slot, even on the first draw of a batch. */
++    bool bind = !name || name != bindings->texture[unit];
++    if (!bind && t->min == min && t->mag == u->mag_filter &&
++        t->ws == u->wrap_s && t->wt == u->wrap_t) {
++        return;
++    }
++    if (active != bindings->active) {
++        gl->ActiveTexture(active);
++        bindings->active = active;
++    }
++    if (bind) {
++        gl->BindTexture(GL_TEXTURE_2D, name);
++        bindings->texture[unit] = name;
++        if (!name) {
++            return;
++        }
++    }
+     if (t->min != min) {
+         gl->TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, min);
+         t->min = min;
+@@ -1004,20 +1409,23 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
   * Drawing
   */
 
@@ -3641,6 +3712,8 @@ index fec3a4f..52a162e 100644
 + */
 +typedef struct GLRDrawCache {
 +    const ATIDrawState *previous;
++    GLRTarget *target;
++    GLRBindings bindings;
 +    GLRProgram *program;
 +    GLRMode mode;
 +    GLfloat am[4], tf[12];
@@ -3652,7 +3725,7 @@ index fec3a4f..52a162e 100644
      if (st->scissor) {
          gl->Enable(GL_SCISSOR_TEST);
          gl->Scissor(st->sc_x0, st->sc_y0, MAX(st->sc_x1 - st->sc_x0 + 1, 0),
-@@ -1063,6 +1447,37 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
+@@ -1063,6 +1471,47 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
      } else {
          gl->Disable(GL_POLYGON_OFFSET_FILL);
      }
@@ -3663,7 +3736,7 @@ index fec3a4f..52a162e 100644
 +    const ATIDrawState *prev = cache->previous;
 +    ATIGL *gl = &r->gl;
 +    const ATIDrawState *st = &run->st;
-+    GLRTarget *t = glr_target(r, &st->color, true);
++    GLRTarget *t = cache->target;
 +    GLRMode m = {
 +        .tex_en = st->tex_enable,
 +        .stage_en = st->stage_enable,
@@ -3676,6 +3749,16 @@ index fec3a4f..52a162e 100644
 +    GLfloat am[4] = { 0 };
 +    float tf[12];
 +
++    /* Only draws can occur inside a batch. The same image still owns
++     * its storage. A target lookup can allocate a new texture on the
++     * active unit, including when the same page grows taller. */
++    if (prev && !memcmp(&st->color, &prev->color, sizeof(st->color))) {
++        t->lru = ++r->tick;
++    } else {
++        t = glr_target(r, &st->color, true);
++        cache->target = t;
++        memset(&cache->bindings, 0, sizeof(cache->bindings));
++    }
 +    glr_bind(r, t, st->depth_mc);
 +    if (t->w != cache->w || t->h != cache->h) {
 +        gl->Viewport(0, 0, t->w, t->h);
@@ -3690,14 +3773,15 @@ index fec3a4f..52a162e 100644
 
      for (int s = 0; s < 3; s++) {
          uint32_t cb = st->stage[s].cblend, ab = st->stage[s].ablend;
-@@ -1078,48 +1493,123 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
+@@ -1078,48 +1527,126 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
                          (((ab >> 21) & 3) << 8);
          memcpy(&tf[s * 4], st->stage[s].tfactor, 16);
          if (st->tex_enable & (1 << s)) {
+-            glr_tex_bind(r, s, &st->tex[s]);
 +            m.texa[0] |= st->tex[s].alpha_mask << s;
 +            m.texa[1] |= st->tex[s].opaque << s;
 +            am[s] = st->tex[s].mask_below;
-             glr_tex_bind(r, s, &st->tex[s]);
++            glr_tex_bind(r, &cache->bindings, s, &st->tex[s]);
          }
      }
 -    gl->Uniform4iv(r->u_stage_c, 3, sc);
@@ -3728,9 +3812,11 @@ index fec3a4f..52a162e 100644
 -        }
 -        gl->Uniform4iv(r->u_texa, 1, ta);
 -        gl->Uniform4fv(r->u_amask, 1, am);
-+    p = glr_select(r, &m);
-+    /* Selection can promote the same material to a new program on
-+     * any draw. All uniforms must be set again after a program change. */
++    /* A linked specialization never changes. A generic mode still
++     * needs a lookup on every use to reach the compilation threshold. */
++    bool same = prev && !memcmp(&m, &cache->mode, sizeof(m));
++    p = same && cache->program != &r->generic ?
++        cache->program : glr_select(r, &m);
 +    bool rebind = p != cache->program;
 +    if (rebind) {
 +        gl->UseProgram(p->prog);
@@ -3738,9 +3824,10 @@ index fec3a4f..52a162e 100644
 +    if (rebind || t->w != cache->w || t->h != cache->h) {
 +        gl->Uniform2f(p->u_fbsize, t->w, t->h);
 +    }
-+    if (p == &r->generic &&
-+        (rebind || memcmp(&m, &cache->mode, sizeof(m)))) {
++    if (!same) {
 +        cache->mode = m;
++    }
++    if (p == &r->generic && (rebind || !same)) {
 +        gl->Uniform4iv(p->u_stage_c, 3, sc);
 +        gl->Uniform4iv(p->u_stage_a, 3, sa);
 +        gl->Uniform1i(p->u_stage_en, m.stage_en);
@@ -3759,14 +3846,14 @@ index fec3a4f..52a162e 100644
 +    }
 +    if (rebind || memcmp(st->fog_color, prev->fog_color, sizeof(st->fog_color))) {
 +        gl->Uniform4fv(p->u_fogcol, 1, st->fog_color);
-+    }
+     }
 +    if (rebind || memcmp(st->solid, prev->solid, sizeof(st->solid))) {
 +        gl->Uniform4fv(p->u_solid, 1, st->solid);
 +    }
 +    if (rebind || memcmp(cache->am, am, sizeof(am))) {
 +        gl->Uniform4fv(p->u_amask, 1, am);
 +        memcpy(cache->am, am, sizeof(am));
-     }
++    }
 +    cache->program = p;
 +    cache->previous = st;
 +    cache->w = t->w;
@@ -3845,7 +3932,7 @@ index fec3a4f..52a162e 100644
  static void *glr_thread(void *opaque)
  {
      ATIRenderer *r = opaque;
-@@ -1129,21 +1619,40 @@ static void *glr_thread(void *opaque)
+@@ -1129,21 +1656,40 @@ static void *glr_thread(void *opaque)
      if (!r->ok) {
          return NULL;
      }
@@ -3888,7 +3975,7 @@ index fec3a4f..52a162e 100644
              break;
          case CMD_TEX:
              glr_tex(r, c);
-@@ -1156,8 +1665,10 @@ static void *glr_thread(void *opaque)
+@@ -1156,8 +1702,10 @@ static void *glr_thread(void *opaque)
              break;
          case CMD_READ_ASYNC:
              glr_read(r, c);
@@ -3901,7 +3988,7 @@ index fec3a4f..52a162e 100644
              break;
          case CMD_CLEARZ:
              glr_clearz(r, c);
-@@ -1178,7 +1689,6 @@ static void *glr_thread(void *opaque)
+@@ -1178,7 +1726,6 @@ static void *glr_thread(void *opaque)
          if (c->done) {
              qemu_event_set(c->done);
          } else {
@@ -3909,7 +3996,7 @@ index fec3a4f..52a162e 100644
              if (c->kind != CMD_READ && c->kind != CMD_READ_ASYNC) {
                  g_free(c->data);
              }
-@@ -1188,9 +1698,18 @@ static void *glr_thread(void *opaque)
+@@ -1188,9 +1735,18 @@ static void *glr_thread(void *opaque)
      return NULL;
  }
 
@@ -3929,7 +4016,7 @@ index fec3a4f..52a162e 100644
      c->next = NULL;
      if (r->tail) {
          r->tail->next = c;
-@@ -1202,6 +1721,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
+@@ -1202,6 +1758,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
      qemu_mutex_unlock(&r->lock);
  }
 
@@ -3956,7 +4043,7 @@ index fec3a4f..52a162e 100644
  /*
   * Wait for the render thread.  The vCPU calls this from MMIO with the BQL
   * held; waiting for a frame at 1920x1080 took ~10 ms, during which the main
-@@ -1257,12 +1796,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
+@@ -1257,12 +1833,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
      return h[0] ^ (h[1] * 3) ^ (h[2] * 5) ^ (h[3] * 7) ^ len;
  }
 
@@ -3973,7 +4060,7 @@ index fec3a4f..52a162e 100644
      qemu_event_init(&r->ready, false);
      qemu_thread_create(&r->thread, "ati-gl", glr_thread, r,
                         QEMU_THREAD_DETACHED);
-@@ -1282,28 +1824,63 @@ const char *ati_glr_info(ATIRenderer *r)
+@@ -1282,28 +1861,63 @@ const char *ati_glr_info(ATIRenderer *r)
  void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
                    const ATIVertex *v, unsigned nv)
  {
@@ -4052,7 +4139,7 @@ index fec3a4f..52a162e 100644
      glr_push(r, c);
  }
 
-@@ -1398,17 +1975,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
+@@ -1398,17 +2012,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
   * wait for the host GPU or llvmpipe at the vblank).
   */
  ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
@@ -4093,7 +4180,7 @@ index fec3a4f..52a162e 100644
      c->data = j->buf;
      c->job = j;
      glr_push(r, c);
-@@ -1422,15 +2019,40 @@ bool ati_glr_read_done(ATIReadJob *j)
+@@ -1422,15 +2056,40 @@ bool ati_glr_read_done(ATIReadJob *j)
 
  void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j)
  {

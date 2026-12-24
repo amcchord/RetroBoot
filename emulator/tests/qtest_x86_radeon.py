@@ -286,6 +286,55 @@ def check_batch_state(card):
     card.set_single_tex_mode()
 
 
+def check_batch_bindings(card):
+    """One upload, repeated bindings, sampler changes and two render targets."""
+    red, blue = 0xffe01218, 0xff1432be
+    tex = card.tex_mc(119)
+    other = card.FB_MC + 0x8000
+    card.set_single_tex_mode()
+    card.write(card.BAR0 + tex, struct.pack("<II", red, blue) + bytes(24))
+    # S = 1.25 samples the first texel with repeat and the last with clamp.
+    # Both units can reference the same texture. Use only stage zero.
+    tri = [(x, y, 1.25, .5, 1.25, .5) for x, y, *_ in card.TRI_2TEX]
+    for stride in (0, 0x18):
+        card.reg(0x1c58 + stride, 0x146)
+        card.reg(0x1c5c + stride, tex)
+    card.reg(0x26f0, 1 << 28)
+    commands = []
+    clamp = 2 << 23
+    # Consecutive draws hit the same specialized program after warmup.
+    # Using adjacent rectangles prevents the triangle runs from merging.
+    for i in range(272):
+        left = i % 2
+        commands += card.pkt0(0x1cd8, [left, (15 << 16) | left])
+        commands += card.pkt0(0x1c38, [0x1012])
+        commands += card.pkt3_draw_immd(0x180, 4, tri)
+    # The second unit can change sampler state on a texture that remains
+    # bound on the first unit. The next single-unit draw must restore it.
+    for target, x, dual, wrap0, wrap1 in (
+        (card.FB_MC, 0, False, 0, 0), (card.FB_MC, 8, False, clamp, 0),
+        (card.FB_MC, 16, True, 0, clamp), (card.FB_MC, 24, False, 0, 0),
+        (other, 0, False, 0, 0), (other, 8, False, 0, 0),
+        (card.FB_MC, 32, False, clamp, 0), (card.FB_MC, 40, False, 0, 0),
+    ):
+        commands += card.pkt0(0x1c40, [target])
+        commands += card.pkt0(0x1cd8, [x, (15 << 16) | (x + 7)])
+        commands += card.pkt0(0x1c38, [0x1032 if dual else 0x1012])
+        commands += card.pkt0(0x1c54, [wrap0])
+        commands += card.pkt0(0x1c6c, [wrap1])
+        commands += card.pkt3_draw_immd(0x180, 4, tri)
+    card.exec_ib(commands)
+    card.sync_and_sample()
+    for address, colors in ((card.FB_MC, (red, blue, blue, red, blue, red)),
+                            (other, (red, red))):
+        row = card.read(card.BAR0 + address + 8 * 256, len(colors) * 32)
+        for i, expected in enumerate(colors):
+            actual = struct.unpack_from("<8I", row, 32 * i)
+            assert actual == (expected,) * 8, (hex(address), i, hex(actual[0]))
+    card.reg(0x26f0, 0)
+    card.set_single_tex_mode()
+
+
 def check_2d(card):
     # Use a nonzero surface offset and inspect the untouched guard pixels too.
     address = 0x40000
@@ -1158,6 +1207,34 @@ def check_tall_depth(qemu, support):
             for y in (256, 511, 2303, 2304, 2559):
                 value = pixel(250, y)
                 assert value == (inset if y >= 2304 else far), ("inset", y, hex(value))
+
+            # The Windows OpenGL driver retains the actual top row on a
+            # depth clear and clamps only its bottom. A subview straddling
+            # 2048 wraps the lower clip edge alone. The 3D icon must pass
+            # against cleared depth, without affecting adjacent pixels.
+            for left, top in ((340, 2304), (432, 2240), (528, 1976),
+                              (116, 2048), (624, 2047)):
+                right = left + 80
+                card.reg(0x26c0, ((top & 2047) << 16) | left)
+                card.reg(0x1c44, (511 << 16) | (right - 1))
+                card.reg(0x1da0, card._f2u(1))
+                card.reg(0x1da4, 0)
+                card.reg(0x1c3c, 0x1902)
+                card.reg(0x1c2c, 0x40000070)
+                card.reg(0x1c38, 2)
+                flags = 0x80000001
+                vertices = [(x, y, 1., 1.) for y in (2047.625, top) for x in (left, right)]
+                card.exec_ib(card.pkt3_draw_immd(flags, 6, vertices))
+                card.reg(0x1c3c, 0x1900)
+                card.reg(0x1c2c, 0x40000020)
+                card.reg(0x1da0, card._f2u((top - height) / 2))
+                card.reg(0x1da4, card._f2u((height + top) / 2))
+                strip(left, right, top, height, .94, 2)
+                for x in (left - 1, left, right - 1, right):
+                    for y in (top & 2047, 511, top - 1, top, height - 1):
+                        expected = inset if left <= x < right and y >= top else far
+                        value = pixel(x, y)
+                        assert value == expected, ("inset edge", top, x, y, hex(value))
         finally:
             card.close()
 
@@ -1534,6 +1611,7 @@ def exercise(qemu, support, model):
             assert card.sync_and_sample() == 0xffcc4422
             check_draw_batches(card)
             check_batch_state(card)
+            check_batch_bindings(card)
             check_blending(card)
             check_rectangles(card)
             if model == 'rv100':

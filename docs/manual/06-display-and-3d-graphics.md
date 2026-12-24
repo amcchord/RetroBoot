@@ -172,7 +172,7 @@ On x86-64 PCs running RetroBoot 7.7.0 or later, new Windows 95 and 98 SE downloa
 
 Online setup retrieves the PC video BIOS after you accept the software notice. For offline imports, install the BIOS first. Installing firmware alone cannot add the driver to an existing disk.
 
-The [new PC editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 desktop sizes. Widths must be divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display, choose **2×** to run Windows at 1920 × 1080. For 1440 × 2560 or 1600 × 2560, choose **1×** for a full portrait desktop. Individual games can offer fewer sizes. Use landscape for Quake III to keep the menus and status icons visible.
+The [new PC editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 desktop sizes. Widths must be divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display, choose **2×** to run Windows at 1920 × 1080. For 1440 × 2560 or 1600 × 2560, choose **1×** for a full portrait desktop. Individual games can offer fewer sizes. Use landscape for Quake III to keep the full menu visible.
 
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
