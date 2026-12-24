@@ -237,6 +237,23 @@ int rb_parse_display_config(const cJSON *req, struct rb_display_req *out, char *
         }
         out->osx_auto = cJSON_IsTrue(osx);
     }
+    const cJSON *modes = cJSON_GetObjectItemCaseSensitive(req, "radeon_panel_modes");
+    if (modes) {
+        if (!out->has_guest_size || out->win311_boot || out->osx_auto ||
+            !cJSON_IsArray(modes) || cJSON_GetArraySize(modes) > RB_RADEON_MODE_COUNT) {
+            snprintf(err, errlen, "Invalid Radeon panel list");
+            return -1;
+        }
+        for (int i = 0; i < cJSON_GetArraySize(modes); i++) {
+            int *size = out->radeon_panel_modes.sizes[i];
+            if (int_pair(cJSON_GetArrayItem(modes, i), 2, size) < 0 ||
+                size[0] < 640 || size[0] % 8 || size[1] < 480 ||
+                size[0] > 3840 || size[1] > 3840 || (size[0] > 2160 && size[1] > 2160)) {
+                snprintf(err, errlen, "Invalid Radeon panel size");
+                return -1;
+            }
+        }
+    }
     const cJSON *enf = cJSON_GetObjectItemCaseSensitive(req, "enforce_guest_size");
     if (enf) {
         if (!cJSON_IsBool(enf)) {

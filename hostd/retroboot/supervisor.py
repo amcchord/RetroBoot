@@ -1507,7 +1507,7 @@ class Supervisor:
             await self._sync_cpu_limit("ready")
         self._place(session, handle, audio_out)
         g = guest_geometry(display, settings["display.guest_size"], settings.get("display.pixel_scale", "auto"),
-                           machine.family)
+                           machine.family, panel_modes=winpc.panel_modes(machine))
         if pippin_m:
             from . import pippin as pippin_mod
             g = pippin_mod.display_geometry(machine, settings)
@@ -2906,7 +2906,8 @@ class Supervisor:
             return
         settings = dict(self.app.settings.applied)
         tw, th = guest_geometry(display, settings.get("display.guest_size", "auto"),
-                                settings.get("display.pixel_scale", "auto"), getattr(self.machine, "family", None))
+                                settings.get("display.pixel_scale", "auto"), getattr(self.machine, "family", None),
+                                panel_modes=winpc.panel_modes(self.machine))
         if self.guest_surface and list(self.guest_surface) == [tw, th]:
             self.manual_resize_notice = None
             return

@@ -15,7 +15,7 @@ import struct
 import subprocess
 
 from . import radeon_modes as modes
-from .display import PIXEL_SCALES, guest_geometry
+from .display import PIXEL_SCALES, guest_geometry, scaled_guest_size
 
 ARCHIVES = {
     "win-98-deluxe-v10": "25c3d27b79780611bd12c2e09e6cd4f849e883ae8b66c39fbc84d5d80ef46022",
@@ -50,7 +50,9 @@ def panel_timings(width, height):
     extra = []
     for panel in ((width, height), (height, width)):
         for scale in ("auto", *PIXEL_SCALES):
-            target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
+            target = scaled_guest_size(*panel, scale) if scale != "auto" else None
+            if not target or not modes.panel_size(*target):
+                target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
                 extra.append(target)
     return tuple(extra[:SPARE])
@@ -96,7 +98,7 @@ def prepare_files(windows, driver, autoexec, extra):
             or set(extra).intersection(STOCK + modes.STANDARD)):
         raise ValueError("Expected distinct additional panel sizes")
     count, flags = modes.PROFILES[windows]
-    data = modes.insert_timings(driver, table, count, flags, extra, 75)
+    data = modes.insert_timings(driver, table, count, flags, extra, 75, panel=True)
     data = _capacity(data, windows, len(extra))
     # Values 1 to 8 each contain 11 entries. Preserve all five existing
     # entries in value 9, which must agree in both registry trees.
@@ -185,4 +187,9 @@ def panel_defaults(app, source):
     if not extra:
         return None
     user = getattr(getattr(app, "cfg", None), "run_as_user", "rbguest")
-    return lambda path: _install(path, user, template.split("-")[1], extra)
+
+    def prepare(path):
+        _install(path, user, template.split("-")[1], extra)
+        return modes.PreparedPanel(extra)
+
+    return prepare

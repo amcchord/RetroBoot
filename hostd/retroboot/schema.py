@@ -250,6 +250,7 @@ class ValidationContext:
     # Mac: the running one, else the next); None = machine_families of values["machine.active"].
     display_family: str | None = None
     win311_native: bool = False
+    radeon_panel_modes: tuple[tuple[int, int], ...] = ()
     winpc_resize_note: str | None = None  # Windows manages its own desktop resolution on this image
     second_modes: list[str] | None = None
     display_ports: tuple[str, ...] = ()
@@ -506,7 +507,8 @@ class Setting:
                 raise ValueError("Choose Automatic, 1×, 2×, 3× or 4×.")
             mode = ctx.display_mode if ctx is not None else None
             if value != "auto" and mode:
-                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value), pixel_scale_family(ctx))
+                reason = dpolicy.unavailable_reason(mode[0], mode[1], int(value), pixel_scale_family(ctx),
+                                                    panel_modes=ctx.radeon_panel_modes)
                 if reason:
                     raise ValueError(f"{value}× isn't available on this display. {reason}")
             return value
@@ -797,7 +799,7 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
             s = int(v)
             gw, gh = dpolicy.scaled_guest_size(mode[0], mode[1], s)
             c["size"] = [gw, gh]
-            reason = dpolicy.unavailable_reason(mode[0], mode[1], s, family)
+            reason = dpolicy.unavailable_reason(mode[0], mode[1], s, family, panel_modes=ctx.radeon_panel_modes)
             if reason:
                 c["disabled"] = True
                 c["reason"] = reason
@@ -806,14 +808,15 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
     return out
 
 
-def pixel_scale_reason(mode: tuple[int, int] | None, family: str | None = None) -> str | None:
+def pixel_scale_reason(mode: tuple[int, int] | None, family: str | None = None, *, panel_modes=()) -> str | None:
     """Why the dimmed pixel sizes are dimmed, in one sentence (the panel's Pixel Size note and
     the web's help): the smallest size this display is too small for ("2× needs a display of
     at least 1280 × 960; this display is 1024 × 768."), else one whose Mac screen would be
     too large; None when every size is offered."""
     if not mode:
         return None
-    off = [r for r in (dpolicy.unavailable_reason(mode[0], mode[1], s, family) for s in dpolicy.PIXEL_SCALES) if r]
+    off = [reason for s in dpolicy.PIXEL_SCALES
+           if (reason := dpolicy.unavailable_reason(*mode, s, family, panel_modes=panel_modes))]
     small = [r for r in off if "needs a display" in r]
     return (small or off or [None])[0]
 

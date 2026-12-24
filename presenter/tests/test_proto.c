@@ -343,6 +343,28 @@ static void test_requests(void)
     CHECK_EQ(rb_parse_display_config(j, &d, err, sizeof err), 0);
     CHECK(d.has_enforce && d.enforce && !d.has_guest_size && !d.has_scaling);
     cJSON_Delete(j);
+    j = J("{\"guest_size\":null,\"radeon_panel_modes\":[[3840,2160],[2160,3840]]}");
+    CHECK_EQ(rb_parse_display_config(j, &d, err, sizeof err), 0);
+    CHECK(d.radeon_panel_modes.sizes[0][0] == 3840 && d.radeon_panel_modes.sizes[1][1] == 3840);
+    cJSON_Delete(j);
+    j = J("{\"guest_size\":null}");
+    CHECK_EQ(rb_parse_display_config(j, &d, err, sizeof err), 0);
+    CHECK(d.radeon_panel_modes.sizes[0][0] == 0);
+    cJSON_Delete(j);
+    const char *bad_modes[] = {
+        "{\"radeon_panel_modes\":[[3840,2160]]}",
+        "{\"guest_size\":null,\"radeon_panel_modes\":[[1366,768]]}",
+        "{\"guest_size\":null,\"radeon_panel_modes\":[[3840,2161]]}",
+        "{\"guest_size\":null,\"radeon_panel_modes\":[[1080,3841]]}",
+        "{\"guest_size\":null,\"radeon_panel_modes\":[[0,0]]}",
+        "{\"guest_size\":null,\"radeon_panel_modes\":[[800,600],[800,600],[800,600],[800,600],[800,600],[800,600]]}",
+        "{\"guest_size\":[800,600],\"win311_boot\":true,\"radeon_panel_modes\":[[3840,2160]]}",
+    };
+    for (size_t i = 0; i < sizeof bad_modes / sizeof *bad_modes; i++) {
+        j = J(bad_modes[i]);
+        CHECK(rb_parse_display_config(j, &d, err, sizeof err) < 0);
+        cJSON_Delete(j);
+    }
     j = J("{\"win311_boot\":true,\"guest_size\":[3840,2160]}");
     CHECK_EQ(rb_parse_display_config(j, &d, err, sizeof err), 0);
     CHECK(d.win311_boot && d.guest_w == 3840 && d.guest_h == 2160);

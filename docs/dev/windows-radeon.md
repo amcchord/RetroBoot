@@ -24,6 +24,29 @@ The installer checks the driver and startup file digests on the new staging copy
 
 On a simulated 3696 × 2310 output, Windows 95 and 98 SE booted at 920 × 577, switched to 1848 × 1155, 1232 × 770, 768 × 1232, 1152 × 1848, 1024 × 768 and 1440 × 2560, then returned to 920 × 577. Both Start menus responded. On 98 SE Deluxe v10, Quake III Local Play opened at 640 × 480 and switched to 1848 × 1155 with the game's custom mode. Turning and firing on q3dm7 changed the view. The game returned to the original desktop and Windows shut down. Software rendering in this VM checks dimensions and interaction only.
 
+### Larger Windows desktops
+
+The installer can add aligned widths up to 3840 × 2160 or 2160 × 3840.
+It records the verified additions in `machine.json` as `radeon_panel_modes`.
+The launcher, settings, status and presenter check for an exact match before
+using an extra size outside the normal Windows limits. Changing machines
+replaces the list. Connecting a new display never edits the guest disk.
+
+The emulated CRT uses `x-vblank-hz` (60 by default) for the vertical
+interrupt and scan line counter. The Win9x driver still checks the analog
+pixel clock. For these additional large desktops the installer caps that
+field at the existing 2560 × 1600 setting of 260.88 MHz. These timings are
+specific to the emulated RV100. Never use them on a physical CRT.
+
+On temporary copies of Base v5, Windows 95 and 98 SE both rejected
+3440 × 1440 with the calculated analog clock. Both accepted the capped
+clock. With the installer and a simulated 4K display, Windows 95 booted
+at 2160 × 3840 and 98 SE at 3840 × 2160. Both switched to 2× and
+Automatic, then to 1× in the opposite orientation and back. Check the
+guest acknowledgment, two matching visible surfaces, the taskbar, Start
+menu input and clean shutdown. These tests cover the 32-bit desktop.
+The game renderer retains its own size and memory limits.
+
 ## Extended desktop and game tests
 
 The [private image builder](../../apps/windows/radeon/README.md) pairs the RV100 CRT changes with a Windows display helper and updated timings. This work follows the 7.6.2 comparison. Older results below describe their original builds. The changes are experimental and do not migrate existing profiles.

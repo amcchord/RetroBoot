@@ -81,9 +81,23 @@ void rb_guest_size_for(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *
     }
 }
 
-void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h, int *gw, int *gh)
+static bool panel_mode(const struct rb_radeon_modes *modes, int w, int h)
+{
+    if (modes && w > 0 && h > 0) {
+        for (int i = 0; i < RB_RADEON_MODE_COUNT; i++)
+            if (modes->sizes[i][0] == w && modes->sizes[i][1] == h)
+                return true;
+    }
+    return false;
+}
+
+void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h,
+                         const struct rb_radeon_modes *modes, int *gw, int *gh)
 {
     if (cfg_w <= 0 || cfg_h <= 0) {
+        rb_scaled_guest_size(w, h, s, gw, gh);
+        if (panel_mode(modes, *gw, *gh))
+            return;
         auto_guest_size(w, h, s, true, gw, gh);
         return;
     }
@@ -108,12 +122,15 @@ void rb_scaled_guest_size(int w, int h, int s, int *gw, int *gh)
     *gh = h / s;
 }
 
-static bool scale_valid(int w, int h, int s, enum rb_scale_profile profile)
+static bool scale_valid(int w, int h, int s, enum rb_scale_profile profile,
+                        const struct rb_radeon_modes *modes)
 {
     if (s < 1 || s > RB_PIXEL_SCALE_MAX)
         return false;
     int gw, gh, mnw, mnh, mxw, mxh;
     rb_scaled_guest_size(w, h, s, &gw, &gh);
+    if (profile == RB_SCALE_WIN9X && panel_mode(modes, gw, gh))
+        return true;
     guest_limits(w, h, profile == RB_SCALE_WIN9X, &mnw, &mnh, &mxw, &mxh);
     if (profile == RB_SCALE_WIN311)
         mnw = 640; /* Even in portrait, VBE needs a full VGA scan line. */
@@ -122,10 +139,16 @@ static bool scale_valid(int w, int h, int s, enum rb_scale_profile profile)
 
 bool rb_pixel_scale_valid(int w, int h, int s)
 {
-    return scale_valid(w, h, s, RB_SCALE_CLASSIC);
+    return scale_valid(w, h, s, RB_SCALE_CLASSIC, NULL);
 }
 
 int rb_guest_scale(int w, int h, int requested, enum rb_scale_profile profile)
+{
+    return rb_guest_scale_with_panel(w, h, requested, profile, NULL);
+}
+
+int rb_guest_scale_with_panel(int w, int h, int requested, enum rb_scale_profile profile,
+                              const struct rb_radeon_modes *modes)
 {
     if (requested <= 0) {
         requested = rb_suggested_scale(w, h);
@@ -137,10 +160,10 @@ int rb_guest_scale(int w, int h, int requested, enum rb_scale_profile profile)
     /* the nearest valid scale, preferring smaller (larger Mac pixels never
      * push the Mac screen below 640x480) */
     for (int s = requested; s >= 1; s--)
-        if (scale_valid(w, h, s, profile))
+        if (scale_valid(w, h, s, profile, modes))
             return s;
     for (int s = requested + 1; s <= RB_PIXEL_SCALE_MAX; s++)
-        if (scale_valid(w, h, s, profile))
+        if (scale_valid(w, h, s, profile, modes))
             return s;
     return rb_suggested_scale(w, h);
 }

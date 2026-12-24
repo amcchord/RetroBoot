@@ -48,6 +48,7 @@ struct rb_display_req {
     enum rb_scaling scaling;
     bool has_guest_size;
     bool osx_auto; /* OS X chooses its own mode after startup */
+    struct rb_radeon_modes radeon_panel_modes;
     bool win311_boot; /* guest_size is fixed until Windows restarts */
     int guest_w, guest_h; /* 0,0 = auto */
     bool has_host_mode;

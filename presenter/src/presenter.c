@@ -198,6 +198,7 @@ struct presenter {
     int guest_w_cfg, guest_h_cfg; /* 0 = auto */
     bool osx_auto;
     bool win311_boot;
+    struct rb_radeon_modes radeon_panel_modes;
     rb_content content;
     uint64_t content_mono_ms;
     struct rb_timer *content_timer;
@@ -2003,7 +2004,7 @@ static void target_for_frame(struct presenter *p, int w, int h, int s, int *gw, 
         *gw = p->guest_w_cfg;
         *gh = p->guest_h_cfg;
     } else if (p->guest_family == RB_FAMILY_WINPC)
-        rb_winpc_guest_size(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
+        rb_winpc_guest_size(w, h, s, p->guest_w_cfg, p->guest_h_cfg, &p->radeon_panel_modes, gw, gh);
     else
         rb_guest_size_for(w, h, s, p->guest_w_cfg, p->guest_h_cfg, gw, gh);
 }
@@ -2159,9 +2160,14 @@ static enum rb_scale_profile scale_profile(const struct presenter *p)
     return p->win311_boot ? RB_SCALE_WIN311 : RB_SCALE_WIN9X;
 }
 
+static int display_scale(const struct presenter *p, int w, int h, int requested)
+{
+    return rb_guest_scale_with_panel(w, h, requested, scale_profile(p), &p->radeon_panel_modes);
+}
+
 static void setup_grid(struct presenter *p)
 {
-    p->s = rb_guest_scale(p->W, p->H, p->pixel_req, scale_profile(p));
+    p->s = display_scale(p, p->W, p->H, p->pixel_req);
     p->lw = (p->W + p->s - 1) / p->s;
     p->lh = (p->H + p->s - 1) / p->s;
     /* The checkerboard's pattern pixel: GRUB's (retroboot.checker_scale) as
@@ -2375,7 +2381,7 @@ static void set_pixel_scale(struct presenter *p, int req)
         tl_add(p, "display_config", "pixel_scale %d (no display yet)", req);
         return;
     }
-    if (rb_guest_scale(p->W, p->H, req, scale_profile(p)) != old_s) {
+    if (display_scale(p, p->W, p->H, req) != old_s) {
         setup_grid(p);
         p->panel_force = true;
         if (p->view == VIEW_CHECKER || p->view == VIEW_PANEL)
@@ -2463,7 +2469,7 @@ static void set_rotation(struct presenter *p, int rot)
     /* The frame and guest target under the new rotation. */
     int nw, nh, tw, th;
     rb_rotated_size(rb_rotation_add(p->out.panel_rot, rot), p->out.w, p->out.h, &nw, &nh);
-    int ns = rb_guest_scale(nw, nh, p->pixel_req, scale_profile(p));
+    int ns = display_scale(p, nw, nh, p->pixel_req);
     target_for_frame(p, nw, nh, ns, &tw, &th);
     if (p->view == VIEW_GUEST && guest_visible_ok(p) && p->content.detected &&
         (tw != p->guest.width || th != p->guest.height)) {
@@ -5966,9 +5972,12 @@ static void apply_display_config(struct presenter *p, const cJSON *id, const str
     }
     /* A switch between two Windows disks can change the legal grid without
      * changing the stored pixel request or the family. */
-    bool profile_changed = d->has_guest_size && d->win311_boot != p->win311_boot;
+    bool profile_changed = d->has_guest_size &&
+        (d->win311_boot != p->win311_boot ||
+         memcmp(&d->radeon_panel_modes, &p->radeon_panel_modes, sizeof(p->radeon_panel_modes)));
     if (d->has_guest_size && (d->guest_w != p->guest_w_cfg || d->guest_h != p->guest_h_cfg ||
-                              d->win311_boot != p->win311_boot || d->osx_auto != p->osx_auto)) {
+                              profile_changed || d->osx_auto != p->osx_auto)) {
+        p->radeon_panel_modes = d->radeon_panel_modes;
         p->osx_auto = d->osx_auto;
         if (p->osx_auto)
             p->retarget_pending = false;

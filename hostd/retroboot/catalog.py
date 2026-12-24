@@ -38,6 +38,7 @@ from .machines import (ALL_OSX_PROFILES, CLASSIC, COMPACT_68K, OLDWORLD_PPC, OSX
                        OSX_TEMPLATE_FAMILY, PIPPIN, POWERMAC, POWERMAC_G5, PRAM_FILE, QUADRA800, ROM_FILE,
                        TEMPLATE_FAMILIES, WINPC, WIN_OS_CHOICES, MachineError, MachineRegistry, direct_framebuffer,
                        family_fields, family_of_template, guest_os_of_template, unique_machine_id, validate_meta)
+from .radeon_modes import PreparedPanel
 from .util import TransferMeter, atomic_write_json, format_transfer_progress, run as run_cmd, wall
 
 log = logging.getLogger("retroboot.catalog")
@@ -658,7 +659,7 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
                           allowed_families: set[str] | None = None,
                           expected_family: str | None = None, expected_guest_os: str | None = None,
                           os_build: str | None = None, family_override: str | None = None,
-                          prepare_disk: Callable[[Path], None] | None = None) -> str:
+                          prepare_disk: Callable[[Path], PreparedPanel | None] | None = None) -> str:
     """Extract into staging and atomically register a new machine.  Returns its id.
 
     ``allowed_families`` (the kinds of Mac this computer can start, catalogs.runnable_families)
@@ -725,7 +726,11 @@ async def install_machine(archive: Path, registry: MachineRegistry | None, displ
             raise ImportError_(str(exc), "unsafe_archive") from exc
         if prepare_disk is not None:
             try:
-                await asyncio.to_thread(prepare_disk, staging / "disk.img")
+                result = await asyncio.to_thread(prepare_disk, staging / "disk.img")
+                if family == WINPC and isinstance(result, PreparedPanel):
+                    # Record only timings verified by the local installer.
+                    # The archive's template cannot supply this capability.
+                    meta["radeon_panel_modes"] = [list(size) for size in result.sizes]
             except Exception as exc:
                 # A failed write or verification invalidates this staging copy.
                 # Let the finally block discard it without publishing the Mac.

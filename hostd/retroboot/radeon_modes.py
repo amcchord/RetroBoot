@@ -1,6 +1,7 @@
 """Radeon 7000 display timings for factory Windows 95 and 98 SE images."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import struct
 
 # X/Y totals, visible dimensions, sync parameters, pixel clock in 10 kHz,
@@ -61,29 +62,46 @@ STANDARD = ((640, 480), (1280, 1024), (1024, 768), (800, 600), (1152, 864),
             (1600, 1200), (1792, 1344), (1800, 1440), (1920, 1440))
 
 
-def timing(width, height, flags):
+@dataclass(frozen=True)
+class PreparedPanel:
+    """Timings written and verified on a private disk before registration."""
+    sizes: tuple[tuple[int, int], ...]
+
+
+def panel_size(width, height):
+    return (type(width) is int and type(height) is int and width % 8 == 0
+            and width >= 640 and height >= 480 and max(width, height) <= 3840
+            and min(width, height) <= 2160)
+
+
+def timing(width, height, flags, *, panel=False):
     # Short horizontal blanking keeps 2560x1600 below the CRT clock limit.
     total_x = width + 80
     total_y = height + max(24, (height * 29 + 999) // 1000)
-    # RV100 stores a 12-bit vertical total. The Win9x desktop has the
-    # same 2560 by 1600 limit in both orientations.
-    if (width % 8 or width < 640 or height < 480 or
-            max(width, height) > 2560 or min(width, height) > 1600 or total_y > 4096):
+    # RV100 stores a 12-bit vertical total. Only a prepared panel can
+    # exceed the original desktop range. Keep factory profiles unchanged.
+    extended = max(width, height) > 2560 or min(width, height) > 1600
+    if not panel_size(width, height) or (extended and not panel) or total_y > 4096:
         raise ValueError(f"Invalid RV100 timing {width}x{height}")
     clock = (total_x * total_y * 60 + 5000) // 10000
+    if extended:
+        # The Win9x CRT driver rejects high DAC clocks. The emulated RV100
+        # times each scan from vblank_hz, independent of the analog PLL.
+        # Keep the PLL at or below the known 2560x1600 setting (260.88 MHz).
+        clock = min(clock, 26088)
     return TIMING.pack(total_x, width, width + 8, 32, total_y, height,
                        height + 3, 5, clock, 0, 0, 0, 0, 0, 0, 128, flags,
                        width, height, 0, 60, 4)
 
 
-def insert_timings(data, start, count, flags, modes, preserve_hz):
+def insert_timings(data, start, count, flags, modes, preserve_hz, *, panel=False):
     """Keep the driver table length and at least one timing for every size."""
     end = start + count * TIMING.size
     records = [data[i:i + TIMING.size] for i in range(start, end, TIMING.size)]
     keys = [KEY.unpack_from(row, KEY_OFFSET) for row in records]
     extra = {}
     for w, h in modes:
-        row = timing(w, h, flags)
+        row = timing(w, h, flags, panel=panel)
         if (w, h, 0, 60) not in keys:
             extra[w, h] = row
         elif (w, h) == (2048, 1536):

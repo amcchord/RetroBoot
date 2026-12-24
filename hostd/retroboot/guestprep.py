@@ -46,6 +46,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
+from .radeon_modes import PreparedPanel
 from .util import run as run_cmd
 
 log = logging.getLogger("retroboot.guestprep")
@@ -70,7 +71,7 @@ _OLDWORLD_IMAGES = {
 }
 
 
-def catalog_disk_defaults(app, source: dict) -> Callable[[Path], None] | None:
+def catalog_disk_defaults(app, source: dict) -> Callable[[Path], PreparedPanel | None] | None:
     """Choose a one-time operation for a verified, unregistered download."""
     if source.get("type") == "usb" or str(source.get("template_id", "")).startswith(("win-95-", "win-98-")):
         from .radeon_install import panel_defaults

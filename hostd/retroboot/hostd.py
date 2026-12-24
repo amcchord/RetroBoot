@@ -819,6 +819,7 @@ class Hostd:
                                         values=dict(self.settings.desired),
                                         display_family=self.apply_engine.display_family(),
                                         win311_native=winpc.native_311(display_machine),
+                                        radeon_panel_modes=winpc.panel_modes(display_machine),
                                         winpc_resize_note=winpc.resize_note(display_machine),
                                         graphics=self.graphics.ui_context(),
                                         audio_outputs={o["id"]: o["label"] for o in self.list_audio_outputs()})
@@ -983,15 +984,18 @@ class Hostd:
         family = m.family if m else None
         if disp.get("mode"):
             w, h = int(disp["mode"][0]), int(disp["mode"][1])
+            panel_modes = winpc.panel_modes(m)
             scale_family = dpolicy.WIN311_PROFILE if winpc.native_311(m) else family
             # The presenter reports the scale in effect; compute it for older presenters.
-            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(w, h, applied["display.pixel_scale"], scale_family)
+            disp["scale"] = disp.get("scale") or dpolicy.effective_scale(
+                w, h, applied["display.pixel_scale"], scale_family, panel_modes=panel_modes)
             if dpolicy.presenter_pixel_scale(w, h, applied["display.pixel_scale"], family) != \
                     applied["display.pixel_scale"]:
                 # a 68k Mac's 512 x 384 at 2x: the presenter's grid stays 1x, the Mac's pixels are 2x
                 disp["scale"] = dpolicy.effective_scale(w, h, applied["display.pixel_scale"], scale_family)
             disp["guest_size"] = list(dpolicy.guest_geometry(disp, applied["display.guest_size"],
-                                                             applied["display.pixel_scale"], family))
+                                                             applied["display.pixel_scale"], family,
+                                                             panel_modes=panel_modes))
             # With the ATI Radeon Mac OS picks one of ATI's sizes (graphics.py): report the
             # screen Mac OS actually shows while it runs.
             surface = getattr(sup, "guest_surface", None)
@@ -1002,7 +1006,7 @@ class Hostd:
                 if not getattr(m, "osx", False) and disp.get("scaling", "integer") == "integer":
                     disp["scale"] = dpolicy.integer_factor(w, h, *surface, applied["display.pixel_scale"]) or 1
             # Capability: the pixel sizes this display offers and the resulting Mac screens.
-            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, scale_family)
+            disp["pixel_scales"] = dpolicy.pixel_scale_choices(w, h, scale_family, panel_modes=panel_modes)
             note = winpc.resize_note(m) or schema.fixed_size_note(applied, (w, h), family=family)
             if note:
                 disp["note"] = note

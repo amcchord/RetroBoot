@@ -161,10 +161,13 @@ def clamp_guest(gw: int, gh: int, limits: tuple = (GUEST_MIN, GUEST_MAX)) -> tup
     return (max(lo[0], min(hi[0], gw)), max(lo[1], min(hi[1], gh)))
 
 
-def pixel_scale_valid(width: int, height: int, s: int, family: str | None = None) -> bool:
+def pixel_scale_valid(width: int, height: int, s: int, family: str | None = None, *,
+                      panel_modes: tuple[tuple[int, int], ...] = ()) -> bool:
     if s not in PIXEL_SCALES:
         return False
     gw, gh = scaled_guest_size(width, height, s)
+    if family == "winpc" and (gw, gh) in panel_modes:
+        return True
     lo, hi = guest_limits(width, height, family)
     return lo[0] <= gw <= hi[0] and lo[1] <= gh <= hi[1]
 
@@ -180,20 +183,25 @@ def requested_scale(value) -> int:
     return s if s in PIXEL_SCALES else 0
 
 
-def effective_scale(width: int, height: int, pixel_scale="auto", family: str | None = None) -> int:
+def effective_scale(width: int, height: int, pixel_scale="auto", family: str | None = None, *,
+                    panel_modes: tuple[tuple[int, int], ...] = ()) -> int:
     req = requested_scale(pixel_scale)
     if not req:
         req = suggested_scale(width, height)
         if family not in ("winpc", WIN311_PROFILE) or req > PIXEL_SCALES[-1]:
             return req
     for s in list(range(req, 0, -1)) + list(range(req + 1, PIXEL_SCALES[-1] + 1)):
-        if pixel_scale_valid(width, height, s, family):
+        if pixel_scale_valid(width, height, s, family, panel_modes=panel_modes):
             return s
     return suggested_scale(width, height)
 
 
-def auto_guest_size(width: int, height: int, s: int, family: str | None = None) -> tuple[int, int]:
-    return clamp_guest(*scaled_guest_size(width, height, s), guest_limits(width, height, family))
+def auto_guest_size(width: int, height: int, s: int, family: str | None = None, *,
+                    panel_modes: tuple[tuple[int, int], ...] = ()) -> tuple[int, int]:
+    target = scaled_guest_size(width, height, s)
+    if family == "winpc" and target in panel_modes:
+        return target
+    return clamp_guest(*target, guest_limits(width, height, family))
 
 
 def presenter_pixel_scale(width: int, height: int, pixel_scale="auto", family: str | None = None):
@@ -225,10 +233,13 @@ def needed_display(width: int, height: int, s: int, family: str | None = None) -
     return lo[0] * s, lo[1] * s
 
 
-def unavailable_reason(width: int, height: int, s: int, family: str | None = None) -> str | None:
+def unavailable_reason(width: int, height: int, s: int, family: str | None = None, *,
+                       panel_modes: tuple[tuple[int, int], ...] = ()) -> str | None:
     """Why pixel size s isn't offered on a width x height display, or None."""
     gw, gh = scaled_guest_size(width, height, s)
     lo, hi = guest_limits(width, height, family)
+    if family == "winpc" and (gw, gh) in panel_modes:
+        return None
     if gw < lo[0] or gh < lo[1]:
         nw, nh = needed_display(width, height, s, family)
         return f"{s}× needs a display of at least {nw} × {nh}; this display is {width} × {height}."
@@ -240,12 +251,13 @@ def unavailable_reason(width: int, height: int, s: int, family: str | None = Non
     return None
 
 
-def pixel_scale_choices(width: int, height: int, family: str | None = None) -> list[dict]:
+def pixel_scale_choices(width: int, height: int, family: str | None = None, *,
+                        panel_modes: tuple[tuple[int, int], ...] = ()) -> list[dict]:
     """Every numeric pixel scale for a display: Mac screen size, availability."""
     out = []
     for s in PIXEL_SCALES:
         gw, gh = scaled_guest_size(width, height, s)
-        reason = unavailable_reason(width, height, s, family)
+        reason = unavailable_reason(width, height, s, family, panel_modes=panel_modes)
         out.append({"scale": s, "size": [gw, gh], "available": reason is None, "reason": reason})
     return out
 
@@ -263,7 +275,8 @@ def integer_factor(width: int, height: int, gw: int, gh: int, pixel_scale="auto"
 
 
 def guest_geometry(display: dict | None, guest_size: str, pixel_scale="auto",
-                   family: str | None = None) -> tuple[int, int]:
+                   family: str | None = None, *,
+                   panel_modes: tuple[tuple[int, int], ...] = ()) -> tuple[int, int]:
     """Boot framebuffer size for ``-g``: the presenter's guest target for this
     display and these settings (presenter/src/scale.c rb_auto_guest_size with
     rb_effective_scale), so the guest starts at its final size.  ``family`` is the
@@ -280,7 +293,8 @@ def guest_geometry(display: dict | None, guest_size: str, pixel_scale="auto",
     if not mode:
         return 1024, 768
     w, h = int(mode[0]), int(mode[1])
-    return auto_guest_size(w, h, effective_scale(w, h, pixel_scale, family), family)
+    scale = effective_scale(w, h, pixel_scale, family, panel_modes=panel_modes)
+    return auto_guest_size(w, h, scale, family, panel_modes=panel_modes)
 
 
 def presenter_guest_size(display: dict | None, guest_size: str, pixel_scale="auto",

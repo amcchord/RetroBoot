@@ -233,6 +233,54 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(args[args.index("-vga") + 1], "none,retrace=precise" if prepared else "std")
                     self.assertTrue(any(arg.startswith("voodoo2,") for arg in args))
 
+    async def test_radeon_panel_registration_and_selection(self):
+        from retroboot import catalog, radeon_install, roms
+        from retroboot.apply import ApplyEngine
+        from test_units import make_archive
+
+        paths = self.app.paths
+        _make_x86_pkg(self.root, features=["voodoo2", winpc.RB_DISPLAY_FEATURE, winpc.RADEON_FEATURE])
+        roms.RomManager(paths.roms_dir).add_bytes(helpers.pc_radeon_rom(), roms.RADEON_PC_KIND)
+        mode = {"mode": [3840, 2160]}
+        values = schema.defaults({"display.pixel_scale": "1", "display.guest_size": "auto"})
+        for win in ("95", "98"):
+            cfg = {"machineFamily": "windowsPC", "guestOS": "win" + win, "win9xDisplay": "radeon7000"}
+            archive = self.root / f"panel-{win}.tar.gz"
+            make_archive(archive, [("config.json", json.dumps(cfg).encode(), "file"),
+                                   ("disk.img", 1024**2, "file")])
+            template = f"win-{win}-base-v5"
+            digest = radeon_install.ARCHIVES[template]
+            source = (dict(type="usb", archive_sha256=digest) if win == "95" else
+                      dict(type="catalog", template_id=template, archive_sha256=digest))
+            app = SimpleNamespace(settings=SimpleNamespace(applied=values), presenter=SimpleNamespace(display=mode))
+            with mock.patch.object(radeon_install.platform, "machine", return_value="x86_64"), \
+                    mock.patch.object(radeon_install, "_install") as installer:
+                mid = await catalog.install_machine(
+                    archive, self.app.machines, archive.stem, None, source, catalog.ExtractLimits(),
+                    lambda *_: None, prepare_disk=guestprep.catalog_disk_defaults(app, source))
+                installer.assert_called_once()
+            pc = self.app.machines.get(mid)
+            app.supervisor = SimpleNamespace(active_machine=lambda: pc)
+            modes = winpc.panel_modes(pc)
+            self.assertEqual(modes, ((3840, 2160), (2160, 3840)))
+            ctx = schema.ValidationContext(display_mode=(3840, 2160), display_family="winpc",
+                                           radeon_panel_modes=modes, values=values)
+            self.assertFalse(schema.pixel_scale_choices(ctx)[1].get("disabled"))
+            self.assertEqual(schema.BY_KEY["display.pixel_scale"].validate("1", ctx), "1")
+            self.assertEqual(ApplyEngine(app).display_config()["radeon_panel_modes"], [list(m) for m in modes])
+            for w, h in modes:
+                argv = build_argv(pc, values, paths, {"mode": [w, h]}, LaunchOptions())
+                self.assertIn(f"rb-display,id=rbdisp,width={w},height={h}", argv)
+            for bad in (None, [], [[3840, 2161]], [[3840, "2160"]], [[3840, 2160]] * 6):
+                pc.meta["radeon_panel_modes"] = bad
+                self.assertEqual(winpc.panel_modes(pc), ())
+            self.assertNotIn("radeon_panel_modes", ApplyEngine(app).display_config())
+            self.assertIn("rb-display,id=rbdisp,width=1920,height=1080",
+                          build_argv(pc, values, paths, mode, LaunchOptions()))
+            pc.meta["radeon_panel_modes"] = [list(m) for m in modes]
+            pc.meta["source"] = {"type": "archive"}
+            self.assertEqual(winpc.panel_modes(pc), ())
+
     async def test_windows_wizard_still_starts_edition_directly(self):
         self.windows_archive()
         self.app.catalogs.fetch_all = mock.AsyncMock(return_value=([], {}))

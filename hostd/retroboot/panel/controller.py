@@ -2909,7 +2909,8 @@ class DisplaySound(Screen):
         # note under them says why).
         gfx = app.graphics.ui_context()
         scale_ctx = schema.ValidationContext(display_mode=mode, display_family=family, values=v, graphics=gfx,
-                                             win311_native=winpc.native_311(pc))
+                                             win311_native=winpc.native_311(pc),
+                                             radeon_panel_modes=winpc.panel_modes(pc))
         choices = schema.pixel_scale_choices(scale_ctx)
         match = scale_ctx.win311_native and v.get("display.win311_size", "auto") == "auto"
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
@@ -2930,7 +2931,8 @@ class DisplaySound(Screen):
                 target = win311_geometry({"mode": mode}, v.get("display.win311_size", "auto"), v["display.pixel_scale"])
                 if not surface or tuple(surface) != target:
                     note = (f"Now {surface[0]} × {surface[1]}. " if surface else "") + f"Next start {target[0]} × {target[1]}."
-        why = schema.pixel_scale_reason(mode, schema.pixel_scale_family(scale_ctx))
+        why = schema.pixel_scale_reason(mode, schema.pixel_scale_family(scale_ctx),
+                                        panel_modes=scale_ctx.radeon_panel_modes)
         pixel = ui.group("Pixel Size", [
             ui.columns(dict(ui.radio("display.scaling", "", [("integer", "Sharp"), ("fit", "Smooth")], v["display.scaling"]),
                             width=84),

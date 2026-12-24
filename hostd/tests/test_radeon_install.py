@@ -58,7 +58,7 @@ class PanelInstallTests(unittest.TestCase):
                 self.assertEqual(len(extra), len(set(extra)))
                 self.assertFalse(set(extra).intersection(ri.STOCK + rm.STANDARD))
                 for mode in extra:
-                    rm.timing(*mode, 4)
+                    rm.timing(*mode, 4, panel=True)
                 for scale in ("auto", *display.PIXEL_SCALES):
                     size = display.guest_geometry({"mode": panel}, "auto", scale, "winpc")
                     self.assertIn(size, ri.STOCK + rm.STANDARD + extra, (panel, scale))
@@ -72,7 +72,8 @@ class PanelInstallTests(unittest.TestCase):
             source = dict(type="catalog", template_id=template, archive_sha256=digest)
             for valid in (source, dict(type="usb", archive_sha256=digest)):
                 with patch.object(ri, "_install") as apply:
-                    guestprep.catalog_disk_defaults(app, valid)(Path("disk.img"))
+                    result = guestprep.catalog_disk_defaults(app, valid)(Path("disk.img"))
+                    self.assertEqual(result, rm.PreparedPanel(ri.panel_timings(2944, 1856)))
                     apply.assert_called_once_with(Path("disk.img"), "rbguest", template[4:6],
                                                   ri.panel_timings(2944, 1856))
             for change in ({"archive_sha256": None}, {"archive_sha256": "0" * 64},
@@ -85,6 +86,27 @@ class PanelInstallTests(unittest.TestCase):
         for screen in (None, {}, {"mode": []}, {"mode": (1920, 1080)}):
             app.presenter.display = screen
             self.assertIsNone(guestprep.catalog_disk_defaults(app, source))
+
+    def test_extended_panel_clock_and_geometry(self):
+        for size in ((3840, 2160), (2160, 3840), (3440, 1440), (3200, 1800),
+                     (2880, 1080), (2048, 2048), (1920, 1920), (1080, 3440)):
+            extra = ri.panel_timings(*size)
+            self.assertIn(size, extra)
+            record = rm.TIMING.unpack(rm.timing(*size, 4, panel=True))
+            self.assertEqual(record[17:21], (*size, 0, 60))
+            self.assertEqual((record[1], record[5]), size)
+            self.assertEqual(record[8], min(26088, (record[0] * record[4] * 60 + 5000) // 10000))
+            with self.assertRaises(ValueError):
+                rm.timing(*size, 4)
+            mode = {"mode": size}
+            self.assertEqual(display.guest_geometry(mode, "auto", "1", "winpc", panel_modes=extra), size)
+            self.assertNotEqual(display.guest_geometry(mode, "auto", "1", "winpc"), size)
+            self.assertIsNone(display.unavailable_reason(*size, 1, "winpc", panel_modes=extra))
+        for size in ((1366, 768), (3848, 2160), (2160, 3841), (2168, 2168), (640, 479)):
+            with self.assertRaises(ValueError):
+                rm.timing(*size, 4, panel=True)
+        for size in ri.STOCK:
+            self.assertEqual(rm.timing(*size, 4), rm.timing(*size, 4, panel=True))
 
     def test_driver_and_registry_agree(self):
         for win in ("95", "98"):

@@ -87,11 +87,13 @@ class ApplyEngine:
         ati = self.app.graphics.startup_guest_size() if getattr(self.app, "graphics", None) else None
         # The presenter normally sends a resize at connect. Win16 must keep
         # the startup mailbox intact until its display driver reads it.
+        panel_modes = winpc.panel_modes(machine)
         boot_only = winpc.native_311(machine)
         if boot_only:
             gs = dpolicy.win311_geometry(display, a.get("display.win311_size", "auto"), a["display.pixel_scale"])
         return {**({"win311_boot": True} if boot_only else {}),
                 **({"osx_auto": True} if osx else {}),
+                **({"radeon_panel_modes": [list(m) for m in panel_modes]} if panel_modes else {}),
                 "scaling": a["display.scaling"],
                 "pixel_scale": "auto" if ps == "auto" else int(ps),
                 "guest_size": ati or (list(gs) if gs else None),

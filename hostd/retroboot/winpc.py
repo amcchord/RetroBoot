@@ -142,6 +142,26 @@ def native_311(machine: "Machine | None") -> bool:
             and profile_of(machine) == "win311")
 
 
+def panel_modes(machine: "Machine | None") -> tuple[tuple[int, int], ...]:
+    """Extra desktop modes verified on this particular Windows disk."""
+    meta = getattr(machine, "meta", None) or {}
+    rows = meta.get("radeon_panel_modes")
+    template = meta.get("template")
+    if (not isinstance(rows, list) or not rows or not isinstance(template, dict)
+            or template.get("win9xDisplay") != "radeon7000" or profile_of(machine) not in ("win95", "win98")):
+        return ()
+    from .radeon_install import ARCHIVES, SPARE
+    from .radeon_modes import panel_size
+
+    source = meta.get("source")
+    if (not isinstance(source, dict) or source.get("type") not in ("catalog", "usb")
+            or source.get("archive_sha256") not in ARCHIVES.values() or len(rows) > SPARE):
+        return ()
+    if any(not isinstance(row, list) or len(row) != 2 or not panel_size(*row) for row in rows):
+        return ()
+    return tuple((w, h) for w, h in rows)
+
+
 def boot_311(machine: "Machine", display: dict | None, settings: dict) -> tuple[int, int]:
     """Retry an unobserved desktop at VGA, without rewriting the user's choice."""
     size = win311_geometry(display, settings.get("display.win311_size", "auto"),
@@ -448,7 +468,7 @@ def build_argv(machine: "Machine", settings: dict, paths: "Paths", display: dict
             gw, gh = boot_311(machine, display, settings)
         else:
             gw, gh = guest_geometry(display, settings.get("display.guest_size", "auto"),
-                                    settings.get("display.pixel_scale", "auto"), WINPC)
+                                    settings.get("display.pixel_scale", "auto"), WINPC, panel_modes=panel_modes(machine))
         args += ["-device", f"rb-display,id=rbdisp,width={gw},height={gh}"]
 
     slots = spec["pci_slots"]
