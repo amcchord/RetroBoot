@@ -88,6 +88,10 @@ def needs_cd_parts(name: str, blank: bool, osx: bool = False, winpc: bool = Fals
 def needs_cd_text(name: str, blank: bool, osx: bool = False, winpc: bool = False) -> str:
     return " ".join(needs_cd_parts(name, blank, osx, winpc=winpc))
 
+# A hardware-virtualized Windows 98 boot can spend over a minute in
+# WIN.COM before it draws any graphics. A recovery menu adds another 30 s.
+# Never shorten this window using timings learned under translation.
+WIN98_KVM_TIMEOUT = 180.0
 CONTENT_HISTORY = 5     # first-content times kept per machine (state.json "content_s")
 
 
@@ -1752,6 +1756,21 @@ class Supervisor:
             return
         await self._on_exit(exit_info)
 
+    async def _win98_boot_timer(self, session: str, q: QMPClient) -> None:
+        if getattr(self.machine, "guest_os", None) != "win98" or self.state != STARTING:
+            return
+        try:
+            status = await q.execute("query-kvm", timeout=1.0)
+        except (QMPError, OSError, ValueError, asyncio.TimeoutError):
+            return
+        if (not isinstance(status, dict) or status.get("enabled") is not True or
+                session != self.session or self.state != STARTING or self.content_seen or
+                self.content_deadline >= WIN98_KVM_TIMEOUT):
+            return
+        self.content_deadline = WIN98_KVM_TIMEOUT
+        self._arm_content_timer()
+        self.log.event("win98_kvm_boot_timer", session=session, deadline_s=self.content_deadline)
+
     async def _qmp_session(self, session: str) -> None:
         q = QMPClient(self.paths.qmp_control)
         try:
@@ -1773,6 +1792,7 @@ class Supervisor:
             self._watch_started()
         self._spawn(self._watchdog(session, q), "qmp-watchdog")
         if getattr(self.machine, "guest_os", None) == "win98":
+            self._spawn(self._win98_boot_timer(session, q), "win98-boot-timer")
             from . import winpc_defaults
             if winpc_defaults.profile_for(self.machine) == "98":
                 self._spawn(winpc_defaults.watch_buttons(q, self.paths.serial_log), "scorch-buttons")
@@ -2363,6 +2383,10 @@ class Supervisor:
 
     # -- lifecycle requests (job bodies) ---------------------------------------------------
     async def wait_started(self, job: Job | None, timeout: float) -> dict:
+        # QMP may confirm KVM after this job started waiting. Allow for
+        # both launch attempts. Failure and first video still finish early.
+        if getattr(self.machine, "guest_os", None) == "win98":
+            timeout = max(timeout, 2 * WIN98_KVM_TIMEOUT + 30)
         deadline = mono() + timeout
         noun = self._guest_noun()
         while mono() < deadline:
