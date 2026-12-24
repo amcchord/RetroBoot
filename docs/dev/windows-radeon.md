@@ -1,13 +1,13 @@
 # Windows 95 and 98 SE graphics experiments
 
-RetroBoot 7.7.0 defaults to Radeon for five new x86-64 PC downloads with the ATI driver. See [release testing](7.7.0-testing.md) for current results. The experiments below describe earlier builds.
+Since RetroBoot 7.7.0, the five Windows 95 and 98 SE downloads for x86-64 PCs include the ATI driver and use Radeon by default. See the [7.7.0 comparison with Voodoo2](7.7.0-testing.md) and [7.7.1 display and gameplay checks](7.7.1-testing.md). The experiments below describe the builds used for each test.
 
 The experimental Radeon 7000 PCI primary passes the Windows 95 and 98 SE
 pixel workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
 the standard VGA configuration for existing guests. These probes used an experimental build based
 on 7.4.0 (`db49318`). The x86-64 PC package includes the opt-in device
-starting with `linux-x86-r6` in 7.5.0. PowerPC, ARM and the default Windows
-graphics settings are unchanged.
+starting with `linux-x86-r6` in 7.5.0. That build left PowerPC, ARM and the default Windows
+graphics settings unchanged.
 The tests below separate software GL in a Linux VM from KVM and host GPU
 results on two PCs. No ARM hardware was tested.
 
@@ -16,7 +16,7 @@ for the physical input tests and the Windows 98 SE widescreen fallbacks.
 
 ## Panel sizes during installation
 
-This change follows 7.7.0. The [factory builder](../../apps/windows/radeon/README.md) and [installer](../../hostd/retroboot/radeon_install.py) share [timing generation](../../hostd/retroboot/radeon_modes.py). The installation hook applies to verified 7.7.0 Windows 95 and 98 SE PC archives on x86-64. Catalog installs require both the template ID and archive digest. USB imports require the verified digest. Without a display mode or additional sizes the installer skips the operation.
+RetroBoot 7.7.1 adds this feature. The [factory builder](../../apps/windows/radeon/README.md) and [installer](../../hostd/retroboot/radeon_install.py) share [timing generation](../../hostd/retroboot/radeon_modes.py). The installation hook applies to verified 7.7.0 Windows 95 and 98 SE PC archives on x86-64. Catalog installs require both the template ID and archive digest. USB imports require the verified digest. Without a display mode or additional sizes the installer skips the operation.
 
 The installer uses the launcher's geometry rules. It prepares missing sizes for the connected orientation first, then the rotation. When space is tight, it drops a rounded size only if neither orientation selects it at Automatic or 1× through 4×. For example, on a 3828 × 2148 display, 3× selects 1276 × 716 in place of 1272 × 716.
 

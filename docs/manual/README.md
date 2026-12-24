@@ -1,4 +1,4 @@
-# RetroBoot 7.7.0 User Manual
+# RetroBoot 7.7.1 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,11 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.7.1
+
+- On x86-64 PCs, connect your monitor before installing a [Windows 95 or 98 SE Radeon edition](14-windows-311-95-98.md#radeon-7000-pci). The installer can add up to eight desktop sizes for that display, including portrait sizes. Updating keeps your existing disks and their display modes.
+- For Quake III on Windows 98 SE Deluxe v10 or Mega Deluxe v6, the optional [Local Play helper](14-windows-311-95-98.md#local-play-on-narrow-screens) fits menus on narrow screens and enables relative mouse movement during play.
 
 ## Changes in RetroBoot 7.7.0
 

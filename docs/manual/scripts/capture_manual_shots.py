@@ -389,8 +389,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.7.0-20261224T021315Z-411216b2"
-PREVIOUS_BUILD = "7.6.2-20261223T023710Z-eb3ae9e1"
+CURRENT_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
+PREVIOUS_BUILD = "7.7.0-20261224T021315Z-411216b2"
 
 
 def manual_update_status() -> dict:
@@ -1383,7 +1383,7 @@ async def generate_group_d_docs(doc_dir: Path) -> list[tuple[str, str]]:
             upd_panel.SoftwareUpdate._auto_check = orig_auto_check  # type: ignore[method-assign]
         su.scanning = False
         su_doc = su.doc()
-        request = upd_panel.ConfirmRestartUpdate(p, "7.7.0")
+        request = upd_panel.ConfirmRestartUpdate(p, "7.7.1")
         offer = {"guest": "Windows 3.11 for Workgroups Deluxe", "token": "sample"}
         blocked = upd_panel.UpdateBlocked(p, request, offer)
         force = upd_panel.UpdateBlocked(p, request, offer, confirming=True)
