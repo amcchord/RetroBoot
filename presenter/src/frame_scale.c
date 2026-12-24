@@ -80,7 +80,12 @@ void rb_frame_render(struct rb_frame_scale **worker, const rb_layout *layout,
     rb_rect r;
     if (!rb_rect_intersect(damage, layout->dst, &r))
         return;
-    bool large = layout->src_w > layout->dst.w && (long)r.w * r.h >= 1024 * 1024;
+    /* A portrait game can touch several million source pixels while
+     * covering only 608 x 1080 on the display. Above 2:1 the wider
+     * filter loads two vectors for each group of output pixels. */
+    bool wide = layout->src_w > (int64_t)layout->dst.w * 2;
+    int minimum = wide ? 512 * 1024 : 1024 * 1024;
+    bool large = layout->src_w > layout->dst.w && (int64_t)r.w * r.h >= minimum;
     if (large && !*worker) {
         *worker = start_worker();
         if (!*worker)

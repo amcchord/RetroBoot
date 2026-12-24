@@ -295,6 +295,15 @@ of 11,664,000 bytes at that size carries only the regular desktop and
 does not enable the parallel frame scaler. Both mappings advertise a
 stride of 8640 bytes. Check the size as well as the stride.
 
+On x86 with SSE2 the emulator uses streaming stores for padded frames
+of at least 1 MiB when the destination and visible rows align to 64
+bytes. A store fence completes the copy before the slot is published.
+Other padded frames use a copy per row. Contiguous frames still use
+one copy. Run `qtest_x86_radeon.py --group slots` for the 1440 × 2560
+and 2160 × 1350 padded cases, a 1368 × 768 row ending in half a cache
+line and the small unpadded case. The checks include delayed releases,
+partial redraw, resize and reconnect.
+
 On the X1 we verified the four-image mapping during one Windows 98 SE
 Local Play match on q3dm7 at 2160 × 1350. The 1920 × 1080 panel showed
 a 1728 × 1080 viewport. The game issued 5349 direct presents in 59.834
@@ -343,10 +352,13 @@ Count the pause in the results.
 
 ### High-resolution play with two scaling threads
 
-The presenter divides an immutable frame into two horizontal sections
-when the image needs downscaling, the damaged region covers at least
-1,048,576 output pixels and at least four logical CPUs are online. A
-persistent worker processes the lower rows. The presenter waits for
+On hosts with at least four logical CPUs, the presenter divides a
+downscaled immutable frame into two horizontal sections when the
+clipped damage covers at least 1,048,576 output pixels. For horizontal
+reductions greater than 2:1 the minimum is 524,288 pixels. A portrait
+1440 × 2560 game scaled to 608 × 1080 qualifies even though it uses
+only part of a landscape display. A persistent worker processes the
+lower rows. The presenter waits for
 both sections before applying overlays and drawing the cursor. A
 single-threaded fallback handles smaller regions and older senders.
 The pixel test compares full and partial results including untouched

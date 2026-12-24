@@ -1034,11 +1034,13 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
         listener.bind(endpoint)
         listener.listen()
         listener.settimeout(5)
-        card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint)
         size = width * height * 4
         pitch = (width + padding) * 4
         assert pitch % 32 == 0
         front = 0x400000
+        vram_mb = 64 if front + 2 * pitch * height > (32 << 20) else 32
+        card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint,
+                        vram_mb=vram_mb)
         offset = (8 * width + 8) * 4
         conn = mapping = None
 
@@ -1923,6 +1925,10 @@ if __name__ == '__main__':
     if not args.group or 'slots' in args.group:
         check_frame_slots(args.qemu, args.support)
         check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
+        # Large padded portrait rows fill cache lines. At 1368 the last
+        # half line is still visible and must use the general row copy.
+        check_frame_slots(args.qemu, args.support, width=1440, height=2560, padding=32)
+        check_frame_slots(args.qemu, args.support, width=1368, height=768, padding=40)
     if not args.group or 'wide' in args.group:
         check_tall_depth(args.qemu, args.support, compact=True)
         for width in (2160, 2256, 2560, 3440, 3840):

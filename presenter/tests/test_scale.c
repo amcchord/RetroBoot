@@ -781,7 +781,8 @@ static void test_frame_rows(void)
                              {540, 50, 4, 11}, {137, 3, W, H}};
     struct rb_frame_scale *worker = NULL;
     uint32_t *ref = calloc(DS * H, 4), *out = calloc(DS * H, 4);
-    const int sizes[][2] = {{2048, 1536}, {1600, 1200}, {1280, 960}, {2560, 1600}, {2160, 1350}};
+    const int sizes[][2] = {{1440, 2560}, {2048, 1536}, {1600, 1200}, {1280, 960},
+                             {2160, 3840}, {1080, 1920}, {2560, 1600}, {2160, 1350}};
     for (size_t pass = 0; pass < sizeof sizes / sizeof sizes[0]; pass++) {
         int width = sizes[pass][0], height = sizes[pass][1], stride = width + 7;
         rb_layout l = {0};
