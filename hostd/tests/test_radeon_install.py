@@ -102,11 +102,34 @@ class PanelInstallTests(unittest.TestCase):
             self.assertEqual(display.guest_geometry(mode, "auto", "1", "winpc", panel_modes=extra), size)
             self.assertNotEqual(display.guest_geometry(mode, "auto", "1", "winpc"), size)
             self.assertIsNone(display.unavailable_reason(*size, 1, "winpc", panel_modes=extra))
-        for size in ((1366, 768), (3848, 2160), (2160, 3841), (2168, 2168), (640, 479)):
+        for size in ((639, 768), (3848, 2160), (2160, 3841), (2168, 2168), (640, 479)):
             with self.assertRaises(ValueError):
                 rm.timing(*size, 4, panel=True)
         for size in ri.STOCK:
             self.assertEqual(rm.timing(*size, 4), rm.timing(*size, 4, panel=True))
+
+    def test_partial_characters(self):
+        for remainder in range(1, 8):
+            width = 1360 + remainder
+            extra = ri.panel_timings(width, 768)
+            self.assertIn((width, 768), extra)
+            record = rm.TIMING.unpack(rm.timing(width, 768, 4, panel=True))
+            self.assertEqual(record[1], width)
+            self.assertEqual(record[0] // 8 - 1360 // 8, 18 + remainder)
+            self.assertEqual(record[4], 805)
+            self.assertEqual(record[17:21], (width, 768, 0, 60))
+            with self.assertRaises(ValueError):
+                rm.timing(width, 768, 4)
+            self.assertEqual(display.guest_geometry({"mode": (width, 768)}, "auto", "auto", "winpc",
+                                                    panel_modes=extra), (width, 768))
+            self.assertEqual(display.guest_geometry({"mode": (width, 768)}, "auto", "1", "winpc"),
+                             (1360, 768))
+        extra = ri.panel_timings(2732, 1536)
+        self.assertIn((1366, 768), extra)
+        self.assertEqual(display.guest_geometry({"mode": (2732, 1536)}, "auto", "2", "winpc",
+                                                panel_modes=extra), (1366, 768))
+        self.assertEqual(display.pixel_scale_choices(2732, 1536, "winpc", panel_modes=extra)[1]["size"],
+                         [1366, 768])
 
     def test_driver_and_registry_agree(self):
         for win in ("95", "98"):
@@ -145,7 +168,10 @@ class PanelInstallTests(unittest.TestCase):
                         self.assertEqual(struct.unpack_from("<H", updated, 0x3E2F0)[0], (19 - slots) * 8)
                     else:
                         self.assertEqual(updated[0x489C2], 93 + slots)
-                for bad in ((), extra + extra, ((1024, 768),), ((1366, 768),)):
+                native, reg = ri.prepare_files(win, driver, b"startup", ((1366, 768),))
+                self.assertIn(rm.timing(1366, 768, flags, panel=True), native)
+                self.assertIn(b"13,66,07,68,00,00,00,60", reg)
+                for bad in ((), extra + extra, ((1024, 768),), ((1366, 479),)):
                     with self.assertRaises(ValueError):
                         ri.prepare_files(win, driver, b"startup", bad)
                 with self.assertRaises(ValueError):
@@ -155,7 +181,8 @@ class PanelInstallTests(unittest.TestCase):
 
     def test_readback_and_pending_import(self):
         pending = ri.PROFILES["98"][-1]
-        files = {ri.DRIVER: b"original", "::/AUTOEXEC.BAT": b"startup", pending: b"user changes"}
+        files = {ri.DRIVER: b"original", "::/AUTOEXEC.BAT": b"startup", pending: b"user changes",
+                 "::/WINDOWS/WIN.INI": b"Wallpaper=(None)"}
 
         def fat(tool, *args, data=None):
             if tool == "mtype":
@@ -172,7 +199,19 @@ class PanelInstallTests(unittest.TestCase):
             self.assertEqual(files.pop(pending), b"user changes")
             ri._write_files(fat, "98", ())
             self.assertEqual(files[ri.DRIVER], b"driver")
-            self.assertEqual(files[pending], b"settings")
+            self.assertEqual(files.pop(pending), b"settings")
+
+            from retroboot import winpc_defaults as defaults
+            files["::/WINDOWS/WIN.INI"] = (b"Wallpaper=C:\\WINDOWS\\PLUS98~1.BMP\r\n"
+                                          b"TileWallpaper=0\r\nWallpaperStyle=2\r\n")
+            files[defaults.BITMAP] = b"bitmap"
+            with self.assertRaisesRegex(ValueError, "bitmap"):
+                ri._write_files(fat, "98", ())
+            self.assertNotIn(pending, files)
+            with patch.object(defaults, "PLUS98", hashlib.sha256(b"bitmap").hexdigest()):
+                ri._write_files(fat, "98", ())
+            self.assertEqual(files[pending], b"settings" + defaults.CENTER)
+            self.assertEqual(files[defaults.BITMAP], b"bitmap")
 
     def test_skip_linked_disk(self):
         with tempfile.TemporaryDirectory() as temp:

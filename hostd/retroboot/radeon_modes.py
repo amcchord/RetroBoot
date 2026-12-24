@@ -11,7 +11,7 @@ KEY = struct.Struct("<4I")
 KEY_OFFSET = TIMING.size - KEY.size - 2
 PROFILES = {"95": (165, 0), "98": (200, 4)}
 # The controller addresses horizontal positions in units of eight pixels.
-# The presenter resolves 1366-wide panels to 1360 guest pixels.
+# Factory profiles keep full characters. New panel records can add a partial one.
 MODES = (
     (960, 540), (1440, 900), (1152, 870), (1680, 1050),
     (2560, 1440), (2560, 1600), (960, 600), (1600, 900),
@@ -69,7 +69,7 @@ class PreparedPanel:
 
 
 def panel_size(width, height):
-    return (type(width) is int and type(height) is int and width % 8 == 0
+    return (type(width) is int and type(height) is int
             and width >= 640 and height >= 480 and max(width, height) <= 3840
             and min(width, height) <= 2160)
 
@@ -78,13 +78,19 @@ def timing(width, height, flags, *, panel=False):
     # Short horizontal blanking keeps 2560x1600 below the CRT clock limit.
     total_x = width + 80
     total_y = height + max(24, (height * 29 + 999) // 1000)
+    if width % 8:
+        # The CRT register counts whole eight-pixel characters. Signal
+        # the final one to seven pixels in the blanking intervals, using
+        # the sync pulses checked by ati_pc_resolution in the emulator.
+        total_x = (width & ~7) + 144 + 8 * (width % 8)
+        total_y += 13
     # RV100 stores a 12-bit vertical total. Only a prepared panel can
     # exceed the original desktop range. Keep factory profiles unchanged.
     extended = max(width, height) > 2560 or min(width, height) > 1600
-    if not panel_size(width, height) or (extended and not panel) or total_y > 4096:
+    if not panel_size(width, height) or ((extended or width % 8) and not panel) or total_y > 4096:
         raise ValueError(f"Invalid RV100 timing {width}x{height}")
     clock = (total_x * total_y * 60 + 5000) // 10000
-    if extended:
+    if extended or width % 8:
         # The Win9x CRT driver rejects high DAC clocks. The emulated RV100
         # times each scan from vblank_hz, independent of the analog PLL.
         # Keep the PLL at or below the known 2560x1600 setting (260.88 MHz).

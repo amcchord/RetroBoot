@@ -832,6 +832,55 @@ def check_indexed(card):
     assert card.read(addr, 128) == expected
 
 
+def check_panel_width(qemu, support):
+    """Partial CRTC characters on a Win9x panel with 1408-pixel rows."""
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        shot = Path(path) / 'panel.ppm'
+        try:
+            card.init_card()
+            card.reg(0x224, card.FB_MC)
+            card.reg(0x22c, 1408 // 8)
+            card.reg(0x54, 0)
+            card.reg(0x204, 0x840558)
+            card.reg(0x20c, 0x50302)
+            card.reg(0x208, 0x02ff0324)
+            base = card.BAR0 + card.FB_MC
+            for i in range(8):
+                card.word(base + (767 * 1408 + 1359 + i) * 4, 0xff123480 + i)
+
+            def verify(width, *, edge=True):
+                card.qmp.cmd('screendump', filename=str(shot))
+                magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
+                assert (magic, size, depth) == (b'P6', f'{width} 768'.encode(), b'255'), size
+                # QEMU writes pixman's padded RGB stride in this PPM.
+                stride = (width * 3 + 3) & ~3
+                assert len(rgb) == stride * 768
+                if edge:
+                    end = stride * 767 + width * 3
+                    last = rgb[end - 3:end]
+                    assert last == bytes((0x12, 0x34, 0x80 + width - 1360)), last
+
+            # Change only blanking. Preserve all seven possible remainders.
+            for extra in range(8):
+                card.reg(0x200, 0x00a900bb + extra)
+                verify(1360 + extra)
+            card.reg(0x22c, 1360 // 8)
+            verify(1360, edge=False)
+            card.reg(0x22c, 1408 // 8)
+            card.reg(0x208, 0x02ff0317)
+            verify(1360)
+            card.reg(0x208, 0x02ff0324)
+            card.reg(0x204, 0x840560)
+            verify(1360)
+            card.reg(0x204, 0x840558)
+            verify(1367)
+            card.reg(0x200, 0x00a900dd)
+            verify(1360)
+        finally:
+            card.close()
+
+
 def check_double_scan(qemu, support):
     """Win98 programs 400x300 as 600 scan lines and a padded pitch."""
     with TemporaryDirectory() as path:
@@ -1639,6 +1688,7 @@ if __name__ == '__main__':
     if not args.group or 'modes' in args.group:
         check_pll(args.qemu, args.support)
         check_double_scan(args.qemu, args.support)
+        check_panel_width(args.qemu, args.support)
     if not args.group or 'portrait' in args.group:
         check_portrait_scanline(args.qemu, args.support)
         for height in (2160, 2560):

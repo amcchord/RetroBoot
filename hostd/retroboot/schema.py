@@ -797,7 +797,7 @@ def pixel_scale_choices(ctx: "ValidationContext | None") -> list[dict]:
                          else "The largest pixels that keep the Mac screen at least 720 × 540.")
         elif mode:
             s = int(v)
-            gw, gh = dpolicy.scaled_guest_size(mode[0], mode[1], s)
+            gw, gh = dpolicy.scaled_guest_size(*mode, s, panel_modes=ctx.radeon_panel_modes)
             c["size"] = [gw, gh]
             reason = dpolicy.unavailable_reason(mode[0], mode[1], s, family, panel_modes=ctx.radeon_panel_modes)
             if reason:

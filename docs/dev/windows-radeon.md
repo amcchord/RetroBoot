@@ -26,7 +26,7 @@ On a simulated 3696 × 2310 output, Windows 95 and 98 SE booted at 920 × 577, s
 
 ### Larger Windows desktops
 
-The installer can add aligned widths up to 3840 × 2160 or 2160 × 3840.
+The installer can add desktop sizes up to 3840 × 2160 or 2160 × 3840.
 It records the verified additions in `machine.json` as `radeon_panel_modes`.
 The launcher, settings, status and presenter check for an exact match before
 using an extra size outside the normal Windows limits. Changing machines
@@ -46,6 +46,35 @@ Automatic, then to 1× in the opposite orientation and back. Check the
 guest acknowledgment, two matching visible surfaces, the taskbar, Start
 menu input and clean shutdown. These tests cover the 32-bit desktop.
 The game renderer retains its own size and memory limits.
+
+On Windows 98 SE Deluxe v10, stretching the factory wallpaper caused
+RBDISP9X to fault during the initial 3840 × 2160 switch. Windows did
+draw a surface of that size. It never acknowledged the switch. The
+usual wallpaper setup skips an existing PRE.REG. When adding modes
+to a clean Deluxe or Mega Deluxe disk, check the factory INI settings
+and bitmap digest and include the center setting in the same import.
+The original bitmap stays on the disk.
+
+### Desktops with partial eight-pixel characters
+
+Install the matching emulator, host and presenter together. Earlier
+emulators showed only 1360 columns at 1366 × 768 even when Windows
+acknowledged 1366. The installer now requests the exact width when
+both dimensions divide evenly by the selected scale. Unprepared
+disks keep the previous eight-pixel alignment.
+
+The RV100 counts horizontal positions in groups of eight. For the last
+one to seven pixels, the new timing adds their count to 18 horizontal
+blank characters and adds 13 blank lines to the usual vertical total.
+The emulator checks both sync pulses, active dimensions, pixel depth,
+pitch and framebuffer bounds before extending the visible width. Row
+padding alone cannot select a wider mode.
+
+On Windows 95 and 98 SE Base v5, boot at 1366 × 768, switch to
+1360 × 768, 768 × 1366 and 1024 × 768, then switch back. Both guests
+passed. The last six taskbar columns matched the end of the 1360-wide
+taskbar. Device tests exercise each remainder, invalid sync and short
+pitch.
 
 ## Extended desktop and game tests
 

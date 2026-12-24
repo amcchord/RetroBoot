@@ -134,6 +134,11 @@ PRESET = "afe8476954e6fa2e44a7e74aa95c17621201ffee209a18340767baf6eafdf9ac"
 CENTER = b'\r\n[HKEY_USERS\\.Default\\Control Panel\\Desktop]\r\n"WallpaperStyle"="0"\r\n\r\n'
 
 
+def stretched_wallpaper(ini):
+    settings = {b"wallpaper=c:\\windows\\plus98~1.bmp", b"tilewallpaper=0", b"wallpaperstyle=2"}
+    return settings.issubset((ini or b"").lower().splitlines())
+
+
 async def _center_wallpaper(fat):
     async def read(path):
         return await fat("mtype", path)
@@ -154,8 +159,7 @@ async def _center_wallpaper(fat):
         return
     if hashlib.sha256(await read("::/AUTOEXEC.BAT") or b"").hexdigest() != AUTOEXEC:
         return
-    ini = (await read("::/WINDOWS/WIN.INI") or b"").lower().splitlines()
-    if not {b"wallpaper=c:\\windows\\plus98~1.bmp", b"tilewallpaper=0", b"wallpaperstyle=2"}.issubset(ini):
+    if not stretched_wallpaper(await read("::/WINDOWS/WIN.INI")):
         return
     user = await read("::/WINDOWS/USER.DAT") or b""
     start = user.find(b"WallpaperC:\\WINDOWS\\Plus98_Wallpaper.bmp")

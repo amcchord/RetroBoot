@@ -1,8 +1,8 @@
 diff --git a/hw/display/ati.c b/hw/display/ati.c
-index ec2beda..c8b208b 100644
+index ec2beda..2f9ceca 100644
 --- a/hw/display/ati.c
 +++ b/hw/display/ati.c
-@@ -62,6 +62,53 @@ static void ati_vga_set_offset(VGACommonState *vga, uint32_t offs)
+@@ -62,6 +62,88 @@ static void ati_vga_set_offset(VGACommonState *vga, uint32_t offs)
      vga->vbe_start_addr = offs / 4;
  }
 
@@ -53,10 +53,45 @@ index ec2beda..c8b208b 100644
 +    vbe_ioport_write_data(vga, 0, page >> 3);
 +}
 +
++/*
++ * A Win9x desktop can end part way through a CRTC character. Our
++ * installer reserves a timing for these panels. Relative to the last
++ * whole character it uses 18 blank characters plus the remaining pixels,
++ * 13 extra blank lines and fixed sync pulses. Match all fields against
++ * radeon_modes.py. Ordinary modes keep the VGA width, even when the
++ * driver gives them the same padded pitch.
++ */
++static void ati_pc_resolution(VGACommonState *vga, int *w, int *h)
++{
++    ATIVGAState *s = container_of(vga, ATIVGAState, vga);
++    unsigned x = s->regs.crtc_h_total_disp;
++    unsigned y = s->regs.crtc_v_total_disp;
++    unsigned width = ((x >> 16) + 1) * 8;
++    unsigned height = (y >> 16) + 1;
++    unsigned extra = (x & 0x7ff) - (x >> 16) - 18;
++    unsigned blank = MAX(24u, DIV_ROUND_UP(height * 29, 1000)) + 13;
++
++    s->base_resolution(vga, w, h);
++    if (s->mode != EXT_MODE || !(s->regs.crtc_gen_cntl & CRTC2_EN) ||
++        !(vga->vbe_regs[VBE_DISPI_INDEX_ENABLE] & VBE_DISPI_ENABLED) ||
++        vga->vbe_regs[VBE_DISPI_INDEX_BPP] != 32 ||
++        !extra || extra > 7 || width < 640 || height < 480 ||
++        MAX(width + extra, height) > 3840 || MIN(width + extra, height) > 2160 ||
++        *w != width || *h != height || (y & 0xfff) + 1 != height + blank ||
++        (s->regs.crtc_h_sync_strt_wid & 0x3f1fff) != ((4 << 16) | (width + 8)) ||
++        (s->regs.crtc_v_sync_strt_wid & 0x1f0fff) != ((5 << 16) | (height + 2)) ||
++        vga->vbe_line_offset < (width + extra) * 4 ||
++        (uint64_t)vga->vbe_start_addr * 4 +
++            (uint64_t)vga->vbe_line_offset * height > vga->vbe_size) {
++        return;
++    }
++    *w = width + extra;
++}
++
  static void ati_vga_switch_mode(ATIVGAState *s)
  {
      s->flip_pending = false;     /* RetroBoot: a new mode shows its own start */
-@@ -69,7 +116,12 @@ static void ati_vga_switch_mode(ATIVGAState *s)
+@@ -69,7 +151,12 @@ static void ati_vga_switch_mode(ATIVGAState *s)
              s->mode, !!(s->regs.crtc_gen_cntl & CRTC2_EXT_DISP_EN));
      if (s->regs.crtc_gen_cntl & CRTC2_EXT_DISP_EN) {
          /* Extended mode enabled */
@@ -69,7 +104,7 @@ index ec2beda..c8b208b 100644
          if (s->regs.crtc_gen_cntl & CRTC2_EN) {
              /* CRT controller enabled, use CRTC values */
              /* FIXME Should these be the same as VGA CRTC regs? */
-@@ -86,6 +138,12 @@ static void ati_vga_switch_mode(ATIVGAState *s)
+@@ -86,6 +173,12 @@ static void ati_vga_switch_mode(ATIVGAState *s)
              }
              h = ((s->regs.crtc_h_total_disp >> 16) + 1) * 8;
              v = (s->regs.crtc_v_total_disp >> 16) + 1;
@@ -82,7 +117,7 @@ index ec2beda..c8b208b 100644
              switch (s->regs.crtc_gen_cntl & CRTC_PIX_WIDTH_MASK) {
              case CRTC_PIX_WIDTH_4BPP:
                  bpp = 4;
-@@ -130,15 +188,39 @@ static void ati_vga_switch_mode(ATIVGAState *s)
+@@ -130,15 +223,39 @@ static void ati_vga_switch_mode(ATIVGAState *s)
                  vbe_ioport_write_data(&s->vga, 0, stride);
              }
              ati_vga_set_offset(&s->vga, offs);
@@ -122,7 +157,26 @@ index ec2beda..c8b208b 100644
  /* Used by host side hardware cursor */
  static void ati_cursor_define(ATIVGAState *s)
  {
-@@ -346,11 +428,29 @@ void ati_flip_settle(ATIVGAState *s)
+@@ -218,6 +335,10 @@ static void ati_cursor_draw_line(VGACommonState *vga, uint8_t *d, int scr_y)
+         return;
+     }
+     h = ((s->regs.crtc_h_total_disp >> 16) + 1) * 8;
++    if (s->dev_id == PCI_DEVICE_ID_ATI_RADEON_QY && s->mode == EXT_MODE &&
++        vga->last_scr_width > 0) {
++        h = vga->last_scr_width;
++    }
+     if (vga->hw_cursor_x >= h) {
+         return;
+     }
+@@ -260,7 +381,6 @@ static void ati_cursor_draw_line(VGACommonState *vga, uint8_t *d, int scr_y)
+         return;
+     }
+     dp = &dp[vga->hw_cursor_x];
+-    h = ((s->regs.crtc_h_total_disp >> 16) + 1) * 8;
+     abits = ldq_be_p(&vga->vram_ptr[srcoff]);
+     xbits = ldq_be_p(&vga->vram_ptr[srcoff + 8]);
+     mask = BIT_ULL(63) >> xorigin;
+@@ -346,11 +466,29 @@ void ati_flip_settle(ATIVGAState *s)
      }
  }
 
@@ -153,7 +207,7 @@ index ec2beda..c8b208b 100644
 
      /*
       * Scanout of a 3D render target.  Skipped while the vCPU waits for the
-@@ -546,6 +646,26 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
+@@ -546,6 +684,26 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
      case CRTC_H_SYNC_STRT_WID:
          val = s->regs.crtc_h_sync_strt_wid;
          break;
@@ -180,7 +234,7 @@ index ec2beda..c8b208b 100644
      case CRTC_V_TOTAL_DISP:
          val = s->regs.crtc_v_total_disp;
          break;
-@@ -706,6 +826,17 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
+@@ -706,6 +864,17 @@ static uint64_t ati_mm_read_reg(void *opaque, hwaddr addr, unsigned int size)
          if (idx == PPLL_REF_DIV) {
              pv &= ~PPLL_ATOMIC_UPDATE_R;   /* atomic update always done */
          }
@@ -198,7 +252,7 @@ index ec2beda..c8b208b 100644
          val = ati_reg_read_offs(pv, addr - CLOCK_CNTL_DATA, size);
          trace_ati_pll_read(idx, pv);
          break;
-@@ -786,6 +917,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -786,6 +955,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          if (s->regfile[CLOCK_CNTL_INDEX / 4] & PLL_WR_EN) {
              ati_reg_write_offs(&s->pll[idx], addr - CLOCK_CNTL_DATA,
                                 data, size);
@@ -208,7 +262,7 @@ index ec2beda..c8b208b 100644
              trace_ati_pll_write(idx, s->pll[idx]);
          }
          break;
-@@ -817,14 +951,14 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -817,14 +989,14 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
                             addr - (BIOS_0_SCRATCH + i * 4), data, size);
          break;
      }
@@ -229,7 +283,7 @@ index ec2beda..c8b208b 100644
          break;
      case GEN_INT_STATUS:
          if (ati_is_radeon(s) && (data & RADEON_SW_INT_FIRE)) {
-@@ -842,10 +976,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -842,10 +1014,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_GEN_CNTL ... CRTC_GEN_CNTL + 3:
      {
          uint32_t val = s->regs.crtc_gen_cntl;
@@ -253,7 +307,7 @@ index ec2beda..c8b208b 100644
              if (s->cursor_guest_mode) {
                  s->vga.force_shadow = !!(s->regs.crtc_gen_cntl & CRTC2_CUR_EN);
              } else {
-@@ -857,11 +1003,6 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -857,11 +1041,6 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
                                (s->regs.crtc_gen_cntl & CRTC2_CUR_EN) != 0);
              }
          }
@@ -265,7 +319,7 @@ index ec2beda..c8b208b 100644
          break;
      }
      case CRTC_EXT_CNTL ... CRTC_EXT_CNTL + 3:
-@@ -875,10 +1016,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -875,10 +1054,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          } else {
              DPRINTF("Display enabled\n");
              s->vga.ar_index |= BIT(5);
@@ -281,7 +335,7 @@ index ec2beda..c8b208b 100644
              ati_vga_switch_mode(s);
          }
          break;
-@@ -894,12 +1037,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -894,12 +1075,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
       * the enable bits are changed or output bits changed while enabled.
       */
      case GPIO_VGA_DDC ... GPIO_VGA_DDC + 3:
@@ -307,7 +361,7 @@ index ec2beda..c8b208b 100644
              ati_reg_write_offs(&s->regs.gpio_dvi_ddc,
                                 addr - GPIO_DVI_DDC, data, size);
              if ((addr <= GPIO_DVI_DDC + 2 && addr + size > GPIO_DVI_DDC + 2) ||
-@@ -978,7 +1131,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -978,7 +1169,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_V_SYNC_STRT_WID:
          s->regs.crtc_v_sync_strt_wid = data & 0x9f0fff;
          break;
@@ -318,7 +372,7 @@ index ec2beda..c8b208b 100644
          s->regs.crtc_offset = data & 0x87fffff8;
          if (ati_is_radeon(s) && s->mode == EXT_MODE) {
              /* a page flip onto a 3D render target: its frame is read back
-@@ -986,7 +1141,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -986,7 +1179,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
               * frame has landed in VRAM (a later vblank) */
              uint64_t mc, len;
              ati_scanout_range(s, &mc, &len);
@@ -332,7 +386,7 @@ index ec2beda..c8b208b 100644
                  s->flip_pending = true;
                  break;
              }
-@@ -994,6 +1154,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -994,6 +1192,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          s->flip_pending = false;
          ati_vga_set_offset(&s->vga, s->regs.crtc_offset & 0x07ffffff);
          break;
@@ -340,18 +394,20 @@ index ec2beda..c8b208b 100644
      case CRTC_OFFSET_CNTL:
          s->regs.crtc_offset_cntl = data; /* FIXME */
          break;
-@@ -1451,6 +1612,10 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1451,6 +1650,12 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
      }
      vga_init(vga, OBJECT(s), pci_address_space(dev),
               pci_address_space_io(dev), true);
 +    if (s->dev_id == PCI_DEVICE_ID_ATI_RADEON_QY) {
++        s->base_resolution = vga->get_resolution;
++        vga->get_resolution = ati_pc_resolution;
 +        vga->legacy_mode_set = ati_pc_legacy_mode_set;
 +        vga->before_refresh = ati_pc_before_refresh;
 +    }
      vga->con = graphic_console_init(DEVICE(s), 0, s->vga.hw_ops, vga);
      if (s->cursor_guest_mode) {
          vga->cursor_invalidate = ati_cursor_invalidate;
-@@ -1470,6 +1635,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1470,6 +1675,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
       */
      qemu_edid_generate(s->i2cddc.edid_blob, sizeof(s->i2cddc.edid_blob),
                         &s->i2cddc.edid_info);
@@ -373,7 +429,7 @@ index ec2beda..c8b208b 100644
      qdev_realize(DEVICE(&s->i2cddc), BUS(i2cbus), &error_abort);
 
      /* mmio register space */
-@@ -1536,11 +1716,16 @@ static void ati_vga_reset(DeviceState *dev)
+@@ -1536,11 +1756,16 @@ static void ati_vga_reset(DeviceState *dev)
      ATIVGAState *s = ATI_VGA(dev);
 
      timer_del(&s->vblank_timer);
@@ -390,7 +446,7 @@ index ec2beda..c8b208b 100644
 
      s->host_data.active = false;
      s->host_data.next = 0;
-@@ -1623,6 +1808,8 @@ static void ati_vga_init(Object *o)
+@@ -1623,6 +1848,8 @@ static void ati_vga_init(Object *o)
  {
      ATIVGAState *s = ATI_VGA(o);
 
@@ -4225,7 +4281,7 @@ index fec3a4f..3e4cdb3 100644
      }
  }
 diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
-index c2fd659..9e5ba9b 100644
+index c2fd659..a40e09e 100644
 --- a/hw/display/ati_int.h
 +++ b/hw/display/ati_int.h
 @@ -102,14 +102,20 @@ typedef struct ATIVGARegs {
@@ -4249,12 +4305,13 @@ index c2fd659..9e5ba9b 100644
      uint64_t packets3;
  } ATICPState;
 
-@@ -160,10 +166,13 @@ struct ATIVGAState {
+@@ -160,10 +166,14 @@ struct ATIVGAState {
       */
      uint32_t regfile[0x4000 / 4];
      uint32_t pll[64];
 +    int64_t pll_test_start_ns;
      VGACommonState vga;
++    void (*base_resolution)(VGACommonState *, int *, int *);
      char *model;
      uint16_t dev_id;
      uint8_t mode;
@@ -4263,7 +4320,7 @@ index c2fd659..9e5ba9b 100644
      uint8_t use_pixman;
      bool cursor_guest_mode;
      bool tex_alpha;             /* RetroBoot: x-tex-alpha */
-@@ -223,9 +232,10 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
+@@ -223,9 +233,10 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
  void ati_3d_sync(ATIVGAState *s, int why);
  void ati_3d_sync_vram(ATIVGAState *s, const uint64_t (*r)[2], int n);
  void ati_3d_sync_range(ATIVGAState *s, uint64_t mc, uint64_t len);

@@ -43,8 +43,8 @@ SIZE_68K = "512x384"
 GUEST_MAX = (3840, 2160)
 GUEST_PMIN = (512, 640)
 GUEST_PMAX = (2160, 3840)
-# RBDISP9X ignores widths below 640. Windows 98 SE with a desktop
-# background faults on larger 32-bit surfaces at 3200x1800 and UHD.
+# RBDISP9X ignores widths below 640. Keep the old limit unless the installer
+# verified a larger timing and prepared the Windows desktop for it.
 WINPC_MAX = (2560, 1600)
 PIXEL_SCALES = (1, 2, 3, 4)
 
@@ -151,8 +151,10 @@ def suggested_scale(width: int, height: int) -> int:
     return s
 
 
-def scaled_guest_size(width: int, height: int, s: int) -> tuple[int, int]:
+def scaled_guest_size(width: int, height: int, s: int, *, panel_modes=()) -> tuple[int, int]:
     s = max(1, int(s))
+    if (width // s, height // s) in panel_modes:
+        return width // s, height // s
     return (width // s // 8) * 8, height // s
 
 
@@ -165,7 +167,7 @@ def pixel_scale_valid(width: int, height: int, s: int, family: str | None = None
                       panel_modes: tuple[tuple[int, int], ...] = ()) -> bool:
     if s not in PIXEL_SCALES:
         return False
-    gw, gh = scaled_guest_size(width, height, s)
+    gw, gh = scaled_guest_size(width, height, s, panel_modes=panel_modes)
     if family == "winpc" and (gw, gh) in panel_modes:
         return True
     lo, hi = guest_limits(width, height, family)
@@ -198,7 +200,7 @@ def effective_scale(width: int, height: int, pixel_scale="auto", family: str | N
 
 def auto_guest_size(width: int, height: int, s: int, family: str | None = None, *,
                     panel_modes: tuple[tuple[int, int], ...] = ()) -> tuple[int, int]:
-    target = scaled_guest_size(width, height, s)
+    target = scaled_guest_size(width, height, s, panel_modes=panel_modes)
     if family == "winpc" and target in panel_modes:
         return target
     return clamp_guest(*target, guest_limits(width, height, family))
@@ -236,7 +238,7 @@ def needed_display(width: int, height: int, s: int, family: str | None = None) -
 def unavailable_reason(width: int, height: int, s: int, family: str | None = None, *,
                        panel_modes: tuple[tuple[int, int], ...] = ()) -> str | None:
     """Why pixel size s isn't offered on a width x height display, or None."""
-    gw, gh = scaled_guest_size(width, height, s)
+    gw, gh = scaled_guest_size(width, height, s, panel_modes=panel_modes)
     lo, hi = guest_limits(width, height, family)
     if family == "winpc" and (gw, gh) in panel_modes:
         return None
@@ -256,7 +258,7 @@ def pixel_scale_choices(width: int, height: int, family: str | None = None, *,
     """Every numeric pixel scale for a display: Mac screen size, availability."""
     out = []
     for s in PIXEL_SCALES:
-        gw, gh = scaled_guest_size(width, height, s)
+        gw, gh = scaled_guest_size(width, height, s, panel_modes=panel_modes)
         reason = unavailable_reason(width, height, s, family, panel_modes=panel_modes)
         out.append({"scale": s, "size": [gw, gh], "available": reason is None, "reason": reason})
     return out

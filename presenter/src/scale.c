@@ -95,6 +95,11 @@ void rb_winpc_guest_size(int w, int h, int s, int cfg_w, int cfg_h,
                          const struct rb_radeon_modes *modes, int *gw, int *gh)
 {
     if (cfg_w <= 0 || cfg_h <= 0) {
+        if (s > 0 && panel_mode(modes, w / s, h / s)) {
+            *gw = w / s;
+            *gh = h / s;
+            return;
+        }
         rb_scaled_guest_size(w, h, s, gw, gh);
         if (panel_mode(modes, *gw, *gh))
             return;
@@ -129,7 +134,7 @@ static bool scale_valid(int w, int h, int s, enum rb_scale_profile profile,
         return false;
     int gw, gh, mnw, mnh, mxw, mxh;
     rb_scaled_guest_size(w, h, s, &gw, &gh);
-    if (profile == RB_SCALE_WIN9X && panel_mode(modes, gw, gh))
+    if (profile == RB_SCALE_WIN9X && (panel_mode(modes, w / s, h / s) || panel_mode(modes, gw, gh)))
         return true;
     guest_limits(w, h, profile == RB_SCALE_WIN9X, &mnw, &mnh, &mxw, &mxh);
     if (profile == RB_SCALE_WIN311)

@@ -247,7 +247,7 @@ int rb_parse_display_config(const cJSON *req, struct rb_display_req *out, char *
         for (int i = 0; i < cJSON_GetArraySize(modes); i++) {
             int *size = out->radeon_panel_modes.sizes[i];
             if (int_pair(cJSON_GetArrayItem(modes, i), 2, size) < 0 ||
-                size[0] < 640 || size[0] % 8 || size[1] < 480 ||
+                size[0] < 640 || size[1] < 480 ||
                 size[0] > 3840 || size[1] > 3840 || (size[0] > 2160 && size[1] > 2160)) {
                 snprintf(err, errlen, "Invalid Radeon panel size");
                 return -1;

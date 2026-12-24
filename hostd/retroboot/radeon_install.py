@@ -50,7 +50,12 @@ def panel_timings(width, height):
     extra = []
     for panel in ((width, height), (height, width)):
         for scale in ("auto", *PIXEL_SCALES):
-            target = scaled_guest_size(*panel, scale) if scale != "auto" else None
+            target = None
+            if scale != "auto":
+                if panel[0] % scale == 0 and panel[1] % scale == 0:
+                    target = panel[0] // scale, panel[1] // scale
+                else:
+                    target = scaled_guest_size(*panel, scale)
             if not target or not modes.panel_size(*target):
                 target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
@@ -120,6 +125,15 @@ def _write_files(fat, windows, extra):
     # mcopy's skip-on-conflict protects an existing registry import. Only
     # the current unregistered staging directory is discarded on failure.
     driver, reg = prepare_files(windows, fat("mtype", DRIVER), fat("mtype", "::/AUTOEXEC.BAT"), extra)
+    if windows == "98":
+        # The game editions normally center the Plus! bitmap on first boot.
+        # That step skips a pending PRE.REG. Include the same setting here
+        # so Windows never tries to stretch the bitmap across a 4K desktop.
+        from .winpc_defaults import BITMAP, CENTER, PLUS98, stretched_wallpaper
+        if stretched_wallpaper(fat("mtype", "::/WINDOWS/WIN.INI")):
+            if hashlib.sha256(fat("mtype", BITMAP)).hexdigest() != PLUS98:
+                raise ValueError("Unexpected Windows desktop bitmap")
+            reg += CENTER
     fat("mcopy", "-Ds", "-", pending, data=reg)
     if fat("mtype", pending) != reg:
         raise ValueError("Could not stage Windows panel settings")

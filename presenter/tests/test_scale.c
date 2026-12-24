@@ -34,7 +34,7 @@ static void test_winpc_targets(void)
         CHECK_EQ(gw, cases[i].gw);
         CHECK_EQ(gh, cases[i].gh);
     }
-    struct rb_radeon_modes panel = {.sizes = {{3840, 2160}, {2160, 3840}, {3440, 1440}, {1920, 1920}}};
+    struct rb_radeon_modes panel = {.sizes = {{3840, 2160}, {2160, 3840}, {3440, 1440}, {1920, 1920}, {1366, 768}}};
     CHECK_EQ(rb_guest_scale_with_panel(3840, 2160, 1, RB_SCALE_WIN9X, &panel), 1);
     CHECK_EQ(rb_guest_scale_with_panel(3840, 2160, 0, RB_SCALE_WIN9X, &panel), 4);
     CHECK_EQ(rb_guest_scale_with_panel(2160, 3840, 1, RB_SCALE_WIN9X, &panel), 1);
@@ -42,6 +42,12 @@ static void test_winpc_targets(void)
     CHECK_EQ(rb_guest_scale_with_panel(1920, 1920, 1, RB_SCALE_WIN9X, &panel), 1);
     CHECK_EQ(rb_guest_scale_with_panel(3200, 1800, 1, RB_SCALE_WIN9X, &panel), 2);
     int x, y;
+    rb_winpc_guest_size(1366, 768, 1, 0, 0, &panel, &x, &y);
+    CHECK(x == 1366 && y == 768);
+    rb_winpc_guest_size(2732, 1536, 2, 0, 0, &panel, &x, &y);
+    CHECK(x == 1366 && y == 768);
+    rb_winpc_guest_size(1366, 768, 1, 0, 0, NULL, &x, &y);
+    CHECK(x == 1360 && y == 768);
     rb_winpc_guest_size(3840, 2160, 1, 0, 0, &panel, &x, &y);
     CHECK(x == 3840 && y == 2160);
     rb_winpc_guest_size(2160, 3840, 1, 0, 0, &panel, &x, &y);
