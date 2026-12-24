@@ -1210,6 +1210,9 @@ are cumulative. Reading them leaves queued work in flight.
 | `ring_ns` | Time handling ring submissions, including command fetch, indirect buffers and waits |
 | `draw_ns` | Worker time issuing vertex uploads and draws, including time blocked inside GL |
 | `land_ns` | Device time copying and merging completed asynchronous reads |
+| `previous_hits` | Reuses of the preceding page after a clean VGA write check |
+| `compare_count`, `compare_ns` | Count and time for fallback byte comparisons or hashes of render targets |
+| `imports`, `import_ns` | Count and time for KVM dirty log synchronization by the 3D device |
 
 Timing counters use elapsed nanoseconds. A ring submission can land a
 completed frame while the worker processes other draws. The times
@@ -1251,6 +1254,22 @@ wraparound, incomplete submissions, two PIO queues and a repeated
 base write. With `--kvm-flips`, an x86 CPU also writes a pixel at the
 right edge of a wide display during a copy. The test checks that the
 write survives completion and the next presentation replaces it.
+
+At 1440 × 2560 the same test alternates full pages and writes the
+last hidden column on the page that just left the display. Check
+that the edit survives a flip and a redraw of the visible page, with
+and without an intervening display refresh. A redraw at the current
+scanout address can recover the wrapped bottom from a previously
+paired portrait allocation with the same dimensions, stride and pixel
+format. A 2560-row target otherwise clips to 512 rows.
+
+When two completed pages are disjoint, the RV100 keeps the previous
+page's dirty range as well as the current one. Check the generation,
+offset and length before trusting either. A VGA snapshot that cannot
+prove a complete range is clean invalidates that range. Texture reads
+that consume overlapping dirty bits also invalidate it. If the check
+fails, compare the bytes and upload the guest's edits when necessary.
+This does not queue an extra frame in the presenter.
 
 For a full RV100 copy from a compact 2048-column back buffer to a
 32-bit display wider than 2048, the emulator can read the back buffer

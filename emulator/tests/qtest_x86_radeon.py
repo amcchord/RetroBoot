@@ -1693,7 +1693,7 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
 
 
 def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=False,
-                   expect_readback=None):
+                   expect_readback=None, hidden=False):
     """Alternate targets, then check display damage and render target reuse."""
     with TemporaryDirectory() as path:
         shot = Path(path) / 'front.ppm'
@@ -1709,6 +1709,17 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
         card = PCRadeon(qemu, support, Path(path), 'rv100',
                         accel='kvm' if kvm else 'tcg', extra=extra,
                         vram_mb=vram_mb)
+
+        def guest_store():
+            assert card.rword(tail) != edit
+            card.qmp.cmd('cont')
+            deadline = time.monotonic() + 5
+            while card.rword(0x6000) != 0xa5a5a5a5:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('KVM store did not complete')
+                time.sleep(.01)
+            card.qmp.cmd('stop')
+            assert card.rword(tail) == edit
 
         def pixel():
             card.qmp.cmd('screendump', filename=str(shot))
@@ -1742,9 +1753,27 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
                 card.reg(0x1c40, target)
                 card.draw_one(i % 3, sync=False)
                 card.reg(0x224, target)
+                if hidden and i >= 42:
+                    # Wait for the flip before drawing into the old page.
+                    # Earlier draws exercise flips still in flight.
+                    # Allow a delayed fence, then verify its actual pixels.
+                    time.sleep(.02)
+                    deadline = time.monotonic() + 4
+                    while pixel() != colors[i % 3] & 0xffffff:
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError('Previous page remained visible')
+                        time.sleep(.002)
+            if hidden:
+                assert kvm
+                current = card.stats()
+                assert current['previous_hits'] > before['previous_hits'], current
+                # The guest edits the hidden page while the other stays visible.
+                guest_store()
+                if refresh:
+                    assert pixel() == colors[2] & 0xffffff
             # Flip back once more before the final synchronization. Check
             # the front, a CPU edit to it and the preceding page in turn.
-            if pitch != width:
+            if pitch != width and not hidden:
                 # A CPU store in the last hidden column must invalidate
                 # the previous comparison and survive the next redraw.
                 card.write(tail, struct.pack('<I', edit))
@@ -1755,30 +1784,22 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
             color = card.rword(address)
             assert color == colors[0], (hex(color), card.stats_raw())
             assert pixel() == colors[0] & 0xffffff
-            if pitch != width:
-                assert card.rword(tail) == edit, 'lost CPU write in row padding'
+            if hidden or pitch != width:
+                assert card.rword(tail) == edit, 'lost CPU write on hidden page'
             if kvm:
-                # A qtest write alone cannot exercise KVM's CPU dirty log.
-                # Edit a pixel outside the next triangle, either side of a
-                # VGA snapshot. The next readback must include both changes.
-                assert card.rword(tail) != edit
-                card.qmp.cmd('cont')
-                deadline = time.monotonic() + 5
-                while card.rword(0x6000) != 0xa5a5a5a5:
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError('KVM store did not complete')
-                    time.sleep(.01)
-                card.qmp.cmd('stop')
-                assert card.rword(tail) == edit
-                if refresh:
-                    assert pixel() == colors[0] & 0xffffff
+                if not hidden:
+                    guest_store()
+                    if refresh:
+                        assert pixel() == colors[0] & 0xffffff
+                # Redraw the visible page. The tall page must keep its
+                # recovered height and the guest edit outside the triangle.
                 card.draw_one(1, sync=False)
                 card.reg(0x224, front)
                 card.rreg(0x0e40)
                 assert card.rword(address) == colors[1]
                 assert pixel() == colors[1] & 0xffffff
                 assert card.rword(tail) == edit, 'lost KVM CPU write'
-                print(f'KVM store survived redraw, intervening refresh={refresh}')
+                print(f'KVM store survived redraw, hidden={hidden}, refresh={refresh}')
             card.write(address, struct.pack('<I', 0xffee1133))
             assert pixel() == 0xee1133
             card.reg(0x224, front + stride)
@@ -1925,6 +1946,8 @@ if __name__ == '__main__':
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh,
                            expect_readback=args.expect_flip_readback)
+            check_pc_flips(args.qemu, args.support, 1440, 2560, kvm=True, refresh=refresh,
+                           expect_readback=args.expect_flip_readback, hidden=True)
     if not args.group or 'card' in args.group:
         for variant in ('rv100', 'r100'):
             exercise(args.qemu, args.support, variant)
