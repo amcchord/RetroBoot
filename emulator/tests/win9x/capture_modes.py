@@ -20,12 +20,14 @@ MODES = ("1920x1080", "1600x900", "1280x720", "960x540",
 
 
 def acknowledged(log, mode):
-    # Only consider the trace written after this request. In particular, the
-    # acknowledgment of the initial boot size is not a resize acknowledgment.
-    request = re.search(rf"host-resize-request {re.escape(mode)} -> serial=(\d+)", log)
-    if not request:
+    # A display reconnect can reissue the same size before Windows
+    # acknowledges it. Only the most recent request is still current.
+    request = None
+    for match in re.finditer(r"host-resize-request (\d+x\d+) -> serial=(\d+)", log):
+        request = match
+    if not request or request[1] != mode:
         return False
-    serial = request[1]
+    serial = request[2]
     return f"guest ack_serial={serial} (serial={serial})" in log[request.end():]
 
 

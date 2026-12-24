@@ -755,6 +755,16 @@ class ModeTests(unittest.TestCase):
         self.assertTrue(capture_modes.acknowledged(request + ack, "1920x1080"))
         self.assertFalse(capture_modes.acknowledged(request + ack, "800x600"))
 
+    def test_reissued_mode_uses_only_the_current_serial(self):
+        first = "host-resize-request 960x540 -> serial=2\n"
+        retry = "host-resize-request 960x540 -> serial=3\n"
+        old = "guest ack_serial=2 (serial=2)\n"
+        current = "guest ack_serial=3 (serial=3)\n"
+        self.assertTrue(capture_modes.acknowledged(first + retry + current, "960x540"))
+        for trace in (first + old + retry, first + retry + old, first + current + retry,
+                      first + old + retry.replace("960x540", "1024x768")):
+            self.assertFalse(capture_modes.acknowledged(trace, "960x540"))
+
     @patch("capture_modes.time.sleep")
     def test_acknowledged_fallback_black_and_reverted_modes_fail(self, sleep):
         with TemporaryDirectory() as tmp:
