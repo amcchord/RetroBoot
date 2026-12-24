@@ -1428,31 +1428,42 @@ if __name__ == '__main__':
                         help='also check real CPU writes during packed flips on a KVM host')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')
+    parser.add_argument('--group', action='append',
+                        choices=('modes', 'portrait', 'slots', 'wide', 'flips', 'card'),
+                        help='run selected device checks only, repeat to combine (default: all)')
     args = parser.parse_args()
-    check_pll(args.qemu, args.support)
-    check_portrait_scanline(args.qemu, args.support)
-    for height in (2160, 2560):
-        check_portrait_pages(args.qemu, args.support, height)
-    check_tall_game_clip(args.qemu, args.support)
-    check_tall_depth(args.qemu, args.support)
-    check_double_scan(args.qemu, args.support)
-    check_frame_slots(args.qemu, args.support)
-    check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
-    for width in (2160, 2256, 2560):
-        check_wide_pages(args.qemu, args.support, width)
-    for width in (2160, 2304, 2560):
-        check_wide_target(args.qemu, args.support, width)
-    check_wide_target(args.qemu, args.support, 2160, unused_rows=2,
-                      expect_readback=args.expect_wide_readback)
-    check_wide_target(args.qemu, args.support, 2560, unused_rows=7,
-                      expect_readback=args.expect_wide_readback)
-    check_pc_flips(args.qemu, args.support)
-    check_pc_flips(args.qemu, args.support, 1600, 1200)
+    if args.expect_wide_readback and args.group and 'wide' not in args.group and not args.kvm_flips:
+        parser.error('--expect-wide-readback requires wide checks or --kvm-flips')
+    if not args.group or 'modes' in args.group:
+        check_pll(args.qemu, args.support)
+        check_double_scan(args.qemu, args.support)
+    if not args.group or 'portrait' in args.group:
+        check_portrait_scanline(args.qemu, args.support)
+        for height in (2160, 2560):
+            check_portrait_pages(args.qemu, args.support, height)
+        check_tall_game_clip(args.qemu, args.support)
+        check_tall_depth(args.qemu, args.support)
+    if not args.group or 'slots' in args.group:
+        check_frame_slots(args.qemu, args.support)
+        check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
+    if not args.group or 'wide' in args.group:
+        for width in (2160, 2256, 2560):
+            check_wide_pages(args.qemu, args.support, width)
+        for width in (2160, 2304, 2560):
+            check_wide_target(args.qemu, args.support, width)
+        check_wide_target(args.qemu, args.support, 2160, unused_rows=2,
+                          expect_readback=args.expect_wide_readback)
+        check_wide_target(args.qemu, args.support, 2560, unused_rows=7,
+                          expect_readback=args.expect_wide_readback)
+    if not args.group or 'flips' in args.group:
+        check_pc_flips(args.qemu, args.support)
+        check_pc_flips(args.qemu, args.support, 1600, 1200)
     if args.kvm_flips:
         for width, unused in ((2560, 0), (2560, 2), (2160, 2), (2160, 0)):
             check_wide_target(args.qemu, args.support, width, kvm=True, unused_rows=unused,
                               expect_readback=args.expect_wide_readback)
         for refresh in (False, True):
             check_pc_flips(args.qemu, args.support, 1600, 1200, kvm=True, refresh=refresh)
-    for variant in ('rv100', 'r100'):
-        exercise(args.qemu, args.support, variant)
+    if not args.group or 'card' in args.group:
+        for variant in ('rv100', 'r100'):
+            exercise(args.qemu, args.support, variant)

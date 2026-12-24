@@ -365,6 +365,15 @@ qemu=$w/out/qemu-system-i386
 python3 emulator/tests/qtest_x86_radeon.py --qemu "$qemu" --support "$SUPPORT"
 ```
 
+For development, build the related changes together. Select the device
+checks that exercise them before starting another Windows guest. For
+example, append `--group portrait --group wide` to the last command
+when changing the viewport. Other groups are `modes` for clocks and
+double scan, `slots` for display delivery, `flips` for page flips and
+`card` for VGA, command queues, GART and drawing on both card models.
+Omitting `--group` runs all device groups. The optional `--kvm-flips`
+always adds the CPU write checks. None of these checks boots Windows.
+
 Use a stopped **disposable copy** of a Deluxe disk with DirectX 7 or later.
 Set `DISK` to that copy and `PRIVATE` to a private working directory.
 The FAT offset and Startup folder below are specific to these copies.

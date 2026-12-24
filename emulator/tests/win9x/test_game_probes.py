@@ -15,6 +15,7 @@ import capture_modes
 import capture_low
 import capture_vga
 import check_boards
+import check_quake3_turn
 import game_clock
 import quake3_compare
 import quake3_joins
@@ -48,6 +49,39 @@ class GameClockTests(unittest.TestCase):
                        self.events[:2] + [dict(self.events[-1], us=1000001)]):
             with self.assertRaises(ValueError):
                 list(game_clock.intervals(rows, events))
+
+
+class Quake3TurnTests(unittest.TestCase):
+    def setUp(self):
+        self.size = (144, 256)
+        self.before = Image.new("RGB", self.size, "black")
+        self.before.paste("white", (0, 0, 72, 128))
+        self.before.paste("blue", (72, 128, 144, 256))
+        self.after = self.before.point(lambda c: 255 - c)
+
+    def check(self):
+        return check_quake3_turn.suspect_bands(self.before, self.after, self.size)
+
+    def test_turn_and_resize(self):
+        self.assertEqual(self.check(), [])
+        self.after = self.after.crop((0, 0, 144, 240))
+        with self.assertRaises(ValueError):
+            self.check()
+
+    def test_blank_page_even_with_large_changes(self):
+        self.after.paste("gray", (0, 64, 144, 256))
+        self.assertEqual(self.check(), [("solid color", "rows", 64, 255)])
+
+    def test_stale_scene_with_small_overlay(self):
+        box = (0, 128, 144, 256)
+        self.after.paste(self.before.crop(box), box)
+        self.after.paste("red", (10, 200, 20, 220))
+        self.assertEqual(self.check(), [("little change", "rows", 128, 255)])
+
+    def test_right_edge_including_short_band(self):
+        box = (64, 0, 144, 256)
+        self.after.paste(self.before.crop(box), box)
+        self.assertEqual(self.check(), [("little change", "columns", 64, 143)])
 
 
 class Quake3CompareTests(unittest.TestCase):

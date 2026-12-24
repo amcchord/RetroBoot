@@ -744,6 +744,21 @@ For portrait sizes, verify the right edge of each menu item and compare
 the scene above and behind the status bar during a turn. The 1440 × 2560
 demo showed a cropped menu and stale scenery on Windows 98 SE. See
 [fullscreen game clipping](windows-radeon.md#fullscreen-game-clipping).
+
+Compare two saved fullscreen captures from before and after a large
+turn in a textured area, outside the performance measurement interval.
+
+```sh
+python3 emulator/tests/win9x/check_quake3_turn.py 1440x2560 "$before" "$after"
+```
+
+The checker flags 64-pixel strips that have one color in either image
+or fewer than one in eight pixels changing by at least four values in
+any RGB channel. It exits with status 1 for a size mismatch or a strip
+requiring review. A blank alternating page can change every pixel.
+A fixed overlay can cause a warning even on a working card. Inspect
+the reported areas and the menu. This check cannot measure FPS.
+
 For a different panel, see the [builder options](../../apps/windows/radeon/README.md).
 
 For a fixed-size shortcut with the original OpenGL library, use
