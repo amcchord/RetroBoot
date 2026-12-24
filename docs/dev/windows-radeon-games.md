@@ -698,6 +698,37 @@ local player's deaths during the whole match in server minutes and
 seconds. It includes time outside the measured interval. Keep all
 frames even if the player dies or the camera stops.
 
+For a separate respawn check on a temporary disk, add `--respawn` to
+`--prepare-local` and to the command above. Use the same custom size for
+both. Finish the ordinary minute first. Keep logging display samples.
+The extra bindings make F9 request an in-game death and F10 report
+the current view. They apply only to the test configuration.
+
+Record `life_start` with the map, size and graphics counters. Hold right and
+forward for ten seconds. At two seconds mark `fall` and tap F9 for 90 ms.
+At four seconds mark `return` and press fire for 250 ms. At 4.5 seconds
+jump for 150 ms. Mark `alive` at 5.5 seconds and tap F10 for 90 ms.
+Hold fire from 5.8 to 9.5 seconds, then tap F10 for 90 ms. Release
+forward and right at ten seconds, record `life_end` with the map, then
+record `life_counts` with the final counters. Save each key transition
+on the same monotonic clock as the preceding minute.
+
+The verifier checks the server's local death time against the last bot
+join, both view samples after the respawn input, the key timings and
+both graphics counters. Use the
+reported event times to measure the whole interval, the death view
+and the movement following it separately. Keep repeated samples and
+missed refreshes in the totals.
+
+On a ThinkPad X1 with the development renderer in `08a0083`, Windows
+98 SE ran q3dm7 at 2560 × 1600 on a 1920 × 1080 panel at 60.049 Hz.
+The normal minute had 3,592 changed display samples in 59.834 seconds
+with one skipped refresh at 47.425 seconds. The longest gap was 33.308 ms.
+The following 10.007 seconds including death and respawn had 601 changed
+samples, zero skips and a longest gap of 16.667 ms. These numbers describe
+one run on AC power with a temporary 900 MHz GPU minimum. Sample changes
+measure visible motion at the display flips. They do not measure input lag.
+
 To isolate Windows timing, run the [clock probe](#windows-clock-check)
 in a separate replay of the same workload.
 

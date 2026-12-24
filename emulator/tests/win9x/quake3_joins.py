@@ -51,7 +51,7 @@ def fullscreen(mode):
     return mode, *QUAKE3_MODES[mode]
 
 
-def local_fixtures(mode, *, on_demand=False):
+def local_fixtures(mode, *, on_demand=False, respawn=False):
     """For a fresh disposable installation with the Local Play shortcut."""
     r_mode, width, height = fullscreen(mode)
     settings = [f"seta r_mode {r_mode}", "seta model sarge/krusade", "seta s_volume 0.5",
@@ -67,6 +67,8 @@ def local_fixtures(mode, *, on_demand=False):
                 "echo RB_BOTS", "viewpos", 'bind F5 "echo RB_TURN;viewpos"']
     for i, bot in enumerate(("Stripe", "Visor", "Daemia"), 1):
         commands.append(f'bind F{5+i} "echo RB_ARRIVE{i};addbot {bot} 3"')
+    if respawn:
+        commands.extend(['bind F9 "echo RB_FALL;viewpos;kill"', 'bind F10 "echo RB_ALIVE;viewpos"'])
     scripts = {"q3config.cfg": settings, "rbtest.cfg": commands}
     if on_demand:
         # Retain the same setup waits and map rearming in the control.
@@ -256,6 +258,72 @@ def match_deaths(server):
     return deaths
 
 
+def verify_respawn(log, server, phases):
+    """Check a separate ten-second interval after a verified Local Play minute."""
+    markers = ("start", "end", "life_start", "fall", "return", "alive", "life_end", "life_counts")
+    found = [row for row in phases if row["phase"] in markers]
+    if [row["phase"] for row in found] != list(markers):
+        raise ValueError("Expected one respawn interval after normal play")
+    minute, end, start, fall, attack, alive, stop, finish = found
+    a, b = start["us"], stop["us"]
+    if (a <= end["us"] or end["mode"] != start["mode"] or stop["mode"] != end["mode"]
+            or start.get("size") != minute["size"] or not 0 <= finish["us"] - b <= 100_000):
+        raise ValueError("Respawn must follow the same match with immediate final counters")
+    for row, ms in ((fall, 2000), (attack, 4000), (alive, 5500), (stop, 10000)):
+        if abs(row["us"] - a - ms * 1000) > 100_000:
+            raise ValueError("Unexpected respawn timing")
+    # Hold forward and turn. F9 requests the in-game death. Attack after
+    # two seconds, jump and sample the new position with F10 twice.
+    expected = [(0, 106, 1), (0, 17, 1), (2000, 67, 1), (2090, 67, 0),
+                (4000, 29, 1), (4250, 29, 0), (4500, 57, 1), (4650, 57, 0),
+                (5500, 68, 1), (5590, 68, 0), (5800, 29, 1), (9500, 29, 0),
+                (9500, 68, 1), (9590, 68, 0), (10000, 17, 0), (10000, 106, 0)]
+    keys = [row for row in phases if row["phase"] == "key" and a <= row["us"] <= b]
+    if len(keys) != len(expected):
+        raise ValueError("Incomplete or extra respawn inputs")
+    for row, (ms, key, down) in zip(keys, expected):
+        if ((row["key"], row["down"]) != (key, down)
+                or abs(row["us"] - a - ms * 1000) > 100_000):
+            raise ValueError("Unexpected respawn key or timing")
+    deaths = re.findall(r"^ *(\d+:[0-5]\d) +Kill: 0 0 \d+: .*by MOD_SUICIDE\s*$", server, re.M)
+    if len(deaths) != 1 or deaths[0] not in match_deaths(server):
+        raise ValueError("Expected one server-confirmed local death from F9")
+    # The server clock has whole-second resolution. Anchor the death to
+    # the last join so an earlier death cannot satisfy this interval.
+    last_join = re.findall(r"^ *(\d+):([0-5]\d) +ClientBegin: 3\s*$", server, re.M)
+    f8 = [row["us"] for row in phases if row["phase"] == "key" and row["key"] == 66
+          and row["down"] and minute["us"] <= row["us"] <= end["us"]]
+    if len(f8) != 1 or len(last_join) != 1:
+        raise ValueError("Expected one F8 and the third bot's arrival")
+    m, s = map(int, deaths[0].split(":"))
+    jm, js = map(int, last_join[0])
+    if abs((m - jm) * 60 + s - js - (keys[2]["us"] - f8[0]) / 1e6) > 2:
+        raise ValueError("Death time does not match the interval from F8 to F9")
+    lines = [line.strip() for line in log.splitlines()]
+    marks = [i for i, line in enumerate(lines) if line in ("RB_FALL", "RB_ALIVE")]
+    if [lines[i] for i in marks] != ["RB_FALL", "RB_ALIVE", "RB_ALIVE"]:
+        raise ValueError("Missing game acknowledgments for the respawn keys")
+    poses = []
+    for i, j in zip(marks, marks[1:] + [len(lines)]):
+        samples = [line for line in lines[i + 1:j]
+                   if re.fullmatch(r"\(-?\d+ -?\d+ -?\d+\) : -?\d+", line)]
+        if len(samples) != 1:
+            raise ValueError("Expected one view position per respawn key")
+        poses.append(samples[0])
+    if poses[0].split(" : ")[0] == poses[1].split(" : ")[0] or poses[1] == poses[2]:
+        raise ValueError("Missing change of position and subsequent movement")
+    for marker in (start, finish):
+        counts = marker.get("counts")
+        if (not isinstance(counts, list) or len(counts) != 2
+                or not all(type(v) is int and v >= 0 for v in counts)):
+            raise ValueError("Expected both graphics counters for respawn")
+    updates = finish["counts"][1] - start["counts"][1]
+    if updates <= 0 or start["counts"][0] != finish["counts"][0]:
+        raise ValueError("Expected only Radeon to advance during respawn")
+    return dict(start_us=a, fall_us=fall["us"], attack_us=attack["us"], alive_us=alive["us"],
+                end_us=b, death=deaths[0], updates=updates, views=poses)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
@@ -278,7 +346,11 @@ if __name__ == "__main__":
                       help="fullscreen preset for local fixtures and log checks (default 6)")
     mode.add_argument("--custom-size", metavar="WIDTHxHEIGHT", dest="r_mode",
                       help="request a custom fullscreen mode for Local Play")
+    parser.add_argument("--respawn", action="store_true",
+                        help="Include F9 and F10 for a separate death and respawn check after the minute")
     args = parser.parse_args()
+    if args.respawn and not (args.prepare_local or args.check_minute):
+        parser.error("--respawn requires --prepare-local or --check-minute")
     if args.check_minute and not (args.single_map and args.play_events):
         parser.error("--check-minute requires --single-map and --play-events")
     if args.play_events and not args.check_local:
@@ -298,7 +370,8 @@ if __name__ == "__main__":
             parser.error(str(error))
     if args.prepare or args.prepare_local:
         folder = args.prepare or args.prepare_local
-        files = fixtures() if args.prepare else local_fixtures(args.r_mode, on_demand=args.on_demand)
+        files = fixtures() if args.prepare else local_fixtures(
+            args.r_mode, on_demand=args.on_demand, respawn=args.respawn)
         folder.mkdir(mode=0o700)
         for name, data in files.items():
             (folder / name).write_bytes(data)
@@ -317,6 +390,8 @@ if __name__ == "__main__":
                 result = verify_minute("radeon", phases, args.single_map, fullscreen(args.r_mode)[1:],
                                        late_joins=True)
                 result["match_local_deaths"] = match_deaths(server)
+                if args.respawn:
+                    result["respawn"] = verify_respawn(console, server, phases)
                 print(json.dumps(result))
     else:
         for path, mode in zip(args.check, ("6a", "6b")):

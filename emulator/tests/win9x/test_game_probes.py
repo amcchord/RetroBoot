@@ -237,6 +237,43 @@ class Quake3JoinTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare(["q3dm7"], server.replace("1:22", bad), events)
 
+    def test_respawn(self):
+        base = quake3_joins.local_fixtures("2560x1600")["rbtest.cfg"]
+        commands = quake3_joins.local_fixtures("2560x1600", respawn=True)["rbtest.cfg"]
+        self.assertTrue(commands.startswith(base))
+        self.assertNotIn(b"bind F9", base)
+        self.assertIn(b'bind F9 "echo RB_FALL;viewpos;kill"', commands)
+        self.assertIn(b'bind F10 "echo RB_ALIVE;viewpos"', commands)
+        log = ("RB_FALL \n(0 0 0) : 5\nRB_ALIVE\n(10 1 1) : -90\n"
+               "RB_ALIVE\n(15 1 1) : 100\n")
+        server = ("0:00 InitGame: test\n 0:56 ClientBegin: 3\n"
+                  " 1:15 Kill: 0 0 20: p killed p by MOD_SUICIDE\n")
+        markers = [("start", -61000), ("end", -1000), ("life_start", 0), ("fall", 2000), ("return", 4000),
+                   ("alive", 5500), ("life_end", 10000), ("life_counts", 10003)]
+        events = [dict(phase=name, us=61000000 + ms * 1000, mode="q3dm7", size=[2560, 1600],
+                       counts=[0, 800 if name == "life_counts" else 100]) for name, ms in markers]
+        keys = [(-17000, 66), (0, 106), (0, 17), (2000, 67), (2090, -67), (4000, 29), (4250, -29),
+                (4500, 57), (4650, -57), (5500, 68), (5590, -68), (5800, 29), (9500, -29),
+                (9500, 68), (9590, -68), (10000, -17), (10000, -106)]
+        for ms, code in keys:
+            events.append(dict(phase="key", us=61000000 + ms * 1000, key=abs(code), down=int(code > 0)))
+        events.sort(key=lambda row: row["us"])
+        check = quake3_joins.verify_respawn
+        self.assertEqual(check(log, server, events)["updates"], 700)
+        for bad in (log.replace("RB_FALL", ""), log.replace("10 1 1", "0 0 0"),
+                    log.replace("15 1 1) : 100", "10 1 1) : -90")):
+            with self.assertRaises(ValueError):
+                check(bad, server, events)
+        for bad in (server.replace("0 0 20", "0 2 20"), server.replace("1:15", "0:45")):
+            with self.assertRaises(ValueError):
+                check(log, bad, events)
+        for bad in ([r for r in events if r.get("key") != 67],
+                    [dict(r, size=[640, 480]) if r["phase"] == "life_start" else r for r in events],
+                    [dict(r, counts=[1, 800]) if r["phase"] == "life_counts" else r for r in events],
+                    [dict(r, us=r["us"] + 120000) if r["phase"] == "fall" else r for r in events]):
+            with self.assertRaises(ValueError):
+                check(log, server, bad)
+
     def test_local_join_scripts(self):
         files = quake3_joins.local_fixtures(10)
         self.assertEqual(set(files), {"q3config.cfg", "rbtest.cfg"})
