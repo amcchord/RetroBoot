@@ -1753,6 +1753,15 @@ Use a disposable machine on a single display. Enable `RB_PRESENT_TRACE=1`
 and `RB_PRESENT_TRACE_GRID=compare` on the presenter. Keep its standard error
 log private. The extra reads stop if a sample costs more than 1 ms.
 
+To exclude loading from the pixel observer, set
+`RB_PRESENT_TRACE_GRID_ARM` to an absent file in the private run
+directory. Create the file after loading. Allow several changing
+frames before the first timed input to initialize the source comparison.
+Without this option the grid starts immediately. Display submissions
+and flips are recorded throughout. Removing the file after sampling
+starts has no effect. A comparison above 1 ms still disables sampling
+for the rest of the process. Reject intervals with missing samples.
+
 The presenter compares the outgoing and pending display buffers before
 the flip callback can release the old buffer. It records the first unequal
 RGB pair or checks all 512 positions to establish a repeated grid. It

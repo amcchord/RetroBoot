@@ -309,7 +309,7 @@ struct presenter {
     uint64_t trace_last_input;
     double trace_last_gx, trace_last_gy;
     bool trace_pointer_seen;
-    bool trace_hash_disabled;
+    bool trace_hash_disabled, trace_grid_armed;
     uint64_t trace_scale_us; /* guest rendering since the last successful main flush */
     struct rb_source_grid trace_source;
     struct rb_motion_grid trace_motion;
@@ -1514,6 +1514,14 @@ static void trace_submitted_buffer(struct presenter *p)
     const char *grid = getenv("RB_PRESENT_TRACE_GRID");
     if ((!grid && !getenv("RB_PRESENT_TRACE_HASH")) || p->trace_hash_disabled)
         return;
+    if (grid && !p->trace_grid_armed) {
+        /* Lab runs can wait through map loading. Arm once per process,
+         * before the timed interval. Never restart an over-budget grid. */
+        const char *path = getenv("RB_PRESENT_TRACE_GRID_ARM");
+        if (path && access(path, F_OK))
+            return;
+        p->trace_grid_armed = true;
+    }
     struct rb_output *o = &p->out;
     int index = o->pending >= 0 ? o->pending : o->front;
     if (index < 0 || index >= o->nfb || o->w <= 128 || o->h <= 128)
