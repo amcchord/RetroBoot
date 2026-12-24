@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the RetroBoot x86 (linux-x86-r8) emulator package for Linux x86_64 or arm64.
+# Build the RetroBoot x86 (linux-x86-r9) emulator package for Linux x86_64 or arm64.
 set -euo pipefail
 PORT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LOCK="$PORT_ROOT/emulator/manifests/x86.lock.json"
 PORT_WORK="${PORT_WORK:-$PORT_ROOT/build/linux-x86}"
-PORT_PACKAGE="${PORT_PACKAGE:-$PORT_ROOT/output/linux-x86-r8}"
+PORT_PACKAGE="${PORT_PACKAGE:-$PORT_ROOT/output/linux-x86-r9}"
 PORT_OPT_CFLAGS="${PORT_OPT_CFLAGS:--O2}"
 PORT_ARCH="${PORT_ARCH:-x86_64}"
 
@@ -75,20 +75,19 @@ assert not warnings, warnings[:10]
 PY
 
 rm -rf "$PORT_PACKAGE"
-mkdir -p "$PORT_PACKAGE/bin" "$PORT_PACKAGE/share/qemu"
-cp "$PORT_BUILD/qemu-system-i386" "$PORT_PACKAGE/bin/"
+install -d -m 0755 "$PORT_PACKAGE" "$PORT_PACKAGE/bin" "$PORT_PACKAGE/share" "$PORT_PACKAGE/share/qemu"
+install -m 0755 "$PORT_BUILD/qemu-system-i386" "$PORT_PACKAGE/bin/"
 if [ "$PORT_ARCH" = x86_64 ]; then
   strip --strip-unneeded "$PORT_PACKAGE/bin/qemu-system-i386"
 else
   aarch64-linux-gnu-strip --strip-unneeded "$PORT_PACKAGE/bin/qemu-system-i386"
 fi
 
-cp -a "$PORT_SOURCE/pc-bios/keymaps" "$PORT_PACKAGE/share/qemu/keymaps"
-cp "$PORT_SOURCE/pc-bios/vgabios-stdvga.bin" "$PORT_PACKAGE/share/qemu/vgabios-stdvga.bin"
-cp "$PORT_SOURCE/pc-bios/vgabios-cirrus.bin" "$PORT_PACKAGE/share/qemu/vgabios-cirrus.bin"
-cp "$PORT_SOURCE/pc-bios/kvmvapic.bin" "$PORT_PACKAGE/share/qemu/kvmvapic.bin"
-cp "$PORT_SOURCE/pc-bios/efi-pcnet.rom" "$PORT_PACKAGE/share/qemu/efi-pcnet.rom"
-cp "$PORT_SOURCE/pc-bios/efi-e1000.rom" "$PORT_PACKAGE/share/qemu/efi-e1000.rom"
+# The checkout can be private (0600). QEMU loads these as rbguest.
+install -d -m 0755 "$PORT_PACKAGE/share/qemu/keymaps"
+install -m 0644 "$PORT_SOURCE"/pc-bios/keymaps/* "$PORT_PACKAGE/share/qemu/keymaps/"
+install -m 0644 "$PORT_SOURCE"/pc-bios/{vgabios-stdvga.bin,vgabios-cirrus.bin,kvmvapic.bin,efi-pcnet.rom,efi-e1000.rom} \
+  "$PORT_PACKAGE/share/qemu/"
 
 PORT_FIRMWARE="${PORT_FIRMWARE:-source}"
 export PORT_FIRMWARE
@@ -99,10 +98,11 @@ case "$PORT_FIRMWARE" in
   copy)
     : "${PORT_FIRMWARE_FROM:?PORT_FIRMWARE=copy needs PORT_FIRMWARE_FROM (an x86 package built with PORT_FIRMWARE=source)}"
     export PORT_FIRMWARE_FROM
-    cp "$PORT_FIRMWARE_FROM/share/qemu/bios-256k.bin" "$PORT_PACKAGE/share/qemu/bios-256k.bin"
-    cp "$PORT_FIRMWARE_FROM/share/qemu/acpi-rb-battery.aml" "$PORT_PACKAGE/share/qemu/acpi-rb-battery.aml" ;;
+    install -m 0644 "$PORT_FIRMWARE_FROM/share/qemu/bios-256k.bin" "$PORT_PACKAGE/share/qemu/bios-256k.bin"
+    install -m 0644 "$PORT_FIRMWARE_FROM/share/qemu/acpi-rb-battery.aml" "$PORT_PACKAGE/share/qemu/acpi-rb-battery.aml" ;;
   *) echo "PORT_FIRMWARE must be source or copy" >&2; exit 1 ;;
 esac
+chmod 0644 "$PORT_PACKAGE"/share/qemu/{bios-256k.bin,acpi-rb-battery.aml}
 
 python3 - "$LOCK" "$PORT_PACKAGE" <<'PY'
 import hashlib, json, sys

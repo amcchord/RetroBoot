@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the RetroBoot x86 (linux-x86-r8) package contract without proprietary media."""
+"""Verify the RetroBoot x86 (linux-x86-r9) package contract without proprietary media."""
 import array
 import fcntl
 import hashlib
@@ -386,6 +386,7 @@ def main() -> None:
     for rel, spec in LOCK['firmware'].items():
         fw = share / rel
         assert fw.is_file(), f'missing {fw}'
+        assert fw.stat().st_mode & 0o004, f'firmware not readable by rbguest: {fw}'
         if 'sha256' in spec:
             assert hashlib.sha256(fw.read_bytes()).hexdigest() == spec['sha256'], rel
         if 'bytes' in spec:

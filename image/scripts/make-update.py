@@ -83,9 +83,31 @@ def machine_archive(path):
     return False
 
 
+X86_FIRMWARE = ("bios-256k.bin", "acpi-rb-battery.aml", "vgabios-stdvga.bin",
+                "vgabios-cirrus.bin", "kvmvapic.bin", "efi-pcnet.rom", "efi-e1000.rom")
+
+
+def audit_x86(root):
+    """Check access bits even when the image builder runs as root."""
+    pkg = "usr/lib/retroboot/qemu-x86"
+    if not os.path.isdir(os.path.join(root, pkg)):
+        return []
+    problems = []
+    for rel in ("", "bin", "share", "share/qemu"):
+        directory = os.path.join(root, pkg, rel)
+        if not os.path.isdir(directory) or not os.stat(directory).st_mode & 0o001:
+            problems.append(f"{pkg}/{rel} is missing or not searchable by rbguest")
+    for rel in ("bin/qemu-system-i386", *("share/qemu/" + name for name in X86_FIRMWARE)):
+        path = os.path.join(root, pkg, rel)
+        needed = 0o001 if rel.startswith("bin/") else 0o004
+        if not os.path.isfile(path) or os.path.islink(path) or not os.stat(path).st_mode & needed:
+            problems.append(f"{pkg}/{rel} is missing or inaccessible to rbguest")
+    return problems
+
+
 def audit(root):
     """Refuse a root that carries guest data, private keys or credentials."""
-    problems = []
+    problems = audit_x86(root)
     for d in FORBIDDEN_DIRS:
         p = os.path.join(root, d)
         if os.path.isdir(p) and os.listdir(p):

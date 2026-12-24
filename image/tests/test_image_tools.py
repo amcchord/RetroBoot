@@ -1022,16 +1022,39 @@ class UpdateRomPolicyTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             mu.audit(str(root))
         (root / 'var/lib/retroboot/roms/x.rom').unlink()
-        x86_share = root / 'usr/lib/retroboot/qemu-x86/share/qemu'
-        x86_share.mkdir(parents=True)
-        (x86_share / 'efi-pcnet.rom').write_bytes(b'ipxe pcnet')
-        (x86_share / 'efi-e1000.rom').write_bytes(b'ipxe e1000')
-        (x86_share / 'bios-256k.bin').write_bytes(b'seabios')
-        (x86_share / 'acpi-rb-battery.aml').write_bytes(b'aml')
-        mu.audit(str(root))
-        (x86_share / 'bad.rom').write_bytes(b'bad')
-        with self.assertRaises(SystemExit):
+
+    def test_x86_guest_access(self):
+        mu = load(IMAGE / 'scripts/make-update.py', 'make_update_x86')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            pkg = root / 'usr/lib/retroboot/qemu-x86'
+            share = pkg / 'share/qemu'
+            for d in (pkg, pkg / 'bin', pkg / 'share', share):
+                d.mkdir(parents=True)
+                d.chmod(0o755)
+            binary = pkg / 'bin/qemu-system-i386'
+            binary.touch()
+            binary.chmod(0o755)
+            for name in mu.X86_FIRMWARE:
+                (share / name).write_bytes(b'fixture')
+                (share / name).chmod(0o644)
             mu.audit(str(root))
+            for path in [binary, share, *(share / name for name in mu.X86_FIRMWARE)]:
+                with self.subTest(path=path):
+                    mode = path.stat().st_mode & 0o777
+                    path.chmod(0o700 if path.is_dir() else 0o600)
+                    with self.assertRaisesRegex(SystemExit, 'rbguest'):
+                        mu.audit(str(root))
+                    path.chmod(mode)
+            (share / 'efi-pcnet.rom').unlink()
+            with self.assertRaisesRegex(SystemExit, 'efi-pcnet'):
+                mu.audit(str(root))
+            (share / 'efi-pcnet.rom').touch()
+            (share / 'efi-pcnet.rom').chmod(0o644)
+            mu.audit(str(root))
+            (share / 'bad.rom').write_bytes(b'bad')
+            with self.assertRaisesRegex(SystemExit, 'bad.rom'):
+                mu.audit(str(root))
 
 
 class QuadraMachineJsonTest(unittest.TestCase):
