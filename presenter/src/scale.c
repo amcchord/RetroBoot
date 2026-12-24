@@ -571,7 +571,7 @@ RB_SCALE_AVX2 static void vline8(uint32_t *out, const uint32_t *top, const uint3
 }
 #endif
 
-struct tap_group;
+struct tap_plan;
 
 #ifdef RB_SCALE_AVX2
 struct tap_group {
@@ -583,18 +583,37 @@ struct tap_group {
     uint32_t mask[8];
 };
 
+struct tap_plan {
+    int period, step;
+    struct tap_group groups[];
+};
+
 /* At up to 2:1 reduction, four consecutive pairs of horizontal taps
  * fit into eight source pixels. Prepare a shuffle once for all rows. */
-static struct tap_group *prepare_taps(const rb_layout *l, rb_rect r)
+static struct tap_plan *prepare_taps(const rb_layout *l, rb_rect r)
 {
     if (l->src_w <= l->dst.w || l->src_w > 2L * l->dst.w ||
         r.w < 8 || r.h < 32 || l->k != 1)
         return NULL;
-    struct tap_group *groups = malloc(sizeof(*groups) * (r.w / 8));
-    if (!groups)
+    int n = r.w / 8;
+    struct tap_plan *plan = malloc(sizeof(*plan) + sizeof(plan->groups[0]) * n);
+    if (!plan)
         return NULL;
-    for (int i = 0; i < r.w / 8; i++) {
-        struct tap_group *g = groups + i;
+    /* In build_axis, a whole source-pixel advance leaves the same
+     * fractional taps. Look for a short cycle that fits at least twice
+     * before the last group. At 2560 to 1728 this is 27 groups of eight
+     * outputs per 320 inputs, even with a clipped left edge. */
+    plan->period = plan->step = 0;
+    for (int k = 1; k <= 64 && 2 * k < n; k++) {
+        long span = 8L * k * l->src_w;
+        if (span % l->dst.w == 0) {
+            plan->period = k;
+            plan->step = span / l->dst.w;
+            break;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        struct tap_group *g = plan->groups + i;
         for (int j = 0; j < 2; j++) {
             struct tap_quad *q = &g->quad[j];
             int x = r.x - l->dst.x + 8 * i + 4 * j;
@@ -602,7 +621,7 @@ static struct tap_group *prepare_taps(const rb_layout *l, rb_rect r)
             if (q->base > l->src_w - 8)
                 q->base = l->src_w - 8;
             if (l->x1[x + 3] - q->base >= 8) {
-                free(groups);
+                free(plan);
                 return NULL;
             }
             for (int k = 0; k < 4; k++) {
@@ -620,7 +639,7 @@ static struct tap_group *prepare_taps(const rb_layout *l, rb_rect r)
             }
         }
     }
-    return groups;
+    return plan;
 }
 
 RB_SCALE_AVX2 static inline __m256i quad_pixels(const struct tap_quad *q, const uint32_t *row)
@@ -651,18 +670,22 @@ RB_SCALE_AVX2 static inline void reduce_eight(uint32_t *out, const uint32_t *row
 }
 
 RB_SCALE_AVX2 static void reduce_row(const rb_layout *l, uint32_t *restrict out,
-                                     const uint32_t *row, rb_rect r, const struct tap_group *groups)
+                                     const uint32_t *row, rb_rect r, const struct tap_plan *plan)
 {
     int i = 0;
-    /* At an integral step per eight outputs, build_axis repeats the
-     * same fractional positions even when damage starts mid-period.
-     * Reuse the first shuffle and weights. Leave the last full group
-     * to its own taps because its loads may be clamped to the edge. */
-    if ((8L * l->src_w) % l->dst.w == 0) {
-        int step = (8L * l->src_w) / l->dst.w;
-        const uint32_t *p = row;
-        for (; i + 16 <= r.w; i += 8, p += step)
+    /* Keep the final group separate. Its source loads can be clamped
+     * at the right edge. Keep the single-group loop free of inner branches. */
+    const struct tap_group *groups = plan->groups;
+    const uint32_t *p = row;
+    int period = plan->period;
+    if (period == 1) {
+        for (; i + 16 <= r.w; i += 8, p += plan->step)
             reduce_eight(out + i, p, groups);
+    } else if (period) {
+        for (; i + 8 * period + 8 <= r.w; p += plan->step) {
+            for (int j = 0; j < period; j++, i += 8)
+                reduce_eight(out + i, p, groups + j);
+        }
     }
     for (; i + 8 <= r.w; i += 8)
         reduce_eight(out + i, row, groups + i / 8);
@@ -692,7 +715,7 @@ RB_SCALE_AVX2 static inline void store_blend(uint32_t *out, __m256i a, __m256i b
  * filtered pixels twice. Never cross the damage or worker boundary. */
 RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
                                     const uint32_t *src, int ss, rb_rect r,
-                                    const struct tap_group *groups)
+                                    const struct tap_plan *plan)
 {
     for (int y = r.y; y < r.y + r.h; y++) {
         int ry = y - l->dst.y;
@@ -701,7 +724,7 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
         uint32_t *d = dst + (size_t)y * ds + r.x;
         const uint32_t *top = src + (size_t)a * ss;
         if (!wy || a == b) {
-            reduce_row(l, d, top, r, groups);
+            reduce_row(l, d, top, r, plan);
             continue;
         }
         bool pair = y + 1 < r.y + r.h && l->y0[ry + 1] == b &&
@@ -713,7 +736,7 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
         __m256i v = _mm256_set1_epi16((next << 8) | (256 - next));
         int i = 0;
         for (; i + 8 <= r.w; i += 8) {
-            const struct tap_quad *q = groups[i / 8].quad;
+            const struct tap_quad *q = plan->groups[i / 8].quad;
             __m256i m0 = quad_pixels(q, mid);
             __m256i m1 = quad_pixels(q + 1, mid);
             store_blend(d + i, pair_blend(quad_pixels(q, top), m0, w),
@@ -738,11 +761,11 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
 #endif
 
 static inline void render_horizontal(const rb_layout *l, uint32_t *out, const uint32_t *row,
-                                     rb_rect r, const struct tap_group *groups)
+                                     rb_rect r, const struct tap_plan *plan)
 {
 #ifdef RB_SCALE_AVX2
-    if (groups) {
-        reduce_row(l, out, row, r, groups);
+    if (plan) {
+        reduce_row(l, out, row, r, plan);
         return;
     }
     if (__builtin_cpu_supports("avx2")) {
@@ -750,7 +773,7 @@ static inline void render_horizontal(const rb_layout *l, uint32_t *out, const ui
         return;
     }
 #else
-    (void)groups;
+    (void)plan;
 #endif
     hline(l, out, row, r);
 }
@@ -758,7 +781,7 @@ static inline void render_horizontal(const rb_layout *l, uint32_t *out, const ui
 static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const uint32_t *src, int src_stride,
                        rb_rect r)
 {
-    struct tap_group *groups = NULL;
+    struct tap_plan *plan = NULL;
     void (*vertical)(uint32_t *, const uint32_t *, const uint32_t *, int, uint32_t) = vline;
 #ifdef RB_SCALE_AVX2
     if (__builtin_cpu_supports("avx2"))
@@ -769,14 +792,14 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
         return;
 #ifdef RB_SCALE_AVX2
     if (__builtin_cpu_supports("avx2"))
-        groups = prepare_taps(l, r);
+        plan = prepare_taps(l, r);
     /* Lab comparison only. Lower scaling time did not consistently
      * improve physical presentation on the X1. Keep the existing path
      * unless the benchmark explicitly requests paired rows. */
-    const char *paired = groups ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
+    const char *paired = plan ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
     if (paired && !strcmp(paired, "1")) {
-        reduce_fit(l, dst, dst_stride, src, src_stride, r, groups);
-        free(groups);
+        reduce_fit(l, dst, dst_stride, src, src_stride, r, plan);
+        free(plan);
         free(lines);
         return;
     }
@@ -796,7 +819,7 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
                 tag[1] = tag[0];
                 tag[0] = a;
             } else {
-                render_horizontal(l, line[0], src + (size_t)a * src_stride, r, groups);
+                render_horizontal(l, line[0], src + (size_t)a * src_stride, r, plan);
                 tag[0] = a;
             }
         }
@@ -806,12 +829,12 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
             continue;
         }
         if (tag[1] != b) {
-            render_horizontal(l, line[1], src + (size_t)b * src_stride, r, groups);
+            render_horizontal(l, line[1], src + (size_t)b * src_stride, r, plan);
             tag[1] = b;
         }
         vertical(d, line[0], line[1], r.w, wy);
     }
-    free(groups);
+    free(plan);
     free(lines);
 }
 

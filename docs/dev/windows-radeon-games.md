@@ -1108,6 +1108,20 @@ changes in guest samples was 33.306 ms. The two runs used the same
 86 key events. The second match did not reproduce the earlier death
 or establish how the game behaves during respawn.
 
+#### Scaling wide modes after 7.7.0
+
+The AVX2 filter now also reuses patterns longer than eight pixels.
+Fitting 2560 × 1600 into 1728 × 1080 repeats the same interpolation
+weights every 216 output pixels. Each repetition advances the source
+by 320 pixels. The final eight-pixel group keeps its own bounded loads.
+
+The CPU benchmark in `presenter/tools/scale_bench.c` ran four times per
+build in alternating order on the x86 lab VM. At this size the median
+of the four reported times fell from 1.910 to 1.509 ms per frame.
+All five output hashes matched. This test excludes the game, the second
+scaling thread and display timing. The X1 respawn measurement above
+predates this change.
+
 #### Windows clock check
 
 Build the [Win9x probes](../../emulator/tests/win9x/build-probes.sh)

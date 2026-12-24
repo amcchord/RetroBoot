@@ -817,6 +817,13 @@ int main(void)
      * Check all damage phases and the clamped final source load. */
     for (int step = 9; step <= 16; step++)
         check_fit_pixels(136, 80, 17 * step, 10 * step);
+    /* Multiple filter groups per cycle. Exercise clipped starts,
+     * partial final cycles and the 64-group search limit. */
+    check_fit_pixels(240, 90, 320, 120);   /* 4:3, period 3 */
+    check_fit_pixels(648, 81, 960, 120);   /* 40:27, period 27 */
+    check_fit_pixels(1080, 90, 1536, 128); /* 64:45, period 45 */
+    check_fit_pixels(1536, 96, 1539, 96);  /* 513:512, period 64 */
+    check_fit_pixels(1560, 96, 1563, 96);  /* period 65, no reuse */
     check_fit_pixels(63, 31, 105, 51);
     check_fit_pixels(63, 33, 105, 55);
     check_fit_pixels(513, 57, 515, 57);
