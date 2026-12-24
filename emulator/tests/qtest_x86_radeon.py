@@ -1122,9 +1122,16 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             y = height - 2047.625
             tri = [(1024., y, .5, .5), (2048., y, .5, .5), (2048., y + 64., .5, .5)]
             split = height * 3 // 4
-            mid = height - 2047.625 / 4
-            seam = [(1024., mid - 8, .5, .5), (2048., mid - 8, .5, .5),
-                    (2048., mid + 8, .5, .5)]
+            # Check both sides of every GPU fence and of the CPU store
+            # split. The final group also contains any leftover rows.
+            step = height // 32 * 4
+            seam = []
+            sample_rows = [1]
+            for boundary in sorted({split, *(step * i for i in range(1, 8))}):
+                mid = y + 2047.625 * boundary / height
+                seam.extend([(1024., mid - 8, .5, .5), (2048., mid - 8, .5, .5),
+                             (2048., mid + 8, .5, .5)])
+                sample_rows.extend((boundary - 1, boundary))
             colors = (0xff33cc77, 0xff667799, 0xff339922, 0xff99dd66)
             for index, color in enumerate(colors):
                 card.set_tex_argb(index, color)
@@ -1137,7 +1144,7 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                         card.pkt0(0x1434, [0, 0, (height << 16) | width]))
 
             def check(slot, index):
-                for row in (1, split - 1, split):
+                for row in sample_rows:
                     pos = slot * size + (row + 1) * width * 4 - 4
                     assert struct.unpack_from("<I", mapping, pos)[0] == colors[index]
 
@@ -1169,7 +1176,7 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             # A CPU access removes the aperture trap and forces a fresh
             # snapshot. Check VRAM once the clean sequence has finished.
             assert card.rword(card.BAR0 + front + 2 * pitch + 5 * 4) == mark
-            for row in (1, split - 1, split):
+            for row in sample_rows:
                 assert card.rword(right + (row - 1) * pitch) == colors[2]
             if padding:
                 assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard
@@ -1278,8 +1285,16 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                         for line in trace.splitlines() if line.startswith("RBRADEON read ")]
                 assert len(jobs) == 7, trace
                 if expect_compute is not None:
-                    expected = int(expect_compute == 'active')
+                    expected = int(expect_compute in ('active', 'rows'))
                     assert all(int(j["compute"]) == expected for j in jobs), jobs
+                    group = height // 32 * 4 if expect_compute == 'rows' else 0
+                    assert all(int(j["group_rows"]) == group for j in jobs), jobs
+                    for j in jobs:
+                        rows = int(j["first_rows"])
+                        if rows not in (0, height):
+                            assert group and rows in range(group, 8 * group, group), j
+                            assert j["next"] == "1" and j["mapped"] == "1", j
+                        assert int(j["ready"]) <= int(j["end"]), j
                 assert all(j["compute"] == "0" or j["mapped"] == "1" for j in jobs)
                 assert 0 < int(jobs[1]["first_draw"]) <= int(jobs[1]["flush"]) <= int(jobs[1]["worker"])
                 assert int(jobs[2]["flush"]) == 0
@@ -1289,6 +1304,11 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 else:
                     assert int(jobs[2]["lead_rows"]) == 0
                 assert all(int(job["lead_rows"]) == 0 for job in jobs[3:])
+                # With every slot held, wait outside the copy and check
+                # availability again before touching VRAM.
+                for job in jobs[4:]:
+                    assert int(job["first_rows"]) in (0, height), job
+                    assert int(job["fence_us"]) == 0, job
 
 
 def store_program(directory, address, value):
@@ -2071,7 +2091,7 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     parser.add_argument('--kvm-flips', action='store_true',
                         help='also check real CPU writes during packed flips on a KVM host')
-    parser.add_argument('--expect-compute-pack', choices=('active', 'fallback'),
+    parser.add_argument('--expect-compute-pack', choices=('active', 'rows', 'fallback'),
                         help='require the selected packing path on direct 4K copies')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')
