@@ -4,6 +4,7 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import panel_modes
 import prepare
@@ -25,6 +26,24 @@ def synthetic(windows):
 
 
 class RadeonTest(unittest.TestCase):
+    def test_private_queue_storage(self):
+        # Synthetic contents are deliberately unrelated to any real DLL.
+        data = b"MZ" + bytes([0xAA]) * 0x13000
+        with self.assertRaisesRegex(ValueError, "queue library"):
+            stage.queue_storage_9138(data)
+        with patch.object(stage, "QUEUE_9138_SHA256", hashlib.sha256(data).hexdigest()):
+            result = stage.queue_storage_9138(data)
+            self.assertEqual(len(data), len(result))
+            self.assertEqual([i for i, (a, b) in enumerate(zip(data, result)) if a != b],
+                             [0x4537, 0x4538, 0x4539, 0x11FB1, 0x11FCE, 0x120C3])
+            with self.assertRaisesRegex(ValueError, "queue library"):
+                stage.queue_storage_9138(result)
+        here = Path(__file__)
+        for version in ("95", "98"):
+            with self.assertRaisesRegex(ValueError, "--queue-storage"):
+                stage.stage(here, "", "", here, version, "0001", here.with_suffix(".img"),
+                            queue_storage=True)
+
     def test_opengl_mode_limit(self):
         data = bytes(0xDBB4B) + struct.pack("<II", 2048, 2048)
         expected = bytes(0xDBB4B) + struct.pack("<II", 2560, 2048)

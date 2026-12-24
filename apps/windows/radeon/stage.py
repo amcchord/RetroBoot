@@ -22,6 +22,8 @@ from win98.mega.build import PROGRAMS, link, sha
 
 DRIVER = "/WINDOWS/SYSTEM/ATI2I9AG.DLL"
 OPENGL = "/WINDOWS/SYSTEM/ATIO9XXX.DLL"
+QUEUE = "/WINDOWS/SYSTEM/ATI2CQAG.DLL"
+QUEUE_9138_SHA256 = "a9f1440e2822b0b8940e7e9f699b6c0bdc92c17a7e005c47b23a94854fb297c5"
 DISPLAY_9138 = ("ati2cqag.dll", "ati2drag.drv", "ati2i9ag.dll", "ati2vxag.vxd")
 HELPER = "/WINDOWS/RBDISP9X.EXE"
 GAMES = PROGRAMS + "/Games"
@@ -185,6 +187,22 @@ def display_files(windows, folder, expected):
     if manifest.hexdigest() != expected:
         raise ValueError("Unexpected private 9138 file set")
     return files
+
+
+def queue_storage_9138(data):
+    """Keep the save-list pointer in the 9138 queue across DOS switches."""
+    if hashlib.sha256(data).hexdigest() != QUEUE_9138_SHA256:
+        raise ValueError("Unrecognized 9138 queue library")
+    # The queue keeps the address of a caller-owned slot. The cleanup
+    # callback can later find unrelated data there. Store the list itself
+    # in the same four bytes of queue state. Initialize once, then take
+    # the field's address when replacing, publishing or releasing the list.
+    # This leaves the allocation, existing null checks and frees intact.
+    updated = bytearray(data)
+    updated[0x4537:0x453A] = bytes((0x31, 0xD2, 0x90))  # xor edx, edx / nop
+    for offset in (0x11FB1, 0x11FCE, 0x120C3):
+        updated[offset] = 0x8D  # lea instead of mov, same base + displacement
+    return bytes(updated)
 
 
 def expand_9031(data, *, scaled_modes=False, combined_modes=False):
@@ -364,7 +382,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
           scaled_modes=False, local_wide=None, wide_opengl=False, combined_modes=False,
-          panel=(), local_size=None):
+          panel=(), local_size=None, queue_storage=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -378,6 +396,10 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
     if local_wide is not None and not local_play:
         raise ValueError("--local-wide requires --local-play")
     display = display_files(windows, display_9138, display_sha256)
+    if queue_storage:
+        if QUEUE not in display:
+            raise ValueError("--queue-storage requires the Windows 98 --display-9138 files")
+        display[QUEUE] = queue_storage_9138(display[QUEUE])
     grids = dict(scaled_modes=scaled_modes, combined_modes=combined_modes)
     expanded = expand_modes or scaled_modes or combined_modes
     profile = dict(display_9138=bool(display), expand_modes=expand_modes, **grids)
@@ -452,6 +474,8 @@ if __name__ == "__main__":
     parser.add_argument("--display-9138", type=Path, metavar="DIR",
                         help="Use four private 9138 display files on a 9165 Windows 98 image")
     parser.add_argument("--display-sha256", help="Expected SHA-256 of the 9138 file manifest")
+    parser.add_argument("--queue-storage", action="store_true",
+                        help="Keep the 9138 saved list in the queue for Windows 98 DOS switches")
     parser.add_argument("--expand-modes", action="store_true",
                         help="Enable 57 desktop sizes on Windows 95 (9031) or Windows 98 with --display-9138")
     parser.add_argument("--scaled-modes", action="store_true",

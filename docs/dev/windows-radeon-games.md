@@ -741,8 +741,9 @@ Test direct startup from the Start menu with a fresh game configuration.
 The launch should select the requested size without a video restart.
 
 For portrait sizes, verify the right edge of each menu item and compare
-the scene above and behind the status bar during a turn. The 1440 × 2560
-demo showed a cropped menu and stale scenery on Windows 98 SE. See
+the scene above and behind the status bar during a turn. Check the
+ammo and player icons against the same game in landscape. The 1440 × 2560
+demo menu still ran off the right side after the scene repair. See
 [fullscreen game clipping](windows-radeon.md#fullscreen-game-clipping).
 
 Compare two saved fullscreen captures from before and after a large
@@ -1315,6 +1316,20 @@ matched a single location in the prepared image's ATI2CQAG.DLL, at
 relative address 46AC. That implies an aligned load base of 823F9000.
 The match identifies a likely fault site. We have yet to determine the
 source of the invalid pointer. Preserve the Details dialog on any repeat.
+
+The experimental `--queue-storage` option for 9138 puts the saved list
+in the queue object. The original cleanup callback clears a caller's slot
+and passes the old value to the destructor. The new version keeps that
+operation local to the queue. Stage a fresh private image and check at
+least two separate fullscreen exits without rebooting Windows.
+
+In one combined Windows 98 SE session, both launches showed 12 distinct
+640 × 400 frames. The first return showed a working Start menu and
+resized to 800 × 600 and back. The second return timed out after
+45 polls. The saved desktop images were black. The ring read and write pointers matched and the
+sampled display words were zero. We saw no fault dialog. The harness
+ended the guest. The later helper's [VGA return check](windows-radeon.md#repeated-mode-changes-on-windows-98-se)
+has yet to run in Windows.
 
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.

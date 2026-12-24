@@ -36,7 +36,7 @@ With the scaled or combined profile, add `--panel 2944x1856` to the staging comm
 
 For a fixed Quake III size on a Windows 98 SE image with the expanded 9138 display profile, use `--quake3 --local-play --local-size 1472x928`. With `--panel`, the builder reserves that additional game size alongside the panel sizes. Otherwise select an installed desktop size. Add `--wide-opengl` if either dimension exceeds 2048. For example, use `--combined-modes --wide-opengl --quake3 --local-play --local-size 1440x2560` for a portrait display. The shortcut selects fullscreen and sets the custom size at startup. Omit both `--local-size` and `--local-wide` to follow the saved game settings.
 
-Use portrait sizes for testing. The Windows 98 SE demo at 1440 × 2560 showed a cropped menu and stale scenery near the status bar. Check [fullscreen game clipping](../../../docs/dev/windows-radeon.md#fullscreen-game-clipping) before choosing a size for a play image.
+Use portrait sizes for testing. The Windows 98 SE demo at 1440 × 2560 still crops its menu. The corrected scene moves down to the status bar. Check the 3D icons there too. Check [fullscreen game clipping](../../../docs/dev/windows-radeon.md#fullscreen-game-clipping) before choosing a size for a play image.
 
 For Windows 95 OpenGL above 2048 pixels, use `--combined-modes --wide-opengl` with the original 9031 installation. The builder checks the installed 9031 OpenGL library size and code layout and raises its format discovery limit to 2560 on the new disk. Use the matching emulator with support for [wide page flips](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes). An earlier emulator can show a clipped or blank frame. Leave off `--wide-opengl` for desktop-only changes.
 
@@ -50,6 +50,8 @@ sha256sum ati2cqag.dll ati2drag.drv ati2i9ag.dll ati2vxag.vxd setup.inf | sha256
 ```
 
 Supply the recorded file list digest when staging. The regular `--driver-sha256` still checks the installed 9165 timing DLL. The builder modifies the 9138 timings on the new disk, keeps the installed OpenGL and Direct3D components, and adds the low resolutions separately from the desktop timings. It leaves the installed 3D registry selection intact.
+
+Add `--queue-storage` to test returning from fullscreen DOS programs with the 9138 display files. This option checks the complete SHA-256 digest of the private queue library and keeps the saved list in the queue. It only changes the new Windows 98 SE image. Leave it off to retain the supplied library. See [Windows 98 SE DOS exit](../../../docs/dev/windows-radeon-games.md#windows-98-se-dos-exit).
 
 Add `--expand-modes` with `--display-9138 DIR --display-sha256 DIGEST` for all 57 desktop sizes and the low game resolutions on one Windows 98 SE image. The builder verifies the display DLL layout and changes the limits of two adjacent lists from 40 each to 32 restricted and 48 custom entries. The combined size stays fixed. Use this only on the tested private image, which clears the factory restriction list. An unknown layout stops the build. Rebuild from the original to switch profiles.
 
