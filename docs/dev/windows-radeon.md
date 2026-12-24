@@ -826,6 +826,24 @@ Windows 98 SE passed the renderer and settled pixel checks. Seven
 samples on 95 and four on 98 SE needed a retry during the switch.
 These are TCG tests with software rendering on the host.
 
+### Command buffer transfers
+
+The x86 build reuses storage for indirect buffers of up to 16,384
+dwords and ring submissions of up to 1024 dwords. Larger buffers
+and nested submissions use separate allocations. Each submission still
+has a private snapshot. A failed PCI page lookup or data read aborts the
+fetch. A ring fetch failure leaves the read pointer and its writeback
+unchanged. Indirect-buffer failure skips that buffer. The memory
+controller splits transfers at framebuffer, PCI GART and AGP boundaries.
+
+The fast path for consecutive register writes is limited to two ranges
+of 3D state consumed at draw time. MMIO tracing, repeated-register packets
+and writes that cross either range retain per-register dispatch. A single
+rectangle or quad uses temporary space for six vertices through the
+batch copy. In `qtest_x86_radeon.py`, run `check_command_fetch` with the
+queue, GART and draw checks to exercise mapping changes, nested buffers,
+byte order, read failure, retry and register state on RV100 and R100.
+
 ### Ring and game checks
 
 Run `emulator/tests/qtest_x86_radeon.py` to check the ring across

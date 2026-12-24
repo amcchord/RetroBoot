@@ -841,7 +841,7 @@ index ab6a9e8..a4c5a42 100644
          qemu_log_mask(LOG_UNIMP, "ati: 2D packet 0x%02x (%u dwords) not "
                        "implemented\n", op, n);
 diff --git a/hw/display/ati_3d.c b/hw/display/ati_3d.c
-index 8858bd9..d164add 100644
+index 8858bd9..11a50bf 100644
 --- a/hw/display/ati_3d.c
 +++ b/hw/display/ati_3d.c
 @@ -23,6 +23,9 @@
@@ -1281,7 +1281,7 @@ index 8858bd9..d164add 100644
                  t->trap_reads++;
 -                track_readback(s, &t->track[i]);     /* may drop the BQL */
 +                track_readback(s, k);     /* may drop the BQL */
-             }
++            }
 +            if (k->gl_valid && (owned || p->raw_pitch) &&
 +                raw_color_tile(s, k, &p->raw_start)) {
 +                if (!p->raw_pitch) {
@@ -1290,7 +1290,7 @@ index 8858bd9..d164add 100644
 +                p->raw_pitch = k->img.pitch;
 +                p->raw_end = p->raw_start + (uint64_t)k->img.pitch * k->img.h;
 +                continue;
-+            }
+             }
 +            p->raw_pitch = 0;
 +            hit[i] = any = true;
          }
@@ -1826,13 +1826,24 @@ index 8858bd9..d164add 100644
      if (rb3d & (1 << 8)) {          /* Z_ENABLE */
          st->depth_mc = R(s, RB3D_DEPTHOFFSET) & ~15u;
          st->depth_pitch = R(s, RB3D_DEPTHPITCH) & 0x1ff8;
-@@ -1928,20 +2438,20 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+@@ -1914,7 +2424,8 @@ static void decode_vertex(ATIVGAState *s, uint32_t f, const uint32_t *d,
+
+ /* GL primitive for an R100 prim type, possibly after expansion */
+ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+-                            ATIVertex **out, uint16_t *glprim)
++                            ATIVertex **out, uint16_t *glprim,
++                            ATIVertex quad[6])
+ {
+     ATIVertex *o;
+     unsigned k = 0;
+@@ -1928,26 +2439,26 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      case 6: *glprim = 0x0005; *out = (ATIVertex *)in; return n;  /* strip */
      case 12: *glprim = 0x0002; *out = (ATIVertex *)in; return n; /* loop */
      case 15: *glprim = 0x0006; *out = (ATIVertex *)in; return n; /* polygon */
 -    case 8:     /* rect list: v0 v1 v2 give three corners, v3 = v1+v2-v0 */
+-        o = g_new(ATIVertex, n / 3 * 6);
 +    case 8:     /* RECT_LIST: consecutive corners, v0 and v2 are opposite */
-         o = g_new(ATIVertex, n / 3 * 6);
++        o = n <= 3 ? quad : g_new(ATIVertex, n / 3 * 6);
          for (unsigned i = 0; i + 2 < n; i += 3) {
              ATIVertex v3 = in[i + 2];
 -            v3.x = in[i + 1].x + in[i + 2].x - in[i].x;
@@ -1855,7 +1866,14 @@ index 8858bd9..d164add 100644
          }
          *glprim = 0x0004;
          *out = o;
-@@ -1967,6 +2477,8 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
+         return k;
+     case 13:    /* quad list */
+-        o = g_new(ATIVertex, n / 4 * 6);
++        o = n <= 4 ? quad : g_new(ATIVertex, n / 4 * 6);
+         for (unsigned i = 0; i + 3 < n; i += 4) {
+             o[k++] = in[i]; o[k++] = in[i + 1]; o[k++] = in[i + 2];
+             o[k++] = in[i]; o[k++] = in[i + 2]; o[k++] = in[i + 3];
+@@ -1967,13 +2478,18 @@ static unsigned expand_prim(unsigned type, const ATIVertex *in, unsigned n,
      }
  }
 
@@ -1864,15 +1882,18 @@ index 8858bd9..d164add 100644
  static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                   ATIVertex *v, unsigned n)
  {
-@@ -1974,6 +2486,7 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+     ATI3DState *t = s->r3d;
      ATIDrawState st;
-     ATIVertex *ev;
+-    ATIVertex *ev;
++    /* The renderer copies expanded vertices into its batch before
++     * returning. A single rectangle needs no heap allocation. */
++    ATIVertex *ev, quad[6];
      uint16_t glprim;
 +    unsigned wide;
      unsigned en;
 
      if (!t->r || !n) {
-@@ -1988,9 +2501,47 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+@@ -1988,10 +2504,48 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
                            "coordinates\n");
          }
      }
@@ -1880,6 +1901,7 @@ index 8858bd9..d164add 100644
 +    if (!decode_state(s, &st, &wide)) {
          return;
      }
+-    en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
 +    if (st.z_test && t->pending_zmask[1] && st.depth_mc == t->pending_depth) {
 +        flush_zmask(s);
 +    }
@@ -1918,10 +1940,11 @@ index 8858bd9..d164add 100644
 +            v[i].y = height - (height - v[i].y) * scale;
 +        }
 +    }
-     en = expand_prim(vfcntl & 15, v, n, &ev, &glprim);
++    en = expand_prim(vfcntl & 15, v, n, &ev, &glprim, quad);
      trace_ati_3d_draw(st.color.mc, st.depth_mc, st.z_test, st.z_func, st.z_write,
                        st.blend, st.blend_src, st.blend_dst, vfcntl & 15, n);
-@@ -2008,6 +2559,9 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
+     if (trace_event_get_state_backends(TRACE_ATI_3D_DRAW_VTX)) {
+@@ -2008,12 +2562,15 @@ static void draw(ATIVGAState *s, uint32_t vfmt, uint32_t vfcntl,
      }
      if (en) {
          ATITrack *target = track_acquire(s, &st.color);
@@ -1931,7 +1954,37 @@ index 8858bd9..d164add 100644
          target->gen = ++t->render_seq;
          ati_glr_draw(t->r, &st, glprim, ev, en);
          t->draws++;
-@@ -2152,42 +2706,58 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+         t->verts += en;
+     }
+-    if (ev != v) {
++    if (ev != v && ev != quad) {
+         g_free(ev);
+     }
+ }
+@@ -2066,7 +2623,10 @@ static void draw_vbuf(ATIVGAState *s, uint32_t vfmt, uint32_t vf,
+     v = vbuf(t, nv);
+     for (unsigned i = 0; i < nv; i++) {
+         unsigned vi = idx ? idx[i] : i;
+-        ati_mc_rw(s, base + (uint64_t)vi * stride * 4, tmp, vsz * 4, false);
++        if (!ati_mc_rw(s, base + (uint64_t)vi * stride * 4, tmp,
++                       vsz * 4, false)) {
++            return;
++        }
+         /* vertex arrays are fetched with the CP's swap setting */
+         for (unsigned k = 0; k < vsz; k++) {
+             tmp[k] = (R(s, SE_CNTL_STATUS) & 3) == 2 ? ldl_be_p(&tmp[k])
+@@ -2125,7 +2685,9 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
+         t->mbuf = g_renew(uint32_t, t->mbuf, t->mbuf_cap);
+     }
+     buf = t->mbuf;
+-    ati_mc_rw(s, base + (uint64_t)lo * vsz * 4, buf, (uint64_t)ndw * 4, false);
++    if (!ati_mc_rw(s, base + (uint64_t)lo * vsz * 4, buf, ndw * 4, false)) {
++        return;
++    }
+     for (size_t k = 0; k < ndw; k++) {
+         buf[k] = be ? ldl_be_p(&buf[k]) : ldl_le_p(&buf[k]);
+     }
+@@ -2152,42 +2714,58 @@ static void draw_membuf(ATIVGAState *s, uint32_t base, uint32_t vfmt,
 
  /*
   * 3D_CLEAR_ZMASK (first tile, tile count, clear mask): the fast Z clear.
@@ -2007,7 +2060,7 @@ index 8858bd9..d164add 100644
  void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
  {
      ATI3DState *t = s->r3d;
-@@ -2259,7 +2829,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
+@@ -2259,7 +2837,15 @@ void ati_3d_packet(ATIVGAState *s, uint8_t op, const uint32_t *d, unsigned n)
          }
          break;
      case 0x32:  /* 3D_CLEAR_ZMASK: first tile, tile count, clear mask */
@@ -2024,7 +2077,7 @@ index 8858bd9..d164add 100644
          break;
      default:
          qemu_log_mask(LOG_UNIMP, "ati: 3D packet 0x%02x not emulated\n", op);
-@@ -2283,6 +2861,9 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2283,6 +2869,9 @@ const char *ati_3d_stats(ATIVGAState *s)
               " tracks_retired=%" PRIu64 " gl_presents=%" PRIu64
               " present_waits=%" PRIu64 " cpu_merges=%" PRIu64
               " trap_arms=%" PRIu64 " trap_hits=%" PRIu64 " trap_reads=%" PRIu64
@@ -2034,7 +2087,7 @@ index 8858bd9..d164add 100644
               " gl=%s",
               t->draws, t->verts, t->readbacks, t->uploads, t->texuploads,
               t->texhits, t->tex_live, t->tex_evictions,
-@@ -2292,6 +2873,8 @@ const char *ati_3d_stats(ATIVGAState *s)
+@@ -2292,6 +2881,8 @@ const char *ati_3d_stats(ATIVGAState *s)
               t->readbacks_joined, t->vblank_waits, t->vb_fetch, t->vb_idx,
               t->gl_fills, t->retired, t->gl_presents, t->present_waits,
               t->cpu_merges, t->trap_arms, t->trap_hits, t->trap_reads,
@@ -2043,7 +2096,7 @@ index 8858bd9..d164add 100644
               t->r ? "on" : "off");
      return t->stats;
  }
-@@ -2308,6 +2891,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
+@@ -2308,6 +2899,11 @@ void ati_3d_tex_reset(ATIVGAState *s)
      if (!t) {
          return;
      }
@@ -2055,7 +2108,7 @@ index 8858bd9..d164add 100644
      tex_cache_init(t);
      if (t->r) {
          ati_glr_tex_reset(t->r);
-@@ -2325,6 +2913,22 @@ void ati_3d_exit(ATIVGAState *s)
+@@ -2325,6 +2921,22 @@ void ati_3d_exit(ATIVGAState *s)
      if (t->r) {
          ati_glr_finish(t->r);
      }
@@ -2078,7 +2131,7 @@ index 8858bd9..d164add 100644
  }
 
  void ati_3d_init(ATIVGAState *s)
-@@ -2339,7 +2943,10 @@ void ati_3d_init(ATIVGAState *s)
+@@ -2339,7 +2951,10 @@ void ati_3d_init(ATIVGAState *s)
          info_report("ati: 3D engine disabled (RETROBOOT_ATI_3D=off)");
          return;
      }
@@ -2166,10 +2219,131 @@ index 7389766..95eb2ad 100644
  void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j);
  void ati_glr_read_free(ATIReadJob *j);
 diff --git a/hw/display/ati_cp.c b/hw/display/ati_cp.c
-index 7731814..aa6d5b6 100644
+index 7731814..ffe8f39 100644
 --- a/hw/display/ati_cp.c
 +++ b/hw/display/ati_cp.c
-@@ -181,18 +181,32 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
+@@ -58,9 +58,13 @@ int ati_mc_translate(ATIVGAState *s, uint64_t mc, uint64_t *off,
+             return ATI_MC_NONE;
+         }
+         *off = o;
+-        *contig = s->vga.vram_size - o;
++        *contig = MIN(s->vga.vram_size - o, fb_end - mc + 1);
+         return ATI_MC_VRAM;
+     }
++    /* A linear transfer can enter a different aperture mid-packet.
++     * Split at every higher-priority mapping encountered along the way. */
++    uint64_t span = mc < fb_start && fb_start <= fb_end ?
++                    fb_start - mc : UINT64_MAX;
+     if (aic & 1) {      /* PCIGART_TRANSLATE_EN */
+         uint64_t lo = s->regfile[ATI_AIC_LO_ADDR / 4];
+         uint64_t hi = s->regfile[ATI_AIC_HI_ADDR / 4];
+@@ -68,13 +72,18 @@ int ati_mc_translate(ATIVGAState *s, uint64_t mc, uint64_t *off,
+             uint64_t page = (mc - lo) >> 12;
+             uint64_t pte_addr = s->regfile[ATI_AIC_PT_BASE / 4] + page * 4;
+             uint32_t pte = 0;
+-            pci_dma_read(&s->dev, pte_addr, &pte, 4);
++            if (pci_dma_read(&s->dev, pte_addr, &pte, 4) != MEMTX_OK) {
++                return ATI_MC_NONE;
++            }
+             /* the GART table is written by the CPU in its own byte order */
+             pte = ldl_le_p(&pte);
+             *off = (pte & ~0xfffULL) | (mc & 0xfff);
+-            *contig = 0x1000 - (mc & 0xfff);
++            *contig = MIN(span, MIN(0x1000 - (mc & 0xfff), hi - mc + 1));
+             return ATI_MC_BUS;
+         }
++        if (mc < lo && lo <= hi) {
++            span = MIN(span, lo - mc);
++        }
+     }
+     {
+         uint32_t agp = s->regfile[MC_AGP_LOCATION / 4];
+@@ -82,12 +91,15 @@ int ati_mc_translate(ATIVGAState *s, uint64_t mc, uint64_t *off,
+         uint64_t a_end = ((uint64_t)(agp >> 16) << 16) | 0xffff;
+         if (a_end > a_start && mc >= a_start && mc <= a_end) {
+             *off = s->regfile[AGP_BASE / 4] + (mc - a_start);
+-            *contig = a_end + 1 - mc;
++            *contig = MIN(span, a_end - mc + 1);
+             return ATI_MC_BUS;
+         }
++        if (mc < a_start && a_start <= a_end) {
++            span = MIN(span, a_start - mc);
++        }
+     }
+     *off = mc;
+-    *contig = UINT64_MAX;
++    *contig = span;
+     return ATI_MC_BUS;
+ }
+
+@@ -100,6 +112,9 @@ bool ati_mc_rw(ATIVGAState *s, uint64_t mc, void *buf, uint64_t len,
+         uint64_t off, contig, n;
+         int kind = ati_mc_translate(s, mc, &off, &contig);
+
++        if (kind == ATI_MC_NONE) {
++            goto failed;
++        }
+         n = MIN(len, contig);
+         if (kind == ATI_MC_VRAM) {
+             if (write) {
+@@ -108,25 +123,26 @@ bool ati_mc_rw(ATIVGAState *s, uint64_t mc, void *buf, uint64_t len,
+             } else {
+                 memcpy(p, s->vga.vram_ptr + off, n);
+             }
+-        } else if (kind == ATI_MC_BUS) {
+-            if (write) {
+-                pci_dma_write(&s->dev, off, p, n);
+-            } else {
+-                pci_dma_read(&s->dev, off, p, n);
+-            }
+         } else {
+-            qemu_log_mask(LOG_GUEST_ERROR, "ati: MC access to unmapped 0x%"
+-                          PRIx64 "\n", mc);
+-            if (!write) {
+-                memset(p, 0, n);
++            MemTxResult result = write ? pci_dma_write(&s->dev, off, p, n) :
++                                         pci_dma_read(&s->dev, off, p, n);
++            if (result != MEMTX_OK) {
++                goto failed;
+             }
+-            return false;
+         }
+         p += n;
+         mc += n;
+         len -= n;
+     }
+     return true;
++
++failed:
++    qemu_log_mask(LOG_GUEST_ERROR, "ati: MC %s failed at 0x%" PRIx64 "\n",
++                  write ? "write" : "read", mc);
++    if (!write) {
++        memset(p, 0, len);
++    }
++    return false;
+ }
+
+ /* ---------------------------------------------------------------------
+@@ -155,6 +171,18 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
+             return 0;
+         }
+         trace_ati_cp_packet0(reg, count, one);
++        /*
++         * Consecutive 3D state words are already in host order. These
++         * registers have no write actions: decode_state reads regfile at
++         * draw time. Keep MMIO tracing, repeated-register packets and
++         * packets crossing a block boundary on the normal dispatch path.
++         */
++        if (!one && ((reg >= 0x1c14 && reg + 4 * count <= 0x1c80) ||
++                     (reg >= 0x1d04 && reg + 4 * count <= 0x1dbc)) &&
++            !trace_event_get_state_backends(TRACE_ATI_MM_WRITE)) {
++            memcpy(&s->regfile[reg / 4], pkt + 1, count * 4);
++            return count + 1;
++        }
+         for (i = 0; i < count; i++) {
+             ati_reg_write(s, one ? reg : reg + 4 * i, pkt[1 + i]);
+         }
+@@ -181,18 +209,32 @@ static unsigned ati_cp_packet(ATIVGAState *s, const uint32_t *pkt,
          switch (op) {
          case 0x10:  /* NOP */
          case 0x24:  /* LOAD_MICROCODE */
@@ -2204,7 +2378,64 @@ index 7731814..aa6d5b6 100644
          case 0x32:
          case 0x34 ... 0x3f:
              ati_3d_packet(s, op, &pkt[1], count);
-@@ -262,7 +276,8 @@ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
+@@ -222,13 +264,22 @@ static unsigned ati_cp_run(ATIVGAState *s, const uint32_t *buf, unsigned n)
+     return pos;
+ }
+
+-static void ati_cp_fetch(ATIVGAState *s, uint64_t mc, uint32_t *dst,
++static bool ati_cp_fetch(ATIVGAState *s, uint64_t mc, uint32_t *dst,
+                          unsigned ndw, bool swap32)
+ {
+-    ati_mc_rw(s, mc, dst, (uint64_t)ndw * 4, false);
+-    for (unsigned i = 0; i < ndw; i++) {
+-        dst[i] = swap32 ? ldl_be_p(&dst[i]) : ldl_le_p(&dst[i]);
++    if (!ati_mc_rw(s, mc, dst, (uint64_t)ndw * 4, false)) {
++        return false;
++    }
++    if (swap32) {
++        for (unsigned i = 0; i < ndw; i++) {
++            dst[i] = be32_to_cpu(dst[i]);
++        }
++    } else {
++        for (unsigned i = 0; i < ndw; i++) {
++            dst[i] = le32_to_cpu(dst[i]);
++        }
+     }
++    return true;
+ }
+
+ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
+@@ -244,9 +295,14 @@ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
+         return;
+     }
+     s->cp.depth++;
+-    buf = g_new(uint32_t, ndw);
+-    /* indirect buffers use the ring's swap setting */
+-    ati_cp_fetch(s, base, buf, ndw, (s->regfile[CP_RB_CNTL / 4] >> 16) & 3);
++    buf = s->cp.depth == 1 && ndw <= ARRAY_SIZE(s->cp.ib_buf) ?
++          s->cp.ib_buf : g_new(uint32_t, ndw);
++    /* Only execute complete snapshots. A mode switch can temporarily
++     * leave a command page inaccessible. */
++    if (!ati_cp_fetch(s, base, buf, ndw,
++                      (s->regfile[CP_RB_CNTL / 4] >> 16) & 3)) {
++        goto out;
++    }
+     trace_ati_cp_ib(base, ndw);
+     s->accel.ib_dw += ndw;
+     done = ati_cp_run(s, buf, ndw);
+@@ -254,7 +310,10 @@ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
+         qemu_log_mask(LOG_GUEST_ERROR, "ati: indirect buffer ends inside a "
+                       "packet (%u of %u dwords)\n", done, ndw);
+     }
+-    g_free(buf);
++out:
++    if (buf != s->cp.ib_buf) {
++        g_free(buf);
++    }
+     s->cp.depth--;
+ }
+
+@@ -262,30 +321,37 @@ static void ati_cp_exec_ib(ATIVGAState *s, uint32_t base, uint32_t ndw)
  static void ati_cp_ring_kick(ATIVGAState *s)
  {
      uint32_t cntl = s->regfile[CP_RB_CNTL / 4];
@@ -2214,33 +2445,58 @@ index 7731814..aa6d5b6 100644
      uint32_t wptr = s->regfile[CP_RB_WPTR / 4] & (size - 1);
      uint32_t rptr = s->cp.rptr & (size - 1);
      uint64_t base = s->regfile[CP_RB_BASE / 4];
-@@ -270,9 +285,16 @@ static void ati_cp_ring_kick(ATIVGAState *s)
-     unsigned n, done;
+     bool swap = (cntl >> 16) & 3;
+-    unsigned n, done;
++    unsigned n, first, done;
      uint32_t *buf;
 
 -    if (size > (1u << 22) || rptr == wptr) {
 +    if (!size || rptr == wptr) {
-+        return;
-+    }
+         return;
+     }
 +    /* Register writes during a mode change can reach the queue we are
 +     * already draining. Its read pointer still names the current packet. */
 +    if (s->cp.ring_active) {
 +        qemu_log_mask(LOG_GUEST_ERROR, "ati: ring submission while active\n");
-         return;
-     }
++        return;
++    }
 +    s->cp.ring_active = true;
      n = (wptr - rptr) & (size - 1);
-     buf = g_new(uint32_t, n);
-     if (rptr + n <= size) {
-@@ -293,6 +315,7 @@ static void ati_cp_ring_kick(ATIVGAState *s)
+-    buf = g_new(uint32_t, n);
+-    if (rptr + n <= size) {
+-        ati_cp_fetch(s, base + rptr * 4, buf, n, swap);
+-    } else {
+-        unsigned first = size - rptr;
+-        ati_cp_fetch(s, base + rptr * 4, buf, first, swap);
+-        ati_cp_fetch(s, base, buf + first, n - first, swap);
++    buf = n <= ARRAY_SIZE(s->cp.ring_buf) ? s->cp.ring_buf :
++          g_new(uint32_t, n);
++    first = MIN(n, size - rptr);
++    if (!ati_cp_fetch(s, base + rptr * 4, buf, first, swap) ||
++        (first < n && !ati_cp_fetch(s, base, buf + first, n - first, swap))) {
++        /* Preserve RPTR and its writeback so WPTR can be retried. */
++        goto out;
+     }
+     trace_ati_cp_ring(rptr, wptr, n);
+     s->accel.ring_dw += n;
+     done = ati_cp_run(s, buf, n);
+-    g_free(buf);
+     s->cp.rptr = (rptr + done) & (size - 1);
+     if (!(cntl & BIT(27))) {            /* RB_NO_UPDATE */
+         uint32_t addr = s->regfile[CP_RB_RPTR_ADDR / 4];
+@@ -293,6 +359,11 @@ static void ati_cp_ring_kick(ATIVGAState *s)
          uint32_t out = (addr & 3) == 2 ? cpu_to_be32(v) : cpu_to_le32(v);
          ati_mc_rw(s, addr & ~3u, &out, 4, true);
      }
++out:
++    if (buf != s->cp.ring_buf) {
++        g_free(buf);
++    }
 +    s->cp.ring_active = false;
  }
 
  /*
-@@ -307,13 +330,21 @@ static void ati_cp_pio_write(ATIVGAState *s, int q, unsigned slot, uint32_t dw)
+@@ -307,13 +378,21 @@ static void ati_cp_pio_write(ATIVGAState *s, int q, unsigned slot, uint32_t dw)
      unsigned done;
 
      (void)slot;
@@ -2262,7 +2518,7 @@ index 7731814..aa6d5b6 100644
      if (done) {
          memmove(pq->buf, pq->buf + done, (pq->n - done) * 4);
          pq->n -= done;
-@@ -328,7 +359,9 @@ bool ati_cp_write(ATIVGAState *s, hwaddr addr, uint32_t data)
+@@ -328,7 +407,9 @@ bool ati_cp_write(ATIVGAState *s, hwaddr addr, uint32_t data)
  {
      switch (addr) {
      case CP_RB_BASE:
@@ -2273,7 +2529,7 @@ index 7731814..aa6d5b6 100644
          return true;
      case CP_RB_RPTR_WR:
          s->cp.rptr = data;
-@@ -385,6 +418,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
+@@ -385,6 +466,12 @@ bool ati_cp_read(ATIVGAState *s, hwaddr addr, uint32_t *val)
          *val = s->cp.me_ram[s->cp.me_addr].lo;
          s->cp.me_addr = (s->cp.me_addr + 1) & 0xff;
          return true;
@@ -3413,10 +3669,10 @@ index fec3a4f..ad60d69 100644
      }
  }
 diff --git a/hw/display/ati_int.h b/hw/display/ati_int.h
-index c2fd659..1ac7260 100644
+index c2fd659..cc4a713 100644
 --- a/hw/display/ati_int.h
 +++ b/hw/display/ati_int.h
-@@ -102,14 +102,17 @@ typedef struct ATIVGARegs {
+@@ -102,14 +102,20 @@ typedef struct ATIVGARegs {
  typedef struct ATICPQueue {
      uint32_t buf[0x4000];
      unsigned n;
@@ -3427,6 +3683,9 @@ index c2fd659..1ac7260 100644
      uint32_t rptr;
 +    bool ring_active;
      unsigned depth;
++    /* Private snapshots for common submissions. Nested indirect buffers
++     * must not overwrite their caller's packet stream. */
++    uint32_t ring_buf[1024], ib_buf[16384];
      uint8_t me_addr;
      struct { uint32_t hi, lo; } me_ram[256];
      ATICPQueue pio[2];
@@ -3434,7 +3693,7 @@ index c2fd659..1ac7260 100644
      uint64_t packets3;
  } ATICPState;
 
-@@ -160,6 +163,7 @@ struct ATIVGAState {
+@@ -160,6 +166,7 @@ struct ATIVGAState {
       */
      uint32_t regfile[0x4000 / 4];
      uint32_t pll[64];
@@ -3442,7 +3701,7 @@ index c2fd659..1ac7260 100644
      VGACommonState vga;
      char *model;
      uint16_t dev_id;
-@@ -223,9 +227,10 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
+@@ -223,9 +230,10 @@ enum { ATI_SYNC_2D, ATI_SYNC_STATUS, ATI_SYNC_VBLANK, ATI_SYNC_N };
  void ati_3d_sync(ATIVGAState *s, int why);
  void ati_3d_sync_vram(ATIVGAState *s, const uint64_t (*r)[2], int n);
  void ati_3d_sync_range(ATIVGAState *s, uint64_t mc, uint64_t len);

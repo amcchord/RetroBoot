@@ -346,6 +346,82 @@ def check_command_queues(card):
     card.reg(0x704, 0)
 
 
+def check_command_fetch(card):
+    """Commands see one complete snapshot, even across non-linear mappings."""
+    scratch, addr = 0x15e0, 0x62000
+    before = card.rreg(scratch), card.rreg(scratch + 4)
+    command = card.pkt0(scratch, [0x10203040])
+    # Map only the first 64 KiB of VRAM into MC space, followed by PCI RAM.
+    # The second word must come from RAM even though more VRAM is installed.
+    card.word(card.BAR0 + 0xfffc, command[0])
+    card.word(card.BAR0 + 0x10000, 0)
+    card.word(0x810000, command[1])
+    card.reg(0x148, 0x00800080)
+    card.reg(0x738, 0x80fffc)
+    card.reg(0x73c, 2)
+    card.reg(0x148, 0x01ff0000)
+    assert card.rreg(scratch) == command[1]
+    # A valid prefix followed by a temporarily inaccessible GART page
+    # must not run or advance the ring. Supply the mapping and retry WPTR.
+    table, aperture, page = 0x240000, 0x40000000, 0x310000
+    card.reg(0x1d8, table)
+    card.reg(0x1dc, aperture)
+    card.reg(0x1e0, aperture + 8191)
+    card.reg(0x1d0, 3)
+    card.write(table, struct.pack('<II', page, 0x60000000))
+    words = card.pkt0(scratch, [0x55554444]) + card.pkt0(scratch + 4, [0x33332222])
+    card.write(page + 4088, struct.pack('<4I', *words))
+    card.word(card.BAR0 + addr, 0xa5a5)
+    card.reg(0x70c, addr)
+    card.reg(0x704, 3)
+    card.reg(0x71c, 0)
+    card.reg(0x700, aperture + 4088)
+    stats = card.stats()
+    card.reg(0x714, 4)
+    assert card.rreg(0x710) == 0 and card.rword(card.BAR0 + addr) == 0xa5a5
+    assert card.rreg(scratch) == command[1] and card.stats()['ring_dw'] == stats['ring_dw']
+    card.reg(0x738, aperture + 4088)
+    card.reg(0x73c, 4)
+    assert card.rreg(scratch) == command[1] and card.stats()['ib_dw'] == stats['ib_dw']
+    card.reg(0x1d8, 0x60000000)
+    card.reg(0x714, 4)
+    assert card.rreg(0x710) == 0 and card.rword(card.BAR0 + addr) == 0xa5a5
+    card.reg(0x1d8, table)
+    card.word(table + 4, page + 4096)
+    card.reg(0x714, 4)
+    assert card.rreg(0x710) == 4 and card.rword(card.BAR0 + addr) == 4
+    assert card.rreg(scratch) == words[1] and card.rreg(scratch + 4) == words[3]
+    assert card.stats()['ring_dw'] == stats['ring_dw'] + 4
+    for reg in (0x1d0, 0x71c, 0x700, 0x704, 0x70c):
+        card.reg(reg, 0)
+
+    # Nested submissions must not overwrite the caller's trailing packet.
+    card.reg(scratch, 0)
+    card.write(card.BAR0 + addr, struct.pack('>4I', *words))
+    card.reg(0x704, 2 << 16)
+    card.reg(0x738, addr)
+    card.reg(0x73c, 4)
+    assert card.rreg(scratch) == words[1]
+    card.reg(0x704, 0)
+    child = card.pkt0(scratch, [0x11112222]) + [0x80000000] * 4
+    card.write(card.BAR0 + addr, struct.pack('<6I', *child))
+    card.exec_ib(card.pkt0(0x738, [addr, len(child)]) + card.pkt0(scratch + 4, [0x76543210]))
+    assert card.rreg(scratch) == child[1] and card.rreg(scratch + 4) == 0x76543210
+    card.reg(scratch, before[0])
+    card.reg(scratch + 4, before[1])
+    # Adjacent and repeated 3D state words have different addressing.
+    for start in (0x1c54, 0x1d04):
+        initial = [card.rreg(start + i * 4) for i in range(3)]
+        values = [0x226611, 0x123409, 0x821443]
+        card.exec_ib(card.pkt0(start, values))
+        assert [card.rreg(start + i * 4) for i in range(3)] == values
+        one = card.pkt0(start, values)
+        one[0] |= 1 << 15
+        card.exec_ib(one)
+        assert [card.rreg(start + i * 4) for i in range(3)] == [values[-1], *values[1:]]
+        card.exec_ib(card.pkt0(start, initial))
+
+
 def check_gart(card):
     # Split a visible row across two non-contiguous physical pages.
     aperture = 0x40000000
@@ -1181,6 +1257,7 @@ def exercise(qemu, support, model):
             assert card.rword(screen + (8 * 64 + 8) * 4) == 0xff22cc55
             check_compressed(card)
             check_command_queues(card)
+            check_command_fetch(card)
             check_glyphs_and_spans(card)
             check_gart(card)
             check_mono_rows(card)
