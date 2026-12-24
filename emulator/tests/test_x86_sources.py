@@ -69,7 +69,8 @@ class X86Sources(unittest.TestCase):
         pc = patches[-1]['path']
         other = {f for f in touched(pc) if not f.startswith('hw/display/')}
         self.assertEqual(other, {'ui/console.c', 'include/ui/console.h',
-                                 'ui/retroboot.c', 'include/ui/surface.h'})
+                                 'ui/retroboot.c', 'include/ui/surface.h',
+                                 'include/ui/retroboot-frame.h'})
         expected = {'--include=' + f for f in other}
         self.assertEqual(set(options(pc)), expected | {'--include=hw/display/*'})
 

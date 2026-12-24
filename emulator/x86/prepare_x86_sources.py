@@ -40,7 +40,8 @@ def display_patch_options(path: str) -> tuple[str, ...]:
     options = ('--include=hw/display/*',)
     if path == 'emulator/patches/retroboot-win9x-radeon.patch':
         options += ('--include=ui/console.c', '--include=include/ui/console.h',
-                    '--include=ui/retroboot.c', '--include=include/ui/surface.h')
+                    '--include=ui/retroboot.c', '--include=include/ui/surface.h',
+                    '--include=include/ui/retroboot-frame.h')
     return options
 
 

@@ -1024,7 +1024,7 @@ def check_game_mouse(qemu, support):
     print('Win98 game mouse selection, timeout and desktop restore passed')
 
 
-def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
+def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct=False):
     """Delay releases and check that each submitted scanout stays immutable."""
     import mmap
     import time
@@ -1041,7 +1041,7 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
         needed = front + 2 * pitch * height
         vram_mb = next(mb for mb in (32, 64, 128) if needed <= mb << 20)
         card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint,
-                        vram_mb=vram_mb)
+                        vram_mb=vram_mb, accel="kvm" if direct else "tcg")
         offset = (8 * width + 8) * 4
         conn = mapping = None
 
@@ -1091,11 +1091,82 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
                 assert rgb(size - 4) == sample + 0x444400
             return sample
 
+        def direct_copies():
+            # Return to the first page, then use 9165's compact back buffer.
+            # The display must receive tightly packed rows even when the
+            # guest keeps padding. Keep two frames outstanding as we copy.
+            back = front + pitch * height
+            right = card.BAR0 + front + pitch + width * 4 - 4
+            guard = 0xffbadbad
+            card.reg(0x224, front)
+            seq, slot = struct.unpack("=II", wait(7))
+            send(26, seq, slot)
+            card.reg(0x1c48, (1 << 16) | 2048)
+            card.reg(0x1c44, ((height - 1) & 2047) << 16)
+            card.reg(0xb04, back)
+            card.reg(0xb08, back + 8192 * height - 1)
+            card.reg(0xb0c, 8192 // 16)
+            card.reg(0x1c40, back)
+            card.reg(0x16e8, (height << 16) | width)
+            card.reg(0x16c0, 3)
+            card.reg(0x16cc, 0xffffffff)
+            card.reg(0x142c, (pitch // 64 << 22) | (front >> 10))
+            card.reg(0x1428, (8192 // 64 << 22) | (back >> 10))
+            card.reg(0x146c, 0x70000003 | (6 << 8) | 0x3000 | 0x02000000 | 0xcc0000)
+            y = height - 2047.625
+            tri = [(1024., y, .5, .5), (2048., y, .5, .5), (2048., y + 64., .5, .5)]
+            colors = (0xff33cc77, 0xff667799, 0xff339922, 0xff99dd66)
+            for index, color in enumerate(colors):
+                card.set_tex_argb(index, color)
+
+            def copy(index):
+                return (card.pkt0(0x1c5c, [card.tex_mc(index)]) +
+                        card.pkt3_draw_immd(1 << 7, 4, tri) +
+                        card.pkt0(0x1434, [0, 0, (height << 16) | width]))
+
+            def check(slot, index):
+                pos = slot * size + 8 * width - 4
+                assert struct.unpack_from("<I", mapping, pos)[0] == colors[index]
+
+            held = {}
+            for index in range(3):
+                card.exec_ib(copy(index))
+                seq, slot = struct.unpack("=II", wait(7))
+                assert 1 <= slot <= 3 and slot not in held
+                held[slot] = (seq, index)
+                for i, (_, old) in held.items():
+                    check(i, old)
+            # A CPU access removes the aperture trap and forces a fresh
+            # snapshot. Check VRAM once the clean sequence has finished.
+            assert card.rword(right) == colors[2]
+            if padding:
+                assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard
+            # Queue the second read while storing the first one. All the
+            # slots are busy. Only VRAM can change until we release one.
+            card.exec_ib(copy(0) + copy(1) + copy(3))
+            packet(card, 0x26, [0x11111111])
+            assert card.rword(right) == colors[3]
+            for i, (_, old) in held.items():
+                check(i, old)
+            free = next(iter(held))
+            send(26, held[free][0], free)
+            seq, slot = struct.unpack("=II", wait(7))
+            assert slot == free
+            check(slot, 3)
+            stats = card.stats()
+            assert stats['paired_stores'] >= 1, card.stats_raw()
+            if stats['persistent_reads'] == 6:
+                assert stats['early_reads'] >= 1, card.stats_raw()
+            print('RV100 compact slots', width, height, 'paired', stats['paired_stores'],
+                  'early', stats['early_reads'])
+
         try:
             conn, _ = listener.accept()
             conn.settimeout(3)
             wait(1)
             card.init_card()
+            if direct:
+                card.reg(0x0148, 0x07ff0000)
             card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
             card.reg(0x208, ((height - 1) << 16) | (height + 32))
             card.reg(0x22c, pitch // 32)
@@ -1117,6 +1188,9 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
             send(25)
             wait(2)
             assert len(mapping) == 4 * size and pixel(0) == 0x332201
+            if direct:
+                direct_copies()
+                return
             held = {}
             for n in range(2, 5):
                 flip(n)
@@ -1964,6 +2038,9 @@ if __name__ == '__main__':
             check_pc_flips(args.qemu, args.support, width, height,
                            expect_readback=args.expect_flip_readback)
     if args.kvm_flips:
+        for width, height in ((2160, 3840), (3840, 2160)):
+            check_frame_slots(args.qemu, args.support, width=width, height=height,
+                              padding=(-width) % 64, direct=True)
         # Both cross the old 16 MiB cutoff. The portrait case also
         # checks the merge reference and the last 16 padding pixels.
         for width, height in ((3840, 2160), (2160, 3840)):

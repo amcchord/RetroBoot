@@ -1385,13 +1385,32 @@ bytes. Only visible pixels go into the shared frame. The emulator
 still checks guest edits before reusing a merge reference and preserves
 all 16 padding pixels per row.
 
+For a direct read of at least 16 MiB, the device can start the next
+GPU read while the CPU stores the completed frame. Require a clean
+merge reference and a watch covering every byte. Release only the
+older mapped reference. Keep the just-completed mapping until the
+CPU copy finishes and retain it for the next check. The GPU still
+has a single outstanding read. The `early_reads` counter records
+these submissions.
+
+During a synchronous RetroBoot refresh, a clean direct read can write
+both VRAM and an available display slot in one pass. This requires
+whole, aligned 64-byte lines and a matching XRGB surface. A fence
+precedes publication. The presenter still owns its slot until release.
+Busy slots, a partial last page, unaligned rows or guest changes keep
+the separate copies. Compare `paired_stores` with `paired=1` on the
+send trace. A prepared slot can be discarded if the surface changes.
+
 Use `--group slots` to exercise display changes and delayed releases
 in both orientations. Use `--kvm-flips` with
 `--expect-wide-readback persistent` and again with
 `MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
 `--expect-wide-readback fallback` on Mesa. The full-size cases map
 128 MiB of emulated VRAM and use the driver's bottom-aligned viewport
-to check a visible pixel near the top of the image.
+to check a visible pixel near the top of the image. Hold all three
+slots, issue a batch of three copies and release just one slot.
+Verify the old frames before release, the latest pixels after release
+and the unchanged guest row padding.
 
 There is only one outstanding transfer. A second read or a synchronous
 command drains it. If both slots are held or setup fails, the ordinary
