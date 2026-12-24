@@ -1265,11 +1265,19 @@ format. A 2560-row target otherwise clips to 512 rows.
 
 When two completed pages are disjoint, the RV100 keeps the previous
 page's dirty range as well as the current one. Check the generation,
-offset and length before trusting either. A VGA snapshot that cannot
-prove a complete range is clean invalidates that range. Texture reads
-that consume overlapping dirty bits also invalidate it. If the check
-fails, compare the bytes and upload the guest's edits when necessary.
-This does not queue an extra frame in the presenter.
+offset and length before trusting either. A 1440 × 2560 page uses a
+1472-pixel stride. The display request ends 128 bytes before the end
+of the last row. The VGA snapshot clears entire words of the global
+bitmap, which can include this padding and part of the other page.
+
+Check each page against just the bits that the snapshot consumed.
+Invalidate its watch on a dirty intersection. Any remaining bits stay
+live for the next draw. Keep the display request unchanged. Align
+addresses relative to global RAM, using the same word size as
+`physical_memory_snapshot_and_clear_dirty` in the pinned QEMU source.
+Recheck the rounding when updating QEMU. Texture reads that consume
+overlapping dirty bits also invalidate the affected watch. If the
+check fails, compare the bytes and upload any guest edits.
 
 For a full RV100 copy from a compact 2048-column back buffer to a
 32-bit display wider than 2048, the emulator can read the back buffer

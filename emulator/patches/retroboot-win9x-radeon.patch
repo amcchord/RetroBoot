@@ -4628,10 +4628,19 @@ index e3a26d2..8bb2446 100644
  #define CP_ME_CNTL                              0x07d0
  #define CP_ME_RAM_ADDR                          0x07d4
 diff --git a/hw/display/vga.c b/hw/display/vga.c
-index ee7d97b..746b9c4 100644
+index ee7d97b..2f3f0ea 100644
 --- a/hw/display/vga.c
 +++ b/hw/display/vga.c
-@@ -141,19 +141,21 @@ static inline uint8_t sr(VGACommonState *s, int idx)
+@@ -24,6 +24,8 @@
+
+ #include "qemu/osdep.h"
+ #include "qemu/units.h"
++#include "exec/target_page.h"
++#include "qemu/bitops.h"
+ #include "system/reset.h"
+ #include "system/ramblock.h"
+ #include "qapi/error.h"
+@@ -141,19 +143,21 @@ static inline uint8_t sr(VGACommonState *s, int idx)
  static void vga_update_memory_access(VGACommonState *s)
  {
      hwaddr base, offset, size;
@@ -4656,7 +4665,7 @@ index ee7d97b..746b9c4 100644
          offset = 0;
          switch ((s->gr[VGA_GFX_MISC] >> 2) & 3) {
          case 0:
-@@ -176,6 +178,22 @@ static void vga_update_memory_access(VGACommonState *s)
+@@ -176,6 +180,22 @@ static void vga_update_memory_access(VGACommonState *s)
              break;
          }
          assert(offset + size <= s->vram_size);
@@ -4679,7 +4688,7 @@ index ee7d97b..746b9c4 100644
          memory_region_init_alias(&s->chain4_alias, memory_region_owner(&s->vram),
                                   "vga.chain4", &s->vram, offset, size);
          memory_region_add_subregion_overlap(s->legacy_address_space, base,
-@@ -460,6 +478,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
+@@ -460,6 +480,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
          s->ar_flip_flop ^= 1;
          break;
      case VGA_MIS_W:
@@ -4689,7 +4698,7 @@ index ee7d97b..746b9c4 100644
          s->msr = val & ~0x10;
          s->update_retrace_info(s);
          break;
-@@ -1470,6 +1491,7 @@ void vga_dirty_log_start(VGACommonState *s)
+@@ -1470,6 +1493,7 @@ void vga_dirty_log_start(VGACommonState *s)
 
  void vga_dirty_log_stop(VGACommonState *s)
  {
@@ -4697,7 +4706,7 @@ index ee7d97b..746b9c4 100644
      memory_region_set_log(&s->vram, false, DIRTY_MEMORY_VGA);
  }
 
-@@ -1643,10 +1665,29 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+@@ -1643,10 +1667,29 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
      }
 
      if (full_update) {
@@ -4727,28 +4736,39 @@ index ee7d97b..746b9c4 100644
              dpy_gfx_replace_surface(s->con, surface);
          } else {
              qemu_console_resize(s->con, disp_width, height);
-@@ -1675,6 +1716,20 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+@@ -1675,6 +1718,31 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
          snap = memory_region_snapshot_and_clear_dirty(&s->vram, region_start,
                                                        region_end - region_start,
                                                        DIRTY_MEMORY_VGA);
 +        /*
-+         * Snapshots clear whole bitmap words. Trust only a snapshot
-+         * covering the complete tracked range with no writes in it.
++         * physical_memory_snapshot_and_clear_dirty consumes whole words
++         * of the global RAM bitmap. A word can include the final row's
++         * padding and part of the other page. Check exactly the bits
++         * removed from each watch. All other bits remain live for the
++         * next clean_flip check. Never extend the actual VGA request.
 +         */
-+        for (size_t i = 0; i < ARRAY_SIZE(s->radeon_flips); i++) {
-+            VGARadeonFlip *page = &s->radeon_flips[i];
++        if (s->radeon_flips[0].len || s->radeon_flips[1].len) {
++            ram_addr_t base = memory_region_get_ram_addr(&s->vram);
++            ram_addr_t unit = qemu_target_page_size() * BITS_PER_LONG;
++            ram_addr_t first = QEMU_ALIGN_DOWN(base + region_start, unit);
++            ram_addr_t last = QEMU_ALIGN_UP(base + region_end, unit);
 +
-+            if (page->len &&
-+                (region_start > page->off || region_end < page->off + page->len ||
-+                 memory_region_snapshot_get_dirty(&s->vram, snap,
-+                                                  page->off, page->len))) {
-+                page->len = 0;
++            for (size_t i = 0; i < ARRAY_SIZE(s->radeon_flips); i++) {
++                VGARadeonFlip *page = &s->radeon_flips[i];
++                ram_addr_t start = MAX(first, base + page->off);
++                ram_addr_t end = MIN(last, base + page->off + page->len);
++
++                if (start < end &&
++                    memory_region_snapshot_get_dirty(&s->vram, snap,
++                                                     start - base, end - start)) {
++                    page->len = 0;
++                }
 +            }
 +        }
      }
 
      for(y = 0; y < height; y++) {
-@@ -1791,6 +1846,9 @@ static void vga_update_display(void *opaque)
+@@ -1791,6 +1859,9 @@ static void vga_update_display(void *opaque)
 
      qemu_flush_coalesced_mmio_buffer();
 

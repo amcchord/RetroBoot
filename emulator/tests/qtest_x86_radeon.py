@@ -1754,20 +1754,26 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
                 card.draw_one(i % 3, sync=False)
                 card.reg(0x224, target)
                 if hidden and i >= 42:
-                    # Wait for the flip before drawing into the old page.
-                    # Earlier draws exercise flips still in flight.
-                    # Allow a delayed fence, then verify its actual pixels.
+                    # Exercise completed flips as well as in-flight ones.
+                    # Let the worker finish, then verify the actual pixels.
                     time.sleep(.02)
                     deadline = time.monotonic() + 4
                     while pixel() != colors[i % 3] & 0xffffff:
                         if time.monotonic() >= deadline:
                             raise TimeoutError('Previous page remained visible')
                         time.sleep(.002)
+                    # A second display poll snapshots the dirty log. Its
+                    # final word can include padding and the other page.
+                    assert pixel() == colors[i % 3] & 0xffffff
+                    if i == 42:
+                        settled = card.stats()
             if hidden:
                 assert kvm
                 current = card.stats()
-                assert current['previous_hits'] > before['previous_hits'], current
-                # The guest edits the hidden page while the other stays visible.
+                assert current['previous_hits'] > settled['previous_hits'], current
+                # The two 1440 x 2560 pages meet halfway through one
+                # bitmap word. The next poll must retain a guest write
+                # to the hidden page even if it consumes that word.
                 guest_store()
                 if refresh:
                     assert pixel() == colors[2] & 0xffffff
