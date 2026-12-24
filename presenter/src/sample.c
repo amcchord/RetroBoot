@@ -17,6 +17,35 @@ static uint32_t read_rgb(struct rb_sample_buffer b, uint64_t x, uint64_t y)
     return color & 0xffffffu;
 }
 
+int rb_source_changes(struct rb_source_grid *last, struct rb_sample_buffer source,
+                      int width, int height, uint64_t surface, uint64_t present,
+                      int front, int pending)
+{
+    if (width < 128 || height < 128 || !buffer_valid(source, width, height)) {
+        last->valid = false;
+        return -1;
+    }
+    bool pair = last->valid && last->surface == surface &&
+                last->present + 1 == present && last->pending == front;
+    int changes = 0;
+    for (unsigned j = 0; j < 16; j++) {
+        uint64_t y = (uint64_t)height * (8 + 3 * j) / 64;
+        for (unsigned i = 0; i < 32; i++) {
+            uint64_t x = (uint64_t)width * (16 + 3 * i) / 128;
+            uint32_t pixel = read_rgb(source, x, y);
+            unsigned k = j * 32 + i;
+            if (pair && pixel != last->rgb[k])
+                changes++;
+            last->rgb[k] = pixel;
+        }
+    }
+    last->surface = surface;
+    last->present = present;
+    last->pending = pending;
+    last->valid = true;
+    return pair ? changes : -1;
+}
+
 bool rb_compare_grid(struct rb_sample_buffer front, struct rb_sample_buffer pending,
                      int width, int height, rb_rect view, struct rb_grid_comparison *result)
 {

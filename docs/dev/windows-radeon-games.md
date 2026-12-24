@@ -1546,6 +1546,20 @@ change of display invalidates the comparison. The report includes
 `median_pairs` and `max_sample_us`. A still image can cost more to check
 than a moving one. Keep the full interval, including any stalls.
 
+On a negotiated frame slot the presenter also samples the guest image
+before scaling, using the same fractional positions. It keeps one
+512-element RGB grid in memory. The log includes the number of changed
+guest samples in `source_changes`. A missing comparison is −1. Mutable
+surfaces, a surface change or a break in buffer order invalidate the pair.
+Both sampling steps share the 1 ms budget.
+
+`source_pairs` counts valid guest comparisons. Screen repeats are split
+into `repeated_with_same_source`, `repeated_with_changed_source` and
+`repeated_unknown_source`. A change in the guest grid warrants checking
+scaling and presentation. The two grids can sample different pixels after
+scaling. Agreement alone cannot identify a death screen. All three counts
+stay in the cadence result, including repeats in older traces.
+
 The earlier `RB_PRESENT_TRACE_GRID=1` computes a separate hash of all
 512 positions on each submitted buffer. The analyzer reads both formats.
 Use the same method on both cards throughout a comparison.

@@ -309,6 +309,7 @@ struct presenter {
     double trace_last_gx, trace_last_gy;
     bool trace_pointer_seen;
     bool trace_hash_disabled;
+    struct rb_source_grid trace_source;
     struct rb_sample_row trace_row;
     bool trace_row_configured, trace_row_enabled, trace_row_disabled, trace_row_waiting;
     bool trace_row_seen;
@@ -1538,14 +1539,31 @@ static void trace_submitted_buffer(struct presenter *p)
                                  (struct rb_sample_buffer){fb->map, fb->size, fb->pitch, fb->offset},
                                  o->w, o->h, viewport, &cmp))
                 return;
+            /* An immutable frame is still held by the event loop. Sample
+             * in guest coordinates before it can be released. The comparison
+             * against the KMS front remains the display measurement. */
+            const struct rb_guest *g = &p->guest;
+            int changes = -1;
+            if (g->frame_slot && g->sealed) {
+                struct rb_sample_buffer src = {
+                    .map = (const uint8_t *)g->px,
+                    .pitch = g->stride_px * 4,
+                    .size = (uint64_t)g->stride_px * 4 * g->height,
+                };
+                changes = rb_source_changes(&p->trace_source, src, g->width, g->height,
+                                            g->surfaces, o->presents, o->front, index);
+            } else {
+                p->trace_source.valid = false;
+            }
             uint64_t cost = rb_mono_us() - started;
             fprintf(stderr, "RBPRESENT {\"stage\":\"game-compare\",\"us\":%llu,\"present\":%llu,"
                     "\"guest_pid\":%u,\"seq\":%u,\"crtc\":%u,\"guest\":[%u,%u],\"viewport\":[%d,%d,%d,%d],"
-                    "\"front\":%d,\"pending\":%d,\"pairs\":%u,\"before\":%u,\"after\":%u,\"compare_us\":%llu}\n",
+                    "\"front\":%d,\"pending\":%d,\"pairs\":%u,\"before\":%u,\"after\":%u,"
+                    "\"source_changes\":%d,\"compare_us\":%llu}\n",
                     (unsigned long long)started, (unsigned long long)o->presents,
                     p->guest.pid, p->guest.last_seq, o->crtc_id, p->guest.width, p->guest.height,
                     viewport.x, viewport.y, viewport.w, viewport.h, o->front, index,
-                    cmp.pairs, cmp.before, cmp.after, (unsigned long long)cost);
+                    cmp.pairs, cmp.before, cmp.after, changes, (unsigned long long)cost);
             if (cost > 1000) {
                 p->trace_hash_disabled = true;
                 rb_log("game comparison disabled after exceeding its 1ms safety budget");

@@ -40,8 +40,32 @@ static void check_grid(void)
     puts("submitted buffer grid comparisons: OK");
 }
 
+static void check_source(void)
+{
+    struct rb_source_grid grid = {0};
+    static uint8_t pixels[8 + 128 * 516];
+    struct rb_sample_buffer src = {pixels, sizeof pixels, 516, 8};
+    assert(rb_source_changes(&grid, src, 128, 128, 1, 1, 0, 1) == -1);
+    pixels[8 + 16 * 516 + 16 * 4 + 3] = 7;
+    assert(rb_source_changes(&grid, src, 128, 128, 1, 2, 1, 0) == 0);
+    pixels[8 + 16 * 516 + 16 * 4] = 1;
+    pixels[8 + 106 * 516 + 109 * 4 + 2] = 2;
+    assert(rb_source_changes(&grid, src, 128, 128, 1, 3, 0, 1) == 2);
+    memset(pixels, 0xee, sizeof pixels);
+    assert(rb_source_changes(&grid, src, 128, 128, 1, 4, 1, 0) == 512);
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 5, 0, 1) == -1);
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 8, 1, 0) == -1);
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 9, 1, 0) == -1);
+    src.size -= 5;
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 10, 0, 1) == -1);
+    src.size += 5;
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 11, 1, 0) == -1);
+    assert(rb_source_changes(&grid, src, 128, 128, 2, 12, 0, 1) == 0);
+}
+
 int main(void)
 {
+    check_source();
     check_grid();
     struct rb_sample_row r, f;
     assert(rb_sample_row_parse("27,63,8,28", &r));

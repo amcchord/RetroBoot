@@ -67,6 +67,7 @@ def measure(lines, start, end):
     flips, changed, costs, ticks = [], [], [], []
     pairs = []
     repeats = []
+    source_pairs = same_source = changed_source = 0
     for line in lines:
         if not line.startswith("RBPRESENT "):
             continue
@@ -117,7 +118,12 @@ def measure(lines, start, end):
                 raise ValueError("Include a preceding frame with the same geometry")
             if previous["stage"] != grid["stage"]:
                 raise ValueError("Pixel sampling changed during play")
+            source = -1
             if grid["stage"] == "game-compare":
+                source = grid.get("source_changes", -1)
+                if type(source) is not int or not -1 <= source <= 512:
+                    raise ValueError("Invalid guest grid comparison")
+                source_pairs += source >= 0
                 different = compared_pixels(grid, previous, submit, last_flip, r)
                 pairs.append(grid["pairs"])
                 costs.append(grid["compare_us"])
@@ -148,6 +154,10 @@ def measure(lines, start, end):
             if different:
                 changed.append(stamp)
             else:
+                # Source and output grids use their own pixel coordinates.
+                # Equal samples cannot prove that the whole scene was still.
+                same_source += source == 0
+                changed_source += source > 0
                 # More guest damage messages do not guarantee new pixels.
                 repeats.append((stamp, grid["seq"] != previous["seq"]))
             previous, grid, submit = grid, None, None
@@ -174,6 +184,10 @@ def measure(lines, start, end):
                 ready_to_submit_ms=timing_ms(ready_to_submit),
                 damage_to_flip_ms=timing_ms(damage_to_flip),
                 skipped_between_flips=sum(skipped), changed=len(changed),
+                source_pairs=source_pairs,
+                repeated_with_same_source=same_source,
+                repeated_with_changed_source=changed_source,
+                repeated_unknown_source=len(repeats) - same_source - changed_source,
                 repeated_with_damage=repeated_with_damage,
                 repeated_without_damage=len(flips) - len(changed) - repeated_with_damage,
                 changed_per_second=round(len(changed) / seconds, 3),

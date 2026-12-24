@@ -48,6 +48,27 @@ class GameFramesTest(unittest.TestCase):
             self.assertEqual(report["median_pairs"], 512)
             self.assertEqual(report["max_sample_us"], 4)
 
+    def test_source_samples_explain_repeats_without_changing_results(self):
+        events = comparison(0, 6, 7, 1)
+        for n, source in enumerate((0, 512, -1, None, 1), 1):
+            rows = comparison(n, 7, 7 if n < 5 else 9, 512)
+            if source is not None:
+                rows[0]["source_changes"] = source
+            events += rows
+        result = replay(events)
+        self.assertEqual(result["changed"], 1)
+        self.assertEqual(result["source_pairs"], 3)
+        self.assertEqual(result["repeated_with_same_source"], 1)
+        self.assertEqual(result["repeated_with_changed_source"], 1)
+        self.assertEqual(result["repeated_unknown_source"], 2)
+        self.assertEqual(result["repeated_with_damage"], 4)
+        with self.assertRaises(ValueError):
+            check_play(result, every_refresh=True)
+        for invalid in (-2, 513, False, "0", None):
+            events[3]["source_changes"] = invalid
+            with self.assertRaisesRegex(ValueError, "guest grid"):
+                replay(events)
+
     def test_incomplete_or_unrelated_comparisons_fail(self):
         for index, change in ((3, {"pairs": 511}), (3, {"pairs": 513}), (3, {"before": -1}),
                               (3, {"after": 1 << 24}), (3, {"compare_us": 1001}),

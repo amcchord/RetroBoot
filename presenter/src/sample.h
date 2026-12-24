@@ -24,6 +24,20 @@ struct rb_sample_buffer {
     uint32_t pitch, offset;
 };
 
+/* One private copy of the pre-scale RGB samples, never a pointer into a
+ * released frame. A surface change or a missing submission breaks the pair. */
+struct rb_source_grid {
+    uint32_t rgb[512];
+    uint64_t surface, present;
+    int pending;
+    bool valid;
+};
+
+/* Return the number of changed positions or -1 when there is no pair. */
+int rb_source_changes(struct rb_source_grid *last, struct rb_sample_buffer source,
+                      int width, int height, uint64_t surface, uint64_t present,
+                      int front, int pending);
+
 struct rb_grid_comparison {
     unsigned pairs;
     uint32_t before, after;
