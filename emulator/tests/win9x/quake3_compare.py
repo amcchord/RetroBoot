@@ -97,6 +97,13 @@ def verify(card, log, server):
 
 def verify_play(card, events):
     """Check one physical run and return the interval for the presenter trace."""
+    return verify_minute(card, events, "3", (640, 480), late_joins=False)
+
+
+def verify_minute(card, events, mode, size, *, late_joins):
+    """Verify ten movement cycles, optionally with F6–F8 in cycles 2, 5 and 8."""
+    if card not in DRIVERS:
+        raise ValueError("Unknown graphics card")
     rows = list(events)
     if not all(isinstance(r, dict) and isinstance(r.get("us"), int) for r in rows):
         raise ValueError("Missing host timestamp")
@@ -106,23 +113,28 @@ def verify_play(card, events):
     if [r["phase"] for r in markers] != ["start", "end", "counts"]:
         raise ValueError("Expected one play interval and final counters")
     start, end, finish = markers
-    if (start.get("size") != [640, 480] or start.get("mode") != "3" or
-            end.get("mode") != "3"):
-        raise ValueError("Expected mode 3 at 640 x 480")
+    if start.get("size") != list(size) or start.get("mode") != mode or end.get("mode") != mode:
+        raise ValueError(f"Expected {mode} at {size[0]} x {size[1]}")
     a, b = start["us"], end["us"]
     if abs(b - a - 59_800_000) > 100_000 or finish["us"] - b > 100_000:
         raise ValueError("Expected ten 5.98 second cycles and immediate counter capture")
     # Compare each press and release against the same host start. Allow
     # 100 ms of scheduling jitter over the entire minute of scripted play.
     keys = [r for r in rows if r.get("phase") == "key" and a <= r["us"] <= b]
-    if len(keys) != 80:
-        raise ValueError("Expected exactly 80 input events during play")
+    count = 86 if late_joins else 80
+    if len(keys) != count:
+        raise ValueError(f"Expected exactly {count} input events during play")
+    inputs = iter(keys)
     for cycle in range(10):
         turn = 105 if cycle % 2 else 106
         base = a + cycle * 5_980_000
         expected = [(0, 17, 1), (150, turn, 1), (300, 29, 1), (3000, 17, 0),
                     (3000, 57, 1), (3160, 57, 0), (5000, 29, 0), (5980, turn, 0)]
-        for row, (ms, key, down) in zip(keys[cycle * 8:], expected):
+        if late_joins and cycle in (1, 4, 7):
+            bot = 64 + (cycle - 1) // 3
+            expected[3:3] = [(2300, bot, 1), (2380, bot, 0)]
+        for ms, key, down in expected:
+            row = next(inputs)
             if ((row.get("key"), row.get("down")) != (key, down) or
                     abs(row["us"] - base - ms * 1000) > 100_000):
                 raise ValueError(f"Unexpected input or timing in cycle {cycle + 1}")

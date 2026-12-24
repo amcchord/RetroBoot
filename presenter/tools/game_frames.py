@@ -68,6 +68,8 @@ def measure(lines, start, end):
     pairs = []
     repeats = []
     source_pairs = same_source = changed_source = 0
+    source_updates = []
+    first_changed_with_same_source = None
     for line in lines:
         if not line.startswith("RBPRESENT "):
             continue
@@ -151,8 +153,16 @@ def measure(lines, start, end):
                                    repeated=not different)
             flips.append(stamp)
             ticks.append(stamp // r["period_us"] if virtual else r["kernel_seq"])
+            if source > 0:
+                source_updates.append(stamp)
             if different:
                 changed.append(stamp)
+                # A different filtered pixel can be the only evidence of
+                # motion. Keep the first mismatch available for inspection.
+                if source == 0 and first_changed_with_same_source is None:
+                    first_changed_with_same_source = dict(
+                        flip_offset_us=stamp - start, pairs=grid["pairs"],
+                        before=grid["before"], after=grid["after"])
             else:
                 # Source and output grids use their own pixel coordinates.
                 # Equal samples cannot prove that the whole scene was still.
@@ -177,6 +187,10 @@ def measure(lines, start, end):
     refresh_hz = None
     if len(flips) > 1:
         refresh_hz = round((len(skipped) + sum(skipped)) * 1e6 / (flips[-1] - flips[0]), 3)
+    source_gap_ms = None
+    if source_pairs == len(flips):
+        bounds = [start, *source_updates, end]
+        source_gap_ms = max(b - a for a, b in zip(bounds, bounds[1:])) / 1000
     seconds = (end - start) / 1e6
     return dict(output=identity[0], size=identity[3], seconds=seconds, flips=len(flips),
                 damage_messages=damage_counts.get(identity[2], 0),
@@ -184,7 +198,10 @@ def measure(lines, start, end):
                 ready_to_submit_ms=timing_ms(ready_to_submit),
                 damage_to_flip_ms=timing_ms(damage_to_flip),
                 skipped_between_flips=sum(skipped), changed=len(changed),
-                source_pairs=source_pairs,
+                source_pairs=source_pairs, source_changed=len(source_updates),
+                max_source_gap_ms=source_gap_ms,
+                changed_with_same_source=source_pairs - len(source_updates) - same_source,
+                first_changed_with_same_source=first_changed_with_same_source,
                 repeated_with_same_source=same_source,
                 repeated_with_changed_source=changed_source,
                 repeated_unknown_source=len(repeats) - same_source - changed_source,

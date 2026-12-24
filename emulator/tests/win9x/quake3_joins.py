@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 
+from quake3_compare import verify_minute
 from quake3_modes import QUAKE3_MODES
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/windows/radeon"))
@@ -239,6 +240,22 @@ def join_times(names, server, phases):
     return result
 
 
+def match_deaths(server):
+    """Whole-match timestamps for local deaths on a verified single-map server."""
+    if server.count("InitGame: ") != 1:
+        raise ValueError("Expected a single server match")
+    deaths = []
+    for line in server.splitlines():
+        if not re.match(r"\s*\S+\s+Kill:", line):
+            continue
+        event = re.match(r"\s*(\d+:[0-5]\d)\s+Kill:\s+\d+\s+(\d+)\s+\d+:", line)
+        if not event:
+            raise ValueError("Invalid kill event in server log")
+        if event[2] == "0":
+            deaths.append(event[1])
+    return deaths
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     action = parser.add_mutually_exclusive_group(required=True)
@@ -247,6 +264,8 @@ if __name__ == "__main__":
     action.add_argument("--check-local", type=Path, nargs=2, metavar=("CONSOLE_LOG", "SERVER_LOG"))
     parser.add_argument("--play-events", type=Path, metavar="JSONL",
                         help="Compare timed F6 through F8 input with the server clock on each map")
+    parser.add_argument("--check-minute", action="store_true",
+                        help="Check ten movement cycles, all bot keys and both graphics counters")
     parser.add_argument("--single-map", metavar="MAP",
                         help="Check a fresh single-map Local Play run instead of map transitions")
     parser.add_argument("--require-direct", action="store_true",
@@ -260,6 +279,8 @@ if __name__ == "__main__":
     mode.add_argument("--custom-size", metavar="WIDTHxHEIGHT", dest="r_mode",
                       help="request a custom fullscreen mode for Local Play")
     args = parser.parse_args()
+    if args.check_minute and not (args.single_map and args.play_events):
+        parser.error("--check-minute requires --single-map and --play-events")
     if args.play_events and not args.check_local:
         parser.error("--play-events requires --check-local")
     if args.single_map is not None and not args.check_local:
@@ -288,9 +309,15 @@ if __name__ == "__main__":
         print("Local roster and model checks passed for", ", ".join(names))
         if args.play_events:
             with args.play_events.open() as file:
-                intervals = join_times(names, server, map(json.loads, file))
+                phases = [json.loads(line) for line in file]
+            intervals = join_times(names, server, phases)
             for name, host, guest in intervals:
                 print(f"{name} input interval {host:.3f} s, server arrivals {guest} s apart")
+            if args.check_minute:
+                result = verify_minute("radeon", phases, args.single_map, fullscreen(args.r_mode)[1:],
+                                       late_joins=True)
+                result["match_local_deaths"] = match_deaths(server)
+                print(json.dumps(result))
     else:
         for path, mode in zip(args.check, ("6a", "6b")):
             verify(path.read_text(encoding="latin1"), mode, args.r_mode)

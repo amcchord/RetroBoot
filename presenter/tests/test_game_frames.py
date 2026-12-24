@@ -58,6 +58,10 @@ class GameFramesTest(unittest.TestCase):
         result = replay(events)
         self.assertEqual(result["changed"], 1)
         self.assertEqual(result["source_pairs"], 3)
+        self.assertEqual(result["source_changed"], 2)
+        self.assertIsNone(result["max_source_gap_ms"])
+        self.assertEqual(result["changed_with_same_source"], 0)
+        self.assertIsNone(result["first_changed_with_same_source"])
         self.assertEqual(result["repeated_with_same_source"], 1)
         self.assertEqual(result["repeated_with_changed_source"], 1)
         self.assertEqual(result["repeated_unknown_source"], 2)
@@ -68,6 +72,21 @@ class GameFramesTest(unittest.TestCase):
             events[3]["source_changes"] = invalid
             with self.assertRaisesRegex(ValueError, "guest grid"):
                 replay(events)
+
+    def test_one_filtered_pixel_with_identical_source_samples(self):
+        events = comparison(0, 4, 5, 1)
+        for n in range(1, 7):
+            rows = comparison(n, 0x3f1b0b, 0x3e1b0b, 511 if n == 3 else 1)
+            rows[0]["source_changes"] = 0 if n == 3 else 100
+            events += rows
+        report = replay(events)
+        self.assertEqual(report["changed"], 6)
+        self.assertEqual(report["source_changed"], 5)
+        self.assertEqual(report["changed_with_same_source"], 1)
+        self.assertEqual(report["max_source_gap_ms"], 33.332)
+        self.assertEqual(report["first_changed_with_same_source"],
+                         dict(flip_offset_us=39998, pairs=511, before=0x3f1b0b, after=0x3e1b0b))
+        check_play(report, every_refresh=True)
 
     def test_incomplete_or_unrelated_comparisons_fail(self):
         for index, change in ((3, {"pairs": 511}), (3, {"pairs": 513}), (3, {"before": -1}),

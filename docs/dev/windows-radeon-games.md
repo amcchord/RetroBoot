@@ -6,6 +6,31 @@ Glide and existing 3dfx launchers. Installing the PC firmware does not
 switch any existing machine. See the [build, firmware, driver and pixel
 tests](windows-radeon.md) before preparing a new test disk.
 
+## Choose a check for the change
+
+Group related driver, image, emulator and display work into one build.
+Start with the smallest check that could expose the fault. Keep the
+same build for the next check when possible.
+
+| Change | First check |
+| --- | --- |
+| Mode list or private image preparation | Run the [image builder tests](../../apps/windows/radeon/test_radeon.py) and compare the requested panel sizes with the installed list. |
+| Radeon command or drawing behavior | Run the affected device cases with a small synthetic surface. For clipping, check both pages, the edge pixels and a smaller viewport. |
+| Display scaling | Compare pixels with the scalar filter in `test_scale`. Time the affected sizes with [scale_bench.c](../../presenter/tools/scale_bench.c) and compare output hashes. |
+| Frame timing or pixel analysis | Run `test_game_frames` and replay saved logs through [game_frames.py](../../presenter/tools/game_frames.py). Use [the turn check](../../emulator/tests/win9x/check_quake3_turn.py) for existing pairs of game captures. |
+
+Use one disposable Windows session for related changes that need the
+installed driver. For example, combine a portrait turn, an icon check
+and two DOS exits on the same boot. Run a full mode sweep when changes
+can affect the whole list. Reserve physical play for questions that
+require the real panel or GPU, and full installation and upgrade checks
+for changes to those paths or a release candidate.
+
+A higher guest submission rate alone cannot establish faster play.
+For a card comparison, match the system, game settings, map, input,
+display and power policy. Keep the full play window and count skipped
+refreshes and repeated samples separately.
+
 ## December 23 physical play
 
 The [game procedure](windows-radeon.md#extended-desktop-and-game-tests)
@@ -630,6 +655,25 @@ order (codes 64, 65 and 66). Space the commands well apart because
 the server logs only whole seconds. This comparison includes any
 difference in join delays. Measure frame cadence independently.
 
+For a one-minute match with three late arrivals, check the saved files
+before scheduling another run.
+
+```sh
+python3 emulator/tests/win9x/quake3_joins.py \
+  --check-local "$DIR/game.log" "$DIR/server.txt" --play-events "$DIR/phases.jsonl" \
+  --single-map q3dm7 --custom-size 2160x1350 --require-direct --check-minute
+```
+
+The check expects ten 5.98-second cycles with 86 press and release
+events. Press F6, F7 and F8 at 2.3 seconds into cycles 2, 5 and 8.
+Release each after 80 ms. Record the guest size and both card counters
+in the start event and the final counters in a counts event after the
+end. Only the Radeon counter should advance. The output gives the
+host interval for the display trace. `match_local_deaths` lists the
+local player's deaths during the whole match in server minutes and
+seconds. It includes time outside the measured interval. Keep all
+frames even if the player dies or the camera stops.
+
 To isolate Windows timing, run the [clock probe](#windows-clock-check)
 in a separate replay of the same workload.
 
@@ -984,6 +1028,30 @@ q3dm7 and q3tourney2 the X1 server logged 43 and 37 seconds before
 the change and 58 and 55 seconds after. On the SER9 the same intervals
 went from 59 and 59 seconds to 71 and 72. Test guest timing separately
 before claiming real-time gameplay on the X1.
+
+#### X1 comparison with late arrivals
+
+Two shorter q3dm7 matches used the same local game setup with the
+three arrivals 18 seconds apart. In the second build, the emulator
+batched register writes and reused draw state. When eight output pixels
+span a whole number of inputs, the AVX2 scaler now reuses the filter
+weights. This includes fitting 2160 × 1350 into 1728 × 1080. The final
+group keeps its own bounded loads.
+
+| X1 on AC, 900 MHz minimum | Earlier build | Combined build |
+| --- | ---: | ---: |
+| Guest updates/s | 89.40 | 95.40 |
+| Changed screen samples / flips | 3568 / 3593 | 3593 / 3593 |
+| Skipped refreshes | 0 | 0 |
+| Longest screen sample gap | 166.532 ms | 16.668 ms |
+| Local deaths in the match | 2 | 0 |
+
+At 29.963 seconds in the second run, the first 510 panel samples
+matched. The red channel differed by one level at sample 511. All
+512 guest samples matched on that flip. The longest gap between
+changes in guest samples was 33.306 ms. The two runs used the same
+86 key events. The second match did not reproduce the earlier death
+or establish how the game behaves during respawn.
 
 #### Windows clock check
 
@@ -1602,6 +1670,15 @@ into `repeated_with_same_source`, `repeated_with_changed_source` and
 scaling and presentation. The two grids can sample different pixels after
 scaling. Agreement alone cannot identify a death screen. All three counts
 stay in the cadence result, including repeats in older traces.
+
+Check the opposite case too. `source_changed` counts changed guest
+grids among the valid pairs. `max_source_gap_ms` measures gaps between
+those changes at flip time, including the interval edges. It is null
+without complete source coverage. `changed_with_same_source` counts
+flips where the panel grid changed and the guest grid matched.
+`first_changed_with_same_source` identifies the first such flip and
+its first differing RGB pair. The two grids are sparse. One changed
+color level is enough to change the screen result.
 
 The earlier `RB_PRESENT_TRACE_GRID=1` computes a separate hash of all
 512 positions on each submitted buffer. The analyzer reads both formats.

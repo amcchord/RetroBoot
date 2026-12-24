@@ -132,6 +132,40 @@ class Quake3CompareTests(unittest.TestCase):
         rows.append(dict(phase="key", us=now + 2000, key=41, down=1))
         return rows
 
+    def test_late_join_minute(self):
+        rows = self.play_events("radeon")
+        rows[0].update(mode="q3dm7", size=[2160, 1350])
+        rows[-3]["mode"] = "q3dm7"
+        for key, offset in [(64, 8280), (65, 26220), (66, 44160)]:
+            rows.extend(dict(phase="key", key=key, down=down, us=1234 + 1000 * (offset + delay))
+                        for down, delay in [(1, 0), (0, 80)])
+        rows.sort(key=lambda r: r["us"])
+
+        def verify(events):
+            return quake3_compare.verify_minute("radeon", events, "q3dm7", (2160, 1350),
+                                                late_joins=True)
+
+        self.assertEqual(verify(rows)["updates"], 7475)
+        release = next(i for i, r in enumerate(rows) if r.get("key") == 65 and not r["down"])
+        for change in ({"key": 66}, {"down": 1}, {"us": rows[release]["us"] + 150000}):
+            bad = rows.copy()
+            bad[release] = dict(rows[release], **change)
+            with self.assertRaises(ValueError):
+                verify(bad)
+        with self.assertRaises(ValueError):
+            verify(rows[:release] + rows[release + 1:])
+        with self.assertRaises(ValueError):
+            verify([dict(rows[0], size=[640, 480])] + rows[1:])
+
+    def test_match_deaths_are_local_and_use_game_time(self):
+        server = ("  0:00 InitGame: test\n  0:37 Kill: 1 0 1: hit\n"
+                  "  1:01 Kill: 1 3 8: hit\n  1:07 Kill: 0 0 8: self\n")
+        self.assertEqual(quake3_joins.match_deaths(server), ["0:37", "1:07"])
+        self.assertEqual(quake3_joins.match_deaths("0:00 InitGame: test\n0:20 Kill: 0 1 1: hit"), [])
+        for bad in (server + server, server.replace("1:07", "1:87")):
+            with self.assertRaises(ValueError):
+                quake3_joins.match_deaths(bad)
+
     def test_compare_recomputes_rates_from_active_device(self):
         for card in ("radeon", "voodoo2"):
             got = quake3_compare.verify_play(card, iter(self.play_events(card)))
