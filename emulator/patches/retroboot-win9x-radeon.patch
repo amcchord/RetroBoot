@@ -2682,7 +2682,7 @@ index 4779e42..d7d2f9d 100644
 
  /* loads EGL/GLES and makes a context current in the calling thread */
 diff --git a/hw/display/ati_glr.c b/hw/display/ati_glr.c
-index fec3a4f..ad60d69 100644
+index fec3a4f..713763a 100644
 --- a/hw/display/ati_glr.c
 +++ b/hw/display/ati_glr.c
 @@ -12,6 +12,9 @@
@@ -3327,18 +3327,53 @@ index fec3a4f..ad60d69 100644
              }
          }
          gl->TexImage2D(GL_TEXTURE_2D, l, GL_RGBA8, w, h, 0, GL_RGBA,
-@@ -1004,19 +1390,26 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
+@@ -1004,20 +1390,21 @@ static void glr_tex_bind(ATIRenderer *r, int unit, const ATITexUnit *u)
   * Drawing
   */
 
 -static void glr_draw(ATIRenderer *r, GLRCmd *c)
-+static void glr_draw(ATIRenderer *r, const GLRRun *run)
- {
-     ATIGL *gl = &r->gl;
+-{
+-    ATIGL *gl = &r->gl;
 -    const ATIDrawState *st = &c->st;
-+    const ATIDrawState *st = &run->st;
-     GLRTarget *t = glr_target(r, &st->color, true);
+-    GLRTarget *t = glr_target(r, &st->color, true);
 -    GLint sc[12], sa[12];
+-    float tf[12];
+-
+-    glr_bind(r, t, st->depth_mc);
+-    gl->UseProgram(r->prog);
+-    gl->BindVertexArray(r->vao);
+-    gl->Viewport(0, 0, t->w, t->h);
+-    gl->Uniform2f(r->u_fbsize, t->w, t->h);
++/*
++ * Quake and other games switch textures on consecutive surfaces without
++ * changing the viewport or material. Retain state for this upload only.
++ * A clear, readback, texture upload or new batch starts with a full bind.
++ */
++typedef struct GLRDrawCache {
++    const ATIDrawState *previous;
++    GLRProgram *program;
++    GLRMode mode;
++    GLfloat am[4], tf[12];
++    unsigned w, h;
++} GLRDrawCache;
+
++static void glr_raster(ATIGL *gl, const ATIDrawState *st)
++{
+     if (st->scissor) {
+         gl->Enable(GL_SCISSOR_TEST);
+         gl->Scissor(st->sc_x0, st->sc_y0, MAX(st->sc_x1 - st->sc_x0 + 1, 0),
+@@ -1063,6 +1450,37 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
+     } else {
+         gl->Disable(GL_POLYGON_OFFSET_FILL);
+     }
++}
++
++static void glr_draw(ATIRenderer *r, const GLRRun *run, GLRDrawCache *cache)
++{
++    const ATIDrawState *prev = cache->previous;
++    ATIGL *gl = &r->gl;
++    const ATIDrawState *st = &run->st;
++    GLRTarget *t = glr_target(r, &st->color, true);
 +    GLRMode m = {
 +        .tex_en = st->tex_enable,
 +        .stage_en = st->stage_enable,
@@ -3349,17 +3384,23 @@ index fec3a4f..ad60d69 100644
 +    GLRProgram *p;
 +    GLint *sc = m.stage_c, *sa = m.stage_a;
 +    GLfloat am[4] = { 0 };
-     float tf[12];
++    float tf[12];
++
++    glr_bind(r, t, st->depth_mc);
++    if (t->w != cache->w || t->h != cache->h) {
++        gl->Viewport(0, 0, t->w, t->h);
++    }
++    /* The target through winding and the final polygon bias fields
++     * describe every fixed-function setting applied in glr_raster. */
++    if (!prev || memcmp(st, prev, offsetof(ATIDrawState, flat)) ||
++        st->zbias != prev->zbias || st->zbias_factor != prev->zbias_factor ||
++        st->zbias_const != prev->zbias_const) {
++        glr_raster(gl, st);
++    }
 
-     glr_bind(r, t, st->depth_mc);
--    gl->UseProgram(r->prog);
-     gl->BindVertexArray(r->vao);
-     gl->Viewport(0, 0, t->w, t->h);
--    gl->Uniform2f(r->u_fbsize, t->w, t->h);
-
-     if (st->scissor) {
-         gl->Enable(GL_SCISSOR_TEST);
-@@ -1078,48 +1471,96 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
+     for (int s = 0; s < 3; s++) {
+         uint32_t cb = st->stage[s].cblend, ab = st->stage[s].ablend;
+@@ -1078,48 +1496,123 @@ static void glr_draw(ATIRenderer *r, GLRCmd *c)
                          (((ab >> 21) & 3) << 8);
          memcpy(&tf[s * 4], st->stage[s].tfactor, 16);
          if (st->tex_enable & (1 << s)) {
@@ -3398,9 +3439,18 @@ index fec3a4f..ad60d69 100644
 -        gl->Uniform4iv(r->u_texa, 1, ta);
 -        gl->Uniform4fv(r->u_amask, 1, am);
 +    p = glr_select(r, &m);
-+    gl->UseProgram(p->prog);
-+    gl->Uniform2f(p->u_fbsize, t->w, t->h);
-+    if (p == &r->generic) {
++    /* Selection can promote the same material to a new program on
++     * any draw. All uniforms must be set again after a program change. */
++    bool rebind = p != cache->program;
++    if (rebind) {
++        gl->UseProgram(p->prog);
++    }
++    if (rebind || t->w != cache->w || t->h != cache->h) {
++        gl->Uniform2f(p->u_fbsize, t->w, t->h);
+     }
++    if (p == &r->generic &&
++        (rebind || memcmp(&m, &cache->mode, sizeof(m)))) {
++        cache->mode = m;
 +        gl->Uniform4iv(p->u_stage_c, 3, sc);
 +        gl->Uniform4iv(p->u_stage_a, 3, sa);
 +        gl->Uniform1i(p->u_stage_en, m.stage_en);
@@ -3409,19 +3459,37 @@ index fec3a4f..ad60d69 100644
 +        gl->Uniform4iv(p->u_fog, 1, m.fog);
 +        gl->Uniform4iv(p->u_flags, 1, m.flags);
 +        gl->Uniform4iv(p->u_texa, 1, m.texa);
-     }
-+    gl->Uniform4fv(p->u_tfactor, 3, tf);
-+    gl->Uniform4f(p->u_alpharef, st->alpha_ref, 0, 0, 0);
-+    gl->Uniform4fv(p->u_fogcol, 1, st->fog_color);
-+    gl->Uniform4fv(p->u_solid, 1, st->solid);
-+    gl->Uniform4fv(p->u_amask, 1, am);
++    }
++    if (rebind || memcmp(cache->tf, tf, sizeof(tf))) {
++        gl->Uniform4fv(p->u_tfactor, 3, tf);
++        memcpy(cache->tf, tf, sizeof(tf));
++    }
++    if (rebind || st->alpha_ref != prev->alpha_ref) {
++        gl->Uniform4f(p->u_alpharef, st->alpha_ref, 0, 0, 0);
++    }
++    if (rebind || memcmp(st->fog_color, prev->fog_color, sizeof(st->fog_color))) {
++        gl->Uniform4fv(p->u_fogcol, 1, st->fog_color);
++    }
++    if (rebind || memcmp(st->solid, prev->solid, sizeof(st->solid))) {
++        gl->Uniform4fv(p->u_solid, 1, st->solid);
++    }
++    if (rebind || memcmp(cache->am, am, sizeof(am))) {
++        gl->Uniform4fv(p->u_amask, 1, am);
++        memcpy(cache->am, am, sizeof(am));
++    }
++    cache->program = p;
++    cache->previous = st;
++    cache->w = t->w;
++    cache->h = t->h;
 +    gl->DrawArrays(run->prim, run->first, run->count);
 +}
 +
 +static void glr_draw_batch(ATIRenderer *r, GLRBatch *batch)
 +{
 +    ATIGL *gl = &r->gl;
++    GLRDrawCache cache = { 0 };
 +
++    gl->BindVertexArray(r->vao);
      gl->BindBuffer(GL_ARRAY_BUFFER, r->vbo);
 -    gl->BufferData(GL_ARRAY_BUFFER, c->nv * sizeof(ATIVertex), c->v,
 -                   GL_STREAM_DRAW);
@@ -3429,7 +3497,7 @@ index fec3a4f..ad60d69 100644
 +    gl->BufferData(GL_ARRAY_BUFFER, batch->nv * sizeof(ATIVertex),
 +                   batch->vertices, GL_STREAM_DRAW);
 +    for (unsigned i = 0; i < batch->nr; i++) {
-+        glr_draw(r, &batch->runs[i]);
++        glr_draw(r, &batch->runs[i], &cache);
 +    }
 +    g_free(batch);
  }
@@ -3487,7 +3555,7 @@ index fec3a4f..ad60d69 100644
  static void *glr_thread(void *opaque)
  {
      ATIRenderer *r = opaque;
-@@ -1129,21 +1570,40 @@ static void *glr_thread(void *opaque)
+@@ -1129,21 +1622,40 @@ static void *glr_thread(void *opaque)
      if (!r->ok) {
          return NULL;
      }
@@ -3530,7 +3598,7 @@ index fec3a4f..ad60d69 100644
              break;
          case CMD_TEX:
              glr_tex(r, c);
-@@ -1156,8 +1616,10 @@ static void *glr_thread(void *opaque)
+@@ -1156,8 +1668,10 @@ static void *glr_thread(void *opaque)
              break;
          case CMD_READ_ASYNC:
              glr_read(r, c);
@@ -3543,7 +3611,7 @@ index fec3a4f..ad60d69 100644
              break;
          case CMD_CLEARZ:
              glr_clearz(r, c);
-@@ -1178,7 +1640,6 @@ static void *glr_thread(void *opaque)
+@@ -1178,7 +1692,6 @@ static void *glr_thread(void *opaque)
          if (c->done) {
              qemu_event_set(c->done);
          } else {
@@ -3551,7 +3619,7 @@ index fec3a4f..ad60d69 100644
              if (c->kind != CMD_READ && c->kind != CMD_READ_ASYNC) {
                  g_free(c->data);
              }
-@@ -1188,9 +1649,18 @@ static void *glr_thread(void *opaque)
+@@ -1188,9 +1701,18 @@ static void *glr_thread(void *opaque)
      return NULL;
  }
 
@@ -3571,7 +3639,7 @@ index fec3a4f..ad60d69 100644
      c->next = NULL;
      if (r->tail) {
          r->tail->next = c;
-@@ -1202,6 +1672,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
+@@ -1202,6 +1724,26 @@ static void glr_push(ATIRenderer *r, GLRCmd *c)
      qemu_mutex_unlock(&r->lock);
  }
 
@@ -3598,7 +3666,7 @@ index fec3a4f..ad60d69 100644
  /*
   * Wait for the render thread.  The vCPU calls this from MMIO with the BQL
   * held; waiting for a frame at 1920x1080 took ~10 ms, during which the main
-@@ -1257,12 +1747,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
+@@ -1257,12 +1799,15 @@ uint64_t ati_vram_hash(const uint8_t *p, size_t len)
      return h[0] ^ (h[1] * 3) ^ (h[2] * 5) ^ (h[3] * 7) ^ len;
  }
 
@@ -3615,7 +3683,7 @@ index fec3a4f..ad60d69 100644
      qemu_event_init(&r->ready, false);
      qemu_thread_create(&r->thread, "ati-gl", glr_thread, r,
                         QEMU_THREAD_DETACHED);
-@@ -1282,14 +1775,48 @@ const char *ati_glr_info(ATIRenderer *r)
+@@ -1282,14 +1827,48 @@ const char *ati_glr_info(ATIRenderer *r)
  void ati_glr_draw(ATIRenderer *r, const ATIDrawState *st, uint16_t prim,
                    const ATIVertex *v, unsigned nv)
  {
@@ -3672,7 +3740,7 @@ index fec3a4f..ad60d69 100644
  }
 
  void ati_glr_texture(ATIRenderer *r, uint16_t slot, uint64_t key, uint32_t gen,
-@@ -1398,17 +1925,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
+@@ -1398,17 +1977,37 @@ uint64_t ati_glr_target_read(ATIRenderer *r, const ATIImage *img, uint8_t *out)
   * wait for the host GPU or llvmpipe at the vblank).
   */
  ATIReadJob *ati_glr_target_read_async(ATIRenderer *r, const ATIImage *img,
@@ -3713,7 +3781,7 @@ index fec3a4f..ad60d69 100644
      c->data = j->buf;
      c->job = j;
      glr_push(r, c);
-@@ -1422,15 +1969,40 @@ bool ati_glr_read_done(ATIReadJob *j)
+@@ -1422,15 +2021,40 @@ bool ati_glr_read_done(ATIReadJob *j)
 
  void ati_glr_read_wait(ATIRenderer *r, ATIReadJob *j)
  {

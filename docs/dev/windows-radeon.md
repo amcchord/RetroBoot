@@ -225,6 +225,12 @@ commands from the guest. Tests no longer seed registers through qtest.
 * Keep the order of small draws while batching them for the GL thread.
   Cache common shader variants and bound the queued draw data. A repeated
   scanout offset with an unchanged pending generation needs no new fence.
+* Within a vertex upload, reuse the viewport, raster state, program and
+  uniforms for adjacent draws when their inputs match. Keep texture and
+  sampler selection per draw. A change from the generic shader to a
+  specialized one reloads all uniforms. Drop the saved state at the end
+  of the batch. The device check `check_batch_state` changes scissor,
+  alpha threshold and texture independently before one readback.
 * The Win9x guest uses one vCPU. Synchronize KVM writes on the first
   texture lookup of a submission and retire imported VRAM bits in KVM.
   QEMU retains its own dirty bits for display and texture consumers.

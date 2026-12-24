@@ -244,6 +244,34 @@ def check_draw_batches(card):
     assert card.draw_one(1) == 0xff34789a
 
 
+def check_batch_state(card):
+    # Prime both textures so no upload separates the following draws.
+    # Change scissor, alpha threshold and texture independently.
+    base, mark = 0xff22cc55, 0x8034789a
+    card.reg(0x1c58, 6 | (1 << 6))
+    for slot, color in enumerate((base, mark)):
+        card.set_tex_argb(slot, color)
+        assert card.draw_one(slot) == color
+    assert card.draw_one(0) == base
+    card.reg(0x26f0, 1 << 28)
+    card.reg(0x1c38, 0x801012)
+    commands = []
+    for left, ref, tex in ((0, 64, 1), (8, 64, 1), (16, 192, 1),
+                           (24, 64, 1), (24, 64, 0), (32, 64, 1)):
+        commands += card.pkt0(0x1cd8, [left, (15 << 16) | (left + 7)])
+        commands += card.pkt0(0x1c14, [0x400 | ref])
+        commands += card.pkt0(0x1c5c, [card.tex_mc(tex)])
+        commands += card.pkt3_draw_immd(1 << 7, 4, card.TRI_1TEX)
+    card.exec_ib(commands)
+    card.sync_and_sample()
+    row = struct.unpack("<48I", card.read(card.BAR0 + card.FB_MC + 8 * 256, 192))
+    for x, pixel in enumerate(row):
+        assert pixel == (mark if x < 16 or 32 <= x < 40 else base), (x, hex(pixel))
+    card.reg(0x26f0, 0)
+    card.reg(0x1c14, 0)
+    card.set_single_tex_mode()
+
+
 def check_2d(card):
     # Use a nonzero surface offset and inspect the untouched guard pixels too.
     address = 0x40000
@@ -1410,6 +1438,7 @@ def exercise(qemu, support, model):
             card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(1)]) + commands)
             assert card.sync_and_sample() == 0xffcc4422
             check_draw_batches(card)
+            check_batch_state(card)
             check_blending(card)
             check_rectangles(card)
             if model == 'rv100':
