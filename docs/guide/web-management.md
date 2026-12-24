@@ -64,7 +64,7 @@ The window on the left (or the **Go** menu on a phone) lists the pages:
 | **[Screen](../manual/09-web-management-and-remote-screen.md)** | View or control the active guest. Click **Sound: Off** to listen, or **Sound: Retry** if the connection failed. |
 | **[Files](../manual/08-files-usb-and-printing.md)** | Copying files, viewing Print-to-PDF drawings, previewing PICT/images, moving items, downloading `.zip` folders, and safe-ejecting USB drives |
 | **Machine & Startup** | Default Mac, Pippin, or Windows PC, per-machine memory & G4/G5 switch (`PowerMac7,3` + Radeon ROMs), processor, **CPU speed limit**, **Send Ctrl+Alt+Delete to Windows**, time zone, battery display, automatic start and startup indicator |
-| **Display & Input** | [Drawing tablet pressure in Mac OS 9](../manual/05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9), display scaling, pixel size, graphics card (G4/G5 3D acceleration or **3dfx Voodoo2 3D** for Win95/98), rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
+| **Display & Input** | [Drawing tablet pressure in Mac OS 9](../manual/05-everyday-use-and-peripherals.md#drawing-tablet-pressure-in-mac-os-9), display scaling, pixel size, G4/G5 graphics settings, active Windows graphics cards, rotation, resolution, keyboard swaps, gamepad preset (`Arrows` / `WASD` / `AppleJack` / `Off`), button mapping, natural scrolling and mouse DPI |
 | **Sound** | Volume, mute, startup chime style (**Automatic**, **Mac OS 9**, **Quadra**, **Power Mac**, **Mac II**, **Macintosh SE**, **Off**), output selector & **Test Sound** |
 | **Printers** | Configure physical/network/USB **CUPS** printers, switch print output between **Save as PDF** and a printer queue, optional PDF copy, and test pages (Mac OS 9 automatically configures **RetroBoot Printer** as an **Apple Color LaserWriter 12/600 PS** over TCP/IP LPR `10.0.2.2` with AppleTalk kept off) |
 | **Storage & Media** | Your Macs & Windows PCs, automatic **Fresh Install** & manual checkpoints, 29-Mac catalog + **Windows 98 / 95 / 3.11** groups, **Apple Pippin Console & Archive.org Game Library**, **New Blank Windows PC Disk**, USB drive sharing, and CD-ROM disc |
@@ -92,7 +92,9 @@ If the guest stops responding, the page says **Needs attention** and suggests co
 
 <img src="../images/manual/web-storage.png" width="760" alt="Storage & Media lists both installed Macs and the available catalog images">
 
-For a Windows test disk prepared for Radeon, use **Mac & Hardware ROMs → Windows PC (95 and 98 SE)**. See [Windows Radeon 7000 PC video BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) for the download notice and file requirements.
+For Windows 95 or 98 SE, choose **Options…** next to the disk, select a [Graphics card](../manual/14-windows-311-95-98.md#choosing-a-windows-graphics-card) and choose **Save**. The change takes effect the next time you start that PC.
+
+To add the video BIOS for a Radeon disk, use **Mac & Hardware ROMs → Windows PC (95 and 98 SE)**. See [Windows Radeon 7000 PC video BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) for the download notice and file requirements.
 
 ## Settings, and Apply and Restart
 

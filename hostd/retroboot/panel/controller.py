@@ -2908,9 +2908,10 @@ class DisplaySound(Screen):
         # screen it gives on this display; sizes the display can't use are dimmed, and the
         # note under them says why).
         gfx = app.graphics.ui_context()
+        running_radeon = getattr(app.graphics, "running_winpc_radeon", None) if current else None
         scale_ctx = schema.ValidationContext(display_mode=mode, display_family=family, values=v, graphics=gfx,
                                              win311_native=winpc.native_311(pc),
-                                             radeon_panel_modes=winpc.panel_modes(pc))
+                                             radeon_panel_modes=winpc.panel_modes(pc, radeon=running_radeon))
         choices = schema.pixel_scale_choices(scale_ctx)
         match = scale_ctx.win311_native and v.get("display.win311_size", "auto") == "auto"
         sizes = [ui.row(c["value"], "Automatic" if c["value"] == "auto" else c["label"].split(" — ")[0] +
@@ -3660,7 +3661,7 @@ class StartupDisk(Screen):
 
 
 class MacOptions(Screen):
-    """Per-Mac Memory & Graphics overrides sharing machine.json['settings'] authority."""
+    """Per-machine options shared with Web Settings."""
     doc_id = "mac-options"
 
     def __init__(self, panel: "Panel", machine_id: str, disk: StartupDisk):
@@ -3694,6 +3695,7 @@ class MacOptions(Screen):
         self.winpc_ram_mb = str(cur.get("winpc_ram_mb") or self.app.settings.desired.get("machine.winpc_ram_mb", "auto"))
         self.winpc_accel = str(cur.get("winpc_accel") or "auto")
         self.winpc_3d = str(cur.get("winpc_3d") or self.app.settings.desired.get("display.winpc_3d", "auto"))
+        self.saved_winpc_3d = self.winpc_3d
         if m is not None and getattr(m, "compact68k", False):
             from .. import compact68k
             self.compact_model = compact68k.model_of(m)
@@ -3755,12 +3757,13 @@ class MacOptions(Screen):
             return ui.alert(self.doc_id, "caution", "That machine is no longer available.", None,
                             ui.buttons(ui.btn("cancel", "OK", default=True)))
         if getattr(m, "family", None) == "winpc":
+            from .. import winpc
+
             max_ram = getattr(getattr(self.app, "platform", None), "winpc_ram_max_mb", 512)
             ram_vals = [c for c in schema.BY_KEY["machine.winpc_ram_mb"].choices
                         if c == "auto" or (isinstance(c, int) and c <= max_ram)]
             ram_opts = [(str(v), "Automatic" if v == "auto" else f"{v} MB") for v in ram_vals]
             is_311 = getattr(m, "guest_os", "") == "win311"
-            d3_opts = [("auto", "Automatic"), ("on", "On (3dfx Voodoo2)"), ("off", "Off (2D VGA)")]
             items = [
                 ui.columns(
                     ui.icon("winpc", 32),
@@ -3770,10 +3773,21 @@ class MacOptions(Screen):
                     ),
                 ),
                 ui.popup("winpc_ram_mb", "Memory (RAM):", ram_opts, self.winpc_ram_mb),
-                ui.popup("winpc_3d", "3dfx Voodoo2 3D:", d3_opts, "off" if is_311 else self.winpc_3d,
-                         disabled=is_311),
-                ui.text("3dfx Voodoo2 3D requires Windows 95 or Windows 98 SE.", "small") if is_311 else None,
             ]
+            if is_311:
+                items.append(ui.text("Windows 3.11 uses 2D graphics.", "small"))
+            else:
+                prepared = winpc.radeon_prepared(m)
+                # Keep a disk's old Voodoo2 switch intact when saving RAM or processor changes.
+                choices = schema.BY_KEY["display.winpc_3d"]
+                cards = [(key, choices.choice_labels[key]) for key in choices.choices
+                         if key == self.saved_winpc_3d or key in ("auto", "voodoo", "none")
+                         or (key == "ati" and prepared)]
+                items.append(ui.popup("winpc_3d", "Graphics card:", cards, self.winpc_3d))
+                items.append(ui.text(
+                    "Automatic uses Radeon and Voodoo2. Radeon needs the PC video BIOS."
+                    if prepared else "This disk uses standard VGA. Radeon needs a Windows edition with the ATI driver.",
+                    "small"))
             if getattr(m, "guest_os", "") == "win98":
                 modes = [("auto", "Automatic"), ("tcg", "Compatibility"),
                          ("kvm", "Prefer hardware virtualization")]
@@ -3972,10 +3986,9 @@ class MacOptions(Screen):
         elif getattr(m, "family", None) == "winpc":
             rstr = str(values.get("winpc_ram_mb", self.winpc_ram_mb))
             rval: Any = "auto" if rstr == "auto" else (int(rstr) if rstr.isdecimal() else rstr)
-            changes = {
-                "winpc_ram_mb": rval,
-                "winpc_3d": str(values.get("winpc_3d", self.winpc_3d)),
-            }
+            changes = {"winpc_ram_mb": rval}
+            if getattr(m, "guest_os", "") in ("win95", "win98"):
+                changes["winpc_3d"] = str(values.get("winpc_3d", self.winpc_3d))
             if getattr(m, "guest_os", "") == "win98":
                 changes["winpc_accel"] = values.get("winpc_accel", self.winpc_accel)
         elif getattr(m, "family", None) == "pippin":

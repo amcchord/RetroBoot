@@ -9,7 +9,7 @@ import { hw } from '../words.js';
 import { hostPower } from '../actions.js';
 import { openRomModal, isG5CompatibleOsx } from '../roms.js';
 import { formatValue } from '../schema.js';
-import { isWindows, isMac, osName } from '../theme.js';
+import { isWindows, isMac, osName, windowsGraphics } from '../theme.js';
 
 export const meta = { title: 'Display & Input', icon: 'display' };
 
@@ -153,22 +153,18 @@ function graphicsInfo(onInstall) {
   const fam = store.status.guest?.family;
   if (!guestRunning()) return h('p', { class: 'muted' }, 'No machine is running.');
   if (isWindows()) {
-    const modeVal = currentValue('display.winpc_3d') || g.mode || 'auto';
-    const video = { cirrus: 'Cirrus GD5446', std: 'Standard VGA', voodoo2: '3dfx Voodoo2' };
-    const is3d = g.running === 'voodoo2';
     const host = g.host_gl || {};
-    const enabled = store.settings?.defs.get('display.winpc_3d')?.available !== false;
-    const request = { auto: 'Automatic', on: 'On', off: 'Off' };
+    const enabled = store.status.guest?.guest_os !== 'win311';
     return h(
       'div',
       null,
       kv([
-        ['Windows uses', g.running ? video[g.running] || g.card || 'Unknown' : 'Not running'],
-        enabled ? ['3D Acceleration', request[modeVal] || modeVal] : null,
-        is3d ? ['Voodoo2 renderer', g.voodoo2_gl ? 'Hardware requested (EGL)' : 'Software'] : null,
+        ['Windows uses', windowsGraphics(g) || 'Unknown'],
+        g.voodoo2_enabled ? ['Voodoo2 renderer', g.voodoo2_gl ? 'Hardware requested (EGL)' : 'Software'] : null,
         enabled ? ['Host GPU', host.ok ? host.renderer || 'Ready' : host.reason || 'Unavailable'] : null,
       ]),
-      enabled ? h('p', { class: 'muted small' }, 'Windows 95 and 98 games can use Glide or Direct3D. Changes to 3D Acceleration take effect when Windows restarts.') : null,
+      enabled ? h('p', { class: 'muted small' }, 'To change the graphics card, open ',
+        h('a', { href: '#/storage' }, 'Storage & Media'), ' and choose Options for this PC.') : null,
     );
   }
   if (fam === 'quadra800') {

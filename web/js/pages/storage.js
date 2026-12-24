@@ -1850,7 +1850,12 @@ export function render() {
     let info;
     try {
       info = await get(`/api/v1/machines/${encodeURIComponent(m.id)}/settings`);
-    } catch {
+    } catch (err) {
+      // The list doesn't carry the disk's driver capability or all saved PC options.
+      if (winMachine(m)) {
+        toast(friendlyMessage(err), { level: 'error', timeout: 8000 });
+        return;
+      }
       info = { family: m.family, guest_os: m.guest_os, settings: m.settings || {}, gl_available: false };
     }
     const fam = info.family || m.family || 'powermac';
@@ -1919,15 +1924,20 @@ export function render() {
       const ramVal = cur.winpc_ram_mb ?? cur.ram_mb ?? 'auto';
       const ramChoices = [['auto', 'Automatic'], ...[16, 32, 64, 128, 256, 512].map((v) => [v, `${v} MB`])];
       const ramSel = mkSelect('Memory (RAM)', ramChoices, ramVal);
-      const gfxSel = mkSelect(
-        '3D Acceleration (3dfx Voodoo2)',
-        [
-          ['auto', 'Automatic (Hardware EGL when available)'],
-          ['on', 'On (Hardware EGL)'],
-          ['off', 'Off (Standard VGA / 2D)'],
-        ],
-        cur.winpc_3d || 'auto',
-      );
+      let gfxSel = null;
+      if (gos === 'win95' || gos === 'win98') {
+        const saved = cur.winpc_3d || 'auto';
+        const cards = [['auto', 'Automatic']];
+        if (info.winpc_radeon || saved === 'ati') cards.push(['ati', 'ATI Radeon 7000']);
+        cards.push(['voodoo', '3dfx Voodoo2'], ['none', 'None (2D only)']);
+        if (saved === 'on' || saved === 'off') cards.push([saved, `Voodoo2 ${saved} (legacy)`]);
+        gfxSel = mkSelect('Graphics card', cards, saved);
+        fields.push(h('p', { class: 'muted small' }, info.winpc_radeon
+          ? 'Automatic uses Radeon and Voodoo2. Radeon needs the PC video BIOS.'
+          : 'This disk uses standard VGA. Radeon needs a Windows edition with the ATI driver.'));
+      } else {
+        fields.push(h('p', { class: 'muted small' }, 'Windows 3.11 uses 2D graphics.'));
+      }
       const accelSel = gos === 'win98' ? mkSelect(
         'Processor mode',
         [
@@ -1942,7 +1952,7 @@ export function render() {
       }
       buildChanges = () => ({
         winpc_ram_mb: ramSel.value === 'auto' ? 'auto' : Number(ramSel.value),
-        winpc_3d: gfxSel.value,
+        ...(gfxSel ? { winpc_3d: gfxSel.value } : {}),
         ...(accelSel ? { winpc_accel: accelSel.value } : {}),
       });
     } else if (gos.startsWith('macosx-')) {

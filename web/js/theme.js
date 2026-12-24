@@ -86,6 +86,15 @@ export function osName(machine = guest) {
 }
 
 export const isWindows = () => osName() === 'Windows';
+
+/** Describe the devices attached to the running PC, not pending choices. */
+export function windowsGraphics(g) {
+  if (!g?.running || g.family !== 'winpc') return null;
+  const desktop = g.radeon_enabled || g.primary_card === 'radeon' ? 'ATI Radeon 7000'
+    : (g.primary_card || g.running) === 'cirrus' ? 'Cirrus GD5446' : 'Standard VGA';
+  return g.voodoo2_enabled ? `${desktop} + 3dfx Voodoo2` : desktop;
+}
+
 export const isMac = () => osName() === 'Mac OS';
 export const shortName = () => isMac() ? 'Mac' : osName();
 export const startName = () => osName(next);

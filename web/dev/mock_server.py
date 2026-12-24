@@ -811,18 +811,21 @@ _EXTRA_31_DEFS = [
     },
     {
         "key": "display.winpc_3d",
-        "label": "3D Acceleration (3dfx Voodoo2)",
+        "label": "Graphics card",
         "group": "display",
         "families": ["winpc"],
         "type": "enum",
         "choices": [
-            {"value": "auto", "label": "Automatic (Hardware EGL)"},
-            {"value": "on", "label": "On (Hardware EGL)"},
-            {"value": "off", "label": "Off (Software / Standard VGA)"},
+            {"value": "auto", "label": "Automatic"},
+            {"value": "ati", "label": "ATI Radeon 7000"},
+            {"value": "voodoo", "label": "3dfx Voodoo2"},
+            {"value": "none", "label": "None (2D only)"},
+            {"value": "on", "label": "Voodoo2 on (legacy)"},
+            {"value": "off", "label": "Voodoo2 off (legacy)"},
         ],
         "default": "auto",
         "apply": "guest_restart",
-        "help": "3dfx Voodoo2 Glide and Direct3D acceleration for Windows 95 and 98.",
+        "help": "Choose the graphics card for this Windows PC in Storage & Media.",
     },
     {
         "key": "network.port_forwards",
@@ -1170,13 +1173,18 @@ class Mock:
         active_fam = (self.machines.get(active_mid) or {}).get("family", "powermac")
         if active_fam == "winpc":
             mode = self.applied.get("display.winpc_3d", "auto")
-            win311 = self.machines[active_mid].get("guest_os") == "win311"
-            voodoo_on = not win311 and mode != "off"
-            card = "voodoo2" if voodoo_on else "cirrus" if win311 else "std"
+            machine = self.machines[active_mid]
+            win311 = machine.get("guest_os") == "win311"
+            voodoo_on = not win311 and mode in ("auto", "voodoo", "on")
+            ati = not win311 and bool(machine.get("winpc_radeon")) and mode in ("auto", "ati", "on", "off")
+            primary = "radeon" if ati else "cirrus" if win311 else "std"
+            card = "voodoo2" if voodoo_on else primary
             return {
                 "capable": True,
                 "family": "winpc",
-                "card": "3dfx Voodoo2" if voodoo_on else "Standard VGA",
+                "card": card,
+                "primary_card": primary,
+                "radeon_enabled": ati,
                 "mode": mode,
                 "voodoo2_enabled": voodoo_on,
                 "voodoo2_gl": voodoo_on,
@@ -3307,6 +3315,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         "winpc_accel" not in defaults or body["winpc_accel"] not in ("auto", "tcg", "kvm")
                     ):
                         raise ApiError(422, "invalid", "Choose a Windows 98 SE processor mode.")
+                    if "winpc_3d" in body:
+                        cards = ["auto", "off"]
+                        if mach.get("guest_os") in ("win95", "win98"):
+                            cards.extend(("voodoo", "none", "on"))
+                            if mach.get("winpc_radeon"):
+                                cards.append("ati")
+                        if body["winpc_3d"] not in cards:
+                            raise ApiError(422, "invalid", "Choose a graphics card for this Windows PC.")
                     if "ram_mb" in body and "winpc_ram_mb" not in body:
                         body["winpc_ram_mb"] = body["ram_mb"]
                     s.update({k: body[k] for k in defaults if k in body})
@@ -3314,7 +3330,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 else:
                     s.update(body)
                     out_s = dict(s)
-                return self._json(200, {"machine": mid, "family": fam, "guest_os": mach.get("guest_os", "classic"), "settings": out_s, "gl_available": True})
+                return self._json(200, {"machine": mid, "family": fam, "guest_os": mach.get("guest_os", "classic"),
+                                        "settings": out_s, "gl_available": True, "winpc_radeon": bool(mach.get("winpc_radeon"))})
         mo = re.fullmatch(r"/api/v1/machines/([\w-]+)/family", path)
         if mo and method == "POST":
             return self._json(200, m.switch_family(mo.group(1), self._body()))

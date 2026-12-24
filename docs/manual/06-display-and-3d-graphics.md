@@ -170,7 +170,7 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## Windows Radeon 7000 PC video BIOS
 
-On x86-64 PCs running RetroBoot 7.7.2 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Keep **3dfx Voodoo2** for Glide games. Existing Windows disks retain their graphics configuration.
+On x86-64 PCs running RetroBoot 7.7.2 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Leave **Graphics card** on **Automatic** for Glide games. Existing Windows disks retain their graphics configuration.
 
 Online setup retrieves the PC video BIOS after you accept the software notice. For offline imports, install the BIOS first. Installing firmware alone cannot add the driver to an existing disk.
 
@@ -219,7 +219,7 @@ With **Standard** graphics, supported direct framebuffer disks check for changes
   - Check the active desktop size in **System Preferences → Displays** inside Mac OS X. A saved size can differ from the startup screen. With **Best for this display**, RetroBoot avoids small nonstandard timings such as 960 × 540.
   - Choose **Standard VGA** to compare a drawing problem with software rendering. OpenGL applications may still draw correctly with Quartz Extreme off. The G5 has [separate graphics options](#power-mac-g5-graphics-ati-radeon-9800-radeon-7000--standard-vga-live-resize-400--510).
 - **68k Macs:** Quadra 800 (`System 7.5.5` / `8.1`) guests use their built-in 68k framebuffer only; ATI Radeon is not offered.
-- **Windows PC (`winpc` — 3dfx Voodoo2 3D):** For **Windows 95** and **Windows 98**, RetroBoot provides an emulated **3dfx Voodoo2** accelerator (`121a:0002`, `-device voodoo2,gl=on|off`) controlled via `display.winpc_3d` (`auto`, `on`, or `off`) in **Display & Input** (`#/display`) or per-machine **Options…**. **Windows 3.11** uses 2D graphics with Cirrus or standard VGA, depending on the installed driver. See [Chapter 14](14-windows-311-95-98.md).
+- **Windows 95 and 98 SE** have a [Graphics card menu](14-windows-311-95-98.md#choosing-a-windows-graphics-card) in **Startup Disk → Options…** or **Storage & Media → Options…**. Choose Radeon, Voodoo2, VGA only or **Automatic**. **Windows 3.11** uses Cirrus or standard VGA, depending on the installed driver.
 
 With host OpenGL active, the GPU draws the 3D scene. The CPU still runs Windows, the game and the 3dfx driver. RetroBoot groups triangles with matching graphics settings and sends the finished picture to the display after a buffer swap. On x86-64 PCs it also reuses shader programs for frequently used 3dfx settings. These changes work with existing Windows disks.
 

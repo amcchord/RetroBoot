@@ -203,6 +203,7 @@ The tool copies the preferred byte count from the application’s `SIZE` resourc
 | `diskSizeGB` | integer | Nominal disk capacity in GB |
 | `directFramebuffer` | boolean | Default `false`. Opts PowerPC Classic into `untracked-vram=on` dirty-row scanning for games that write VRAM directly without dirty-page faults |
 | `osxDisplaySetup` | string | Only `"firmware-desktop-1"` is accepted, and only when `guestOS` is `"macosx-10.4"`. Enables paired 1280×800 EDID / 1920×1080 desktop handling with ATI Radeon |
+| `win9xDisplay` | string | Set `"radeon7000"` only for a `windowsPC` disk prepared with the ATI driver for `win95` or `win98`. This enables the [Radeon option](14-windows-311-95-98.md#choosing-a-windows-graphics-card). The PC video BIOS is separate. |
 | `recommendedSettings` | object | Optional per-machine defaults applied on import (`ram_mb`, `osx_ram_mb`, `winpc_ram_mb`, `winpc_3d`, `graphics`, `guest_adapter`, `cpu`; integers or strings up to 40 characters) |
 
 *(ClassicMac templates also commonly include `"diskImageName": "disk.img"` and `"bootFromCD": false`; `catalog.py` safely ignores those two legacy keys during import.)*
@@ -305,7 +306,7 @@ You can distribute any packaged `.tar.gz` (or `.tgz`) without a web server:
 
 A custom image server hosts a JSON catalog at an HTTPS URL such as `https://macs.example.org/catalog.json`.
 
-RetroBoot 7.5 uses `catalog-7.5.json` for the new Windows 95 and 98 disks. Versions 7.3 and 7.4 keep using `catalog-7.3.json`. The older official `catalog.json` stays available for appliances that require the Cirrus driver for Windows 3.11. Custom servers continue to use `catalog.json`.
+RetroBoot 7.7 uses `catalog-7.7.json` on x86-64 PCs. RetroBoot 7.5 uses `catalog-7.5.json` for the earlier Windows 95 and 98 disks. Versions 7.3 and 7.4 keep using `catalog-7.3.json`. The older official `catalog.json` stays available for appliances that require the Cirrus driver for Windows 3.11. Custom servers continue to use `catalog.json`.
 
 Give each replacement disk a new ID and URL. Keep the previous archive available for older clients. For example, `win-98-deluxe-v5` includes Encarta 98 and the LEGO Island sound fix. It and `win-95-deluxe-v3` use `"machineFamily": "windowsPC"` and `"minimumAppVersion": "7.1.1"`. Update the size and SHA-256 in both the catalog entry and its `thinArchive` record. Importing a new edition leaves the existing disk in place.
 
@@ -317,6 +318,7 @@ RetroBoot enforces strict validation on `catalog.json` before displaying or impo
 - **Unique identifiers (`id`):** Must match `^[a-z0-9._-]{1,100}$`, cannot start with `.`, and must be unique within the catalog.
 - **Text fields:** `name` (1–100 chars), `summary` (1–1,000 chars), `osVersion` (1–80 chars), optional `gxMetalVersion` (1–80 chars); printable text only (no control chars other than `\n`).
 - **Minimum app version (`minimumAppVersion`):** Optional (defaults to `"3.0.0"`), must match `^\d{1,6}\.\d{1,6}(\.\d{1,6})?$`.
+- **Windows display driver (`win9xDisplay`)** is optional. If present, use `"radeon7000"` with `"machineFamily": "windowsPC"` and `"guestOS": "win95"` or `"win98"`. Match the driver in the archive’s `config.json`. The catalog field alone cannot install a driver.
 - **SHA-256 (`sha256`):** Exact 64 lowercase hexadecimal characters (`^[0-9a-f]{64}$`).
 - **URLs (`archiveURL`):** Valid `https://` URL (max 2,048 chars, no credentials, no fragments, no spaces/backslashes).
 - **Byte & capacity invariants:**

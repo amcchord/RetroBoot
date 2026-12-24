@@ -1,4 +1,4 @@
-"""The Windows 98 processor mode belongs to one PC and is shared by both UIs."""
+"""Per-PC Windows graphics and processor settings are shared by both UIs."""
 import asyncio
 import json
 import unittest
@@ -8,7 +8,7 @@ import helpers
 from retroboot import machines, schema
 from retroboot.config import Config
 from retroboot.hostd import Hostd
-from retroboot.panel.controller import MacOptions
+from retroboot.panel.controller import DisplaySound, MacOptions
 from test_winpc import _make_win_machine, _make_x86_pkg
 
 
@@ -28,6 +28,68 @@ class ProcessorModeTests(unittest.IsolatedAsyncioTestCase):
 
     def options(self, mid="win98"):
         return MacOptions(self.app.panel, mid, self.disk)
+
+    @staticmethod
+    def graphics(options):
+        return next((item for item in options.doc()["items"] if item.get("id") == "winpc_3d"), None)
+
+    async def test_graphics_choices_follow_the_disk(self):
+        self.assertIsNone(self.graphics(self.options("win311")))
+        await self.options("win311").action("save", {"winpc_3d": "ati"})
+        self.assertEqual(self.app.machine_settings("win311")["winpc_3d"], "auto")
+        for mid in ("win95", "win98"):
+            with self.subTest(mid=mid):
+                plain = self.graphics(self.options(mid))
+                self.assertEqual([o["id"] for o in plain["options"]], ["auto", "voodoo", "none"])
+                machine = self.app.machines.get(mid)
+                machine.update_meta(template=dict(machine.meta["template"], win9xDisplay="radeon7000"))
+                cards = self.graphics(self.options(mid))
+                self.assertEqual([(o["id"], o["label"]) for o in cards["options"]], [
+                    ("auto", "Automatic"), ("ati", "ATI Radeon 7000"),
+                    ("voodoo", "3dfx Voodoo2"), ("none", "None (2D only)")])
+                for card in ("ati", "voodoo", "none", "auto"):
+                    options = self.options(mid)
+                    await options.change("winpc_3d", card)
+                    await options.action("save", {})
+                    self.assertIsNone(options.error)
+                    self.assertEqual(self.app.machine_settings(mid)["winpc_3d"], card)
+                    self.assertEqual(self.graphics(self.options(mid))["value"], card)
+                await self.options(mid).action("cancel", {"winpc_3d": "none"})
+                self.assertEqual(self.graphics(self.options(mid))["value"], "auto")
+
+    async def test_other_changes_preserve_legacy_voodoo_setting(self):
+        for value in ("on", "off"):
+            await self.app.update_machine_settings("win98", {"winpc_3d": value})
+            options = self.options()
+            cards = self.graphics(options)
+            self.assertEqual(cards["value"], value)
+            self.assertEqual([o["id"] for o in cards["options"]], ["auto", "voodoo", "none", value])
+            await options.action("save", {"winpc_ram_mb": "256", "winpc_accel": "tcg"})
+            settings = self.app.machine_settings("win98")
+            self.assertEqual(settings["winpc_3d"], value)
+            self.assertEqual(settings["winpc_ram_mb"], 256)
+            self.assertEqual(settings["winpc_accel"], "tcg")
+            self.assertEqual(self.app.machine_settings("win95")["winpc_3d"], "auto")
+
+    def test_display_scales_follow_running_adapter_until_restart(self):
+        from retroboot import radeon_install
+        from test_310_panel import _find_id
+
+        pc = self.app.machines.get("win98")
+        pc.update_meta(template=dict(pc.meta["template"], win9xDisplay="radeon7000"),
+                       source={"type": "catalog", "archive_sha256": radeon_install.ARCHIVES["win-98-base-v5"]},
+                       radeon_panel_modes=[[3840, 2160]])
+        self.app.presenter.display = {"mode": [3840, 2160, 60]}
+        self.app.settings.set_desired_and_applied({"machine.active": pc.id}, self.app.validation_context())
+        self.app.supervisor.machine = pc
+        self.app.supervisor.state = "running"
+        for running, saved in ((False, "ati"), (True, "none")):
+            pc.update_meta(settings={"winpc_3d": saved})
+            self.app.graphics.running_winpc_radeon = running
+            doc = DisplaySound(self.app.panel).doc()
+            sizes = _find_id(doc, "display.pixel_scale")["items"]
+            one = next(row for row in sizes if row["id"] == "1")
+            self.assertEqual(bool(one.get("disabled")), not running)
 
     def test_default_and_invalid_values(self):
         pc = self.app.machines.get("win98")
@@ -72,7 +134,21 @@ class ProcessorModeTests(unittest.IsolatedAsyncioTestCase):
         await options.change("winpc_accel", "tcg")
         await options.action("save", {})
         reply = await client.get(path, headers=headers)
-        self.assertEqual((await reply.json())["settings"]["winpc_accel"], "tcg")
+        info = await reply.json()
+        self.assertEqual(info["settings"]["winpc_accel"], "tcg")
+        self.assertFalse(info["winpc_radeon"])
+        reject = await client.patch(path, headers=headers, json={"winpc_3d": "ati"})
+        self.assertEqual(reject.status, 422)
+        pc = self.app.machines.get("win98")
+        pc.update_meta(template=dict(pc.meta["template"], win9xDisplay="radeon7000"))
+        reply = await client.get(path, headers=headers)
+        self.assertTrue((await reply.json())["winpc_radeon"])
+        reply = await client.patch(path, headers=headers, json={"winpc_3d": "ati"})
+        self.assertEqual(reply.status, 200)
+        self.assertEqual(self.graphics(self.options())["value"], "ati")
+        await self.options().action("save", {"winpc_3d": "auto"})
+        reply = await client.get(path, headers=headers)
+        self.assertEqual((await reply.json())["settings"]["winpc_3d"], "auto")
         reply = await client.patch(path, headers=headers, json={"winpc_accel": "kvm"})
         self.assertEqual(reply.status, 200)
         self.assertEqual(self.options().winpc_accel, "kvm")

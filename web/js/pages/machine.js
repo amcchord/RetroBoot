@@ -7,7 +7,7 @@ import { settingsPanels, startupFamily, currentValue } from '../settings.js';
 import { formatValue, machineFamily, FAMILY_TEXT } from '../schema.js';
 import { isG5CompatibleOsx, openRomModal } from '../roms.js';
 import { lifecycleAvailability, sendCtrlAltDelete } from '../actions.js';
-import { isWindows, isWinFamily, osName } from '../theme.js';
+import { isWindows, isWinFamily, osName, windowsGraphics } from '../theme.js';
 
 export const meta = { title: 'Machine & Startup', icon: 'machine' };
 
@@ -60,7 +60,7 @@ function summary(machineSettingsCache) {
       ['Computer', FAMILY_TEXT.winpc.machine],
       ['Processor', cpuLabel || FAMILY_TEXT.winpc.cpu],
       row('machine.winpc_ram_mb', 'Memory') || ['Memory', ramFallback],
-      row('display.winpc_3d', '3D Graphics'),
+      ['Graphics', windowsGraphics(s.graphics)],
     ].filter(Boolean);
   } else if (fam === 'pippin') {
     rows = [
@@ -172,7 +172,7 @@ export function render() {
                     disabled: avail.busy,
                     onClick: () => sendCtrlAltDelete(),
                   }) : null,
-                  h('a', { class: 'btn btn-small', href: '#/display' }, '3dfx Voodoo2 Graphics…'),
+                  h('a', { class: 'btn btn-small', href: '#/storage' }, 'Storage & Media…'),
                 ),
               );
               return;

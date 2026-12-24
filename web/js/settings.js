@@ -426,6 +426,8 @@ export function settingsPanels(page, { groups: onlyGroups, intro, extras } = {})
 // sensor) are left out rather than shown as unavailable.
 const HIDDEN_WITHOUT = new Set(['touch', 'accelerometer', 'host_battery', 'lid_suspend']);
 function shownHere(def) {
+  // Windows graphics depend on the selected disk's driver. Use its Options dialog.
+  if (def?.key === 'display.winpc_3d') return false;
   if (def && def.families && !def.families.includes(startupFamily())) return false;
   if (def?.key === 'input.pen_pressure') {
     const startup = store.settings?.defs.get('machine.active')?.choices?.find((c) => c.value === currentValue('machine.active'));
