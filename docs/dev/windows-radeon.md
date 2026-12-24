@@ -725,6 +725,25 @@ size and page checks still apply. The PC device test
 height and an inset clip from row 2240 through 2399. The wide-page
 check includes the auxiliary clip on the horizontal axis.
 
+After that repair, a Windows 98 SE run showed pixels in all five
+512-row bands. Turning still left old scenery behind the status bar.
+The driver clears depth with a full-width, constant-Z strip using an
+identity transform. The strip ends at 2047.625. Scaling it like the
+scene puts its lower edge near row 1919 on a 2560-row page.
+
+The next build extends that depth strip to the bottom of the page.
+It checks the four corners, the write masks and the depth function
+before changing the vertices. For a bottom inset, both Y clip edges
+can wrap. Match the viewport scale and center to the unwrapped edges
+and keep projected inset coordinates intact. The associated depth
+pass uses an identity transform.
+
+`check_tall_depth` reproduced the stale depth on the earlier build.
+The updated device passed the full clear, partial clear and projected
+inset checks. Confirm the repair in a moving Windows game on the next
+combined build. The demo's rightmost menu text was also cropped at
+1440 × 2560. That remains open.
+
 #### Earlier 97-size profile
 
 Both systems accepted all 97 desktop sizes and the five smaller game

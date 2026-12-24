@@ -963,6 +963,84 @@ def check_tall_game_clip(qemu, support):
             card.close()
 
 
+def check_tall_depth(qemu, support):
+    """Rendered depth and a wrapped inset must follow the bottom of a tall page."""
+    width, pitch, height = 720, 768, 2560
+    front = 0x400000
+    back = front + pitch * 4 * height
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        try:
+            card.init_card()
+            card.reg(0x208, (height - 1) << 16 | 2634)
+            card.reg(0x200, (width // 8 - 1) << 16 | 102)
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x54, 0)
+            card.reg(0x224, front)
+            card.reg(0xb04, back)
+            card.reg(0xb08, back + pitch * 4 * height - 1)
+            card.reg(0xb0c, pitch // 4)
+            card.reg(0x1c40, back)
+            card.reg(0x1c48, (1 << 16) | pitch)
+            card.reg(0x1c44, 511 << 16 | (width - 1))
+            card.reg(0x1c24, 0x1400000)
+            card.reg(0x1c28, pitch)
+            card.reg(0x1da0, card._f2u(1))
+            card.reg(0x1da4, 0)
+            card.reg(0x1d84, 0)
+            near, far, inset = 0xff11aa22, 0xff883344, 0xff3388cc
+            for index, color in enumerate((near, far, inset)):
+                card.set_tex_argb(index, color)
+
+            def strip(left, right, top, bottom, z, texture=None):
+                corners = [(left, bottom), (left, top), (right, bottom), (right, top)]
+                vertices = [(x, y, z, 1.) if texture is None else (x, y, z, .5, .5)
+                            for x, y in corners]
+                flags = 0x80000001 if texture is None else 0x80000080
+                card.reg(0x1c38, 2 if texture is None else 0x1010)
+                card.reg(0x1c5c, card.tex_mc(texture or 0))
+                card.exec_ib(card.pkt3_draw_immd(flags, 6, vertices))
+
+            def pixel(x, y):
+                card.rreg(0x0e40)
+                return card.rword(card.BAR0 + back + (y * pitch + x) * 4)
+
+            def cover(index):
+                card.reg(0x1c3c, 0x1900)
+                card.reg(0x1c2c, 0x40000020 if index else 0x40000070)
+                strip(0, width, height - 2047.625, height, .8 if index else .2, index)
+
+            cover(0)
+            assert pixel(1, 2500) == near
+            # A partial strip must not discard depth elsewhere.
+            card.reg(0x1c3c, 0x1902)
+            strip(0, 32, 0, 2047.625, 1.)
+            cover(1)
+            assert pixel(50, 2500) == near
+            # The ICD clears depth with a separate full-width identity strip.
+            card.reg(0x1c3c, 0x1902)
+            card.reg(0x1c2c, 0x40000070)
+            strip(0, width, 0, 2047.625, 1.)
+            cover(1)
+            for y in (0, 1919, 1920, 2048, 2559):
+                value = pixel(50, y)
+                assert value == far, ("depth", y, hex(value))
+
+            # The primary clip wraps to 256..511. The actual subview is
+            # 2304..2559, already in window coordinates after projection.
+            card.reg(0x1c3c, 0x1800)
+            card.reg(0x26c0, 0x10000e1)
+            card.reg(0x1c44, 0x1ff014c)
+            card.reg(0x1da0, card._f2u(-128))
+            card.reg(0x1da4, card._f2u(2432))
+            strip(225, 333, 2304, 2560, .5, 2)
+            for y in (256, 511, 2303, 2304, 2559):
+                value = pixel(250, y)
+                assert value == (inset if y >= 2304 else far), ("inset", y, hex(value))
+        finally:
+            card.close()
+
+
 def check_wide_pages(qemu, support, width):
     """9031 swaps two full-stride surfaces and wraps its right clip edge."""
     pitch = (width + 63) & ~63
@@ -1356,6 +1434,7 @@ if __name__ == '__main__':
     for height in (2160, 2560):
         check_portrait_pages(args.qemu, args.support, height)
     check_tall_game_clip(args.qemu, args.support)
+    check_tall_depth(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)

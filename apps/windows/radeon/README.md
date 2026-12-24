@@ -36,6 +36,8 @@ With the scaled or combined profile, add `--panel 2944x1856` to the staging comm
 
 For a fixed Quake III size on a Windows 98 SE image with the expanded 9138 display profile, use `--quake3 --local-play --local-size 1472x928`. With `--panel`, the builder reserves that additional game size alongside the panel sizes. Otherwise select an installed desktop size. Add `--wide-opengl` if either dimension exceeds 2048. For example, use `--combined-modes --wide-opengl --quake3 --local-play --local-size 1440x2560` for a portrait display. The shortcut selects fullscreen and sets the custom size at startup. Omit both `--local-size` and `--local-wide` to follow the saved game settings.
 
+Use portrait sizes for testing. The Windows 98 SE demo at 1440 × 2560 showed a cropped menu and stale scenery near the status bar. Check [fullscreen game clipping](../../../docs/dev/windows-radeon.md#fullscreen-game-clipping) before choosing a size for a play image.
+
 For Windows 95 OpenGL above 2048 pixels, use `--combined-modes --wide-opengl` with the original 9031 installation. The builder checks the installed 9031 OpenGL library size and code layout and raises its format discovery limit to 2560 on the new disk. Use the matching emulator with support for [wide page flips](../../../docs/dev/windows-radeon.md#fullscreen-opengl-mode-changes). An earlier emulator can show a clipped or blank frame. Leave off `--wide-opengl` for desktop-only changes.
 
 ## Windows 98 SE low game resolutions

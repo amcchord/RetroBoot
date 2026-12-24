@@ -739,6 +739,11 @@ Windows 98 SE Local Play build with an expanded 9138 profile. Use
 the final set of installed desktop timings after any substitutions.
 Test direct startup from the Start menu with a fresh game configuration.
 The launch should select the requested size without a video restart.
+
+For portrait sizes, verify the right edge of each menu item and compare
+the scene above and behind the status bar during a turn. The 1440 × 2560
+demo showed a cropped menu and stale scenery on Windows 98 SE. See
+[fullscreen game clipping](windows-radeon.md#fullscreen-game-clipping).
 For a different panel, see the [builder options](../../apps/windows/radeon/README.md).
 
 For a fixed-size shortcut with the original OpenGL library, use
