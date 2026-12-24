@@ -168,6 +168,8 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 Standard Windows installations use VGA and can run Glide games on the **3dfx Voodoo2**. Leave these settings in place for existing disks. On x86-64 PCs running RetroBoot 7.5.0 or later, experimental Windows 95 and 98 SE disks prepared with the ATI driver can use the **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Voodoo2 remains available for games with a 3dfx renderer.
 
+A prepared Windows 95 or 98 SE archive selects Radeon automatically on a compatible PC build. Install the Windows PC video BIOS separately before starting it. Ordinary archives and existing installations keep their current graphics settings.
+
 The experimental extended-mode image also needs the matching RetroBoot emulator and Windows resize helper. It supports 32-bit Windows desktops including 960 × 540, 1920 × 1080, 2560 × 1600 and 1080 × 1920. The virtual card uses widths divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display choose **2×** to run Windows at 1920 × 1080. Installing a video BIOS alone does not add these sizes to an existing Windows disk.
 
 The experimental [combined Windows image](../../apps/windows/radeon/README.md) includes 104 desktop sizes. For example, choose **2×** on a 3440 × 1440 display for a 1720 × 720 desktop. On a 1440 × 2560 or 1600 × 2560 portrait display, choose **1×** for the full desktop. OpenGL above 2048 pixels on either axis also needs the extended OpenGL driver and matching emulator. Individual games can offer fewer sizes.

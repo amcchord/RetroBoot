@@ -103,6 +103,14 @@ stages it in the machine directory. An unavailable package or missing BIOS
 stops that launch with a diagnostic. The 3dfx setting remains independent.
 The ARM64 PC package omits the experimental device patches and feature.
 
+The `linux-x86-r7` PC package supports the extended modes and
+`x86-defer-ticks-2`. For an archive, use the [image builder](../../apps/windows/radeon/README.md)
+with `--machine-dir`. The importer accepts `win9xDisplay` only for
+Windows 95 and 98 SE and only with the value `radeon7000`. Without that
+field, the normal Windows adapter remains in use. Older importers can
+discard this field even when their emulator supports Radeon. Install
+the matching RetroBoot build before importing the disk.
+
 The PC build ordinarily packages standard and Cirrus VGA firmware.
 For the initial stock QEMU check we supplied its separate `vgabios-ati.bin`.
 Windows fell back to 640 × 480 at 16 colors after driver installation.

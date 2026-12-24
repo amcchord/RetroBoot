@@ -616,6 +616,11 @@ def sanitize_template_config(raw: bytes) -> dict:
         if profile != "win311" or cfg["win311Display"] != "rb-vbe-1":
             raise ImportError_("Unsupported Windows 3.11 display driver.", "unsafe_archive")
         keep["win311Display"] = cfg["win311Display"]
+    if "win9xDisplay" in cfg:
+        if (family_of_template(cfg) != WINPC or profile not in ("win95", "win98")
+                or cfg["win9xDisplay"] != "radeon7000"):
+            raise ImportError_("Unsupported Windows 95 or 98 SE display driver.", "unsafe_archive")
+        keep["win9xDisplay"] = cfg["win9xDisplay"]
     if "osxDisplaySetup" in cfg:
         if profile != "macosx-10.4" or cfg["osxDisplaySetup"] != "firmware-desktop-1":
             raise ImportError_("The startup display settings aren't supported for this machine.", "unsafe_archive")

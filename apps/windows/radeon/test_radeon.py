@@ -1,5 +1,6 @@
 """Synthetic timing tables only. These tests require no Windows or ATI files."""
 import hashlib
+import json
 from pathlib import Path
 import struct
 import tempfile
@@ -26,6 +27,28 @@ def synthetic(windows):
 
 
 class RadeonTest(unittest.TestCase):
+    def test_archive_profile_matches_staged_driver(self):
+        def fake_stage(windows, output, **options):
+            self.assertEqual(options, {"adapter": "0002" if windows == "95" else "0001"})
+            output.write_bytes(windows.encode())
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(stage, "stage", side_effect=fake_stage):
+            for windows, adapter in (("95", "0002"), ("98", "0001")):
+                target = Path(tmp) / windows
+                stage.stage_machine(target, windows, adapter=adapter)
+                self.assertEqual((target / "disk.img").read_bytes(), windows.encode())
+                cfg = json.loads((target / "config.json").read_text())
+                self.assertEqual(cfg["guestOS"], "win" + windows)
+                self.assertEqual(cfg["machineFamily"], "windowsPC")
+                self.assertEqual(cfg["win9xDisplay"], "radeon7000")
+                with self.assertRaises(ValueError):
+                    stage.stage_machine(target, windows, adapter=adapter)
+            target = Path(tmp) / "failed"
+            with patch.object(stage, "stage", side_effect=ValueError("readback")):
+                with self.assertRaisesRegex(ValueError, "readback"):
+                    stage.stage_machine(target, "98", adapter="0001")
+                self.assertFalse(target.exists())
+
     def test_private_queue_storage(self):
         # Synthetic contents are deliberately unrelated to any real DLL.
         data = b"MZ" + bytes([0xAA]) * 0x13000

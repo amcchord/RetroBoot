@@ -5,6 +5,7 @@ Keep the input and any published images intact.
 """
 import argparse
 import hashlib
+import json
 import os
 import re
 from pathlib import Path
@@ -463,10 +464,30 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         os.link(disk, output)
 
 
+def stage_machine(machine_dir, windows, **options):
+    """Publish the machine template only after the new private disk passes readback."""
+    name = {"95": "Windows 95", "98": "Windows 98 SE"}[windows]
+    template = {"name": name + " (Radeon 7000)", "machineFamily": "windowsPC",
+                "guestOS": "win" + windows, "win9xDisplay": "radeon7000"}
+    if machine_dir.exists() or machine_dir.is_symlink():
+        raise ValueError("Use a new directory for the Radeon machine")
+    with tempfile.TemporaryDirectory(dir=machine_dir.parent) as tmp:
+        disk = Path(tmp) / "disk.img"
+        stage(windows=windows, output=disk, **options)
+        machine_dir.mkdir(mode=0o700)
+        os.link(disk, machine_dir / "disk.img")
+        with (machine_dir / "config.json").open("x", encoding="utf-8") as f:
+            json.dump(template, f, indent=2)
+            f.write("\n")
+
+
 if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("source", "helper", "output"):
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--output", type=Path, help="Write just the prepared disk")
+    target.add_argument("--machine-dir", type=Path, help="Create a private archive directory with the Radeon profile")
+    for option in ("source", "helper"):
         parser.add_argument("--" + option, type=Path, required=True)
     for option in ("disk-sha256", "driver-sha256", "adapter"):
         parser.add_argument("--" + option, required=True)
@@ -499,4 +520,10 @@ if __name__ == "__main__":
     parser.add_argument("--bot-match", action="store_true",
                         help="Add a local Quake III match that preloads distinct player models")
     mode_option(parser)
-    stage(**vars(parser.parse_args()))
+    options = vars(parser.parse_args())
+    machine_dir = options.pop("machine_dir")
+    if machine_dir is None:
+        stage(**options)
+    else:
+        options.pop("output")
+        stage_machine(machine_dir, **options)

@@ -12,6 +12,22 @@ python3 apps/windows/radeon/stage.py --windows 98 --adapter 0001 \
   --helper "$WORK/helper/RBDISP9X.EXE" --output "$WORK/test.img" --quake3
 ```
 
+To build a **private** RetroBoot archive, replace `--output "$WORK/test.img"`
+in the staging command with `--machine-dir "$WORK/pc"`. Choose a new
+directory. The builder writes `disk.img` and `config.json` with the
+corresponding Windows profile and `"win9xDisplay": "radeon7000"`.
+Then run the following command with enough space for a temporary
+extracted disk.
+
+```sh
+python3 guest/build/catalog_archive.py "$WORK/pc" "$WORK/pc.tar.gz" --verify "$WORK"
+```
+
+Use a PC build with Radeon archive support and the verified 36 KB PC
+BIOS. The archive contains Windows and the installed driver. Keep it
+out of source control and public release assets. The BIOS is installed
+separately. An older importer may discard the adapter selection.
+
 For a private Windows 98 SE DOS return test, append `--trace-vga` after
 `98` when building the helper. Attach a separate QEMU debugcon log to the
 test session. The helper writes a startup line and the status of each

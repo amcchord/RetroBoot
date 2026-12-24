@@ -191,6 +191,31 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
         config = json.dumps({"machineFamily": "windowsPC", "guestOS": "win98", "name": "Office"}).encode()
         make_archive(archives / "Office.tar.gz", [("config.json", config, "file"), ("disk.img", 1024**2, "file")])
 
+    async def test_windows_display_archive_to_launcher(self):
+        from retroboot import catalog, roms, winpc_gpu
+        from test_units import make_archive
+
+        paths = self.app.paths
+        _make_x86_pkg(self.root, features=["voodoo2", winpc.RB_DISPLAY_FEATURE, winpc.RADEON_FEATURE])
+        roms.RomManager(paths.roms_dir).add_bytes(helpers.pc_radeon_rom(), roms.RADEON_PC_KIND)
+        for profile in ("win95", "win98"):
+            for prepared in (True, False):
+                with self.subTest(profile=profile, prepared=prepared):
+                    cfg = {"machineFamily": "windowsPC", "guestOS": profile}
+                    if prepared:
+                        cfg["win9xDisplay"] = "radeon7000"
+                    archive = self.root / f"{profile}-{prepared}.tar.gz"
+                    make_archive(archive, [("config.json", json.dumps(cfg).encode(), "file"),
+                                           ("disk.img", 1024**2, "file")])
+                    mid = await catalog.install_machine(
+                        archive, self.app.machines, archive.stem, None, {"type": "archive"},
+                        catalog.ExtractLimits(), lambda *_: None)
+                    pc = self.app.machines.get(mid)
+                    args = build_argv(pc, {}, paths, None, LaunchOptions())
+                    self.assertEqual(winpc_gpu.radeon(args), prepared)
+                    self.assertEqual(args[args.index("-vga") + 1], "none,retrace=precise" if prepared else "std")
+                    self.assertTrue(any(arg.startswith("voodoo2,") for arg in args))
+
     async def test_windows_wizard_still_starts_edition_directly(self):
         self.windows_archive()
         self.app.catalogs.fetch_all = mock.AsyncMock(return_value=([], {}))
@@ -411,6 +436,16 @@ class WindowsLifecycleTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WinpcBackendTests(unittest.TestCase):
+    def test_invalid_windows_display_profiles(self):
+        from retroboot import catalog
+
+        pc = {"machineFamily": "windowsPC", "guestOS": "win98", "win9xDisplay": "radeon7000"}
+        for cfg in (dict(pc, guestOS="win311"), dict(pc, win9xDisplay=True),
+                    dict(pc, win9xDisplay="other"), dict(pc, win9xDisplay=None),
+                    {"machineFamily": "powerMacG4", "win9xDisplay": "radeon7000"}):
+            with self.subTest(cfg=cfg), self.assertRaises(catalog.ImportError_):
+                catalog.sanitize_template_config(json.dumps(cfg).encode())
+
     def test_radeon_requires_prepared_pc_package_and_bios(self):
         from retroboot import roms, winpc_gpu
         td, root = helpers.scratch()
