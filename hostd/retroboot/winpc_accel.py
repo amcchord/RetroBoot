@@ -32,6 +32,18 @@ def physical_x86(cpuinfo: str) -> bool:
     return bool(flags) and all("hypervisor" not in f and ("vmx" in f or "svm" in f) for f in flags)
 
 
+def _alder_lake_n() -> bool:
+    """Use the in-kernel interrupt controller on Intel family 6 model BE."""
+    try:
+        first = Path("/proc/cpuinfo").read_text().split("\n\n", 1)[0]
+    except (OSError, UnicodeError):
+        return False
+    cpu = {k.strip(): v.strip() for line in first.splitlines()
+           for k, sep, v in [line.partition(":")] if sep}
+    return (cpu.get("vendor_id"), cpu.get("cpu family"), cpu.get("model")) == (
+        "GenuineIntel", "6", "190")
+
+
 def kvm_group() -> int | None:
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         return None
@@ -90,7 +102,8 @@ def select(spec: dict) -> tuple[list[str], int | None]:
     # Keep the portable accelerator as QEMU's second choice. Both the
     # ordered FIFO and the version 2 timer option are inert under TCG.
     if (template in AUTOMATIC and winpc_gpu.radeon(argv) and
-            {winpc.RADEON_FEATURE, winpc.RB_DISPLAY_FEATURE, RADEON_TIMER} <= features):
+            {winpc.RADEON_FEATURE, winpc.RB_DISPLAY_FEATURE, RADEON_TIMER} <= features and
+            not _alder_lake_n()):
         result[1:1] = ["-accel", "kvm,kernel-irqchip=split",
                        "-global", "isa-i8259.x-rb-defer-ticks=on"]
     else:

@@ -27,6 +27,16 @@ class WindowsAcceleration(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
+    def test_alder_lake_n_cpuinfo(self):
+        cpu = "vendor_id \t: GenuineIntel\ncpu family : 6\nmodel\t: 190\nmodel name : Intel N100"
+        with patch.object(accel.Path, "read_text", return_value=cpu) as info:
+            self.assertTrue(accel._alder_lake_n())
+            for other in (cpu.replace("190", "142"), cpu.replace("GenuineIntel", "AuthenticAMD"), ""):
+                info.return_value = other
+                self.assertFalse(accel._alder_lake_n())
+            info.side_effect = OSError()
+            self.assertFalse(accel._alder_lake_n())
+
     @patch.object(accel, "kvm_group", return_value=992)
     def test_default_and_idle_package(self, probe):
         for suffix in ("", ",x-rb-irq-poll=on"):
@@ -41,7 +51,8 @@ class WindowsAcceleration(unittest.TestCase):
             self.assertIn("voodoo2,gl=on,addr=0x3", argv)
 
     @patch.object(accel, "kvm_group", return_value=992)
-    def test_radeon_timer_with_factory_launch_spec(self, probe):
+    @patch.object(accel, "_alder_lake_n", return_value=False)
+    def test_radeon_timer_with_factory_launch_spec(self, alder_lake_n, probe):
         from retroboot import roms, winpc
         td, root = helpers.scratch()
         self.addCleanup(td.cleanup)
@@ -64,6 +75,14 @@ class WindowsAcceleration(unittest.TestCase):
             self.assertEqual(result[1:7], ["-accel", "kvm,kernel-irqchip=split",
                                           "-global", timer, "-accel", argv[2]])
             self.assertIn(accel.VOODOO_GL + ",x-ordered-fifo=on", result)
+        alder_lake_n.return_value = True
+        for setting in ("auto", "kvm"):
+            result, gid = accel.select(dict(spec, winpc_accel=setting))
+            self.assertEqual(gid, 992)
+            self.assertEqual(result[1:5], ["-accel", "kvm", "-accel", argv[2]])
+            self.assertNotIn(timer, result)
+            self.assertIn(accel.VOODOO_GL + ",x-ordered-fifo=on", result)
+        alder_lake_n.return_value = False
         self.assertEqual(argv, original)
         self.assertEqual(accel.select(dict(spec, winpc_accel="tcg")), (argv, None))
         with patch.object(accel, "kvm_group", return_value=None):
