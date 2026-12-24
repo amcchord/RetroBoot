@@ -54,7 +54,7 @@ The builder updates timing records in a private copy of ATI2I9AG.DLL. It replace
 
 The combined profile supports up to 2560 × 1600 in landscape or 1600 × 2560 in portrait, with widths divisible by eight. Use host scaling for a 4K monitor. The driver does not change a game's built-in mode list.
 
-In development builds after 7.7.0, the PC installer can add up to five sizes on Windows 95 or six on Windows 98 SE when installing a verified 7.7.0 download. It preserves every factory size. Connect the target display before importing the archive. This [one-time operation](../../../docs/dev/windows-radeon.md#panel-sizes-during-installation) runs on the extracted copy and does not apply to private builds with a different archive digest.
+In development builds after 7.7.0, the PC installer can add up to six sizes on Windows 95 or Windows 98 SE when installing a verified 7.7.0 download. It preserves every factory size. Connect the target display before importing the archive. This [one-time operation](../../../docs/dev/windows-radeon.md#panel-sizes-during-installation) runs on the extracted copy and does not apply to private builds with a different archive digest.
 
 With the scaled or combined profile, add `--panel 2944x1856` to the staging command to reserve the Windows sizes for that panel. Repeat `--panel` for each display or rotation you want the image to support. The builder keeps the original 57 desktop sizes and replaces unused supplemental timings as needed. It prints each substitution as `OLD=NEW`. Pass those pairs to the mode probe with `--replace-mode OLD=NEW`. Omit `--panel` when assigning the slots manually. Changing the set of installed timings requires a new private image.
 

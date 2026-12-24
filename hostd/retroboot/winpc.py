@@ -157,7 +157,7 @@ def panel_modes(machine: "Machine | None") -> tuple[tuple[int, int], ...]:
     windows = profile_of(machine)[3:]
     prefix = f"win-{windows}-"
     if (not isinstance(source, dict) or source.get("type") not in ("catalog", "usb")
-            or len(rows) > SPARE[windows]
+            or len(rows) > SPARE
             or not any(name.startswith(prefix) and source.get("archive_sha256") == digest
                        for name, digest in ARCHIVES.items())):
         return ()

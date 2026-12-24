@@ -45,12 +45,11 @@ PROFILES = {
 }
 STOCK = modes.MODES + modes.SCALED_MODES + modes.EXTRA_GRIDS
 DAL = tuple(size for size in STOCK if size not in modes.NATIVE_LIMITED)
-# Preserve every timing through 75 Hz. Windows 95 has five replaceable
-# higher rates and Windows 98 SE has nine. Value 9 holds six more pairs.
-SPARE = {"95": 5, "98": 6}
+# The ninth registry block holds eleven pairs, five already used.
+SPARE = 6
 
 
-def panel_timings(width, height, windows="95"):
+def panel_timings(width, height):
     """Prioritize every scale on the actual output, then its rotation."""
     if any(type(x) is not int or not 1 <= x <= 65535 for x in (width, height)):
         return ()
@@ -67,17 +66,16 @@ def panel_timings(width, height, windows="95"):
                 target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
                 extra.append(target)
-    limit = SPARE[windows]
-    if len(extra) > limit and modes.panel_size(width, height):
+    if len(extra) >= SPARE and modes.panel_size(width, height):
         # Exact scales can supersede rounded sizes from Automatic and
         # from fallback scales. Keep every size either orientation uses.
-        initial = tuple(extra[:limit])
+        initial = tuple(extra[:SPARE])
         used = {
             guest_geometry({"mode": output}, "auto", scale, "winpc", panel_modes=initial)
             for output in ((width, height), (height, width)) for scale in ("auto", *PIXEL_SCALES)
         }
-        extra = [size for size in initial if size in used] + extra[limit:]
-    return tuple(extra[:limit])
+        extra = [size for size in initial if size in used] + extra[SPARE:]
+    return tuple(extra[:SPARE])
 
 
 def _capacity(data, windows, slots):
@@ -116,10 +114,21 @@ def prepare_files(windows, driver, autoexec, extra):
     if (hashlib.sha256(driver).hexdigest() != driver_sha
             or hashlib.sha256(autoexec).hexdigest() != startup_sha):
         raise ValueError("Unexpected factory Windows display files")
-    if (not 0 < len(extra) <= SPARE[windows] or len(set(extra)) != len(extra)
+    if (not 0 < len(extra) <= SPARE or len(set(extra)) != len(extra)
             or set(extra).intersection(STOCK + modes.STANDARD)):
         raise ValueError("Expected distinct additional panel sizes")
     count, flags = modes.PROFILES[windows]
+    if windows == "95" and len(extra) == SPARE:
+        # The usual 9031 slice starts at the original 800 × 600 @ 60 Hz
+        # record. Include the seven preceding records only for a sixth
+        # addition. This makes 720 × 576 @ 100 Hz replaceable while
+        # retaining the 59, 60 and 75 Hz entries and the same terminator.
+        table -= 7 * modes.TIMING.size
+        count += 7
+        for i, rate in enumerate((59, 60, 75, 100)):
+            pos = table + i * modes.TIMING.size + modes.KEY_OFFSET
+            if modes.KEY.unpack_from(driver, pos) != (720, 576, 0, rate):
+                raise ValueError("Unexpected Windows 95 refresh timings")
     data = modes.insert_timings(driver, table, count, flags, extra, 75, panel=True)
     data = _capacity(data, windows, len(extra))
     # Values 1 to 8 each contain 11 entries. Preserve all five existing
@@ -233,7 +242,7 @@ def panel_defaults(app, source):
     if not isinstance(mode, (tuple, list)) or len(mode) < 2:
         return None
     windows = template.split("-")[1]
-    extra = panel_timings(*mode[:2], windows)
+    extra = panel_timings(*mode[:2])
     if not extra:
         return None
     user = getattr(getattr(app, "cfg", None), "run_as_user", "rbguest")
