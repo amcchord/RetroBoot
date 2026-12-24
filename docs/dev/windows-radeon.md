@@ -20,7 +20,9 @@ This change follows 7.7.0. The [factory builder](../../apps/windows/radeon/READM
 
 The installer uses the launcher's geometry rules. It prepares missing sizes for the connected orientation first, then the rotation. When space is tight, it drops a rounded size only if neither orientation selects it at Automatic or 1× through 4×. For example, on a 3828 × 2148 display, 3× selects 1276 × 716 in place of 1272 × 716.
 
-Both systems can add seven sizes. The ninth registry value holds up to twelve pairs, including five existing entries. Windows 98 SE has nine replaceable high rates. On Windows 95 the usual 165 records have five. For six additions the installer includes seven earlier records in the same table, including 720 × 576 at 100 Hz. For seven it also checks the preceding 720 × 480 timing at 100 Hz. Both systems keep every existing size and every rate through 75 Hz.
+Both systems can add eight sizes. The ninth registry value holds up to thirteen pairs, including five existing entries. Windows 98 SE has nine replaceable high refresh rates. On Windows 95 the usual 165 records have five. To add a sixth size, the installer includes seven earlier records in the same table, including 720 × 576 at 100 Hz. For the seventh and eighth it checks the preceding 720 × 480 records at 100 Hz and 90 Hz respectively. Both systems keep every existing size and every rate through 75 Hz.
+
+On output sizes above the Windows desktop range, Automatic can select a different scale from the four manual choices. A simulated 6016 × 3384 panel required eight entries. Windows 95 Deluxe v6 and Windows 98 SE Deluxe v10 displayed the OpenGL pattern through the last row and column at all eight. The final entry was 846 × 1504 for 4× after rotation. The largest guest dimension in this check was 3008 pixels.
 
 On a simulated 3024 × 1964 panel, Windows 95 Deluxe v6 and Windows 98 SE Deluxe v10 displayed the full OpenGL test pattern in all seven additional modes. The last two entries provided 1964 × 3024 at 1× and 982 × 1512 at 2× in portrait.
 

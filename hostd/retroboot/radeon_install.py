@@ -45,8 +45,8 @@ PROFILES = {
 }
 STOCK = modes.MODES + modes.SCALED_MODES + modes.EXTRA_GRIDS
 DAL = tuple(size for size in STOCK if size not in modes.NATIVE_LIMITED)
-# Use twelve pairs in the ninth registry block, including the five existing sizes.
-SPARE = 7
+# Use up to thirteen pairs in the ninth registry block, including the five existing sizes.
+SPARE = 8
 
 
 def panel_timings(width, height):
@@ -66,7 +66,7 @@ def panel_timings(width, height):
                 target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
                 extra.append(target)
-    if len(extra) >= 6 and modes.panel_size(width, height):
+    if len(extra) > SPARE or (len(extra) >= 6 and modes.panel_size(width, height)):
         # Exact scales can supersede rounded sizes from Automatic and
         # from fallback scales. Keep every size either orientation uses.
         initial = tuple(extra)
@@ -120,11 +120,13 @@ def prepare_files(windows, driver, autoexec, extra):
     count, flags = modes.PROFILES[windows]
     if windows == "95" and len(extra) >= 6:
         # Extend the verified 9031 slice backwards only when needed.
-        # The extra 100 Hz entries precede the usual 165 records. Keep
+        # The extra 90 and 100 Hz entries precede the usual 165 records. Keep
         # the existing terminator, lower rates and all desktop sizes.
         prefix = [(720, 576, rate) for rate in (59, 60, 75, 100)]
-        if len(extra) == 7:
+        if len(extra) >= 7:
             prefix.insert(0, (720, 480, 100))
+        if len(extra) == 8:
+            prefix.insert(0, (720, 480, 90))
         preceding = len(prefix) + 3  # 800 × 480 and two 800 × 600 timings
         table -= preceding * modes.TIMING.size
         count += preceding

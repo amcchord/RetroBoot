@@ -19,11 +19,11 @@ def synthetic(windows):
     if windows == "95":
         for pos, n in ((0x3E267, 93), (0x3E2A8, 93), (0x3E2F0, 19)):
             struct.pack_into("<H", buf, pos, n * 8)
-        for i, (w, h, hz) in enumerate(((720, 480, 100), (720, 576, 59),
+        for i, (w, h, hz) in enumerate(((720, 480, 90), (720, 480, 100), (720, 576, 59),
                                          (720, 576, 60), (720, 576, 75),
                                          (720, 576, 100), (800, 480, 60), (800, 600, 47),
                                          (800, 600, 56))):
-            pos = offset + (i - 8) * rm.TIMING.size
+            pos = offset + (i - 9) * rm.TIMING.size
             buf[pos:pos + rm.TIMING.size] = rm.timing(w, h, flags)
             struct.pack_into("<I", buf, pos + rm.KEY_OFFSET + 12, hz)
         ptr = 0x3E500
@@ -184,18 +184,37 @@ class PanelInstallTests(unittest.TestCase):
                                                     panel_modes=sizes)
                     self.assertIn(target, available.union(sizes), (output, scale))
 
+    def test_scaled_modes_above_native_range(self):
+        # Automatic can use a fifth or sixth scale on these panels.
+        # The two orientations can each need four distinct new modes.
+        available = set(ri.STOCK + rm.STANDARD)
+        for panel in ((6016, 3384), (4096, 2732), (2556, 4092), (2562, 2733),
+                      (4032, 3024), (4096, 2880), (5120, 3414), (7680, 4320)):
+            for connected in (panel, panel[::-1]):
+                sizes = ri.panel_timings(*connected)
+                for w, h in (panel, panel[::-1]):
+                    for s in ("auto", *display.PIXEL_SCALES):
+                        target = display.guest_geometry({"mode": (w, h)}, "auto", s, "winpc",
+                                                        panel_modes=sizes)
+                        self.assertIn(target, available.union(sizes), (connected, w, h, s))
+                        if (s != "auto" and w % s == h % s == 0 and rm.panel_size(w // s, h // s)):
+                            self.assertEqual(target, (w // s, h // s))
+        self.assertEqual(ri.panel_timings(6016, 3384)[7], (846, 1504))
+
     def test_windows_95_extra_refresh_guard(self):
         _, _, table, adapter, pending = ri.PROFILES["95"]
-        data = bytearray(synthetic("95"))
-        data[table - 8 * rm.TIMING.size + rm.KEY_OFFSET] ^= 1
-        broken = bytes(data)
-        fake = (hashlib.sha256(broken).hexdigest(), hashlib.sha256(b"startup").hexdigest(),
-                table, adapter, pending)
-        with patch.dict(ri.PROFILES, {"95": fake}):
-            extra = ri.panel_timings(3024, 1964)
-            ri.prepare_files("95", broken, b"startup", extra[:6])
-            with self.assertRaisesRegex(ValueError, "refresh timings"):
-                ri.prepare_files("95", broken, b"startup", extra)
+        extra = ri.panel_timings(6016, 3384)
+        for slots in (6, 7, 8):
+            with self.subTest(slots=slots):
+                data = bytearray(synthetic("95"))
+                data[table - (slots + 1) * rm.TIMING.size + rm.KEY_OFFSET] ^= 1
+                broken = bytes(data)
+                fake = (hashlib.sha256(broken).hexdigest(), hashlib.sha256(b"startup").hexdigest(),
+                        table, adapter, pending)
+                with patch.dict(ri.PROFILES, {"95": fake}):
+                    ri.prepare_files("95", broken, b"startup", extra[:slots - 1])
+                    with self.assertRaisesRegex(ValueError, "refresh timings"):
+                        ri.prepare_files("95", broken, b"startup", extra[:slots])
 
     def test_driver_and_registry_agree(self):
         for win in ("95", "98"):
@@ -205,7 +224,7 @@ class PanelInstallTests(unittest.TestCase):
                     table, adapter, pending)
             with patch.dict(ri.PROFILES, {win: fake}):
                 for slots in range(1, ri.SPARE + 1):
-                    extra = ri.panel_timings(3024, 1964)[:slots]
+                    extra = ri.panel_timings(6016, 3384)[:slots]
                     self.assertEqual(len(extra), slots)
                     updated, reg = ri.prepare_files(win, driver, b"startup", extra)
                     self.assertEqual(len(driver), len(updated))
@@ -221,8 +240,10 @@ class PanelInstallTests(unittest.TestCase):
                     new = keys(updated)
                     if preceding:
                         self.assertNotIn((720, 576, 0, 100), new)
-                        if slots == 7:
+                        if slots >= 7:
                             self.assertNotIn((720, 480, 0, 100), new)
+                        if slots == 8:
+                            self.assertNotIn((720, 480, 0, 90), new)
                         self.assertEqual({key[:2] for key in new}, {k[:2] for k in keys(driver)} | set(extra))
                     else:
                         self.assertEqual(new, sorted(new))

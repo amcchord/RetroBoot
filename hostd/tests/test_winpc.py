@@ -298,8 +298,15 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(ApplyEngine(app).display_config()["radeon_panel_modes"][-1], [982, 1512])
             self.assertIn("rb-display,id=rbdisp,width=1964,height=3024",
                           build_argv(pc, values, paths, {"mode": [1964, 3024]}, LaunchOptions()))
+            eight = radeon_install.panel_timings(6016, 3384)
+            pc.meta["radeon_panel_modes"] = [list(m) for m in eight]
+            self.assertEqual(winpc.panel_modes(pc), eight)
+            self.assertEqual(ApplyEngine(app).display_config()["radeon_panel_modes"][-1], [846, 1504])
+            self.assertIn("rb-display,id=rbdisp,width=846,height=1504",
+                          build_argv(pc, {**values, "display.pixel_scale": "4"}, paths,
+                                     {"mode": [3384, 6016]}, LaunchOptions()))
             for bad in (None, [], [[3840, 2161]], [[3840, "2160"]], [[3840, 2160]] * 6,
-                        [list(m) for m in (*seven, (1448, 1000))]):
+                        [list(m) for m in (*eight, (1448, 1000))]):
                 pc.meta["radeon_panel_modes"] = bad
                 self.assertEqual(winpc.panel_modes(pc), ())
             self.assertNotIn("radeon_panel_modes", ApplyEngine(app).display_config())
