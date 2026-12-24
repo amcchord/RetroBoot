@@ -1298,6 +1298,15 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 assert all(j["compute"] == "0" or j["mapped"] == "1" for j in jobs)
                 assert 0 < int(jobs[1]["first_draw"]) <= int(jobs[1]["flush"]) <= int(jobs[1]["worker"])
                 assert int(jobs[2]["flush"]) == 0
+                # Only the second and later direct copies in a single
+                # command stream find a preceding read still pending.
+                ahead = os.environ.get("RB_RADEON_DRAW_AHEAD") == "1"
+                for i, job in enumerate(jobs):
+                    submitted = int(job["submit"])
+                    if ahead and i in (3, 5, 6):
+                        assert 0 < int(job["first_draw"]) <= submitted <= int(job["worker"]), job
+                    else:
+                        assert submitted == 0, job
                 if int(jobs[1]["mapped"]) and int(jobs[2]["mapped"]):
                     assert int(jobs[2]["lead_rows"]) == height * 3 // 4, jobs
                     assert int(jobs[2]["land"]) < int(jobs[3]["queued"]) < int(jobs[2]["end"])

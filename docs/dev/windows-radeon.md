@@ -1266,6 +1266,7 @@ on a disposable PC. Capture its standard error privately. Each
 | `queued` | Renderer submission start |
 | `first_draw` | Worker begins its first draw batch since the last asynchronous read |
 | `flush` | Worker has submitted an early group of draws to GL |
+| `submit` | Worker has flushed the remaining draws before a consecutive direct read, or zero |
 | `wait`, `resume` | Device waits for the read and returns with the QEMU global lock |
 | `clears` | Cumulative depth clears issued by the device |
 | `next` | The next direct copy is ready to request another read when this one lands |
@@ -1434,6 +1435,15 @@ first 768 or more queued vertices with one `glFlush`. This lets
 the GPU start before the guest submits the entire frame. Shorter
 sequences continue to the next read. The completion fence still
 protects the pixel buffer while later draws are in flight.
+
+For an experimental comparison, set `RB_RADEON_DRAW_AHEAD=1`.
+When a complete direct copy of at least 16 MiB arrives with the
+previous direct read still pending, send the remaining draws to
+the worker and issue an asynchronous `glFlush` before the device
+finishes the earlier copy. This keeps the preceding fence, the
+single outstanding read and the original raster state. The
+`submit` timestamp records the return of the GL call. Compare it
+to `worker` for the following read. Neither measures GPU completion.
 
 For a direct read of at least 16 MiB, the device can start the next
 GPU read while the CPU stores the completed frame. Require a clean
