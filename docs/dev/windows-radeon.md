@@ -1242,12 +1242,30 @@ other non-draw command ends that sequence. At most 16 finished
 allocations wait in the queue for reuse. The producer can hold one
 spare. Larger draws use separate allocations.
 
+On RV100, set `RB_RADEON_REUSE_DRAWS=1` to test reuse of decoded
+state for adjacent inline draws (packets 0x25 and 0x29). The
+command processor keeps this state within a single buffer. Every
+other packet ends the sequence. Each draw still decodes its own
+vertices, applies clipping and depth rules and advances the target
+generation. Reuse requires an existing GL target and clean hits
+on all enabled texture units. The emulator checks the VRAM dirty
+bits again on each draw. Texture uploads, render target snapshots,
+pending depth clears and texture or raster register tracing keep
+the regular decoder in use.
+
+Run `emulator/tests/qtest_x86_radeon.py` with the switch enabled
+and unset. Check both card models. The inline test changes one of
+two textures between submissions, changes the texture address and
+scissor within a submission and reads back the current render
+target on eight consecutive draws. R100 keeps the regular decoder.
+
 Read `x-accel-stats` before and after a section of play. The counters
 are cumulative. Reading them leaves queued work in flight.
 
 | Counter | What it measures |
 |---|---|
 | `draws3d` | Guest draws sent to the renderer |
+| `state_reuses` | Inline draws using the previous decoded state |
 | `draw_runs` | Host draw calls queued after combining compatible triangles |
 | `draw_batches` | Queued vertex uploads |
 | `reused_batches` | Batches started using returned storage |

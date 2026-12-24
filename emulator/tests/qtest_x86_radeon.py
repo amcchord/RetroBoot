@@ -296,6 +296,53 @@ def check_batch_reuse(card):
     card.set_single_tex_mode()
 
 
+def check_inline_state(card, model):
+    """Consecutive Windows draws, both texture units and feedback."""
+    card.set_dual_tex_mode()
+    for i, value in enumerate((0xff220000, 0xff001100, 0xff000033)):
+        card.set_tex_argb(900 + i, value)
+    card.reg(0x1c5c, card.tex_mc(900))
+    card.reg(0x1c74, card.tex_mc(901))
+    draw = card.pkt3_draw_immd(0x180, 4, card.TRI_2TEX)
+    win = [(draw[0] & ~0xff00) | 0x2500, *draw[1:]]
+    # Reuse must not span an offset change or an in-place CPU write
+    # to a sibling texture on the same page between submissions.
+    before = card.stats()
+    card.exec_ib((win + draw) * 12)
+    assert card.sync_and_sample() == 0xff221100
+    card.set_tex_argb(901, 0xff004400)
+    card.exec_ib((draw + win) * 12)
+    assert card.sync_and_sample() == 0xff224400
+    card.reg(0x26f0, 1 << 28)
+    card.reg(0x1c38, 0x3032)
+    card.exec_ib(card.pkt0(0x1cd8, [0, (15 << 16) | 15]) + win * 12 +
+                 card.pkt0(0x1c74, [card.tex_mc(902)]) +
+                 card.pkt0(0x1cd8, [16, (15 << 16) | 31]) + draw * 12)
+    card.sync_and_sample()
+    row = card.read(card.BAR0 + card.FB_MC + 8 * 256, 128)
+    assert struct.unpack('<32I', row) == (0xff224400,) * 16 + (0xff220033,) * 16
+    after = card.stats()
+    assert after['draws3d'] - before['draws3d'] == 72
+    reused = after['state_reuses'] - before['state_reuses']
+    if model == 'rv100' and os.environ.get('RB_RADEON_REUSE_DRAWS') == '1':
+        assert 60 <= reused <= 68, reused
+    else:
+        assert reused == 0
+    # Sample the current render target. Every draw must snapshot the
+    # previous result, even when all the registers stay unchanged.
+    card.reg(0x26f0, 0)
+    card.set_single_tex_mode()
+    card.reg(0x1c58, 0x6646)
+    card.reg(0x1c5c, card.FB_MC)
+    tri = [(x, y, .375, .125) for x, y, *_ in card.TRI_1TEX]
+    card.exec_ib(card.pkt3_draw_immd(0x80, 4, tri) * 8)
+    assert card.sync_and_sample() == 0xff220033
+    end = card.stats()
+    assert end['state_reuses'] == after['state_reuses']
+    assert end['tex_copies'] - after['tex_copies'] >= 7
+    card.set_single_tex_mode()
+
+
 def check_batch_state(card):
     # Prime both textures so no upload separates the following draws.
     # Change scissor, alpha threshold and texture independently.
@@ -2141,6 +2188,7 @@ def exercise(qemu, support, model):
             check_batch_reuse(card)
             check_batch_state(card)
             check_batch_bindings(card)
+            check_inline_state(card, model)
             check_blending(card)
             check_rectangles(card)
             if model == 'rv100':
