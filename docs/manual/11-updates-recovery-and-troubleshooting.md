@@ -18,7 +18,9 @@ If an x86-64 PC or Intel Mac reports **Windows stopped unexpectedly** within sec
 
 *Paired browser example with simulated data. Choose **Download and Install** under **Update Server**.*
 
-Keep your Windows disk. You don’t need to download Windows again or replace the Radeon video BIOS. If the problem continues, open **Diagnostics** and choose **Capture Evidence** on the computer or **Collect Evidence** in the browser.
+Keep your Windows disk. You don’t need to download Windows again or replace the Radeon video BIOS. If Windows 98 SE now starts but times out before the desktop appears, shut down Windows. In **Storage & Media**, open **Options** for that machine and set **Processor mode** to [**Compatibility**](14-windows-311-95-98.md#choosing-the-windows-98-se-processor-mode). Start it again. If Windows shows its startup menu, select **Normal**. Compatibility can run more slowly and affects only the selected machine.
+
+If the problem continues, open **Diagnostics** and choose **Capture Evidence** on the computer or **Collect Evidence** in the browser.
 
 ### Windows disks
 
