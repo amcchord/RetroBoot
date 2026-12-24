@@ -1508,8 +1508,17 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
                         accel='kvm' if kvm else 'tcg', extra=extra)
         try:
             card.init_card()
-            card.reg(0x208, ((height - 1) << 16) | (height + 32))
-            card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+            if width % 8:
+                # The panel timing encodes the last 1..7 columns in blanking.
+                base = width & ~7
+                lines = height + max(24, (height * 29 + 999) // 1000) + 13
+                card.reg(0x208, ((height - 1) << 16) | (lines - 1))
+                card.reg(0x200, ((base // 8 - 1) << 16) | (base // 8 + 17 + width % 8))
+                card.reg(0x204, (4 << 16) | (base + 8))
+                card.reg(0x20c, (5 << 16) | (height + 2))
+            else:
+                card.reg(0x208, ((height - 1) << 16) | (height + 32))
+                card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
             card.reg(0x22c, pitch // 8)
             card.reg(0x224, front)
             card.reg(0x54, 0)
@@ -1582,7 +1591,10 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
                         magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
                         expected = (b'P6', f'{width} {height}'.encode(), b'255')
                         assert (magic, size, depth) == expected, size
-                        pos = 3 * (2 * width - 1)
+                        # Some screendumps include pixman's row padding.
+                        stride, extra = divmod(len(rgb), height)
+                        assert not extra and stride in (3 * width, (3 * width + 3) & ~3)
+                        pos = stride + 3 * (width - 1)
                         pixel = int.from_bytes(rgb[pos:pos + 3], 'big')
                         if pixel == value & 0xffffff:
                             break
@@ -1890,6 +1902,11 @@ if __name__ == '__main__':
             check_wide_pages(args.qemu, args.support, width)
         for width in (2160, 2304, 2560, 3440, 3840):
             check_wide_target(args.qemu, args.support, width)
+        # Check the first and last extra columns above 2048 and every
+        # possible partial character at a larger desktop width.
+        for width in (2049, 2055, *range(2729, 2736)):
+            check_wide_target(args.qemu, args.support, width, small_rows=480,
+                              expect_readback=args.expect_wide_readback)
         # 2880 x 71 needs an extra row and another 2048 bytes of alignment.
         check_wide_target(args.qemu, args.support, 2880, unused_rows=1, small_rows=72)
         check_wide_target(args.qemu, args.support, 2160, unused_rows=2,

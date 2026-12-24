@@ -301,9 +301,10 @@ class Quake3JoinTests(unittest.TestCase):
                       b"seta r_customheight 1080\r\nseta r_customaspect 1\r\n", cfg)
         tall = quake3_joins.local_fixtures("1440x2560")["q3config.cfg"]
         self.assertIn(b"seta r_customwidth 1440\r\nseta r_customheight 2560\r\n", tall)
-        for size in ("3840x2160", "2160x3840", "3440x1440"):
+        for size in ("3840x2160", "2160x3840", "3440x1440", "1366x768",
+                     "2731x1536", "1537x2731"):
             self.assertEqual(quake3_joins.fullscreen(size), (-1, *map(int, size.split("x"))))
-        for bad in ["1921x1080", "1920x0", "2048x1536\nquit", "3848x2160", -1,
+        for bad in ["639x480", "641x479", "1920x0", "2048x1536\nquit", "3848x2160", -1,
                     "1440x3841", "2168x2168"]:
             with self.assertRaises(ValueError):
                 quake3_joins.local_fixtures(bad)
@@ -444,7 +445,9 @@ class RadeonModesTests(unittest.TestCase):
         size = "2560x1440"
         self.assertEqual(capture_gl.ini([size]), b"[1]\r\nw=2560\r\nh=1440\r\n")
         self.assertIn(b"h=3840", capture_gl.ini(["3840x2160", "2160x3840"]))
-        for invalid in [[], [size, size], ["319x200"], ["320x200\n"], ["2168x2168"], ["3848x2160"]]:
+        self.assertIn(b"w=1537", capture_gl.ini(["1366x768", "2731x1537", "1537x2731"]))
+        for invalid in [[], [size, size], ["639x480"], ["641x479"],
+                        ["319x200"], ["320x200\n"], ["2168x2168"], ["3848x2160"]]:
             with self.assertRaises(ValueError):
                 capture_gl.ini(invalid)
         log = ("begin glmodes\nrequest 2560x1440\nrenderer 2560x1440 RADEON 7000 DDR x86\n"
@@ -452,6 +455,8 @@ class RadeonModesTests(unittest.TestCase):
         capture_gl.verify(log, [size], {size: True})
         fresh = log.replace("request", "fresh 1 1024x768\nrequest")
         capture_gl.verify(fresh, [size], {size: True}, fresh=True)
+        capture_gl.verify(fresh.replace("1024", "1360"), [size], {size: True},
+                          fresh=True, desktop="1360x768")
         sdr = fresh.replace("RADEON 7000 DDR", "Radeon 7000 SDR")
         capture_gl.verify(sdr, [size], {size: True}, fresh=True, windows="95")
         for wrong, win in ((sdr, "98"), (fresh, "95")):
@@ -480,6 +485,17 @@ class RadeonModesTests(unittest.TestCase):
             image.paste(image.crop((0, 0, 512, h)), (2048, 0))
             self.assertTrue(capture_low.quadrants(image, f"2560x{h}x32"))
             self.assertFalse(capture_gl.complete_frame(image, f"2560x{h}"))
+
+    def test_gl_checks_partial_columns_and_odd_height(self):
+        for x in (320, 321):
+            for y in (240, 241):
+                image = Image.new("RGB", (641, 481))
+                boxes = [(0, 0, x, y), (x, 0, 641, y), (0, y, x, 481), (x, y, 641, 481)]
+                for color, box in zip(capture_gl.COLORS, boxes):
+                    image.paste(color, box)
+                self.assertTrue(capture_gl.complete_frame(image, "641x481"))
+                image.putpixel((640, 480), (0, 0, 0))
+                self.assertFalse(capture_gl.complete_frame(image, "641x481"))
 
     def test_live_gdi_pixels(self):
         self.assertEqual(len(set(capture_low.EXPECTED)), 18)

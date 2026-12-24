@@ -22,7 +22,8 @@ def ini(sizes):
         if not re.fullmatch(r"[1-9]\d{2,3}x[1-9]\d{2,3}", size):
             raise ValueError(f"Invalid size {size}")
         w, h = map(int, size.split("x"))
-        if w % 8 or w < 320 or h < 200 or max(w, h) > 3840 or min(w, h) > 2160:
+        if (w < 320 or h < 200 or max(w, h) > 3840 or min(w, h) > 2160
+                or (w % 8 and (w < 640 or h < 480))):
             raise ValueError(f"Invalid size {size}")
         text.append(f"[{index}]\r\nw={w}\r\nh={h}\r\n")
     return "".join(text).encode("ascii")
@@ -33,24 +34,25 @@ def complete_frame(image, size):
     if image.size != (w, h):
         return False
     # Check every pixel, including the last columns. Four point samples can
-    # miss a truncated stride or a repeated strip on the right. An odd height
-    # puts the shared edge exactly on pixel centers.
-    for y in dict.fromkeys((h // 2, (h + 1) // 2)):
-        boxes = [(0, 0, w // 2, y), (w // 2, 0, w, y),
-                 (0, y, w // 2, h), (w // 2, y, w, h)]
-        if all(image.crop(box).getcolors(1) == [((box[2]-box[0]) * (box[3]-box[1]), color)]
-               for box, color in zip(boxes, COLORS)):
-            return True
+    # miss a truncated stride or a repeated strip on the right. An odd
+    # dimension puts the shared edge exactly on pixel centers. Require
+    # one consistent split per axis and include every pixel in a box.
+    for x in dict.fromkeys((w // 2, (w + 1) // 2)):
+        for y in dict.fromkeys((h // 2, (h + 1) // 2)):
+            boxes = [(0, 0, x, y), (x, 0, w, y), (0, y, x, h), (x, y, w, h)]
+            if all(image.crop(box).getcolors(1) == [((box[2]-box[0]) * (box[3]-box[1]), color)]
+                   for box, color in zip(boxes, COLORS)):
+                return True
     return False
 
 
-def verify(log, sizes, checks, *, fresh=False, windows="98"):
+def verify(log, sizes, checks, *, fresh=False, windows="98", desktop="1024x768"):
     renderer = {"95": "Radeon 7000 SDR x86", "98": "RADEON 7000 DDR x86"}[windows]
     lines = log.splitlines()
     expected = ["begin glmodes"]
     for index, size in enumerate(sizes, 1):
         if fresh:
-            expected.append(f"fresh {index} 1024x768")
+            expected.append(f"fresh {index} {desktop}")
         expected.extend([f"request {size}", f"renderer {size} {renderer}", f"shown {size}"])
     expected.append("end glmodes")
     if lines.count(expected[0]) != 1 or lines[lines.index(expected[0]):] != expected:

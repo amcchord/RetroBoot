@@ -129,7 +129,8 @@ void start(void)
         int w = GetPrivateProfileIntA(key, "w", 0, "C:\\RBGL.INI");
         int h = GetPrivateProfileIntA(key, "h", 0, "C:\\RBGL.INI");
         if (!w && !h) break;
-        EXPECT(w >= 320 && w <= 3840 && w % 8 == 0 && h >= 200 && h <= 3840);
+        EXPECT(w >= 320 && w <= 3840 && h >= 200 && h <= 3840);
+        EXPECT(w % 8 == 0 || (w >= 640 && h >= 480));
         EXPECT(w <= 2160 || h <= 2160);
         if (fresh) {
             launch(i);

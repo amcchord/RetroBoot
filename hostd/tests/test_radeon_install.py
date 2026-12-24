@@ -184,7 +184,9 @@ class PanelInstallTests(unittest.TestCase):
         extra = ((3840, 2160), (2160, 3840))
         for mode in extra:
             self.assertTrue(rm.large_gl_mode((mode,)))
-        for mode in ((2560, 1600), (2160, 2160), (2731, 1536), (3848, 2160), ("3440", 1440)):
+        for panel in ((2731, 1537), (1537, 2731)):
+            self.assertTrue(rm.large_gl_mode(ri.panel_timings(*panel)))
+        for mode in ((2560, 1600), (2160, 2160), (2731, 479), (3848, 2160), ("3440", 1440)):
             self.assertFalse(rm.large_gl_mode((mode,)))
         original = bytes(0xDBB4B) + struct.pack("<II", 2560, 2048)
         expected = bytes(0xDBB4B) + struct.pack("<II", 3840, 2048)

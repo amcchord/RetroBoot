@@ -122,10 +122,8 @@ def local_args(size=None, *, fit_menus=False):
     if size is None:
         return args
     width, height = size
-    # A prepared panel adds timings beyond the factory list. The custom
-    # fullscreen path still requires a whole number of eight-pixel columns.
-    if width % 8:
-        raise ValueError("Local Play requires a width divisible by 8")
+    # A prepared panel can include the last 1..7 columns. The factory
+    # builder separately checks that a requested timing is installed.
     timing(width, height, PROFILES["98"][1], panel=True)
     return (f"+set r_fullscreen 1 +set r_customwidth {width} +set r_customheight {height} "
             f"+set r_customaspect 1 +set r_mode -1 {args}")

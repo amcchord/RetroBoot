@@ -70,11 +70,12 @@ class RadeonTest(unittest.TestCase):
                             queue_storage=True)
 
     def test_local_args_panel_limits(self):
-        for w, h in ((3840, 2160), (2160, 3840), (3440, 1440)):
+        for w, h in ((3840, 2160), (2160, 3840), (3440, 1440), (1366, 768),
+                     (2731, 1536), (1537, 2731)):
             args = stage.local_args((w, h), fit_menus=True)
             self.assertIn(f"+set r_customwidth {w} +set r_customheight {h}", args)
             self.assertIn("+set r_glDriver rbq3gl ", args)
-        for size in ((3848, 2160), (1366, 768), (2168, 2168)):
+        for size in ((3848, 2160), (639, 768), (2168, 2168)):
             with self.assertRaises(ValueError):
                 stage.local_args(size)
 

@@ -59,8 +59,8 @@ The original bitmap stays on the disk.
 
 The development installer checks the exact 9165 OpenGL library on a
 new, verified Base v5, Deluxe v10 or Mega Deluxe v6 disk. If an added
-timing has an eight-pixel aligned width and either axis exceeds 2560,
-raise the first pixel format query limit from 2560 to 3840. Verify the
+panel timing exceeds 2560 on either axis, raise the first pixel format
+query limit from 2560 to 3840. Check even and odd widths alike. Verify the
 result on disk before setting `radeon_large_gl`. The profile, source,
 flag and matching panel modes must agree before the launcher assigns
 128 MiB of video memory. Windows 95 and earlier installs keep 64 MiB.
@@ -109,6 +109,20 @@ On Windows 95 and 98 SE Base v5, boot at 1366 × 768, switch to
 passed. The last six taskbar columns matched the end of the 1360-wide
 taskbar. Device tests exercise each remainder, invalid sync and short
 pitch.
+
+Use the same validated width for the 3D viewport and the final copy.
+At 2049 through 2055 the whole characters still encode 2048 pixels,
+so a wide render target also needs the extra scissor bit. Device tests
+check the last pixel, row padding and readback. Before the fix the
+2731 × 480 target produced no GL presentation and a black last pixel.
+
+On a new Windows 98 SE Deluxe v10 installation for a 2731 × 1537
+panel, separate applications filled every pixel at 1360 × 768,
+2731 × 1537 and 1537 × 2731 with the expected four colors. Each used
+the Radeon OpenGL driver. A second installation for 2731 × 1536 ran
+Quake III Local Play fullscreen. During a turn in q3dm7, 949 pixels
+in the last column and 2275 in the bottom row changed. Both tests
+returned to a responsive Start menu in the VM.
 
 ## Extended desktop and game tests
 
