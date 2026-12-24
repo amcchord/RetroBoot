@@ -292,14 +292,14 @@ class SetupStartTests(unittest.IsolatedAsyncioTestCase):
             pc.meta["radeon_large_gl"] = True
             pc.meta["radeon_panel_modes"] = [[1472, 928]]
             self.assertIn("vgamem_mb=64,", vram())
-            six = radeon_install.panel_timings(3024, 1964)
-            pc.meta["radeon_panel_modes"] = [list(m) for m in six]
-            self.assertEqual(winpc.panel_modes(pc), six)
-            self.assertEqual(ApplyEngine(app).display_config()["radeon_panel_modes"][-1], [1964, 3024])
+            seven = radeon_install.panel_timings(3024, 1964)
+            pc.meta["radeon_panel_modes"] = [list(m) for m in seven]
+            self.assertEqual(winpc.panel_modes(pc), seven)
+            self.assertEqual(ApplyEngine(app).display_config()["radeon_panel_modes"][-1], [982, 1512])
             self.assertIn("rb-display,id=rbdisp,width=1964,height=3024",
                           build_argv(pc, values, paths, {"mode": [1964, 3024]}, LaunchOptions()))
             for bad in (None, [], [[3840, 2161]], [[3840, "2160"]], [[3840, 2160]] * 6,
-                        [list(m) for m in (*six, (1448, 1000))]):
+                        [list(m) for m in (*seven, (1448, 1000))]):
                 pc.meta["radeon_panel_modes"] = bad
                 self.assertEqual(winpc.panel_modes(pc), ())
             self.assertNotIn("radeon_panel_modes", ApplyEngine(app).display_config())

@@ -45,8 +45,8 @@ PROFILES = {
 }
 STOCK = modes.MODES + modes.SCALED_MODES + modes.EXTRA_GRIDS
 DAL = tuple(size for size in STOCK if size not in modes.NATIVE_LIMITED)
-# The ninth registry block holds eleven pairs, five already used.
-SPARE = 6
+# Use twelve pairs in the ninth registry block, including the five existing sizes.
+SPARE = 7
 
 
 def panel_timings(width, height):
@@ -66,15 +66,15 @@ def panel_timings(width, height):
                 target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
                 extra.append(target)
-    if len(extra) >= SPARE and modes.panel_size(width, height):
+    if len(extra) >= 6 and modes.panel_size(width, height):
         # Exact scales can supersede rounded sizes from Automatic and
         # from fallback scales. Keep every size either orientation uses.
-        initial = tuple(extra[:SPARE])
+        initial = tuple(extra)
         used = {
             guest_geometry({"mode": output}, "auto", scale, "winpc", panel_modes=initial)
             for output in ((width, height), (height, width)) for scale in ("auto", *PIXEL_SCALES)
         }
-        extra = [size for size in initial if size in used] + extra[SPARE:]
+        extra = [size for size in initial if size in used]
     return tuple(extra[:SPARE])
 
 
@@ -118,16 +118,19 @@ def prepare_files(windows, driver, autoexec, extra):
             or set(extra).intersection(STOCK + modes.STANDARD)):
         raise ValueError("Expected distinct additional panel sizes")
     count, flags = modes.PROFILES[windows]
-    if windows == "95" and len(extra) == SPARE:
-        # The usual 9031 slice starts at the original 800 × 600 @ 60 Hz
-        # record. Include the seven preceding records only for a sixth
-        # addition. This makes 720 × 576 @ 100 Hz replaceable while
-        # retaining the 59, 60 and 75 Hz entries and the same terminator.
-        table -= 7 * modes.TIMING.size
-        count += 7
-        for i, rate in enumerate((59, 60, 75, 100)):
+    if windows == "95" and len(extra) >= 6:
+        # Extend the verified 9031 slice backwards only when needed.
+        # The extra 100 Hz entries precede the usual 165 records. Keep
+        # the existing terminator, lower rates and all desktop sizes.
+        prefix = [(720, 576, rate) for rate in (59, 60, 75, 100)]
+        if len(extra) == 7:
+            prefix.insert(0, (720, 480, 100))
+        preceding = len(prefix) + 3  # 800 × 480 and two 800 × 600 timings
+        table -= preceding * modes.TIMING.size
+        count += preceding
+        for i, (w, h, rate) in enumerate(prefix):
             pos = table + i * modes.TIMING.size + modes.KEY_OFFSET
-            if modes.KEY.unpack_from(driver, pos) != (720, 576, 0, rate):
+            if modes.KEY.unpack_from(driver, pos) != (w, h, 0, rate):
                 raise ValueError("Unexpected Windows 95 refresh timings")
     data = modes.insert_timings(driver, table, count, flags, extra, 75, panel=True)
     data = _capacity(data, windows, len(extra))

@@ -19,10 +19,11 @@ def synthetic(windows):
     if windows == "95":
         for pos, n in ((0x3E267, 93), (0x3E2A8, 93), (0x3E2F0, 19)):
             struct.pack_into("<H", buf, pos, n * 8)
-        for i, (w, h, hz) in enumerate(((720, 576, 59), (720, 576, 60), (720, 576, 75),
+        for i, (w, h, hz) in enumerate(((720, 480, 100), (720, 576, 59),
+                                         (720, 576, 60), (720, 576, 75),
                                          (720, 576, 100), (800, 480, 60), (800, 600, 47),
                                          (800, 600, 56))):
-            pos = offset + (i - 7) * rm.TIMING.size
+            pos = offset + (i - 8) * rm.TIMING.size
             buf[pos:pos + rm.TIMING.size] = rm.timing(w, h, flags)
             struct.pack_into("<I", buf, pos + rm.KEY_OFFSET + 12, hz)
         ptr = 0x3E500
@@ -41,7 +42,7 @@ def synthetic(windows):
         rows.append(row)
         if index < count - len(stock):
             copy = bytearray(row)
-            struct.pack_into("<I", copy, rm.KEY_OFFSET + 12, 85 if index < (5 if windows == "95" else 6) else 75)
+            struct.pack_into("<I", copy, rm.KEY_OFFSET + 12, 85 if index < (5 if windows == "95" else 9) else 75)
             rows.append(bytes(copy))
     assert len(rows) == count
     return bytes(buf) + b"".join(rows) + b"suffix"
@@ -54,7 +55,7 @@ class PanelInstallTests(unittest.TestCase):
         self.assertEqual(ri.panel_timings(1920, 1080), ())
         self.assertEqual(ri.panel_timings(3696, 2310), ((920, 577), (1848, 1155),
                                                       (1232, 770), (768, 1232), (1152, 1848),
-                                                      (1155, 1848)))
+                                                      (1155, 1848), (770, 1232)))
         for w, h in [(2944, 1856), (3440, 1440), (2256, 1504), (3000, 2000), (640, 480),
                      (1366, 768), (3072, 1920), (3840, 2160), (7680, 4320), (3200, 2600),
                      (2160, 2160), (1080, 2400), (5120, 2880), (3200, 1800),
@@ -139,11 +140,15 @@ class PanelInstallTests(unittest.TestCase):
         self.assertEqual(display.pixel_scale_choices(2732, 1536, "winpc", panel_modes=extra)[1]["size"],
                          [1366, 768])
 
-    def test_rotated_full_size_in_last_slot(self):
+    def test_rotated_full_size_and_secondary_scales(self):
         for panel in ((3024, 1964), (3839, 2159)):
             sizes = ri.panel_timings(*panel)
-            self.assertEqual(len(sizes), 6)
-            self.assertEqual(sizes[-1], panel[::-1])
+            self.assertIn(panel[::-1], sizes)
+            if panel == (3024, 1964):
+                self.assertEqual(len(sizes), 7)
+                self.assertEqual(sizes[-1], (982, 1512))
+                self.assertEqual(display.guest_geometry({"mode": panel[::-1]}, "auto", "2", "winpc",
+                                                         panel_modes=sizes), sizes[-1])
             for output in (panel, panel[::-1]):
                 self.assertEqual(display.guest_geometry({"mode": output}, "auto", "1", "winpc",
                                                          panel_modes=sizes), output)
@@ -151,7 +156,7 @@ class PanelInstallTests(unittest.TestCase):
     def test_recover_superseded_automatic_size(self):
         sizes = ri.panel_timings(3828, 2148)
         self.assertNotIn((1272, 716), sizes)
-        self.assertIn((712, 1276), sizes)
+        self.assertIn((716, 1276), sizes)
         self.assertIn((2148, 3828), sizes)
         for scale, target in zip(("auto", *display.PIXEL_SCALES),
                                  ((1276, 716), (3828, 2148), (1914, 1074), (1276, 716), (957, 537))):
@@ -168,6 +173,30 @@ class PanelInstallTests(unittest.TestCase):
             self.assertEqual(display.guest_geometry({"mode": panel}, "auto", scale, "winpc",
                                                      panel_modes=sizes), expected)
 
+    def test_secondary_scales_after_rotation(self):
+        available = set(ri.STOCK + rm.STANDARD)
+        for panel in ((3024, 1964), (1920, 2727), (3828, 2148), (3444, 2064)):
+            sizes = ri.panel_timings(*panel)
+            self.assertEqual(len(sizes), 7)
+            for output in (panel, panel[::-1]):
+                for scale in ("auto", *display.PIXEL_SCALES):
+                    target = display.guest_geometry({"mode": output}, "auto", scale, "winpc",
+                                                    panel_modes=sizes)
+                    self.assertIn(target, available.union(sizes), (output, scale))
+
+    def test_windows_95_extra_refresh_guard(self):
+        _, _, table, adapter, pending = ri.PROFILES["95"]
+        data = bytearray(synthetic("95"))
+        data[table - 8 * rm.TIMING.size + rm.KEY_OFFSET] ^= 1
+        broken = bytes(data)
+        fake = (hashlib.sha256(broken).hexdigest(), hashlib.sha256(b"startup").hexdigest(),
+                table, adapter, pending)
+        with patch.dict(ri.PROFILES, {"95": fake}):
+            extra = ri.panel_timings(3024, 1964)
+            ri.prepare_files("95", broken, b"startup", extra[:6])
+            with self.assertRaisesRegex(ValueError, "refresh timings"):
+                ri.prepare_files("95", broken, b"startup", extra)
+
     def test_driver_and_registry_agree(self):
         for win in ("95", "98"):
             driver = synthetic(win)
@@ -183,7 +212,7 @@ class PanelInstallTests(unittest.TestCase):
                     self.assertTrue(updated.endswith(b"suffix"))
                     count, flags = rm.PROFILES[win]
 
-                    preceding = 7 if win == "95" and slots == 6 else 0
+                    preceding = slots + 1 if win == "95" and slots >= 6 else 0
 
                     def keys(buf):
                         return [rm.KEY.unpack_from(buf, table + rm.KEY_OFFSET + i * rm.TIMING.size)
@@ -192,6 +221,8 @@ class PanelInstallTests(unittest.TestCase):
                     new = keys(updated)
                     if preceding:
                         self.assertNotIn((720, 576, 0, 100), new)
+                        if slots == 7:
+                            self.assertNotIn((720, 480, 0, 100), new)
                         self.assertEqual({key[:2] for key in new}, {k[:2] for k in keys(driver)} | set(extra))
                     else:
                         self.assertEqual(new, sorted(new))
