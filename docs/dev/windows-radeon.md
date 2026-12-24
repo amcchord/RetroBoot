@@ -128,7 +128,7 @@ returned to a responsive Start menu in the VM.
 
 The [private image builder](../../apps/windows/radeon/README.md) pairs the RV100 CRT changes with a Windows display helper and updated timings. This work follows the 7.6.2 comparison. Older results below describe their original builds. The changes are experimental and do not migrate existing profiles.
 
-Measure play on the physical display with `RB_PRESENT_TRACE=1` and `RB_PRESENT_TRACE_GRID=1` on one connected output. Keep the clock and display unchanged. Record the interval using `CLOCK_MONOTONIC` on the presenter host. Analyze the completed flips with the command below.
+Measure play on the physical display with `RB_PRESENT_TRACE=1` and `RB_PRESENT_TRACE_GRID=compare` on one connected output. For small changes during a scoreboard, use [adaptive sampling](windows-radeon-games.md#count-visible-changes-during-play) for the whole run. Keep the clock and display unchanged. Record the interval using `CLOCK_MONOTONIC` on the presenter host. Analyze the completed flips with the command below.
 
 ```sh
 python3 presenter/tools/game_frames.py "$TRACE" "$START_US" "$END_US"
@@ -1220,6 +1220,27 @@ overlap and cannot be added to obtain frame time. A GL call can
 return before the GPU finishes. Use the physical display trace for
 visible frame timing and the counters to locate expensive stages.
 
+To diagnose a long gap, run the emulator with `RB_RADEON_TRACE=1`
+on a disposable PC. Capture its standard error privately. Each
+`RBRADEON read` record uses the host monotonic clock in microseconds.
+
+| Field | Observation |
+|---|---|
+| `request` | CRTC page request before waiting on a previous flip. Zero for other paths |
+| `queued` | Renderer submission start |
+| `worker` | Worker starts the read after processing earlier commands |
+| `ready` | Worker publishes the pixels after the transfer |
+| `land`, `end` | Device starts and finishes updating guest VRAM and tracking the page |
+
+`gen` belongs to a surface. `links` counts shader link attempts when
+the worker starts the read. The device counters are cumulative at
+landing. Use `RBRADEON send` to time the frame-slot copy and socket
+send from `start` to `sent`. Join `seq` to the presenter's damage
+sequence in the same connection. Reads and sends can be coalesced.
+Compare their time ranges and avoid assigning a read to a send by
+ordinal position. Check the actual refresh sequence for visible gaps.
+Tracing adds overhead and is off by default.
+
 Run `qtest_x86_radeon.py --group card` with the normal QEMU and
 support paths. The batch test changes the scissor and texture at
 each pixel, inserts a 390-vertex draw between batches and checks
@@ -1328,6 +1349,11 @@ pixels. The device copies them straight into guest VRAM. For a direct
 copy, the device can keep an unchanged frame as the reference for
 merging CPU writes during the next read. It releases the slot after
 the merge or when it discards that surface.
+
+For a direct read or full flip the worker tries the mapped buffer
+before allocating a replacement CPU image. Busy slots, missing
+extensions, failed transfers and other formats retain the CPU path.
+When the target is absent or too small the worker clears unread rows.
 
 For a flip the target itself remains available for the next draw.
 The renderer reads the entire 32-bit pitch, including any columns
