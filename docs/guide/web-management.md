@@ -92,7 +92,9 @@ If the guest stops responding, the page says **Needs attention** and suggests co
 
 <img src="../images/manual/web-storage.png" width="760" alt="Storage & Media lists both installed Macs and the available catalog images">
 
-For Windows 95 or 98 SE, choose **Options…** next to the disk, select a [Graphics card](../manual/14-windows-311-95-98.md#choosing-a-windows-graphics-card) and choose **Save**. The change takes effect the next time you start that PC.
+For Windows 95 or 98 SE, choose **Options…** next to the disk, select a [Graphics card](../manual/14-windows-311-95-98.md#choosing-a-windows-graphics-card) and choose **Save**. The change takes effect the next time you start that PC. If **Graphics card** is missing after an update, reload the browser page and reopen **Options…**.
+
+If Windows 98 SE repeatedly [times out during startup](../manual/11-updates-recovery-and-troubleshooting.md#windows-98-se-times-out-before-the-desktop-appears), use the separate **Processor mode** menu to choose **Compatibility**.
 
 To add the video BIOS for a Radeon disk, use **Mac & Hardware ROMs → Windows PC (95 and 98 SE)**. See [Windows Radeon 7000 PC video BIOS](../manual/06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) for the download notice and file requirements.
 

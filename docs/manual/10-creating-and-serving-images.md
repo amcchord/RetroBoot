@@ -208,6 +208,22 @@ The tool copies the preferred byte count from the application’s `SIZE` resourc
 
 *(ClassicMac templates also commonly include `"diskImageName": "disk.img"` and `"bootFromCD": false`; `catalog.py` safely ignores those two legacy keys during import.)*
 
+### Windows 95 and 98 SE graphics
+
+For a disk prepared with the ATI Radeon 7000 driver, put the same fields at the top level of the archive’s `config.json` and its entry in the catalog’s `machines` array. This example shows only the relevant fields for Windows 98 SE.
+
+```json
+{
+  "machineFamily": "windowsPC",
+  "guestOS": "win98",
+  "win9xDisplay": "radeon7000"
+}
+```
+
+Use `"guestOS": "win95"` for Windows 95. Omit `win9xDisplay` on VGA-only disks and Windows 3.11. The archive field enables the [Radeon option](14-windows-311-95-98.md#choosing-a-windows-graphics-card) on import. The official PC catalog uses the matching field to offer the separate video BIOS after license confirmation. For a custom server or USB import, [install the PC video BIOS](06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) separately. Keep firmware out of the archive.
+
+To support all four choices, keep the standard VGA and Voodoo2 drivers installed alongside ATI. On a writable copy, try **Automatic**, **ATI Radeon 7000**, **3dfx Voodoo2** and **None (2D only)**, then switch back to ATI. Check the desktop size, mouse, keyboard and shutdown in each mode. Leave `recommendedSettings.winpc_3d` unset for **Automatic**.
+
 ### Sparsifying Disks (`guest/build/sparsify.py`)
 
 Mac OS leaves deleted files (installer temporaries, browser caches, virtual memory swap files) on disk as non-zero sectors inside free HFS+ allocation blocks. On a Linux host, run `guest/build/sparsify.py` against a **stopped** HFS+ disk image before packaging:
@@ -306,7 +322,7 @@ You can distribute any packaged `.tar.gz` (or `.tgz`) without a web server:
 
 A custom image server hosts a JSON catalog at an HTTPS URL such as `https://macs.example.org/catalog.json`.
 
-RetroBoot 7.7 uses `catalog-7.7.json` on x86-64 PCs. RetroBoot 7.5 uses `catalog-7.5.json` for the earlier Windows 95 and 98 disks. Versions 7.3 and 7.4 keep using `catalog-7.3.json`. The older official `catalog.json` stays available for appliances that require the Cirrus driver for Windows 3.11. Custom servers continue to use `catalog.json`.
+RetroBoot 7.7 uses `catalog-7.7.json` on x86-64 PCs. ARM devices and RetroBoot 7.5 use `catalog-7.5.json` for the earlier Windows 95 and 98 disks. Versions 7.3 and 7.4 keep using `catalog-7.3.json`. The older official `catalog.json` stays available for appliances that require the Cirrus driver for Windows 3.11. Custom servers continue to use `catalog.json`.
 
 Give each replacement disk a new ID and URL. Keep the previous archive available for older clients. For example, `win-98-deluxe-v5` includes Encarta 98 and the LEGO Island sound fix. It and `win-95-deluxe-v3` use `"machineFamily": "windowsPC"` and `"minimumAppVersion": "7.1.1"`. Update the size and SHA-256 in both the catalog entry and its `thinArchive` record. Importing a new edition leaves the existing disk in place.
 

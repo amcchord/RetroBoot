@@ -14,17 +14,35 @@ If an x86-64 PC or Intel Mac reports **Windows stopped unexpectedly** within sec
 2. If the update isn’t listed, choose **Check for Updates** or **Check Again**. For RetroBoot **7.7.2** or later, choose **Download and Install**. Leave **Clean Update** off. It erases machines and files.
 3. Choose **Restart to Update** and confirm. If Windows doesn’t start automatically, choose **Start Windows** in **Overview**.
 
-<img src="../images/manual/web-win98-update.png" width="760" alt="Software Update in a paired browser with RetroBoot 7.7.1 installed and Download and Install available for 7.7.2">
+<img src="../images/manual/web-win98-update.png" width="760" alt="Software Update in a paired browser with RetroBoot 7.7.1 installed and Download and Install available for 7.7.3">
 
 *Paired browser example with simulated data. Choose **Download and Install** under **Update Server**.*
 
-Keep your Windows disk. You don’t need to download Windows again or replace the Radeon video BIOS. If Windows 98 SE now starts but times out before the desktop appears, shut down Windows. In **Storage & Media**, open **Options** for that machine and set **Processor mode** to [**Compatibility**](14-windows-311-95-98.md#choosing-the-windows-98-se-processor-mode). Start it again. If Windows shows its startup menu, select **Normal**. Compatibility can run more slowly and affects only the selected machine.
+Keep your Windows disk. You don’t need to download Windows again or replace the Radeon video BIOS.
 
-If the problem continues, open **Diagnostics** and choose **Capture Evidence** on the computer or **Collect Evidence** in the browser.
+### Windows 98 SE times out before the desktop appears
+
+If Windows 98 SE shows no graphics after three minutes with hardware virtualization active, RetroBoot 7.7.3 retries once in **Compatibility** mode. Let the retry finish. If Windows shows its startup menu, select **Normal**.
+
+This works in **Automatic** and **Prefer hardware virtualization**. The retry leaves your processor and graphics settings unchanged. The next time you start this PC, RetroBoot uses your saved choices.
+
+If you keep seeing the delay, save **Compatibility** for this disk.
+
+1. With Windows stopped, open **Ctrl+Alt+Delete → Startup Disk** or **Storage & Media** in a paired browser.
+2. Select the Windows 98 SE disk and open **Options…**. Set **Processor mode** to [**Compatibility**](14-windows-311-95-98.md#choosing-the-windows-98-se-processor-mode) and choose **Save**. Keep the current graphics card.
+3. Start Windows again. When the desktop appears, open **Start** to check that Windows responds.
+
+Compatibility can run more slowly and affects only the selected PC. If the problem continues, open **Diagnostics** and choose **Capture Evidence** on the computer or **Collect Evidence** in the browser.
+
+### The mouse does not move in Windows 95 Base
+
+If the pointer works in RetroBoot but stays still in Windows 95 Base v5, install RetroBoot 7.7.3 using **Software Update**. Leave **Clean Update** off. Start that Windows disk again.
+
+On affected Radeon downloads, RetroBoot restores the missing mouse driver entry in `C:\WINDOWS\SYSTEM.INI` and keeps the original as `RBMS95.OLD`. It checks the original settings file and driver first. If either file has been customized, RetroBoot leaves it alone.
 
 ### Windows disks
 
-Use RetroBoot 7.7.2 or later for the [Windows 95 and 98 SE Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) on an x86-64 PC. To switch an older installation to Radeon, install a new edition as a separate PC and copy your files. An update alone leaves the existing video adapter and Windows driver in place. Raspberry Pi and Gemini retain the earlier VGA editions. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
+Use RetroBoot 7.7.3 or later for the [Windows 95 and 98 SE Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) on an x86-64 PC. To switch an older installation to Radeon, install a new edition as a separate PC and copy your files. An update alone leaves the existing video adapter and Windows driver in place. Raspberry Pi and Gemini retain the earlier VGA editions. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
 A normal update keeps the device settings and saved games on each Windows disk. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
@@ -102,7 +120,7 @@ A normal update replaces RetroBoot and its emulators while keeping your machines
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.7.2-product.rbu` (x86-64 PC), `retroboot-update-7.7.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.7.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.7.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.7.3-product.rbu` (x86-64 PC), `retroboot-update-7.7.3-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.7.3-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.7.3-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.

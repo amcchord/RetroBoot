@@ -1,4 +1,4 @@
-# Upgrade to RetroBoot 7.7.2
+# Upgrade to RetroBoot 7.7.3
 
 If Windows stops at startup on RetroBoot 7.7.1, [use Software Update](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). You can update while Windows is stopped. Keep **Clean Update** off to preserve your machines.
 
@@ -6,7 +6,7 @@ If Windows stops at startup on RetroBoot 7.7.1, [use Software Update](../manual/
 
 A 7.6.0 stick requires a [one-time upgrade](../guide/usb-760.md). Reflashing a used stick erases its contents.
 
-Use the version shown in Software Update or on the downloads portal. For a signed 7.7.2 bundle, match the platform and Product or Debug edition, then verify the file against the [7.7.2 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.2).
+Use the version shown in Software Update or on the downloads portal. For a signed 7.7.3 bundle, match the platform and Product or Debug edition, then verify the file against the [7.7.3 checksums](https://github.com/amcchord/RetroBoot/releases/tag/v7.7.3).
 
 Use a normal update to keep your machines, settings and saves. **Clean Update deletes every machine on the device**, including Windows, Mac and Pippin disks. It also deletes shared files, checkpoints and settings. Saved Wi-Fi networks stay on the device. Older versions may refer only to Macs in the warning.
 
@@ -27,11 +27,17 @@ In Windows 3.11, select **Match display** and choose a pixel size. Restart Windo
 
 ### Windows disks
 
+RetroBoot 7.7.3 keeps the existing graphics choice on each Windows 95 or 98 SE disk. To [switch cards](../manual/14-windows-311-95-98.md#choosing-a-windows-graphics-card), choose **Startup Disk → Options… → Graphics card** and restart that PC. If the browser still shows the previous options, reload the page and reopen **Storage & Media → Options…**.
+
+On Intel Alder Lake-N PCs such as the N100, Windows 98 SE can use Radeon with the standard KVM interrupt controller. If you switched to **Compatibility** on this PC, [choose Automatic](../manual/14-windows-311-95-98.md#choosing-the-windows-98-se-processor-mode) to try hardware virtualization again.
+
+If Windows 98 SE [times out during startup](../manual/11-updates-recovery-and-troubleshooting.md#windows-98-se-times-out-before-the-desktop-appears) with hardware virtualization active, RetroBoot retries once in **Compatibility**. The saved processor mode stays the same.
+
 **Windows 3.11** — With **Match display**, restart Windows after changing **Pixel Size**. At 2× on a 1920 × 1080 display, the desktop measures 960 × 540. See [display settings](../manual/06-display-and-3d-graphics.md).
 
 **Scorched Earth** — Shut Windows down normally, then start it again. On supported Deluxe and Mega Deluxe disks, RetroBoot adds missing defaults and updates the original Windows 95 and 98 shortcuts. It keeps custom settings and shortcuts. [Launch the game or reset its preferences](../manual/14-windows-311-95-98.md#scorched-earth).
 
-For the current [Windows 95 and 98 SE Radeon editions](../manual/14-windows-311-95-98.md#radeon-7000-pci) on x86-64 PCs, use RetroBoot 7.7.2 or later. Windows 3.11 requires 7.3.0 or later. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
+For the current [Windows 95 and 98 SE Radeon editions](../manual/14-windows-311-95-98.md#radeon-7000-pci) on x86-64 PCs, use RetroBoot 7.7.3 or later. Windows 3.11 requires 7.3.0 or later. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](../manual/14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](../manual/14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
 A normal update keeps the device settings and saved games on each Windows disk. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
@@ -42,7 +48,7 @@ Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE 
 On the Intel Surface Laptop 3 model 1872, closing the lid now suspends the computer by default. Check **Battery** for separate [battery and adapter settings](../manual/05-everyday-use-and-peripherals.md#lid-sleep--built-in-vs-external-displays).
 
 1. Press **Ctrl+Alt+Delete** and open **Software Update**. In a paired browser, choose **Software Update** or **Updates**. Choose **Check for Updates**, then **Download and Install**.
-2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.7.2-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
+2. Or download the signed `.rbu` bundle manually (`retroboot-update-7.7.3-product.rbu` or `-debug.rbu`) from [RetroBoot downloads](https://mcchord.net/retroboot-downloads/#advanced) and choose **Choose Update File…** or **Install from USB Disk**.
 3. Leave **Clean Update** unchecked and choose **Restart to Update** to keep your machines and files. If the machine cannot shut down, [check the guest display and save your work](../manual/11-updates-recovery-and-troubleshooting.md#if-shutdown-blocks-the-update). The installed version controls shutdown. If it has no **Force Shut Down…** option in Software Update, shut down the guest first, then reopen Software Update with the guest stopped.
 
 ### Updating from 5.2.1 or earlier with Mac OS X 10.2 Jaguar
@@ -68,7 +74,7 @@ Since 7.1.3, RetroBoot uses less memory when writing Pi boot files. Upgrading fr
 
 ### Second-card migration (for pre-A/B 3-partition Zero 2 W cards)
 
-1. Flash `retroboot-7.7.2-rpi-zero2w-product.img.xz` (or `retroboot-7.7.2-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
+1. Flash `retroboot-7.7.3-rpi-zero2w-product.img.xz` (or `retroboot-7.7.3-rpi-product.img.xz`) to a spare card and boot it once so `RBDATA` expands, then shut down cleanly.
 2. Connect both cards to a Linux computer with `xfsprogs` and `rsync` installed, check partition labels (`lsblk`), unmount both if auto-mounted, and run:
 
 ```sh
@@ -80,12 +86,12 @@ sudo bash image/rpi/scripts/migrate-data.sh /dev/OLD_DATA_PARTITION /dev/NEW_DAT
 
 ## Gemini PDA
 
-From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.7.2-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
+From `6.2.0` onward, Planet Gemini PDAs with the A/B initrd update directly from **Ctrl+Alt+Delete → Software Update…** (or Web **Software Update**) using `retroboot-update-7.7.3-gemini-product.rbu` / `-debug.rbu` across `/retroboot` (slot `a`), `/retroboot-b` (slot `b`), and shared `/retroboot-data`.
 
-To install `7.7.2` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.7.2-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
+To install `7.7.3` or upgrade an older pre-6.2.0 single-directory install into A/B mode once from Gemian, extract `retroboot-7.7.3-gemini.tar`, verify its SHA-256, copy it to the device under Gemian, and run:
 
 ```sh
-cd retroboot-7.7.2-gemini
+cd retroboot-7.7.3-gemini
 sudo sh gemini-install.sh --verify
 sudo sh gemini-install.sh --keep-data --activate
 ```

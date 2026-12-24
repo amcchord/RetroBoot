@@ -103,7 +103,7 @@ On x86 PCs, RetroBoot checks for Windows screen changes more often while you mov
 
 For Mac OS 9 games such as Quake III Arena, leave **Legacy mouse tracking** enabled. On disks with USB Overdrive, the built-in trackpad and pointing stick send movement through the emulated USB mouse. This lets you move through game menus and keep turning past the edge of the desktop. **Pointer speed** adjusts trackpad sensitivity. Touchscreens and the browser’s **Screen** page still send screen positions.
 
-Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
+Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. If [the mouse does not move in Windows 95 Base](11-updates-recovery-and-troubleshooting.md#the-mouse-does-not-move-in-windows-95-base), update RetroBoot and start that disk again. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
 
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
 

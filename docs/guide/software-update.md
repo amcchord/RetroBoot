@@ -1,6 +1,6 @@
 # Software Update
 
-If Windows stops at startup on RetroBoot 7.7.1, [update to 7.7.2](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). Windows can stay closed. Leave **Clean Update** off to keep your machines and files.
+If Windows stops at startup on RetroBoot 7.7.1, [update to 7.7.3](../manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). Windows can stay closed. Leave **Clean Update** off to keep your machines and files. If Windows 98 SE [times out before the desktop appears](../manual/11-updates-recovery-and-troubleshooting.md#windows-98-se-times-out-before-the-desktop-appears) with hardware virtualization active, let RetroBoot retry in **Compatibility** mode.
 
 **Run from USB** supports Software Update on sticks set up with the 7.6.1 PC ISO or later. Choose **Ctrl+Alt+Delete → Software Update → Check for Updates → Download and Install**. Save your work and choose **Restart to Update**. Keep the USB stick connected until startup finishes. Allow at least 2 GiB free for a typical PC update. Your systems, files and settings stay on the stick. Clean Update is unavailable in portable mode. After a successful update, **Go Back** starts the previous version with the same data.
 
@@ -24,7 +24,7 @@ On the computer, the same controls are in **Ctrl+Alt+Delete ▸ Software Update�
 
 ## Where updates come from
 
-An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-7.7.2-product.rbu` (x86-64 PC), `retroboot-update-7.7.2-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-7.7.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
+An update is a signed bundle whose name ends in `.rbu`—for example `retroboot-update-7.7.3-product.rbu` (x86-64 PC), `retroboot-update-7.7.3-rpi-product.rbu` (Raspberry Pi 4/5), or `retroboot-update-7.7.3-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W). RetroBoot verifies the signature before writing anything and refuses unsigned files, corrupted downloads, or bundles for the wrong architecture, board, Pi model, or flavor.
 
 | Way | How |
 | --- | --- |

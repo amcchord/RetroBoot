@@ -307,7 +307,7 @@ GROUP_C_SHOTS = [
     ("web-network.png", "/#/network", (1280, 980), 1, True),
     ("web-diagnostics.png", "/#/diagnostics", (1280, 860), 1, True),
     ("web-recovery.png", "/#/recovery", (1280, 860), 1, True),
-    ("web-update.png", "/#/update", (1280, 920), 1, True),
+    ("web-update.png", "/#/update", (1280, 540), 1, True),
     ("web-devices.png", "/#/devices", (1280, 960), 1, True),
     ("web-phone-overview.png", "/#/overview", (390, 844), 2, True),
 ]
@@ -390,8 +390,10 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.7.2-20261224T172320Z-320ab283"
-PREVIOUS_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
+CURRENT_BUILD = "7.7.3-20261224T182849Z-af205de5"
+PREVIOUS_BUILD = "7.7.2-20261224T172320Z-320ab283"
+# Chapter 11 shows Software Update on an installation affected by the 7.7.1 firmware issue.
+RECOVERY_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
 
 
 def manual_update_status(*, offer: bool = False) -> dict:
@@ -403,17 +405,17 @@ def manual_update_status(*, offer: bool = False) -> dict:
         return {"version": version, "build_id": build_id, "label": f"{version} (build {dt:%Y-%m-%d %H:%M})"}, dt
 
     current, installed = entry(CURRENT_BUILD)
-    previous, earlier = entry(PREVIOUS_BUILD)
+    previous, earlier = entry(RECOVERY_BUILD if offer else PREVIOUS_BUILD)
     history = [
         {"kind": "update", "result": "installed", "version": item["version"],
          "at": stamp.isoformat() + "Z", "message": f"RetroBoot was updated to {item['version']}."}
         for item, stamp in ((current, installed), (previous, earlier))
     ]
     url = "https://mcchord.net/retroboot-downloads/feed.json"
-    latest = dict(current, bytes=617_041_920, notes=(
-        "Fixes Windows startup on x86-64 PCs running RetroBoot 7.7.1. "
-        "Install the normal update to keep your Windows disks, applications and settings. "
-        "No new Windows download is needed."
+    latest = dict(current, bytes=617_052_160, notes=(
+        "Choose ATI Radeon, 3dfx Voodoo2 or None per Windows 95 or 98 SE disk. "
+        "Also repairs the mouse on Windows 95 Base and allows more time for Windows 98 SE "
+        "hardware virtualization. Use a normal update to keep your disks and applications."
     ))
     return {
         "available": True,
@@ -489,14 +491,20 @@ def build_manual_mock(platinum_bundle: Path | None = None, win98_bundle: Path | 
         args.theme, args.win98 = "win98", str(win98_bundle)
         m = ManualPC(args)
         m.logs["hostd"] = [line.replace("0.2.0-dev", __version__) for line in m.logs["hostd"]]
-        m.machines["win98se"].update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v10",
-                                     winpc_radeon=True)
+        # Keep the disk and its Options button visible in Storage & Media.
+        pc = m.machines["win98se"]
+        pc.update(name="Windows 98 SE Deluxe", source="catalog:win-98-deluxe-v10",
+                  winpc_radeon=True, disk_bytes=4 * 1024 ** 3, disk_used_bytes=int(3.4 * 1024 ** 3))
+        m.machines = {"win98se": pc, **m.machines}
         m.desired["display.guest_size"] = m.applied["display.guest_size"] = "1024x768"
         m.catalog = [e for e in m.catalog if e.get("machine_family") == "winpc"]
         for entry in m.catalog:
             entry["name"] = entry["name"].removesuffix(" (mock)")
             if entry.get("machine") == "win98se":
-                entry["id"] = "win-98-deluxe-v10"
+                entry.update(id="win-98-deluxe-v10", name="Windows 98 SE Deluxe with Encarta 98",
+                             description="Windows 98 SE with ATI Radeon 7000 and 3dfx Voodoo2 drivers.",
+                             highlights=["Radeon 7000", "3dfx Voodoo2", "Encarta 98"],
+                             download_bytes=2_588_478_516, disk_bytes=pc["disk_bytes"])
 
         class ManualPCHandler(mock_server.Handler):
             mock = m

@@ -690,13 +690,21 @@ controller into QEMU using `kernel-irqchip=split`. Only the latter
 enables `isa-i8259.x-rb-defer-ticks=on`. Standard KVM stays available
 by omitting the timer option.
 
-The launcher selects deferred delivery on a driver-prepared Windows 98 SE
-Base v4, Deluxe v9 or Mega Deluxe v5 PC when it selects KVM and finds the
-RV100 device, desktop resize, ordered FIFO and `x86-defer-ticks-2` package
-features. The stored launch command retains TCG. Global device settings
-survive an accelerator fallback, so the PIC checks the active accelerator
-when it starts. Only split KVM and the deterministic device test can
-enable the queue. Earlier packages keep their previous launch options.
+On Windows 98 SE Base v5, Deluxe v10 and Mega Deluxe v6, the
+[launcher](../../hostd/retroboot/winpc_accel.py) normally selects deferred
+delivery when KVM and the Radeon desktop are active and the package
+supports desktop resize, ordered FIFO and `x86-defer-ticks-2`. Standard VGA
+uses the in-kernel KVM interrupt controller.
+
+On Intel Alder Lake-N (family 6, model 190), including the N100, RetroBoot
+7.7.3 also uses the in-kernel interrupt controller with Radeon. To reproduce
+this configuration, use `--kvm` without `--kvm-timer`. The graphics cards
+and saved processor mode stay the same.
+
+The stored launch command retains TCG. Global device settings survive an
+accelerator fallback, so the PIC checks the active accelerator when it
+starts. Only split KVM and the deterministic device test can enable the
+queue. Earlier packages keep their previous launch options.
 
 The Windows 98 SE lab guest programmed PIT channel zero in mode 2
 with a divisor of 1193 during Quake III. Several timer periods can

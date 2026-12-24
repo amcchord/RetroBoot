@@ -1,4 +1,4 @@
-# RetroBoot 7.7.2 User Manual
+# RetroBoot 7.7.3 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,13 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.7.3
+
+- Choose a [graphics card](14-windows-311-95-98.md#choosing-a-windows-graphics-card) for each Windows 95 or 98 SE disk. Open **Startup Disk → Options…** on the computer or **Storage & Media → Options…** in a paired browser. **Automatic** keeps Radeon and Voodoo2 together on supported disks.
+- On affected [Windows 95 Base disks](11-updates-recovery-and-troubleshooting.md#the-mouse-does-not-move-in-windows-95-base), RetroBoot restores the mouse driver setting the next time you start Windows.
+- On Intel Alder Lake-N PCs such as the N100, Windows 98 SE now uses the standard KVM interrupt controller when Radeon and hardware virtualization are active. If you saved **Compatibility** earlier, [choose Automatic](14-windows-311-95-98.md#choosing-the-windows-98-se-processor-mode) to try hardware virtualization again.
+- If Windows 98 SE [times out before showing graphics](11-updates-recovery-and-troubleshooting.md#windows-98-se-times-out-before-the-desktop-appears) with hardware virtualization active, RetroBoot retries once in **Compatibility** mode. Your saved settings stay the same.
 
 ## Changes in RetroBoot 7.7.2
 
