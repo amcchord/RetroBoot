@@ -16,12 +16,13 @@ import capture_modes
 import capture_low
 import capture_vga
 import check_boards
+import check_graphics
 import check_quake3_turn
 import game_clock
 import quake3_compare
 import quake3_joins
 import capture_library as library
-from capture_graphics import guest as graphics_guest
+from capture_graphics import display_counters, guest as graphics_guest
 from game_session import GameSession
 
 
@@ -649,6 +650,50 @@ class RateTests(unittest.TestCase):
             args.kvm = False
             with self.assertRaises(ValueError):
                 graphics_guest(args, trace=False)
+
+
+class GraphicsAdapterTests(unittest.TestCase):
+    def test_single_adapter_commands_and_counters(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            for windows in ("95", "98"):
+                for rom in (None, root / "pc.rom"):
+                    with self.subTest(windows=windows, rom=rom):
+                        args = argparse.Namespace(windows=windows, disk=root / "disk.img", output=root,
+                                                  qemu=root / "qemu", support=root, rom=rom, voodoo=False)
+                        cmd = graphics_guest(args, trace=False).cmd
+                        self.assertFalse(any(a.startswith("voodoo2,") for a in cmd))
+                        self.assertEqual(any(a.startswith("ati-vga,") for a in cmd), bool(rom))
+                        self.assertEqual(cmd[cmd.index("-vga") + 1], "none,retrace=precise" if rom else "std")
+                        self.assertEqual(display_counters(args), {"rv": "x-accel-stats"} if rom else {})
+
+    @patch("check_graphics.frame")
+    def test_single_adapter_readbacks(self, frame):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for radeon in (False, True):
+                device = "pci=1002:5159" if radeon else "pci=1234:1111"
+                provider = ("ATI Technologies Inc. renderer=RADEON 7000" if radeon else
+                            "Microsoft Corporation renderer=GDI Generic")
+                log = ("begin\ndesktop 1024x768x32\nadapter primary=1\n"
+                       f"{device}\nhal_blt=1 hal_3d={int(radeon)}\nvideo_surface hr=00000000\n"
+                       "gdi_inset ok=1 pixels=00db8535,00000000,00000000,00db8535\n"
+                       "ddraw_inset pixels=0000ff00,000000ff,000000ff,0000ff00\n"
+                       f"system_gl vendor={provider} rgb=0,255,0 error=0\n")
+                log += "gdi ok=1 pixel=00db8535 ms=4\nddraw pixel=0000ff00 ms=8\n" * 3
+                log += ("d3d_hal=1\nd3d_begin\nd3d_mode\nd3d_device\nframe 0\nframe 1\nd3d_end\n"
+                        if radeon else "d3d_hal=0\n")
+                end = "enumeration hr=00000000\nend\n"
+                (path / "dbg").write_text(log + end)
+                frame.reset_mock()
+                self.assertEqual(check_graphics.check(path, radeon, voodoo=False),
+                                 {"GDI": 4, "DirectDraw": 8})
+                self.assertEqual(frame.call_count, 2 if radeon else 0)
+                with self.assertRaisesRegex(ValueError, "missing Voodoo2"):
+                    check_graphics.check(path, radeon)
+                (path / "dbg").write_text(log + "adapter primary=0\npci=121a:0002 hal_3d=1\n" + end)
+                with self.assertRaisesRegex(ValueError, "unexpected secondary"):
+                    check_graphics.check(path, radeon, voodoo=False)
 
 
 class LibraryTests(unittest.TestCase):

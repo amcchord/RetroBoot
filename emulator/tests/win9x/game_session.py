@@ -4,7 +4,7 @@ import time
 
 from PIL import Image
 
-from capture_graphics import guest
+from capture_graphics import display_counters, guest
 
 
 class GameSession:
@@ -12,9 +12,7 @@ class GameSession:
         self.out = args.output
         self.out.mkdir(mode=0o700, exist_ok=False)
         self.q = guest(args, trace=False)
-        self.displays = {"v2": "gl-stats"}
-        if args.rom:
-            self.displays["rv"] = "x-accel-stats"
+        self.displays = display_counters(args)
 
     def device_stats(self, name):
         """Record raw emulated device counters, independent of screen captures."""

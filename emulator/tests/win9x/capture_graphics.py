@@ -17,6 +17,15 @@ def filename(path):
     return str(path.resolve()).replace(",", ",,")
 
 
+def display_counters(args):
+    counters = {}
+    if getattr(args, "voodoo", True):
+        counters["v2"] = "gl-stats"
+    if args.rom:
+        counters["rv"] = "x-accel-stats"
+    return counters
+
+
 def guest(args, trace=True):
     win98 = args.windows == "98"
     kvm = getattr(args, "kvm", False)
@@ -54,9 +63,10 @@ def guest(args, trace=True):
     cdrom = "if=ide,index=2,media=cdrom,id=cd0,readonly=on"
     if getattr(args, "cd", None):
         cdrom += f",format=raw,file={filename(args.cd)}"
-    q.cmd += ["-device", "rb-display,id=rbdisp,width=1024,height=768,trace=on",
-              "-device", f"voodoo2,id=v2,gl={gl},addr=3{fifo}",
-              "-drive", f"file={filename(args.disk)},snapshot=on,format=raw,if=ide,index=0",
+    q.cmd += ["-device", "rb-display,id=rbdisp,width=1024,height=768,trace=on"]
+    if getattr(args, "voodoo", True):
+        q.cmd += ["-device", f"voodoo2,id=v2,gl={gl},addr=3{fifo}"]
+    q.cmd += ["-drive", f"file={filename(args.disk)},snapshot=on,format=raw,if=ide,index=0",
               "-drive", cdrom,
               "-boot", "order=cd", "-audiodev", "none,id=snd0"]
     if win98:
@@ -108,10 +118,9 @@ def capture(args):
             raise TimeoutError("Probe did not finish")
         time.sleep(3)
         shot("desktop")
-        for device, prop in [("v2", "gl-stats"), ("rv", "x-accel-stats")]:
-            if device == "v2" or args.rom:
-                value = q.qmp("qom-get", {"path": f"/machine/peripheral/{device}", "property": prop})
-                (out / device).write_text(value + "\n")
+        for device, prop in display_counters(args).items():
+            value = q.qmp("qom-get", {"path": f"/machine/peripheral/{device}", "property": prop})
+            (out / device).write_text(value + "\n")
         for width, height in [(800, 600), (1024, 768)]:
             name = f"{width}x{height}"
             q.qmp("qom-set", {"path": "/machine/peripheral/rbdisp",
@@ -141,4 +150,7 @@ def arguments(description):
 
 
 if __name__ == "__main__":
-    capture(arguments(__doc__).parse_args())
+    parser = arguments(__doc__)
+    parser.add_argument("--no-voodoo", action="store_false", dest="voodoo",
+                        help="Probe only the primary adapter (Radeon with --rom, otherwise standard VGA)")
+    capture(parser.parse_args())

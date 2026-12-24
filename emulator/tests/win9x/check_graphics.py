@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a 1024x768 Win9x debugcon log and both Direct3D screendumps."""
+"""Check a 1024x768 Win9x debugcon log and any expected Direct3D frames."""
 import argparse
 from pathlib import Path
 import re
@@ -32,15 +32,19 @@ def frame(path, color, radeon):
                 raise ValueError(f"{path}: wrong color at {x},{y}")
 
 
-def check(directory, radeon=False):
+def check(directory, radeon=False, *, voodoo=True):
     log = (directory / "dbg").read_text(encoding="latin-1").strip()
     require(log.startswith("begin\n") and log.endswith("\nend") and
             "\nenumeration hr=00000000\n" in log, "incomplete or failed enumeration")
     require("failed " not in log, "guest API call failed")
     require("desktop 1024x768x32" in log, "unexpected initial desktop")
     primary, separator, secondary = log.partition("adapter primary=0")
-    require(separator and "adapter primary=1" in primary and "pci=121a:0002" in secondary
-            and "hal_3d=1" in secondary, "missing primary or Voodoo2")
+    require("adapter primary=1" in primary, "missing primary display adapter")
+    if voodoo:
+        require(separator and "pci=121a:0002" in secondary and "hal_3d=1" in secondary,
+                "missing Voodoo2")
+    else:
+        require(not separator and "pci=121a:0002" not in log, "unexpected secondary display adapter")
     require("video_surface hr=00000000" in primary and "hal_blt=1" in primary,
             "missing primary blit support")
     if radeon:
@@ -57,19 +61,22 @@ def check(directory, radeon=False):
             "wrong GDI inset")
     require("ddraw_inset pixels=0000ff00,000000ff,000000ff,0000ff00" in primary,
             "wrong DirectDraw inset")
-    require("d3d_hal=1\nd3d_begin\nd3d_mode\nd3d_device\nframe 0\nframe 1\nd3d_end" in device,
-            "Direct3D test incomplete on selected adapter")
     times = {}
     for name, prefix in [("GDI", "gdi ok=1 pixel=00db8535"), ("DirectDraw", "ddraw pixel=0000ff00")]:
         samples = re.findall(f"^{prefix} ms=([0-9]+)$", primary, re.MULTILINE)
         require(len(samples) == 3, f"{name} readbacks incomplete")
         times[name] = median(map(int, samples))
     errors = []
-    for index, color in enumerate([(255, 0, 0), (0, 255, 0)]):
-        try:
-            frame(directory / f"triangle{index}.png", color, radeon)
-        except ValueError as error:
-            errors.append(str(error))
+    if radeon or voodoo:
+        require("d3d_hal=1\nd3d_begin\nd3d_mode\nd3d_device\nframe 0\nframe 1\nd3d_end" in device,
+                "Direct3D test incomplete on selected adapter")
+        for index, color in enumerate([(255, 0, 0), (0, 255, 0)]):
+            try:
+                frame(directory / f"triangle{index}.png", color, radeon)
+            except ValueError as error:
+                errors.append(str(error))
+    else:
+        require("d3d_hal=1" not in log and "d3d_begin" not in log, "unexpected 3D device on VGA")
     if not any(line.lower().startswith(gl.lower()) and line.endswith(" rgb=0,255,0 error=0")
                for line in log.splitlines()):
         errors.append("unexpected system OpenGL provider or readback")
@@ -81,6 +88,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path, nargs="+")
     parser.add_argument("--radeon", action="store_true", help="require correct RV100 pixels")
+    parser.add_argument("--no-voodoo", action="store_false", dest="voodoo",
+                        help="Require only the primary adapter (Radeon with --radeon, otherwise standard VGA)")
     args = parser.parse_args()
     for run in args.directory:
-        print(run, "median ms per 128 fill/copy pairs", check(run, args.radeon))
+        print(run, "median ms per 128 fill/copy pairs", check(run, args.radeon, voodoo=args.voodoo))
