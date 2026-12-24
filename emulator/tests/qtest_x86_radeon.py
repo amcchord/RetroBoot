@@ -1112,7 +1112,9 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             card.reg(0x16cc, 0xffffffff)
             card.reg(0x142c, (pitch // 64 << 22) | (front >> 10))
             card.reg(0x1428, (8192 // 64 << 22) | (back >> 10))
-            card.reg(0x146c, 0x70000003 | (6 << 8) | 0x3000 | 0x02000000 | 0xcc0000)
+            common = 0x70000003 | (6 << 8) | 0x3000
+            srccopy = common | 0x02000000 | 0xcc0000
+            card.reg(0x146c, srccopy)
             y = height - 2047.625
             tri = [(1024., y, .5, .5), (2048., y, .5, .5), (2048., y + 64., .5, .5)]
             colors = (0xff33cc77, 0xff667799, 0xff339922, 0xff99dd66)
@@ -1129,15 +1131,30 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 assert struct.unpack_from("<I", mapping, pos)[0] == colors[index]
 
             held = {}
+            mark = 0xff123456
             for index in range(3):
-                card.exec_ib(copy(index))
+                stream = copy(index)
+                if index == 2:
+                    # PATCOPY in the same command buffer forces the GPU
+                    # read to land before the display poll. Its one new
+                    # pixel must invalidate the already packed slot.
+                    before = card.stats()['paired_stores']
+                    stream += (card.pkt0(0x146c, [common | 0xf00000 | 0xd0]) +
+                               card.pkt0(0x147c, [mark]) +
+                               card.pkt0(0x1438, [(2 << 16) | 5, 0x10001]) +
+                               card.pkt0(0x146c, [srccopy]))
+                card.exec_ib(stream)
                 seq, slot = struct.unpack("=II", wait(7))
                 assert 1 <= slot <= 3 and slot not in held
                 held[slot] = (seq, index)
                 for i, (_, old) in held.items():
                     check(i, old)
+            pos = slot * size + (2 * width + 5) * 4
+            assert struct.unpack_from("<I", mapping, pos)[0] == mark
+            assert card.stats()['paired_stores'] == before + 1, card.stats_raw()
             # A CPU access removes the aperture trap and forces a fresh
             # snapshot. Check VRAM once the clean sequence has finished.
+            assert card.rword(card.BAR0 + front + 2 * pitch + 5 * 4) == mark
             assert card.rword(right) == colors[2]
             if padding:
                 assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard

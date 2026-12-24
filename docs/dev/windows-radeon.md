@@ -1393,13 +1393,19 @@ CPU copy finishes and retain it for the next check. The GPU still
 has a single outstanding read. The `early_reads` counter records
 these submissions.
 
-During a synchronous RetroBoot refresh, a clean direct read can write
-both VRAM and an available display slot in one pass. This requires
-whole, aligned 64-byte lines and a matching XRGB surface. A fence
-precedes publication. The presenter still owns its slot until release.
-Busy slots, a partial last page, unaligned rows or guest changes keep
-the separate copies. Compare `paired_stores` with `paired=1` on the
-send trace. A prepared slot can be discarded if the surface changes.
+A clean direct read can write VRAM and a free display slot in one
+pass during a display poll, a vblank or a guest command. This requires
+whole, aligned 64-byte lines and a matching XRGB surface. The store
+finishes under the QEMU global lock. Only the frame ID survives in
+the VGA dirty watch. At the display poll, import guest writes again
+and confirm the ID only for a clean, fully watched page range.
+A new read may already be in flight on the same track.
+
+Before sending, check the ID, slot ownership, surface address, pitch,
+format and dimensions. A reconnect or a new mapping discards the ID.
+If the check fails, copy the current VRAM image. The presenter still
+owns a sent slot until release. Compare `paired_stores` with
+`paired=1` on the send trace to distinguish prepared and used frames.
 
 Use `--group slots` to exercise display changes and delayed releases
 in both orientations. Use `--kvm-flips` with
@@ -1407,7 +1413,9 @@ in both orientations. Use `--kvm-flips` with
 `MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
 `--expect-wide-readback fallback` on Mesa. The full-size cases map
 128 MiB of emulated VRAM and use the driver's bottom-aligned viewport
-to check a visible pixel near the top of the image. Hold all three
+to check a visible pixel near the top of the image. A one-pixel
+2D fill in the same command buffer must reach both the guest and
+the presenter after a slot has been prepared. Hold all three
 slots, issue a batch of three copies and release just one slot.
 Verify the old frames before release, the latest pixels after release
 and the unchanged guest row padding.
