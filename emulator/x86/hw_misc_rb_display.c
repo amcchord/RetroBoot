@@ -25,6 +25,7 @@
 #define RBDISP_REG_HEIGHT     0x06
 #define RBDISP_REG_ACK        0x08
 #define RBDISP_REG_FLAGS      0x0a
+#define RBDISP_REG_VGA_RETURNS 0x0c
 
 #define RBDISP_FLAG_PENDING   0x0001u
 #define RBDISP_FLAG_VOODOO2   0x0002u
@@ -58,6 +59,24 @@ static bool rbdisp_voodoo2_active(void)
     return v2 ? VOODOO2(v2)->passthrough_active : false;
 }
 
+/* A guest helper can be suspended throughout a fullscreen DOS session.
+ * Report the most recent VGA handoff even if no size change was requested.
+ * Keep rb-display usable with a standard VGA adapter and older boards. */
+static uint16_t rbdisp_vga_returns(void)
+{
+    Object *card;
+    const char *property = "x-rb-vga-returns";
+
+    if (!object_class_by_name("ati-vga")) {
+        return 0;
+    }
+    card = object_resolve_path_type("", "ati-vga", NULL);
+    if (!card || !object_property_find(card, property)) {
+        return 0;
+    }
+    return object_property_get_uint(card, property, NULL);
+}
+
 static uint16_t rbdisp_flags_word(const RBDisplayState *s)
 {
     uint16_t f = 0;
@@ -86,6 +105,8 @@ static uint16_t rbdisp_read_word(const RBDisplayState *s, hwaddr word_off)
         return s->ack_serial;
     case RBDISP_REG_FLAGS:
         return rbdisp_flags_word(s);
+    case RBDISP_REG_VGA_RETURNS:
+        return rbdisp_vga_returns();
     default:
         return 0;
     }
@@ -103,6 +124,9 @@ static uint64_t rbdisp_ioport_read(void *opaque, hwaddr addr, unsigned size)
     RBDisplayState *s = opaque;
     uint64_t val = 0;
 
+    if (size == 2 && addr == RBDISP_REG_VGA_RETURNS) {
+        return rbdisp_vga_returns();
+    }
     for (unsigned i = 0; i < size; i++) {
         val |= (uint64_t)rbdisp_read_byte(s, addr + i) << (i * 8);
     }

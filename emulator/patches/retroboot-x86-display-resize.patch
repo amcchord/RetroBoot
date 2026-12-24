@@ -12,7 +12,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/hw/misc/rb_display.c
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,282 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/*
 + * RetroBoot x86 Display Resize I/O port device (rb-display).
@@ -40,6 +40,7 @@ index 0000000..1111111
 +#define RBDISP_REG_HEIGHT     0x06
 +#define RBDISP_REG_ACK        0x08
 +#define RBDISP_REG_FLAGS      0x0a
++#define RBDISP_REG_VGA_RETURNS 0x0c
 +
 +#define RBDISP_FLAG_PENDING   0x0001u
 +#define RBDISP_FLAG_VOODOO2   0x0002u
@@ -73,6 +74,24 @@ index 0000000..1111111
 +    return v2 ? VOODOO2(v2)->passthrough_active : false;
 +}
 +
++/* A guest helper can be suspended throughout a fullscreen DOS session.
++ * Report the most recent VGA handoff even if no size change was requested.
++ * Keep rb-display usable with a standard VGA adapter and older boards. */
++static uint16_t rbdisp_vga_returns(void)
++{
++    Object *card;
++    const char *property = "x-rb-vga-returns";
++
++    if (!object_class_by_name("ati-vga")) {
++        return 0;
++    }
++    card = object_resolve_path_type("", "ati-vga", NULL);
++    if (!card || !object_property_find(card, property)) {
++        return 0;
++    }
++    return object_property_get_uint(card, property, NULL);
++}
++
 +static uint16_t rbdisp_flags_word(const RBDisplayState *s)
 +{
 +    uint16_t f = 0;
@@ -101,6 +120,8 @@ index 0000000..1111111
 +        return s->ack_serial;
 +    case RBDISP_REG_FLAGS:
 +        return rbdisp_flags_word(s);
++    case RBDISP_REG_VGA_RETURNS:
++        return rbdisp_vga_returns();
 +    default:
 +        return 0;
 +    }
@@ -118,6 +139,9 @@ index 0000000..1111111
 +    RBDisplayState *s = opaque;
 +    uint64_t val = 0;
 +
++    if (size == 2 && addr == RBDISP_REG_VGA_RETURNS) {
++        return rbdisp_vga_returns();
++    }
 +    for (unsigned i = 0; i < size; i++) {
 +        val |= (uint64_t)rbdisp_read_byte(s, addr + i) << (i * 8);
 +    }

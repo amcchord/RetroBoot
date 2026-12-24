@@ -85,7 +85,7 @@
     },
     {
       "path": "emulator/patches/retroboot-win9x-radeon.patch",
-      "sha256": "e9cdda78e0b83ff80ab285f88264de86437e0a9ae2353d9ce2e8a575c1d07328"
+      "sha256": "842593e2127d285a712cbdd07bc6211853a3c98d0b14ee3ddb1002253caf0476"
     }
   ],
   "retroboot_patches": [
@@ -244,7 +244,7 @@
     },
     {
       "path": "emulator/patches/retroboot-x86-display-resize.patch",
-      "sha256": "4294ea246a95efecc8bc503c43c88ff10b6a32ecffc5b75a28c1843595c61dd0",
+      "sha256": "cf75fbd420b37b243de892023bd533fc16b655d3b917c3b5d2d726a799b0fa0a",
       "shared_with_ppc": false,
       "purpose": "RetroBoot x86 dynamic display resize ISA device (rb-display, ioport 0x5310..0x531F) and ui/retroboot.c fallback",
       "files": [

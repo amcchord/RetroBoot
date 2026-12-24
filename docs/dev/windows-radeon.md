@@ -641,6 +641,20 @@ mask or leaving chain 4 removes the mapping. The display controller
 applies a combined cursor and mode write once. A cursor-only write
 leaves the current flip pending.
 
+The PC RV100 records a legacy VGA clock write made during sequencer
+reset with the extended DAC disabled. When the driver next enables
+the extended display, the device increments a 16-bit counter. Read
+it at `rb-display` port `0x531C`. Reads leave it unchanged. A standard
+VGA guest, R100 or older emulator returns zero. The existing resize
+serial and acknowledgment keep their original meanings.
+
+The Windows 98 SE Radeon helper remembers the first count. A change
+arms one desktop repaint, even if the helper missed the DOS session.
+It waits at least 800 ms and defers while Voodoo2 or a fullscreen app
+is active or the shell is missing. After ten seconds it discards the
+request. This only invalidates the desktop and its child windows.
+It cannot restart a stalled driver or confirm a clean DOS exit.
+
 Use the VGA handoff and VESA bank checks in `qtest_x86_radeon.py` to
 exercise A0000, B0000, B8000, the plane write mask and transitions
 between banks. [Windows 98 SE DOS exit](windows-radeon-games.md#windows-98-se-dos-exit)
@@ -755,9 +769,20 @@ pass uses an identity transform.
 
 `check_tall_depth` reproduced the stale depth on the earlier build.
 The updated device passed the full clear, partial clear and projected
-inset checks. Confirm the repair in a moving Windows game on the next
-combined build. The demo's rightmost menu text was also cropped at
-1440 × 2560. That remains open.
+inset checks. On the next Windows 98 SE q3dm7 turn, 682,249 of
+737,280 pixels in the lowest 512 rows changed luminance, up from
+12,651 in the previous pair. The game then returned to a responsive
+desktop. The demo's own menu scales from the window height. At
+1440 × 2560 the right side was already clipped in the input draws.
+
+The 3D ammo and player icons were missing in the turn captures.
+In a bottom inset, both edges of a depth strip can saturate at the
+same Y. The next build reconstructs the strip from its wrapped
+primary clip when both pairs of X coordinates match the rectangle,
+culling is disabled and the clear passes the depth-only checks.
+The new device case places a model behind the prior scene depth.
+It failed at row 2304 before this change and now passes. Check the
+icons in a moving game on the next combined Windows visit.
 
 #### Earlier 97-size profile
 

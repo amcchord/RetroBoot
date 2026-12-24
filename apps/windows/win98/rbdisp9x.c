@@ -23,6 +23,8 @@
 #define RB_PORT_ACK       (RB_DISPLAY_BASE + 0x08) /* RW: guest ack_serial */
 #define RB_PORT_FLAGS     (RB_DISPLAY_BASE + 0x0A) /* RO: bit0=pending, bit1=voodoo2_active */
 
+#define RB_PORT_VGA_RETURNS (RB_DISPLAY_BASE + 0x0C) /* RO: Radeon VGA returns */
+
 #define RB_DISPLAY_MAGIC  0x5242u
 #define RB_FLAG_PENDING   0x0001u
 #define RB_FLAG_VOODOO2   0x0002u
@@ -271,6 +273,47 @@ static BOOL apply_display_mode(DWORD target_w, DWORD target_h) {
 #endif
 }
 
+#if defined(RB_RADEON) && !defined(RB_WINDOWS95)
+/* RBDISP9X can be suspended while DOS owns VGA. Windows may return to
+ * the original resolution with no invalid desktop region and a cleared
+ * framebuffer. Ask windows to repaint once after the switch settles.
+ * Leave display settings, focus and pending resize acknowledgements alone. */
+static void repaint_after_vga(unsigned short flags) {
+    static BOOL initialized, pending;
+    static unsigned short previous;
+    static DWORD changed;
+    unsigned short current = io_inw(RB_PORT_VGA_RETURNS);
+    DWORD now;
+
+    if (!initialized) {
+        previous = current;
+        initialized = TRUE;
+        return;
+    }
+    if (!pending && previous == current) {
+        return;
+    }
+    now = GetTickCount();
+    if (previous != current) {
+        previous = current;
+        changed = now;
+        pending = TRUE;
+        return;
+    }
+    if (now - changed >= 10000) {
+        pending = FALSE;
+        return;
+    }
+    if (now - changed < 2 * POLL_INTERVAL_MS || (flags & RB_FLAG_VOODOO2) ||
+        is_fullscreen_app_active() || !FindWindowA("Shell_TrayWnd", NULL)) {
+        return;
+    }
+    pending = FALSE;
+    RedrawWindow(NULL, NULL, NULL,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+}
+#endif
+
 static void poll_rb_display(void) {
     unsigned short magic, serial, flags, target_w, target_h;
 
@@ -281,6 +324,9 @@ static void poll_rb_display(void) {
 
     serial = io_inw(RB_PORT_SERIAL);
     flags = io_inw(RB_PORT_FLAGS);
+#if defined(RB_RADEON) && !defined(RB_WINDOWS95)
+    repaint_after_vga(flags);
+#endif
     if (serial == 0) {
         return;
     }

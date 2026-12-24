@@ -103,6 +103,9 @@ def check_portrait_scanline(qemu, support):
 def check_vga_handoff(card, model):
     # A Win9x VDD can switch back to VGA with port writes alone. A clock
     # change outside reset or with the extended DAC active is insufficient.
+    assert card.command("inw 0x5310") == 0x5242
+    baseline = card.command("inw 0x531c")
+    assert baseline == 0
     mode = card.rreg(0x50)
     assert mode & (1 << 24)
     card.command('outb 0x3c4 0')
@@ -142,8 +145,16 @@ def check_vga_handoff(card, model):
         assert card.rword(card.BAR0 + 128) == 0x22334401
         indexed(0x3c4, 2, 0xf)
         indexed(0x3ce, 6, 5)
+    assert card.command("inw 0x531c") == baseline
     card.reg(0x50, mode)
     assert card.rreg(0x50) == mode
+    expected = 1 if model == 'rv100' else 0
+    assert card.command("inw 0x531c") == expected
+    card.reg(0x50, mode)
+    card.reg(0x224, card.SCANOUT_MC)
+    assert card.command("inb 0x531c") == expected
+    assert card.command("inb 0x531d") == 0
+    assert card.command("inw 0x531c") == expected
 
 
 def check_vesa_banks(card):
@@ -1056,12 +1067,18 @@ def check_tall_depth(qemu, support):
 
             # The primary clip wraps to 256..511. The actual subview is
             # 2304..2559, already in window coordinates after projection.
-            card.reg(0x1c3c, 0x1800)
             card.reg(0x26c0, 0x10000e1)
             card.reg(0x1c44, 0x1ff014c)
+            # Both ends of the depth strip can clamp to the same Y.
+            # A farther HUD model then has to pass against the cleared Z.
+            card.reg(0x1c3c, 0x1902)
+            card.reg(0x1c2c, 0x40000070)
+            strip(225, 333, 2047.625, 2047.625, 1.)
+            card.reg(0x1c3c, 0x1900)
+            card.reg(0x1c2c, 0x40000020)
             card.reg(0x1da0, card._f2u(-128))
             card.reg(0x1da4, card._f2u(2432))
-            strip(225, 333, 2304, 2560, .5, 2)
+            strip(225, 333, 2304, 2560, .94, 2)
             for y in (256, 511, 2303, 2304, 2559):
                 value = pixel(250, y)
                 assert value == (inset if y >= 2304 else far), ("inset", y, hex(value))
@@ -1396,7 +1413,7 @@ def check_pc_flips(qemu, support, width=64, height=64, *, kvm=False, refresh=Fal
 
 def exercise(qemu, support, model):
     with TemporaryDirectory() as path:
-        card = PCRadeon(qemu, support, Path(path), model)
+        card = PCRadeon(qemu, support, Path(path), model, extra=("-device", "rb-display"))
         try:
             assert card.pci_id(2) == {'rv100': 0x51591002, 'r100': 0x51441002}[model]
             assert card.pci_id(3) == 0x0002121a
