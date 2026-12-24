@@ -709,6 +709,22 @@ with the [OpenGL probe](#fullscreen-opengl-mode-changes). These
 results cover settled images. Physical Quake III performance in
 portrait orientation remains unmeasured.
 
+#### Fullscreen game clipping
+
+The standalone texture check left a gap in coverage. At 1440 × 2560
+the Windows 98 SE Quake III demo used an additional scissor on one
+page. Its main clip ended at row 511 and the auxiliary clip ended at
+row 2559. Decoding both with eleven bits cut the image off at row
+512 on that page, including part of a 640-row menu view.
+
+For an extended RV100 display exceeding 2048 pixels, use twelve bits
+for both auxiliary clip edges along that axis. Intersect the result
+with the primary viewport, including smaller views. The existing target
+size and page checks still apply. The PC device test
+`check_tall_game_clip` covers both page directions, the menu, the full
+height and an inset clip from row 2240 through 2399. The wide-page
+check includes the auxiliary clip on the horizontal axis.
+
 #### Earlier 97-size profile
 
 Both systems accepted all 97 desktop sizes and the five smaller game

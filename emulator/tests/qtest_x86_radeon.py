@@ -908,6 +908,61 @@ def check_portrait_pages(qemu, support, height):
             card.close()
 
 
+def check_tall_game_clip(qemu, support):
+    """Win98 OpenGL uses a wrapped primary edge and an intact auxiliary clip."""
+    height, pitch = 2560, 1472
+    size = pitch * 4 * height
+    front = 0x200000
+    back = front + size
+    with TemporaryDirectory() as path:
+        card = PCRadeon(qemu, support, Path(path), 'rv100')
+        try:
+            card.init_card()
+            card.reg(0x208, 0x09ff0a4a)
+            card.reg(0x200, 0x00b300bd)
+            card.reg(0x22c, pitch // 8)
+            card.reg(0x54, 0)
+            card.reg(0x1c48, (1 << 16) | pitch)
+            card.reg(0x1c38, 0x1012)
+            card.reg(0x26f0, 1 << 28)
+            for scanout, addr in ((front, back), (back, front)):
+                card.reg(0x224, scanout)
+                card.reg(0xb04, addr)
+                card.reg(0xb08, addr + size - 1)
+                card.reg(0xb0c, pitch // 4)
+                card.reg(0x1c40, addr)
+
+                def draw(index, color, clip, first, last):
+                    card.set_tex_argb(index, color)
+                    card.reg(0x1c44, (clip << 16) | 1439)
+                    card.reg(0x1cd8, first << 16)
+                    card.reg(0x1cdc, (last << 16) | 1439)
+                    y = height - 2047.625 if clip == 511 else 0
+                    end = height if clip == 511 else clip + 1
+                    quad = [(0, y, .5, .5), (64, y, .5, .5), (64, end, .5, .5),
+                            (0, y, .5, .5), (64, end, .5, .5), (0, end, .5, .5)]
+                    card.exec_ib(card.pkt0(0x1c5c, [card.tex_mc(index)]) +
+                                 card.pkt3_draw_immd(1 << 7, 4, quad))
+                    card.rreg(0x0e40)
+
+                def pixel(row):
+                    return card.rword(card.BAR0 + addr + (row * pitch + 1) * 4)
+
+                # The smaller menu viewport still intersects the full clip.
+                draw(0, 0xff115599, 639, 0, 2559)
+                assert pixel(639) == 0xff115599 and pixel(640) == 0
+                draw(1, 0xff776600, 511, 0, 2559)
+                for y in (0, 511, 512, 2047, 2048, 2559):
+                    assert pixel(y) == 0xff776600, (hex(addr), y, hex(pixel(y)))
+                # Both edges of a partial rectangle can exceed 2047.
+                draw(2, 0xffbb4411, 511, 2240, 2399)
+                for y in (192, 2239, 2240, 2399, 2400):
+                    expected = 0xffbb4411 if 2240 <= y <= 2399 else 0xff776600
+                    assert pixel(y) == expected, (hex(addr), y, hex(pixel(y)))
+        finally:
+            card.close()
+
+
 def check_wide_pages(qemu, support, width):
     """9031 swaps two full-stride surfaces and wraps its right clip edge."""
     pitch = (width + 63) & ~63
@@ -925,6 +980,10 @@ def check_wide_pages(qemu, support, width):
             card.reg(0x54, 0)
             card.reg(0x1c48, (1 << 16) | pitch)
             card.reg(0x1c44, (height - 1) << 16 | ((width - 1) & 0x7ff))
+            card.reg(0x1c38, 0x1012)
+            card.reg(0x26f0, 1 << 28)
+            card.reg(0x1cd8, 0)
+            card.reg(0x1cdc, ((height - 1) << 16) | (width - 1))
             color = 0xff339922
             card.set_tex_argb(0, color)
             # Fill the right quarter. An unrelated surface with the same
@@ -1296,6 +1355,7 @@ if __name__ == '__main__':
     check_portrait_scanline(args.qemu, args.support)
     for height in (2160, 2560):
         check_portrait_pages(args.qemu, args.support, height)
+    check_tall_game_clip(args.qemu, args.support)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
