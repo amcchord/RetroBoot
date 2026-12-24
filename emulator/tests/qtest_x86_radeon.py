@@ -240,6 +240,9 @@ def check_rectangles(card):
 def check_draw_batches(card):
     # Alternate textures across many small draws, crossing the batch and
     # shader specialization thresholds. Order must survive the transitions.
+    card.set_single_tex_mode()
+    for slot, color in enumerate((0xff22cc55, 0xffcc4422)):
+        card.set_tex_argb(slot, color)
     before = card.stats()['draws3d']
     for n in range(10):
         commands = []
@@ -503,6 +506,79 @@ def check_gart(card):
     card.reg(0x1d0, 0)
     copy(aperture, dest)
     assert card.read(card.BAR0 + dest, 8192) == blank
+
+
+def check_mip_layouts(card):
+    """Sample the last mip and switch row alignment at the same address."""
+    address = card.tex_mc(96)
+    colors = (0xff443322, 0xffaa1111, 0xff1267bb, 0xffab34cd)
+    # At 8x8 both layouts have a 32-byte base pitch. The last mip
+    # starts at 352 or 448 depending on the pitch of the smaller rows.
+    blob = bytearray(480)
+    for offset, color in zip((0, 256, 352, 448), colors):
+        struct.pack_into('<I', blob, offset, color)
+    tri = [(x, y, 2 * x + .1, 2 * y + .1) for x, y, *_ in card.TRI_1TEX]
+    card.write(card.BAR0 + address, blob)
+    card.set_single_tex_mode()
+    card.reg(0x1c58, 0x3346)
+    for micro, levels, expected in ((0, 3, 3), (8, 3, 2), (0, 1, 1), (0, 3, 3), (8, 3, 2)):
+        card.reg(0x1c54, levels << 16 | 4)
+        card.reg(0x1c5c, address | micro)
+        card.exec_ib(card.pkt3_draw_immd(1 << 7, 4, tri))
+        actual = card.sync_and_sample()
+        assert actual == colors[expected], (micro, levels, hex(actual), hex(colors[expected]))
+
+    # An explicit pitch bypasses the cache. Center of a 5x3 image is
+    # texel (2,1). Rewriting one texel must invalidate the content.
+    card.set_single_tex_mode()
+    card.reg(0x1c58, 0xc6)
+    card.reg(0x1d04, 2 << 16 | 4)
+    for pitch, color in zip((64, 32, 64, 64), colors):
+        card.reg(0x1d08, pitch - 32)
+        card.write(card.BAR0 + address + pitch + 8, struct.pack('<I', color))
+        actual = card.draw_one(96)
+        assert actual == color, (pitch, hex(actual), hex(color))
+    card.set_single_tex_mode()
+
+
+def check_projected_vertices(card):
+    """Compare projected float vertices with a generic third, unused unit."""
+    def run(fmt, verts, order):
+        card.exec_ib(card.pkt3_draw_immd(fmt, 4 | order, verts))
+        return card.sync_and_sample()
+
+    for unit, color in enumerate((0xff110022, 0xff004400)):
+        # Opposite texels on each 2x2 map catch a missing Q or a
+        # misaligned second texture coordinate in the immediate packet.
+        data = bytearray(64)
+        struct.pack_into('<I', data, (4, 32)[unit], color)
+        card.write(card.BAR0 + card.tex_mc(100 + unit), data)
+    for layers in (1, 2):
+        if layers == 1:
+            card.set_single_tex_mode()
+        else:
+            card.set_dual_tex_mode()
+        fmt = 0x80004087 if layers == 1 else 0x80004387
+        for unit in range(layers):
+            card.reg(0x1c58 + unit * 24, 0x1146)
+            card.reg(0x1c5c + unit * 24, card.tex_mc(100 + unit))
+        card.reg(0x1c50, 3 | 1 << 17 | 1 << 19)
+        coords = (.1875, .0625, .25, .0625, .1875, .25)
+        verts = [(x, y, .5, .25, 1., 0., 0., 1.) + coords[:3 * layers]
+                 for x, y, *_ in card.TRI_1TEX]
+        expected = 0xff110022 if layers == 1 else 0xff114422
+        assert run(fmt, verts, 0) == expected
+        # Diffuse colour in float BGR and RGB order. Use the generic
+        # decoder with an extra ST2 pair as an independent control.
+        card.reg(0x1c38, 1 << 12)
+        card.reg(0x1c60, 4 << 10)
+        card.reg(0x1c64, 2 << 8)
+        for order, color in ((0, 0xff0000ff), (64, 0xffff0000)):
+            baseline = run(fmt | 1 << 10, [v + (.2, .3) for v in verts], order)
+            actual = run(fmt, verts, order)
+            assert actual == baseline == color, (layers, order, hex(actual), hex(baseline))
+    card.reg(0x1c50, 1)
+    card.set_single_tex_mode()
 
 
 def check_compressed(card):
@@ -1438,6 +1514,8 @@ def exercise(qemu, support, model):
             screen = card.BAR0 + card.FB_MC
             assert card.rword(screen + (8 * 64 + 8) * 4) == 0xff22cc55
             check_compressed(card)
+            check_mip_layouts(card)
+            check_projected_vertices(card)
             check_command_queues(card)
             check_command_fetch(card)
             check_glyphs_and_spans(card)
