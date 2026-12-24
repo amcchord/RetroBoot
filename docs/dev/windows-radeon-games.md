@@ -841,9 +841,14 @@ The launch should select the requested size without a video restart.
 
 For portrait sizes, verify the right edge of each menu item and compare
 the scene above and behind the status bar during a turn. Check the
-ammo and player icons against the same game in landscape. The 1440 × 2560
-demo menu still ran off the right side after the scene repair. See
-[fullscreen game clipping](windows-radeon.md#fullscreen-game-clipping).
+ammo and player icons against the same game in landscape. In the
+[Local Play menu driver](windows-radeon.md#portrait-menus-in-local-play)
+check, require the console to show the `rbq3gl` driver and the Radeon
+renderer. Open Choose Level and check the rightmost map and Fight.
+Return to the main menu, start a game and check the pause panel over
+the level. Resume and verify the view still turns. Check the main menu
+again after leaving the match. The original 7.7.0 shortcut uses
+`opengl32` and still clips at 1440 × 2560.
 
 Compare two saved fullscreen captures from before and after a large
 turn in a textured area, outside the performance measurement interval.

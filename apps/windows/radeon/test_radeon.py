@@ -2,7 +2,9 @@
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -567,7 +569,36 @@ class RadeonTest(unittest.TestCase):
         self.assertNotIn(b"cg_forceModel 1", both[shortcut])
         self.assertNotIn(b"r_mode", both[shortcut])
 
-    def test_panel_and_fixed_local_play(self):
+    @unittest.skipUnless(shutil.which("cc"), "host C compiler required")
+    def test_menu_layout(self):
+        sizes = prepare.STANDARD + prepare.MODES + prepare.SCALED_MODES + prepare.EXTRA_GRIDS
+        self.assertEqual(len(sizes), 104)
+        with tempfile.TemporaryDirectory() as tmp:
+            check = Path(tmp) / "menu"
+            subprocess.run(["cc", "-std=c99", "-Wall", "-Wextra", "-Werror",
+                            Path(__file__).with_name("test_menu_gl.c"), "-o", check, "-lm"], check=True)
+            result = subprocess.check_output([check], text=True,
+                                             input="".join(f"{w} {h}\n" for w, h in sizes))
+        self.assertEqual(result.strip(), "104 modes, 335 draws, 23 clears")
+
+    @unittest.skipUnless(all(shutil.which("i686-w64-mingw32-" + tool)
+                             for tool in ("gcc", "nm", "objdump")), "i686 MinGW required")
+    def test_menu_driver_build(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dll = Path(tmp) / stage.menu_gl.DLL
+            dll.write_bytes(stage.menu_gl.build())
+            info = subprocess.check_output(["i686-w64-mingw32-objdump", "-p", dll], text=True)
+        self.assertEqual({line.split()[-1].lower() for line in info.splitlines() if "DLL Name:" in line},
+                         {"gdi32.dll", "opengl32.dll"})
+        self.assertRegex(info, r"MajorSubsystemVersion\s+4\b")
+        exports = info.split("Export Address Table --")[-1]
+        for name in stage.menu_gl.WRAPPED | stage.menu_gl.GDI | {"glBegin", "wglGetProcAddress"}:
+            self.assertRegex(exports, rf"(?m)\s{name}$")
+        with self.assertRaises(ValueError):
+            stage.menu_gl.exports("00000000 T _glBegin@4")
+
+    @patch("stage.menu_gl.build", return_value=b"test GL driver")
+    def test_panel_and_fixed_local_play(self, build_gl):
         profile = dict(display_9138=True, expand_modes=False, scaled_modes=False, combined_modes=True)
         panels = ["2944x1856", "1440x2560", "3440x1440"]
         # Reserve both a non-panel game size and every available display scale.
@@ -591,9 +622,33 @@ class RadeonTest(unittest.TestCase):
             link = files[stage.GAMES + "/Quake III Local Play (Radeon).lnk"]
             self.assertIn(f"+set r_customwidth {w} +set r_customheight {h} ".encode(), link)
             self.assertIn(b"+set r_fullscreen 1 ", link)
-            self.assertIn(b"+set r_mode -1 " + stage.LOCAL_ARGS.encode(), link)
+            expected = stage.LOCAL_ARGS
+            if 3 * w < 4 * h:
+                expected = expected.replace("opengl32", "rbq3gl")
+                self.assertEqual(files["/Q3ADEMO/RBQ3GL.DLL"], build_gl.return_value)
+            else:
+                self.assertNotIn("/Q3ADEMO/RBQ3GL.DLL", files)
+            self.assertIn(b"+set r_mode -1 " + expected.encode(), link)
             self.assertNotIn(stage.DEMO + "rb3wide.cfg", files)
             self.assertNotIn(b"vid_restart", b"".join(files.values()))
+
+    @patch("stage.menu_gl.build", return_value=b"test GL driver")
+    def test_fit_menus_preserves_other_shortcuts_and_saved_size(self, build_gl):
+        listing = b"pak0.pk3\n"
+        opts = dict(local_play=True, bot_match=True)
+        ordinary = stage.quake3_files(listing, **opts)
+        build_gl.assert_not_called()
+        fitted = stage.quake3_files(listing, fit_menus=True, **opts)
+        build_gl.assert_called_once_with()
+        self.assertEqual(fitted.pop("/Q3ADEMO/RBQ3GL.DLL"), build_gl.return_value)
+        shortcut = stage.GAMES + "/Quake III Local Play (Radeon).lnk"
+        self.assertIn(b"+set r_glDriver rbq3gl ", fitted[shortcut])
+        self.assertNotIn(b"r_mode", fitted.pop(shortcut))
+        ordinary.pop(shortcut)
+        self.assertEqual(fitted, ordinary)
+        for args in ({}, dict(local_play=True, wide=(2560, 1440))):
+            with self.assertRaisesRegex(ValueError, "fit-menus"):
+                stage.quake3_files(listing, fit_menus=True, **args)
 
     def test_bad_panel_or_local_size(self):
         profile = dict(display_9138=True, expand_modes=False, scaled_modes=False, combined_modes=True)

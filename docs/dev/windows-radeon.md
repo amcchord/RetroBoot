@@ -888,8 +888,40 @@ The new `check_tall_depth` cases cover tops at 1976, 2047, 2048, 2240
 and 2304 and inspect the pixels just outside each rectangle. The earlier
 emulator failed at row 2304. Both status icons were visible before and
 after a q3dm7 turn on a fresh 98 SE Deluxe v10 copy with the new renderer.
-The demo still clips its main menu. Use a landscape game mode to see
-all the options.
+The unmodified demo still clips its main menu in this mode.
+
+#### Portrait menus in Local Play
+
+The Quake III Arena Demo 1.11 menu scales its 640 × 480 coordinates
+using display height. At 1440 × 2560 the title viewport was 3413 pixels
+wide. ATI clipped the text before the emulator saw the draw. The
+[private Windows image builder](../../apps/windows/radeon/README.md)
+now selects a small MiniGL driver for fixed Local Play sizes narrower
+than 4:3. Add `--fit-menus` for an image using saved resolutions.
+
+The driver forwards OpenGL to Windows. It recognizes the main menu
+backdrop and the smaller pause panel in the demo's orthographic pass.
+It centers the menu and maps the embedded 3D title viewport and scissor
+to the same coordinate system. The pause panel shares a pass with the
+status display, so the projection changes only at the panel background.
+The console returns to display coordinates. Each swap resets the menu
+state. The game uses software gamma when it selects a standalone GL
+driver. The ATI renderer, multitexturing and compiled vertex arrays
+remained active in the test.
+
+A disposable Windows 98 SE Deluxe v10 copy on VM 301 ran the matching
+development emulator and selected `rbq3gl` at 1440 × 2560. All six
+main choices fit. Enter opened Choose Level with all four maps visible.
+Escape returned to the main screen. In q3dm7 the shotgun and player
+icons were visible on both sides of a turn. The ten pause options fit
+over the game. Resuming removed the panel. Disconnect returned to a
+complete menu. Start responded after quitting and Windows shut down.
+
+These were desktop and game checks with TCG, software host GL and audio
+disabled. The native synthetic test covers the 104 standard sizes,
+including 23 narrower than 4:3. Physical performance, mouse targeting
+and other menus need separate evidence. The 7.7.0 downloads do not
+contain this driver.
 
 #### Earlier 97-size profile
 

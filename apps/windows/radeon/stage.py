@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+import menu_gl
 from prepare import (COMBINED_SLOTS, PROFILES, SCALED_SLOTS, STANDARD, add_modes,
                      driver_modes, mode_option, registry, timing)
 
@@ -36,8 +37,8 @@ BOT_ARGS = ("+set r_glDriver opengl32 +set r_mode 6 +set com_introplayed 1 "
             "+set net_ip 127.0.0.1 +exec rb3bots.cfg")
 # Start at the menu, keeping the user's saved r_mode. Bind local games to
 # loopback so cycling player appearances is separate from online play.
-LOCAL_ARGS = ("+set r_glDriver opengl32 +set com_introplayed 1 "
-              "+set net_ip 127.0.0.1 +exec rb3local.cfg")
+LOCAL_OPTIONS = "+set com_introplayed 1 +set net_ip 127.0.0.1 +exec rb3local.cfg"
+LOCAL_ARGS = "+set r_glDriver opengl32 " + LOCAL_OPTIONS
 WIDE_ARGS = ("+set r_glDriver opengl32 +set com_introplayed 1 "
              "+set net_ip 127.0.0.1 +set r_mode 6 +exec rb3wide.cfg")
 APPEARANCES = ("grunt", "grunt/stripe", "major", "major/daemia", "visor", "sarge")
@@ -115,26 +116,36 @@ def local_play_files(listing, wide=None):
     return demo_configs(listing, scripts)
 
 
-def local_args(size=None):
+def local_args(size=None, *, fit_menus=False):
     """Set a fixed fullscreen mode before the first OpenGL context."""
+    args = "+set r_glDriver rbq3gl " + LOCAL_OPTIONS if fit_menus else LOCAL_ARGS
     if size is None:
-        return LOCAL_ARGS
+        return args
     width, height = size
     timing(width, height, PROFILES["98"][1])
     return (f"+set r_fullscreen 1 +set r_customwidth {width} +set r_customheight {height} "
-            f"+set r_customaspect 1 +set r_mode -1 {LOCAL_ARGS}")
+            f"+set r_customaspect 1 +set r_mode -1 {args}")
 
 
 def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False,
-                 wide=None, size=None):
+                 wide=None, size=None, fit_menus=False):
+    if fit_menus and (not local_play or wide is not None):
+        raise ValueError("Use --fit-menus with --local-play and omit --local-wide")
     if size is not None and (not local_play or wide is not None):
         raise ValueError("Choose one fixed size for Local Play")
     files = {GAMES + "/Quake III Arena Demo (Radeon).lnk":
              link(GAME, GAMES, arguments=quake3_args(single_model))}
     if local_play:
         files.update(local_play_files(listing, wide))
+        # Fit menus by default for fixed sizes narrower than the demo UI.
+        # Saved game settings can cover multiple displays on one installation.
+        if size is not None and 3 * size[0] < 4 * size[1]:
+            fit_menus = True
+        args = WIDE_ARGS if wide is not None else local_args(size, fit_menus=fit_menus)
+        if fit_menus:
+            files["/Q3ADEMO/" + menu_gl.DLL] = menu_gl.build()
         files[GAMES + "/Quake III Local Play (Radeon).lnk"] = link(
-            GAME, GAMES, arguments=WIDE_ARGS if wide is not None else local_args(size))
+            GAME, GAMES, arguments=args)
     if bot_match:
         files.update(bot_match_files(listing))
         files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
@@ -383,7 +394,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
           scaled_modes=False, local_wide=None, wide_opengl=False, combined_modes=False,
-          panel=(), local_size=None, queue_storage=False):
+          panel=(), local_size=None, queue_storage=False, fit_menus=False):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -392,6 +403,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         raise ValueError("--bot-match requires --quake3")
     if local_play and not quake3:
         raise ValueError("--local-play requires --quake3")
+    if fit_menus and (not local_play or local_wide is not None):
+        raise ValueError("Use --fit-menus with --local-play and omit --local-wide")
     if local_size is not None and not local_play:
         raise ValueError("--local-size requires --local-play")
     if local_wide is not None and not local_play:
@@ -455,7 +468,7 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             listing = fat("mdir", "-b", "::" + DEMO) if bot_match or local_play else b""
             files.update(quake3_files(listing, single_model=single_model,
                                       bot_match=bot_match, local_play=local_play, wide=wide,
-                                      size=size))
+                                      size=size, fit_menus=fit_menus))
         for name, data in files.items():
             replace = name in display or name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
@@ -513,6 +526,8 @@ if __name__ == "__main__":
                         help="Add a local Quake III menu shortcut that preloads players on each map")
     parser.add_argument("--panel", action="append", default=[], metavar="WIDTHxHEIGHT",
                         help="Reserve desktop sizes for this panel and all its pixel scales. Repeat as needed.")
+    parser.add_argument("--fit-menus", action="store_true",
+                        help="Fit Local Play menus on displays narrower than 4:3, including saved modes")
     parser.add_argument("--local-size", metavar="WIDTHxHEIGHT",
                         help="Start Local Play directly at an installed fullscreen desktop size")
     parser.add_argument("--local-wide", metavar="WIDTHxHEIGHT",
