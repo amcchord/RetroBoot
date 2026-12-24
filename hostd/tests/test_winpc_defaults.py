@@ -1,4 +1,4 @@
-"""Exercise game setup with synthetic data only."""
+"""Exercise Windows desktop and game setup with synthetic data only."""
 import asyncio
 import hashlib
 from pathlib import Path
@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, call, patch
 
-from retroboot import winpc_defaults as game
+from retroboot import winpc, winpc_defaults as game
 
 
 def digest(value):
@@ -33,6 +33,12 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
     async def fat(self, tool, *args, data=None):
         if tool == "mtype":
             return self.files.get(args[0])
+        if tool == "mdir":
+            self.assertEqual(args[:3], ("-a", "-b", "-f"))
+            path = args[3]
+            if path in self.files:
+                return path.encode("ascii") + b"\n"
+            return None
         self.assertEqual(args[:2], ("-D", "s"))
         old, new = args[2:]
         self.assertNotIn(new, self.files)
@@ -41,6 +47,59 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
             raise OSError("disk full")
         self.writes += 1
         self.files[new] = self.files.pop(old) if tool == "mmove" else data
+
+    def test_tray_uses_adapter_selection_on_windows_95_downloads(self):
+        source = dict(type="catalog", template_id="win-95-base-v9")
+        machine = SimpleNamespace(guest_os="win95", meta={"source": source})
+        with patch.object(winpc, "radeon_prepared", create=True, return_value=True) as prepared, \
+                patch.object(winpc, "radeon_selected", create=True, return_value=False) as selected:
+            self.assertIsNone(game.profile_for(machine))  # No game setup on Base.
+            self.assertIs(game._tray_setting(machine), False)
+            selected.return_value = True
+            source.update(type="usb")
+            self.assertIs(game._tray_setting(machine), True)
+            prepared.return_value = False
+            self.assertIsNone(game._tray_setting(machine))
+            prepared.return_value = True
+            source.update(type="upload")
+            self.assertIsNone(game._tray_setting(machine))
+            source.update(type="catalog")
+            machine.guest_os = "win98"
+            self.assertIsNone(game._tray_setting(machine))
+
+    async def test_tray_switches_both_ways_once_without_touching_registry_imports(self):
+        self.files = {game.ATI_TRAY: b"tray", "::/RBATI.REG": b"pending"}
+        with patch.object(game, "ATI_TRAY_SHA", digest(b"tray")):
+            for enabled, count in [(True, 0), (False, 1), (False, 1), (True, 2), (True, 2)]:
+                await game._apply(None, self.fat, ati_tray=enabled)
+                path = game.ATI_TRAY if enabled else game.ATI_SAVED
+                self.assertEqual(self.files, {path: b"tray", "::/RBATI.REG": b"pending"})
+                self.assertEqual(self.writes, count)
+
+    async def test_tray_skips_modified_files_and_name_conflicts(self):
+        with patch.object(game, "ATI_TRAY_SHA", digest(b"tray")):
+            for enabled in (False, True):
+                src, dst = (game.ATI_SAVED, game.ATI_TRAY) if enabled else (game.ATI_TRAY, game.ATI_SAVED)
+                for files in ({}, {src: b"custom"}, {src: b"tray", dst: b"tray"},
+                              {src: b"tray", dst: b"custom"}, {src: b"tray", dst: b""}):
+                    self.files = dict(files)
+                    await game._ati_tray(self.fat, enabled)
+                    self.assertEqual(self.files, files)
+                for listings in ([b""], [None, (src + "/CHILD\n").encode("ascii")]):
+                    fat = AsyncMock(side_effect=listings)
+                    await game._ati_tray(fat, enabled)
+                    self.assertTrue(all(c.args[0] == "mdir" for c in fat.await_args_list))
+        self.assertEqual(self.writes, 0)
+
+    async def test_tray_retries_failed_rename(self):
+        self.files = {game.ATI_TRAY: b"tray"}
+        self.fail = game.ATI_SAVED
+        with patch.object(game, "ATI_TRAY_SHA", digest(b"tray")):
+            with self.assertRaises(OSError):
+                await game._ati_tray(self.fat, False)
+            self.assertEqual(self.files, {game.ATI_TRAY: b"tray"})
+            await game._ati_tray(self.fat, False)
+            self.assertEqual(self.files, {game.ATI_SAVED: b"tray"})
 
     def wallpaper(self):
         for key in ("AUTOEXEC", "PRESET", "PLUS98"):

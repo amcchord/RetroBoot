@@ -186,8 +186,47 @@ async def _center_wallpaper(fat):
         await fat("mcopy", "-D", "s", "-", backup, data=b"No previous PRE.REG\r\n")
 
 
-async def _apply(profile, fat):
-    await _game(profile, fat)
+# The Windows 95 ATI tray utility displays a blocking error when the guest
+# uses its VESA driver. Keep its Run entry and the display drivers intact.
+ATI_TRAY = "::/WINDOWS/SYSTEM/ATIPTAXX.EXE"
+ATI_SAVED = "::/WINDOWS/SYSTEM/RBATIPTA.OLD"
+ATI_TRAY_SHA = "84f85d251e35920f30b796744d37c4fa2f6584875f8951be27abed16d9492706"
+
+
+def _tray_setting(machine) -> bool | None:
+    """Only Windows 95 downloads with the Radeon driver need the utility."""
+    if getattr(machine, "guest_os", None) != "win95":
+        return None
+    from . import winpc
+
+    source = (getattr(machine, "meta", None) or {}).get("source")
+    if not isinstance(source, dict) or source.get("type") not in ("catalog", "usb"):
+        return None
+    return winpc.radeon_selected(machine) if winpc.radeon_prepared(machine) else None
+
+
+async def _ati_tray(fat, enabled):
+    src, dst = (ATI_SAVED, ATI_TRAY) if enabled else (ATI_TRAY, ATI_SAVED)
+    # mtype can concatenate a directory's contents and mmove can move a
+    # file into a directory. Check the actual names, including hidden files.
+    if await fat("mdir", "-a", "-b", "-f", dst) is not None:
+        return
+    listing = await fat("mdir", "-a", "-b", "-f", src)
+    if (listing or b"").upper().splitlines() != [src.encode("ascii")]:
+        return
+    data = await fat("mtype", src)
+    if hashlib.sha256(data or b"").hexdigest() != ATI_TRAY_SHA:
+        return
+    await fat("mmove", "-D", "s", src, dst)
+    if await fat("mtype", dst) != data:
+        raise OSError("Could not verify the Windows 95 ATI tray utility")
+
+
+async def _apply(profile, fat, *, ati_tray=None):
+    if ati_tray is not None:
+        await _ati_tray(fat, ati_tray)
+    if profile:
+        await _game(profile, fat)
     if profile == "98":
         await _center_wallpaper(fat)
 
@@ -252,7 +291,8 @@ async def _game(profile, fat):
 
 async def prepare(machine, user: str | None):
     profile = profile_for(machine)
-    if not profile:
+    ati_tray = _tray_setting(machine)
+    if not profile and ati_tray is None:
         return
     path = Path(machine.disk)
     part = _fat_partition_range(path)
@@ -305,7 +345,7 @@ async def prepare(machine, user: str | None):
                     if len(out) > limit:
                         raise ValueError("Unexpected Windows file size")
                 rc = await p.wait()
-                if rc and tool != "mtype":
+                if rc and tool not in ("mtype", "mdir"):
                     raise OSError("Could not stage Windows settings")
                 return bytes(out) if not rc else None
             finally:
@@ -318,7 +358,7 @@ async def prepare(machine, user: str | None):
             if options and (info.st_mode & 0o060) != 0o060:
                 os.fchmod(fd, stat.S_IMODE(info.st_mode) | 0o060)
                 restore_mode = True
-            await asyncio.wait_for(_apply(profile, fat), timeout=6)
+            await asyncio.wait_for(_apply(profile, fat, ati_tray=ati_tray), timeout=6)
         finally:
             if restore_mode:
                 os.fchmod(fd, stat.S_IMODE(info.st_mode))
