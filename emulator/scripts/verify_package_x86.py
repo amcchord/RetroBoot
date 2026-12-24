@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the RetroBoot x86 (linux-x86-r6) package contract without proprietary media."""
+"""Verify the RetroBoot x86 (linux-x86-r7) package contract without proprietary media."""
 import array
 import fcntl
 import hashlib
