@@ -1248,6 +1248,7 @@ on a disposable PC. Capture its standard error privately. Each
 | `wait`, `resume` | Device waits for the read and returns with the QEMU global lock |
 | `clears` | Cumulative depth clears issued by the device |
 | `next` | The next direct copy is ready to request another read when this one lands |
+| `lead_rows` | Rows written to VRAM and a display slot before queuing the next read |
 | `worker` | Worker starts the read after processing earlier commands |
 | `ready` | Worker publishes the pixels after the transfer |
 | `land`, `end` | Device starts and finishes updating guest VRAM and tracking the page |
@@ -1420,6 +1421,13 @@ CPU copy finishes and retain it for the next check. The GPU still
 has a single outstanding read. The `early_reads` counter records
 these submissions.
 
+With two mapped buffers and a free slot, stream the first three
+quarters of the rows before queuing the next read. This reduces
+contention for memory bandwidth on the guest thread. Use the
+guest pitch in VRAM and the visible width in the slot for both
+parts. A busy slot or an incompatible surface leaves the read
+schedule unchanged. The entire store holds the QEMU global lock.
+
 A clean direct read can write VRAM and a free display slot in one
 pass during a display poll, a vblank or a guest command. This requires
 whole, aligned 64-byte lines and a matching XRGB surface. The store
@@ -1440,7 +1448,10 @@ in both orientations. Use `--kvm-flips` with
 `MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
 `--expect-wide-readback fallback` on Mesa. The full-size cases map
 128 MiB of emulated VRAM and use the driver's bottom-aligned viewport
-to check a visible pixel near the top of the image. A one-pixel
+to check a visible pixel near the top of the image. With the last
+slot free, submit two copies in one command buffer. Check the
+pixels immediately above and below the row split and the timing
+of the next read relative to the CPU store. A one-pixel
 2D fill in the same command buffer must reach both the guest and
 the presenter after a slot has been prepared. Hold all three
 slots, issue a batch of three copies and release just one slot.

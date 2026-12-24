@@ -1120,26 +1120,34 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             card.reg(0x146c, srccopy)
             y = height - 2047.625
             tri = [(1024., y, .5, .5), (2048., y, .5, .5), (2048., y + 64., .5, .5)]
+            split = height * 3 // 4
+            mid = height - 2047.625 / 4
+            seam = [(1024., mid - 8, .5, .5), (2048., mid - 8, .5, .5),
+                    (2048., mid + 8, .5, .5)]
             colors = (0xff33cc77, 0xff667799, 0xff339922, 0xff99dd66)
             for index, color in enumerate(colors):
                 card.set_tex_argb(index, color)
 
             def copy(index):
                 # One large batch should submit draws before readback.
-                vertices = tri * 256 if index == 1 else tri
+                vertices = (tri * 256 if index == 1 else tri) + seam
                 return (card.pkt0(0x1c5c, [card.tex_mc(index)]) +
                         card.pkt3_draw_immd(1 << 7, 4, vertices) +
                         card.pkt0(0x1434, [0, 0, (height << 16) | width]))
 
             def check(slot, index):
-                pos = slot * size + 8 * width - 4
-                assert struct.unpack_from("<I", mapping, pos)[0] == colors[index]
+                for row in (1, split - 1, split):
+                    pos = slot * size + (row + 1) * width * 4 - 4
+                    assert struct.unpack_from("<I", mapping, pos)[0] == colors[index]
 
             held = {}
             mark = 0xff123456
             for index in range(3):
                 stream = copy(index)
                 if index == 2:
+                    # Back-to-back reads with the last slot free allow
+                    # a split store before the second read completes.
+                    stream = copy(3) + stream
                     # PATCOPY in the same command buffer forces the GPU
                     # read to land before the display poll. Its one new
                     # pixel must invalidate the already packed slot.
@@ -1156,11 +1164,12 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                     check(i, old)
             pos = slot * size + (2 * width + 5) * 4
             assert struct.unpack_from("<I", mapping, pos)[0] == mark
-            assert card.stats()['paired_stores'] == before + 1, card.stats_raw()
+            assert card.stats()['paired_stores'] == before + 2, card.stats_raw()
             # A CPU access removes the aperture trap and forces a fresh
             # snapshot. Check VRAM once the clean sequence has finished.
             assert card.rword(card.BAR0 + front + 2 * pitch + 5 * 4) == mark
-            assert card.rword(right) == colors[2]
+            for row in (1, split - 1, split):
+                assert card.rword(right + (row - 1) * pitch) == colors[2]
             if padding:
                 assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard
             # Queue the second read while storing the first one. All the
@@ -1177,8 +1186,8 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             check(slot, 3)
             stats = card.stats()
             assert stats['paired_stores'] >= 1, card.stats_raw()
-            if stats['persistent_reads'] == 6:
-                assert stats['early_reads'] >= 1, card.stats_raw()
+            if stats['persistent_reads'] == 7:
+                assert stats['early_reads'] >= 2, card.stats_raw()
             print('RV100 compact slots', width, height, 'paired', stats['paired_stores'],
                   'early', stats['early_reads'])
 
@@ -1266,9 +1275,15 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             if direct and sys.exc_info()[0] is None:
                 jobs = [dict(re.findall(r"(\w+)=(\d+)", line))
                         for line in trace.splitlines() if line.startswith("RBRADEON read ")]
-                assert len(jobs) == 6, trace
+                assert len(jobs) == 7, trace
                 assert 0 < int(jobs[1]["first_draw"]) <= int(jobs[1]["flush"]) <= int(jobs[1]["worker"])
                 assert int(jobs[2]["flush"]) == 0
+                if int(jobs[1]["mapped"]) and int(jobs[2]["mapped"]):
+                    assert int(jobs[2]["lead_rows"]) == height * 3 // 4, jobs
+                    assert int(jobs[2]["land"]) < int(jobs[3]["queued"]) < int(jobs[2]["end"])
+                else:
+                    assert int(jobs[2]["lead_rows"]) == 0
+                assert all(int(job["lead_rows"]) == 0 for job in jobs[3:])
 
 
 def store_program(directory, address, value):
