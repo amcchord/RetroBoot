@@ -1199,6 +1199,41 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             print('RV100 compact slots', width, height, 'paired', stats['paired_stores'],
                   'early', stats['early_reads'])
 
+            if expect_compute in ('display', 'private'):
+                # Rotate the same imported buffers. A stale RELEASE must
+                # not free the visible slot. Keep it across the next draw.
+                for i, (old_seq, _) in held.items():
+                    if i != free:
+                        send(26, old_seq, i)
+                last = (seq, slot, 3)
+                for n in range(12):
+                    old_seq, old_slot, index = last
+                    send(26, old_seq - 1, old_slot)
+                    card.exec_ib(copy(n % 4))
+                    seq, slot = struct.unpack("=II", wait(7))
+                    assert slot != old_slot and 1 <= slot <= 3
+                    check(old_slot, index)
+                    check(slot, n % 4)
+                    send(26, old_seq, old_slot)
+                    last = seq, slot, n % 4
+                # Retire the shared pool while a completed read still
+                # supplies the merge snapshot. Recreate the original size.
+                card.reg(0x208, ((height - 17) << 16) | (height + 16))
+                wait(2)
+                assert len(mapping) == width * (height - 16) * 4 * 4
+                card.reg(0x208, ((height - 1) << 16) | (height + 32))
+                wait(2)
+                assert len(mapping) == 4 * size
+                send(26, seq, slot)
+                for n in (1, 2, 3):
+                    card.exec_ib(copy(n))
+                    seq, slot = struct.unpack("=II", wait(7))
+                    check(slot, n)
+                    send(26, seq, slot)
+                assert card.rword(right) == colors[3]
+                if padding:
+                    assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard
+
         try:
             conn, _ = listener.accept()
             conn.settimeout(3)
@@ -1283,9 +1318,19 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             if direct and sys.exc_info()[0] is None:
                 jobs = [dict(re.findall(r"(\w+)=(\d+)", line))
                         for line in trace.splitlines() if line.startswith("RBRADEON read ")]
+                if expect_compute in ('display', 'private'):
+                    assert len(jobs) == 22, jobs
+                    shared = [int(job['shared']) for job in jobs]
+                    if expect_compute == 'display':
+                        assert shared[:7] == [0, 1, 0, 0, 0, 0, 0], shared
+                        assert sum(shared[7:19]) >= 8 and any(shared[-3:]), shared
+                    else:
+                        assert not any(shared), shared
+                    assert all(j['compute'] == '1' and j['mapped'] == '1' for j in jobs)
+                    jobs = jobs[:7]
                 assert len(jobs) == 7, trace
                 if expect_compute is not None:
-                    expected = int(expect_compute in ('active', 'rows'))
+                    expected = int(expect_compute in ('active', 'rows', 'display', 'private'))
                     assert all(int(j["compute"]) == expected for j in jobs), jobs
                     group = height // 32 * 4 if expect_compute == 'rows' else 0
                     assert all(int(j["group_rows"]) == group for j in jobs), jobs
@@ -2100,7 +2145,7 @@ if __name__ == '__main__':
     parser.add_argument('--support', required=True, type=Path)
     parser.add_argument('--kvm-flips', action='store_true',
                         help='also check real CPU writes during packed flips on a KVM host')
-    parser.add_argument('--expect-compute-pack', choices=('active', 'rows', 'fallback'),
+    parser.add_argument('--expect-compute-pack', choices=('active', 'rows', 'display', 'private', 'fallback'),
                         help='require the selected packing path on direct 4K copies')
     parser.add_argument('--expect-wide-readback', choices=('persistent', 'fallback'),
                         help='require the selected readback path for large wide surfaces')

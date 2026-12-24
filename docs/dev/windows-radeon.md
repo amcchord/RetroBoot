@@ -1517,6 +1517,32 @@ dispatched, the renderer retries the transfer from the original
 target and disables the shader. Both paths wait for the same
 completion fence before exposing any mapped pixels.
 
+#### Packing directly into a display slot
+
+On Linux x86-64 with the tested Intel UHD 620 Mesa renderer, set
+`RB_RADEON_COMPUTE_PACK=display` to try direct output to a sealed
+display buffer. This experiment requires GLES 3.1, memory object
+FD import and access to `/dev/udmabuf` in the emulator process.
+Keep the usual process permissions. Check `shared=1` on the read
+trace. A compute shader can still run with `shared=0` when using a
+private pixel buffer.
+
+The renderer imports one free slot by its offset in the current
+display mapping. It holds a separate mapping and waits for its
+final fence before allowing CPU access. The device writes visible
+pixels to guest VRAM at the guest pitch. Guest writes invalidate
+direct publication. The renderer can reuse the slot only after the
+presenter releases it and the device drops the merge snapshot.
+Changing the display pool retires the old slot identifiers.
+
+Run the two direct 4K checks with `--kvm-flips --expect-compute-pack
+display`. Use `--expect-compute-pack private` with
+`RB_RADEON_COMPUTE_PACK=1` to run the same pattern with private
+buffers. Each sequence holds all three slots, edits a pixel, sends
+stale releases during twelve redraws, resizes with a retained
+snapshot and draws three more frames at the original size. The
+checks require the requested path on the read trace.
+
 #### Transfer lifetime
 
 There is only one outstanding transfer. A second read or a synchronous
