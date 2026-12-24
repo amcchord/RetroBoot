@@ -1082,6 +1082,7 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             card.word(target + 8 * pitch + 32, 0xff332200 + n)
             if padding:
                 card.word(target + 8 * pitch + width * 4, 0xffbadbad)
+                card.word(target + (height - 2) * pitch + width * 4, 0xffc0ffee)
                 card.word(target + 9 * pitch, 0xff554400 + n)
                 card.word(target + (height - 1) * pitch + width * 4 - 4, 0xff776600 + n)
             card.reg(0x224, target - card.BAR0)
@@ -1127,7 +1128,8 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             step = height // 32 * 4
             seam = []
             sample_rows = [1]
-            for boundary in sorted({split, *(step * i for i in range(1, 8))}):
+            cuts = {split, split // 2, split + (height - split) // 2, height // 2}
+            for boundary in sorted(cuts | {step * i for i in range(1, 8)}):
                 mid = y + 2047.625 * boundary / height
                 seam.extend([(1024., mid - 8, .5, .5), (2048., mid - 8, .5, .5),
                              (2048., mid + 8, .5, .5)])
@@ -1180,6 +1182,7 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 assert card.rword(right + (row - 1) * pitch) == colors[2]
             if padding:
                 assert card.rword(card.BAR0 + front + 8 * pitch + 4 * width) == guard
+                assert card.rword(card.BAR0 + front + (height - 2) * pitch + 4 * width) == 0xffc0ffee
             # Queue the second read while storing the first one. All the
             # slots are busy. Only VRAM can change until we release one.
             card.exec_ib(copy(0) + copy(1) + copy(3))
@@ -1318,6 +1321,15 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
             if direct and sys.exc_info()[0] is None:
                 jobs = [dict(re.findall(r"(\w+)=(\d+)", line))
                         for line in trace.splitlines() if line.startswith("RBRADEON read ")]
+                worker = [int(j['worker_rows']) for j in jobs]
+                if os.environ.get('RB_RADEON_SPLIT_STORE') == '1':
+                    assert max(worker) >= height // 2, worker
+                    assert all(n <= height // 2 + 4 for n in worker), worker
+                    if expect_compute in ('display', 'private'):
+                        assert worker[1:3] == [height // 2] * 2, worker
+                        assert worker[-1] == height // 2, worker
+                else:
+                    assert not any(worker), worker
                 if expect_compute in ('display', 'private'):
                     assert len(jobs) == 22, jobs
                     shared = [int(job['shared']) for job in jobs]

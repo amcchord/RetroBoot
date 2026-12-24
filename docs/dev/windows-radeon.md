@@ -1545,6 +1545,25 @@ stale releases during twelve redraws, resizes with a retained
 snapshot and draws three more frames at the original size. The
 checks require the requested path on the read trace.
 
+#### Splitting large VRAM copies
+
+On an SSE2 host set `RB_RADEON_SPLIT_STORE=1` to let a second CPU
+copy the lower half of each available range of at least 4 MiB.
+The caller holds the QEMU global lock. The worker receives only
+the completed rows, their pitches and the destination pointers.
+Both finish their streaming stores before a new read, a display
+notification or reuse of the source. Each range preserves the
+guest padding. For a private read, both threads also write the
+corresponding rows in the reserved display slot. A shared GPU
+read needs only the VRAM copy.
+
+Use the two direct 4K checks above. The trace records the number
+of rows copied by the worker in `worker_rows`. Run once with the
+option unset and once with it enabled. Check the rows on both
+sides of the split, the padding and the old slots held by the
+presenter. Measure the whole match and return to play on the
+physical display before changing the default.
+
 #### Transfer lifetime
 
 There is only one outstanding transfer. A second read or a synchronous
