@@ -525,6 +525,51 @@ class RadeonTest(unittest.TestCase):
         self.assertNotIn(b"cg_forceModel 1", both[shortcut])
         self.assertNotIn(b"r_mode", both[shortcut])
 
+    def test_panel_and_fixed_local_play(self):
+        profile = dict(display_9138=True, expand_modes=False, scaled_modes=False, combined_modes=True)
+        panels = ["2944x1856", "1440x2560", "3440x1440"]
+        # Reserve both a non-panel game size and every available display scale.
+        modes, pairs, size = stage.display_plan("98", profile, (), panels, "1472x960", None, True)
+        self.assertEqual(size, (1472, 960))
+        self.assertTrue({size, (1472, 928), (1440, 2560), (1720, 720)} <= set(modes))
+        self.assertEqual(len(set(modes + prepare.STANDARD)), 104)
+        self.assertEqual(stage.display_plan("98", profile, (), panels[::-1], "1472x960", None, True),
+                         (modes, pairs, size))
+        reg = prepare.registry("0001", "98", pairs, **profile)
+        for pair in pairs:
+            old, new = (v.replace("x", ",") for v in pair.split("="))
+            self.assertNotIn(fr"\MODES\32\{old}]".encode(), reg)
+            self.assertIn(fr"\MODES\32\{new}]".encode(), reg)
+        win95 = dict(profile, display_9138=False)
+        self.assertIn((1472, 928), stage.display_plan("95", win95, (), panels, None, None, False)[0])
+        for w, h in prepare.STANDARD + prepare.MODES + prepare.SCALED_MODES + prepare.EXTRA_GRIDS:
+            mode = f"{w}x{h}"
+            _, _, direct = stage.display_plan("98", profile, (), (), mode, None, True)
+            files = stage.quake3_files(b"pak0.pk3\n", local_play=True, size=direct)
+            link = files[stage.GAMES + "/Quake III Local Play (Radeon).lnk"]
+            self.assertIn(f"+set r_customwidth {w} +set r_customheight {h} ".encode(), link)
+            self.assertIn(b"+set r_fullscreen 1 ", link)
+            self.assertIn(b"+set r_mode -1 " + stage.LOCAL_ARGS.encode(), link)
+            self.assertNotIn(stage.DEMO + "rb3wide.cfg", files)
+            self.assertNotIn(b"vid_restart", b"".join(files.values()))
+
+    def test_bad_panel_or_local_size(self):
+        profile = dict(display_9138=True, expand_modes=False, scaled_modes=False, combined_modes=True)
+        for size in ("1472x928", "1080x1921", "1366x768", "1920x1080 +quit", "2560x1920",
+                     "1600x2560", "2560x1600", "3840x2160", "320x240"):
+            with self.assertRaises(ValueError):
+                stage.display_plan("98", profile, (), (), size, None, False)
+        with self.assertRaisesRegex(ValueError, "absent"):
+            stage.display_plan("98", profile, ["720x720=1472x928"], (), "720x720", None, True)
+        with self.assertRaisesRegex(ValueError, "Choose"):
+            stage.display_plan("98", profile, (), (), "640x480", "2560x1600", True)
+        with self.assertRaisesRegex(ValueError, "omit"):
+            stage.display_plan("98", profile, ["720x720=1472x928"], ["1600x900"], None, None, False)
+        with self.assertRaisesRegex(ValueError, "requires --local-play"):
+            here = Path(__file__)
+            stage.stage(here, "", "", here, "98", "0001", here.with_suffix(".img"),
+                        quake3=True, local_size="1600x900")
+
     def test_wide_local_play(self):
         listing = b"pak0.pk3\n"
         wide = (2560, 1600)

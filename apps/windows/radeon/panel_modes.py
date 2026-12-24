@@ -10,9 +10,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "hostd"))
 from retroboot.display import PIXEL_SCALES, guest_geometry
 
 
-def substitutions(panels, *, combined_modes=False):
+def substitutions(panels, *, combined_modes=False, reserve=()):
     """Preserve the original 57 sizes and every requested panel's pixel grids."""
-    required = set()
+    # Keep an explicitly requested game size even when its monitor is
+    # absent or when the user plays at a different aspect ratio.
+    required = set(reserve)
     for panel in panels:
         if not re.fullmatch(r"[1-9][0-9]{2,4}x[1-9][0-9]{2,4}", panel):
             raise ValueError("Expected a panel size such as 3200x2000")

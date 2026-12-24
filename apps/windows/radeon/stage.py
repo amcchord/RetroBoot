@@ -6,14 +6,15 @@ Keep the input and any published images intact.
 import argparse
 import hashlib
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
 
-from prepare import (COMBINED_SLOTS, PROFILES, SCALED_SLOTS, add_modes, driver_modes,
-                     mode_option, registry)
+from prepare import (COMBINED_SLOTS, PROFILES, SCALED_SLOTS, STANDARD, add_modes,
+                     driver_modes, mode_option, registry, timing)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from win98.dma.stage import AUTOEXEC_SHA, PRE_REG
@@ -111,14 +112,26 @@ def local_play_files(listing, wide=None):
     return demo_configs(listing, scripts)
 
 
+def local_args(size=None):
+    """Set a fixed fullscreen mode before the first OpenGL context."""
+    if size is None:
+        return LOCAL_ARGS
+    width, height = size
+    timing(width, height, PROFILES["98"][1])
+    return (f"+set r_fullscreen 1 +set r_customwidth {width} +set r_customheight {height} "
+            f"+set r_customaspect 1 +set r_mode -1 {LOCAL_ARGS}")
+
+
 def quake3_files(listing, *, single_model=False, bot_match=False, local_play=False,
-                 wide=None):
+                 wide=None, size=None):
+    if size is not None and (not local_play or wide is not None):
+        raise ValueError("Choose one fixed size for Local Play")
     files = {GAMES + "/Quake III Arena Demo (Radeon).lnk":
              link(GAME, GAMES, arguments=quake3_args(single_model))}
     if local_play:
         files.update(local_play_files(listing, wide))
         files[GAMES + "/Quake III Local Play (Radeon).lnk"] = link(
-            GAME, GAMES, arguments=WIDE_ARGS if wide is not None else LOCAL_ARGS)
+            GAME, GAMES, arguments=WIDE_ARGS if wide is not None else local_args(size))
     if bot_match:
         files.update(bot_match_files(listing))
         files[GAMES + "/Quake III Bot Match (Radeon).lnk"] = link(
@@ -316,10 +329,42 @@ def _pixel_format_limit(data, offset=0xDBB4B):
     return bytes(updated)
 
 
+def display_plan(windows, profile, replace_mode, panel, local_size, local_wide, wide_opengl):
+    """Use the same final set of desktop sizes for the driver and shortcut."""
+    size = None
+    if local_size is not None:
+        if local_wide is not None:
+            raise ValueError("Choose --local-size or --local-wide")
+        if windows != "98":
+            raise ValueError("--local-size requires Windows 98")
+        if not any(profile[k] for k in ("expand_modes", "scaled_modes", "combined_modes")):
+            raise ValueError("--local-size requires an expanded 9138 profile")
+        if not re.fullmatch(r"[1-9][0-9]{2,3}x[1-9][0-9]{2,3}", local_size):
+            raise ValueError("Expected a size such as 1920x1080")
+        size = tuple(map(int, local_size.split("x")))
+        timing(*size, PROFILES[windows][1])
+        if max(size) > 2048 and not wide_opengl:
+            raise ValueError("Direct startup above 2048 on either axis requires --wide-opengl")
+    if panel:
+        if replace_mode or not (profile["scaled_modes"] or profile["combined_modes"]):
+            raise ValueError("Use --panel with --scaled-modes or --combined-modes and omit --replace-mode")
+        from panel_modes import substitutions
+        reserve = [size] if size else []
+        if local_wide:
+            reserve.extend((w, h) for w, h in driver_modes(windows, (), **profile)
+                           if f"{w}x{h}" == local_wide)
+        replace_mode = substitutions(panel, combined_modes=profile["combined_modes"], reserve=reserve)
+    modes = driver_modes(windows, replace_mode, **profile)
+    if size and size not in STANDARD and size not in modes:
+        raise ValueError("Local Play size is absent from this image. Use --panel or --replace-mode")
+    return modes, replace_mode, size
+
+
 def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
           dma=False, quake3=False, single_model=False, replace_mode=(), bot_match=False,
           display_9138=None, display_sha256=None, expand_modes=False, local_play=False,
-          scaled_modes=False, local_wide=None, wide_opengl=False, combined_modes=False):
+          scaled_modes=False, local_wide=None, wide_opengl=False, combined_modes=False,
+          panel=(), local_size=None):
     if source.is_symlink() or not source.is_file() or output.exists() or output.is_symlink():
         raise ValueError("Use a regular input and a new output disk")
     if single_model and not quake3:
@@ -328,15 +373,21 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
         raise ValueError("--bot-match requires --quake3")
     if local_play and not quake3:
         raise ValueError("--local-play requires --quake3")
+    if local_size is not None and not local_play:
+        raise ValueError("--local-size requires --local-play")
     if local_wide is not None and not local_play:
         raise ValueError("--local-wide requires --local-play")
     display = display_files(windows, display_9138, display_sha256)
     grids = dict(scaled_modes=scaled_modes, combined_modes=combined_modes)
     expanded = expand_modes or scaled_modes or combined_modes
     profile = dict(display_9138=bool(display), expand_modes=expand_modes, **grids)
-    modes = driver_modes(windows, replace_mode, **profile)
+    modes, replace_mode, size = display_plan(windows, profile, replace_mode, panel,
+                                             local_size, local_wide, wide_opengl)
+    if panel:
+        for pair in replace_mode:
+            print(f"Replacing desktop timing {pair}", file=sys.stderr)
     if wide_opengl and not (expanded and (windows == "95" or display)
-                            and any(w > 2048 for w, h in modes)):
+                            and any(max(w, h) > 2048 for w, h in modes)):
         raise ValueError("--wide-opengl requires an expanded 9031 or 9138 profile with wide modes")
     wide = None
     if local_wide is not None:
@@ -380,7 +431,8 @@ def stage(source, disk_sha256, driver_sha256, helper, windows, adapter, output,
             fat("mdir", "::" + GAME)
             listing = fat("mdir", "-b", "::" + DEMO) if bot_match or local_play else b""
             files.update(quake3_files(listing, single_model=single_model,
-                                      bot_match=bot_match, local_play=local_play, wide=wide))
+                                      bot_match=bot_match, local_play=local_play, wide=wide,
+                                      size=size))
         for name, data in files.items():
             replace = name in display or name in (DRIVER, HELPER, "/AUTOEXEC.BAT")
             fat("mcopy", "-o" if replace else "-Ds", "-", "::" + name, data=data)
@@ -414,6 +466,10 @@ if __name__ == "__main__":
                         help="Use the same player model to reduce pauses when opponents join")
     parser.add_argument("--local-play", action="store_true",
                         help="Add a local Quake III menu shortcut that preloads players on each map")
+    parser.add_argument("--panel", action="append", default=[], metavar="WIDTHxHEIGHT",
+                        help="Reserve desktop sizes for this panel and all its pixel scales. Repeat as needed.")
+    parser.add_argument("--local-size", metavar="WIDTHxHEIGHT",
+                        help="Start Local Play directly at an installed fullscreen desktop size")
     parser.add_argument("--local-wide", metavar="WIDTHxHEIGHT",
                         help="Start Local Play at 1024x768 and switch to a mode wider than 2048")
     parser.add_argument("--bot-match", action="store_true",

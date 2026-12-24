@@ -733,6 +733,14 @@ Use `--custom-size 2560x1600` on both Local Play test commands. Add
 initialization before the first map and reject the video restart script.
 Check the game and server logs. The menu alone can produce high frame counts.
 
+For a fixed size at startup, add `--local-size WIDTHxHEIGHT` to a
+Windows 98 SE Local Play build with an expanded 9138 profile. Use
+`--wide-opengl` above 2048 on either axis. Check the shortcut against
+the final set of installed desktop timings after any substitutions.
+Test direct startup from the Start menu with a fresh game configuration.
+The launch should select the requested size without a video restart.
+For a different panel, see the [builder options](../../apps/windows/radeon/README.md).
+
 For a fixed-size shortcut with the original OpenGL library, use
 `--quake3 --local-play --local-wide 2560x1600`. This starts at mode 6
 even when the saved setting is −1. It runs the local setup, yields

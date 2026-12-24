@@ -172,6 +172,8 @@ The experimental extended-mode image also needs the matching RetroBoot emulator 
 
 The experimental [combined Windows image](../../apps/windows/radeon/README.md) includes 104 desktop sizes. For example, choose **2×** on a 3440 × 1440 display for a 1720 × 720 desktop. On a 1440 × 2560 or 1600 × 2560 portrait display, choose **1×** for the full desktop. OpenGL above 2048 pixels on either axis also needs the extended OpenGL driver and matching emulator. Individual games can offer fewer sizes.
 
+A Windows image prepared for specific monitors can have a different set of supplemental sizes. For example, a 2944 × 1856 display at **2×** needs a 1472 × 928 desktop. Check **Display Properties** in Windows for the sizes installed on your disk.
+
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
 On prepared Windows 98 SE Base v4, Deluxe v9 and Mega Deluxe v5 Radeon test images, the matching emulator retains delayed timer interrupts when hardware virtualization is active. This helps the game clock keep up during rendering. **Compatibility** mode keeps its usual timer behavior.
