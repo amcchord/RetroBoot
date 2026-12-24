@@ -219,6 +219,8 @@ class Supervisor:
         self.qmp: QMPClient | None = None
         self.intent: str | None = None
         self.attempts = 0
+        self._win98_kvm_session: str | None = None
+        self._win98_retry: tuple[str, str] | None = None
         self.relaunching = False
         self.failure: dict | None = None
         self.boot_hold = False
@@ -1385,6 +1387,7 @@ class Supervisor:
         spec = launch_spec(machine, argv, self.paths, session, settings,
                            self.cfg.run_as_user, self.cfg.display_backend, ndrv=ndrv, lab_qmp=lab_qmp,
                            loader=loader)
+        compatibility_retry = self._win98_retry_spec(reason, spec)
         if quadra:
             spec["state_package"] = state_package
         if self.cfg.display_backend == "retroboot":
@@ -1434,6 +1437,10 @@ class Supervisor:
         self.content_deadline = content_deadline(
             before.get("content_s"), self.cfg.guest_content_timeout, self.cfg.guest_content_factor,
             self.cfg.guest_content_floor, win311_boot=win311_size is not None)
+        if compatibility_retry:
+            # The Windows startup menu after an interrupted boot can outlast
+            # the deadline learned from a clean launch.
+            self.content_deadline = max(90.0, self.content_deadline)
         machine.set_state(clean=False, dirty_since=wall(), running_session=session, **trial)
         self.machine = machine
         self.session = session
@@ -1740,6 +1747,8 @@ class Supervisor:
                        deadline_s=self.content_deadline)
         self.app.startup.on_failed()
         self.intent = "retry" if self.attempts < 2 else "failed"
+        if self.intent == "retry" and session == self._win98_kvm_session:
+            self._win98_retry = (session, self.machine.id)
         self.failure = {"evidence": eid, "message": f"{self._guest_noun()} did not display video in time."}
         if self.handle:
             await self.handle.stop()
@@ -1756,6 +1765,16 @@ class Supervisor:
             return
         await self._on_exit(exit_info)
 
+    def _win98_retry_spec(self, reason: str, spec: dict) -> bool:
+        """Use the existing second attempt for TCG. Never change saved settings."""
+        target, self._win98_retry = self._win98_retry, None
+        if (reason != "retry" or spec.get("guest_os") != "win98" or
+                target != (self.session, spec.get("machine"))):
+            return False
+        spec["winpc_accel"] = "tcg"
+        self.log.event("win98_compatibility_retry", previous=self.session, session=spec["session"])
+        return True
+
     async def _win98_boot_timer(self, session: str, q: QMPClient) -> None:
         if getattr(self.machine, "guest_os", None) != "win98" or self.state != STARTING:
             return
@@ -1764,8 +1783,10 @@ class Supervisor:
         except (QMPError, OSError, ValueError, asyncio.TimeoutError):
             return
         if (not isinstance(status, dict) or status.get("enabled") is not True or
-                session != self.session or self.state != STARTING or self.content_seen or
-                self.content_deadline >= WIN98_KVM_TIMEOUT):
+                session != self.session or self.state != STARTING or self.content_seen):
+            return
+        self._win98_kvm_session = session
+        if self.content_deadline >= WIN98_KVM_TIMEOUT:
             return
         self.content_deadline = WIN98_KVM_TIMEOUT
         self._arm_content_timer()
