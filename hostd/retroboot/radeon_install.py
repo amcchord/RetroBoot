@@ -45,12 +45,12 @@ PROFILES = {
 }
 STOCK = modes.MODES + modes.SCALED_MODES + modes.EXTRA_GRIDS
 DAL = tuple(size for size in STOCK if size not in modes.NATIVE_LIMITED)
-# Windows 95 has five replaceable refresh timings above 75 Hz. The last
-# registry block has six free positions. Keep the same limit on both OSes.
-SPARE = 5
+# Preserve every timing through 75 Hz. Windows 95 has five replaceable
+# higher rates and Windows 98 SE has nine. Value 9 holds six more pairs.
+SPARE = {"95": 5, "98": 6}
 
 
-def panel_timings(width, height):
+def panel_timings(width, height, windows="95"):
     """Prioritize every scale on the actual output, then its rotation."""
     if any(type(x) is not int or not 1 <= x <= 65535 for x in (width, height)):
         return ()
@@ -67,7 +67,17 @@ def panel_timings(width, height):
                 target = guest_geometry({"mode": panel}, "auto", scale, "winpc")
             if target not in STOCK and target not in modes.STANDARD and target not in extra:
                 extra.append(target)
-    return tuple(extra[:SPARE])
+    limit = SPARE[windows]
+    if len(extra) > limit and modes.panel_size(width, height):
+        # Exact scales can supersede rounded sizes from Automatic and
+        # from fallback scales. Keep every size either orientation uses.
+        initial = tuple(extra[:limit])
+        used = {
+            guest_geometry({"mode": output}, "auto", scale, "winpc", panel_modes=initial)
+            for output in ((width, height), (height, width)) for scale in ("auto", *PIXEL_SCALES)
+        }
+        extra = [size for size in initial if size in used] + extra[limit:]
+    return tuple(extra[:limit])
 
 
 def _capacity(data, windows, slots):
@@ -106,7 +116,7 @@ def prepare_files(windows, driver, autoexec, extra):
     if (hashlib.sha256(driver).hexdigest() != driver_sha
             or hashlib.sha256(autoexec).hexdigest() != startup_sha):
         raise ValueError("Unexpected factory Windows display files")
-    if (not 0 < len(extra) <= SPARE or len(set(extra)) != len(extra)
+    if (not 0 < len(extra) <= SPARE[windows] or len(set(extra)) != len(extra)
             or set(extra).intersection(STOCK + modes.STANDARD)):
         raise ValueError("Expected distinct additional panel sizes")
     count, flags = modes.PROFILES[windows]
@@ -222,13 +232,13 @@ def panel_defaults(app, source):
     mode = display.get("mode") if isinstance(display, dict) else None
     if not isinstance(mode, (tuple, list)) or len(mode) < 2:
         return None
-    extra = panel_timings(*mode[:2])
+    windows = template.split("-")[1]
+    extra = panel_timings(*mode[:2], windows)
     if not extra:
         return None
     user = getattr(getattr(app, "cfg", None), "run_as_user", "rbguest")
 
     def prepare(path):
-        windows = template.split("-")[1]
         _install(path, user, windows, extra)
         return modes.PreparedPanel(extra, modes.large_gl_mode(extra))
 

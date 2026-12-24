@@ -63,7 +63,7 @@ int rb_effective_scale(int w, int h, int requested);
 enum rb_scale_profile { RB_SCALE_CLASSIC, RB_SCALE_WIN9X, RB_SCALE_WIN311 };
 int rb_guest_scale(int w, int h, int requested, enum rb_scale_profile profile);
 /* Exact extra Windows desktop timings on the prepared disk. */
-#define RB_RADEON_MODE_COUNT 5
+#define RB_RADEON_MODE_COUNT 6
 struct rb_radeon_modes {
     int sizes[RB_RADEON_MODE_COUNT][2];
 };

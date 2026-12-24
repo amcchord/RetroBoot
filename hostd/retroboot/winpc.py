@@ -154,14 +154,17 @@ def panel_modes(machine: "Machine | None") -> tuple[tuple[int, int], ...]:
     from .radeon_modes import panel_size
 
     source = meta.get("source")
-    prefix = f"win-{profile_of(machine)[3:]}-"
+    windows = profile_of(machine)[3:]
+    prefix = f"win-{windows}-"
     if (not isinstance(source, dict) or source.get("type") not in ("catalog", "usb")
-            or len(rows) > SPARE or not any(name.startswith(prefix) and source.get("archive_sha256") == digest
-                                           for name, digest in ARCHIVES.items())):
+            or len(rows) > SPARE[windows]
+            or not any(name.startswith(prefix) and source.get("archive_sha256") == digest
+                       for name, digest in ARCHIVES.items())):
         return ()
     if any(not isinstance(row, list) or len(row) != 2 or not panel_size(*row) for row in rows):
         return ()
-    return tuple((w, h) for w, h in rows)
+    sizes = tuple((w, h) for w, h in rows)
+    return sizes if len(set(sizes)) == len(sizes) else ()
 
 
 def boot_311(machine: "Machine", display: dict | None, settings: dict) -> tuple[int, int]:
