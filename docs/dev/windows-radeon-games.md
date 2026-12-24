@@ -295,6 +295,13 @@ of 11,664,000 bytes at that size carries only the regular desktop and
 does not enable the parallel frame scaler. Both mappings advertise a
 stride of 8640 bytes. Check the size as well as the stride.
 
+The presenter can retain a 4K game frame in either orientation. Each
+page including its guest pitch is limited to 32 MiB for this path.
+At 3840 × 2160 or 2160 × 3840 the base image and three slots share a
+132,710,400-byte mapping. Check that the trace shows frame messages
+and valid guest samples. A 4K game on a 1080p monitor still requires
+scaling. Count its completed changes at the actual output size.
+
 On x86 with SSE2 the emulator uses streaming stores for padded frames
 of at least 1 MiB when the destination and visible rows align to 64
 bytes. A store fence completes the copy before the slot is published.

@@ -1357,11 +1357,26 @@ When the target is absent or too small the worker clears unread rows.
 
 For a flip the target itself remains available for the next draw.
 The renderer reads the entire 32-bit pitch, including any columns
-outside the display. Pages up to 16 MiB qualify when the address,
+outside the display. Pages up to 32 MiB qualify when the address,
 height and pitch match the scanout and no byte swap is needed.
 The device keeps the completed frame to check for CPU edits before
 reusing the GL target. It releases the mapping before reading that
 page again. A direct copy can still use a shorter, visible row.
+
+The same 32 MiB limit applies when retaining the previous front
+buffer for a direct copy. The 3840 × 2160 page uses 33,177,600 bytes.
+At 2160 × 3840 Windows allocates 2176 pixels per row, or 33,423,360
+bytes. Only visible pixels go into the shared frame. The emulator
+still checks guest edits before reusing a merge reference and preserves
+all 16 padding pixels per row.
+
+Use `--group slots` to exercise display changes and delayed releases
+in both orientations. Use `--kvm-flips` with
+`--expect-wide-readback persistent` and again with
+`MESA_EXTENSION_OVERRIDE=-GL_EXT_buffer_storage` and
+`--expect-wide-readback fallback` on Mesa. The full-size cases map
+128 MiB of emulated VRAM and use the driver's bottom-aligned viewport
+to check a visible pixel near the top of the image.
 
 There is only one outstanding transfer. A second read or a synchronous
 command drains it. If both slots are held or setup fails, the ordinary

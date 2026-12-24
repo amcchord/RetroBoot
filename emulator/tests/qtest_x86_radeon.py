@@ -1038,7 +1038,8 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
         pitch = (width + padding) * 4
         assert pitch % 32 == 0
         front = 0x400000
-        vram_mb = 64 if front + 2 * pitch * height > (32 << 20) else 32
+        needed = front + 2 * pitch * height
+        vram_mb = next(mb for mb in (32, 64, 128) if needed <= mb << 20)
         card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint,
                         vram_mb=vram_mb)
         offset = (8 * width + 8) * 4
@@ -1487,14 +1488,14 @@ def check_wide_pages(qemu, support, width):
 
 
 def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_rows=64,
-                      expect_readback=None):
+                      expect_readback=None, full_height=None):
     """Win9x can submit a 2048-column viewport for a wider front buffer."""
     with TemporaryDirectory() as path:
         front = 0x400000
         pitch = (width + 63) & ~63
         # Exercise the large pixel buffer with software GL as well as KVM.
         large = kvm or (width, unused_rows) in ((2560, 7), (2160, 2))
-        allocated = 512 if large else small_rows
+        allocated = full_height or (512 if large else small_rows)
         assert allocated % 8 == 0
         assert 0 <= unused_rows < 8
         height = allocated - unused_rows
@@ -1507,9 +1508,14 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
         edit = 0xff3399ee
         extra = ('-bios', store_program(Path(path), right, edit)) if kvm else ()
         card = PCRadeon(qemu, support, Path(path), 'rv100',
-                        accel='kvm' if kvm else 'tcg', extra=extra)
+                        accel='kvm' if kvm else 'tcg', extra=extra,
+                        vram_mb=128 if full_height else 32)
         try:
             card.init_card()
+            if full_height:
+                # The compact 4K back buffer starts above the default
+                # 32 MiB memory controller window.
+                card.reg(0x0148, 0x07ff0000)
             if width % 8:
                 # The panel timing encodes the last 1..7 columns in blanking.
                 base = width & ~7
@@ -1525,12 +1531,16 @@ def check_wide_target(qemu, support, width, *, kvm=False, unused_rows=0, small_r
             card.reg(0x224, front)
             card.reg(0x54, 0)
             card.reg(0x1c48, (1 << 16) | 2048)
-            card.reg(0x1c44, (height - 1) << 16)
+            card.reg(0x1c44, ((height - 1) & 2047) << 16)
             color = 0xff339922
             card.set_tex_argb(0, color)
             # Cover the right half of the first row. The same commands to
             # an unrelated offscreen surface must retain the original clip.
-            tri = [(1024., 0., .5, .5), (2048., 0., .5, .5), (2048., 64., .5, .5)]
+            # Tall Windows viewports measure Y from the bottom of the
+            # page with a maximum span of 2047.625. Submit the top edge
+            # in driver coordinates so the triangle hits the first row.
+            y = height - 2047.625 if height > 2048 else 0.
+            tri = [(1024., y, .5, .5), (2048., y, .5, .5), (2048., y + 64., .5, .5)]
             for addr, expected in ((back + 0x200000, 0), (back, color)):
                 # A surface descriptor exposes linear rows through BAR0.
                 card.reg(0xb04, addr)
@@ -1929,6 +1939,8 @@ if __name__ == '__main__':
         # half line is still visible and must use the general row copy.
         check_frame_slots(args.qemu, args.support, width=1440, height=2560, padding=32)
         check_frame_slots(args.qemu, args.support, width=1368, height=768, padding=40)
+        check_frame_slots(args.qemu, args.support, width=3840, height=2160)
+        check_frame_slots(args.qemu, args.support, width=2160, height=3840, padding=16)
     if not args.group or 'wide' in args.group:
         check_tall_depth(args.qemu, args.support, compact=True)
         for width in (2160, 2256, 2560, 3440, 3840):
@@ -1952,6 +1964,11 @@ if __name__ == '__main__':
             check_pc_flips(args.qemu, args.support, width, height,
                            expect_readback=args.expect_flip_readback)
     if args.kvm_flips:
+        # Both cross the old 16 MiB cutoff. The portrait case also
+        # checks the merge reference and the last 16 padding pixels.
+        for width, height in ((3840, 2160), (2160, 3840)):
+            check_wide_target(args.qemu, args.support, width, kvm=True,
+                              full_height=height, expect_readback=args.expect_wide_readback)
         for width, unused in ((2560, 0), (2560, 2), (2160, 2), (2160, 0)):
             check_wide_target(args.qemu, args.support, width, kvm=True, unused_rows=unused,
                               expect_readback=args.expect_wide_readback)
