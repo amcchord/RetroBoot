@@ -616,13 +616,14 @@ struct tap_plan {
     struct tap_group groups[];
 };
 
-/* At up to 2:1 reduction, four consecutive pairs of horizontal taps
- * fit into eight source pixels. Prepare a shuffle once for all rows. */
+/* Four pairs of horizontal taps fit in eight source pixels up to
+ * 2:1, or sixteen up to 4:1. Prepare one shuffle for all rows. */
 static struct tap_plan *prepare_taps(const rb_layout *l, rb_rect r)
 {
-    if (l->src_w <= l->dst.w || l->src_w > 2L * l->dst.w ||
+    if (l->src_w <= l->dst.w || l->src_w > 4L * l->dst.w ||
         r.w < 8 || r.h < 32 || l->k != 1)
         return NULL;
+    int window = l->src_w > 2L * l->dst.w ? 16 : 8;
     int n = r.w / 8;
     struct tap_plan *plan = malloc(sizeof(*plan) + sizeof(plan->groups[0]) * n);
     if (!plan)
@@ -646,9 +647,9 @@ static struct tap_plan *prepare_taps(const rb_layout *l, rb_rect r)
             struct tap_quad *q = &g->quad[j];
             int x = r.x - l->dst.x + 8 * i + 4 * j;
             q->base = l->x0[x];
-            if (q->base > l->src_w - 8)
-                q->base = l->src_w - 8;
-            if (l->x1[x + 3] - q->base >= 8) {
+            if (q->base > l->src_w - window)
+                q->base = l->src_w - window;
+            if (l->x1[x + 3] - q->base >= window) {
                 free(plan);
                 return NULL;
             }
@@ -670,11 +671,18 @@ static struct tap_plan *prepare_taps(const rb_layout *l, rb_rect r)
     return plan;
 }
 
-RB_SCALE_AVX2 static inline __m256i quad_pixels(const struct tap_quad *q, const uint32_t *row)
+RB_SCALE_AVX2 static inline __m256i quad_pixels(const struct tap_quad *q, const uint32_t *row, bool wide)
 {
     __m256i src = _mm256_loadu_si256((const __m256i *)(row + q->base));
     __m256i lanes = _mm256_cvtepu8_epi32(_mm_loadl_epi64((const __m128i *)q->lanes));
     __m256i pairs = _mm256_permutevar8x32_epi32(src, lanes);
+    if (wide) {
+        /* Permute uses the low three bits of each index. Bit three
+         * selects the other half, including for a pair spanning both. */
+        __m256i next = _mm256_loadu_si256((const __m256i *)(row + q->base + 8));
+        __m256i high = _mm256_permutevar8x32_epi32(next, lanes);
+        pairs = _mm256_blendv_epi8(pairs, high, _mm256_cmpgt_epi32(lanes, _mm256_set1_epi32(7)));
+    }
     const __m256i interleave = _mm256_setr_epi8(
         0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15,
         0, 4, 1, 5, 2, 6, 3, 7, 8, 12, 9, 13, 10, 14, 11, 15);
@@ -687,10 +695,10 @@ RB_SCALE_AVX2 static inline __m256i quad_pixels(const struct tap_quad *q, const 
 }
 
 RB_SCALE_AVX2 static inline void reduce_eight(uint32_t *out, const uint32_t *row,
-                                             const struct tap_group *g)
+                                             const struct tap_group *g, bool wide)
 {
-    __m256i lo = quad_pixels(g->quad, row);
-    __m256i hi = quad_pixels(g->quad + 1, row);
+    __m256i lo = quad_pixels(g->quad, row, wide);
+    __m256i hi = quad_pixels(g->quad + 1, row, wide);
     __m256i px = _mm256_permute4x64_epi64(_mm256_packus_epi16(lo, hi), 0xd8);
     px = _mm256_xor_si256(px, _mm256_set1_epi8(-128));
     px = _mm256_and_si256(px, _mm256_loadu_si256((const __m256i *)g->mask));
@@ -706,17 +714,22 @@ RB_SCALE_AVX2 static void reduce_row(const rb_layout *l, uint32_t *restrict out,
     const struct tap_group *groups = plan->groups;
     const uint32_t *p = row;
     int period = plan->period;
-    if (period == 1) {
-        for (; i + 16 <= r.w; i += 8, p += plan->step)
-            reduce_eight(out + i, p, groups);
-    } else if (period) {
-        for (; i + 8 * period + 8 <= r.w; p += plan->step) {
-            for (int j = 0; j < period; j++, i += 8)
-                reduce_eight(out + i, p, groups + j);
+    if (l->src_w > 2L * l->dst.w) {
+        for (; i + 8 <= r.w; i += 8)
+            reduce_eight(out + i, row, groups + i / 8, true);
+    } else {
+        if (period == 1) {
+            for (; i + 16 <= r.w; i += 8, p += plan->step)
+                reduce_eight(out + i, p, groups, false);
+        } else if (period) {
+            for (; i + 8 * period + 8 <= r.w; p += plan->step) {
+                for (int j = 0; j < period; j++, i += 8)
+                    reduce_eight(out + i, p, groups + j, false);
+            }
         }
+        for (; i + 8 <= r.w; i += 8)
+            reduce_eight(out + i, row, groups + i / 8, false);
     }
-    for (; i + 8 <= r.w; i += 8)
-        reduce_eight(out + i, row, groups + i / 8);
     for (; i < r.w; i++) {
         int x = r.x - l->dst.x + i;
         out[i] = lerp_px(row[l->x0[x]], row[l->x1[x]], l->xw[x]);
@@ -765,13 +778,13 @@ RB_SCALE_AVX2 static void reduce_fit(const rb_layout *l, uint32_t *dst, int ds,
         int i = 0;
         for (; i + 8 <= r.w; i += 8) {
             const struct tap_quad *q = plan->groups[i / 8].quad;
-            __m256i m0 = quad_pixels(q, mid);
-            __m256i m1 = quad_pixels(q + 1, mid);
-            store_blend(d + i, pair_blend(quad_pixels(q, top), m0, w),
-                                pair_blend(quad_pixels(q + 1, top), m1, w));
+            __m256i m0 = quad_pixels(q, mid, false);
+            __m256i m1 = quad_pixels(q + 1, mid, false);
+            store_blend(d + i, pair_blend(quad_pixels(q, top, false), m0, w),
+                                pair_blend(quad_pixels(q + 1, top, false), m1, w));
             if (pair)
-                store_blend(d + ds + i, pair_blend(m0, quad_pixels(q, bot), v),
-                                         pair_blend(m1, quad_pixels(q + 1, bot), v));
+                store_blend(d + ds + i, pair_blend(m0, quad_pixels(q, bot, false), v),
+                                         pair_blend(m1, quad_pixels(q + 1, bot, false), v));
         }
         for (; i < r.w; i++) {
             int x = r.x - l->dst.x + i;
@@ -825,7 +838,7 @@ static void render_fit(const rb_layout *l, uint32_t *dst, int dst_stride, const 
      * improve physical presentation on the X1. Keep the existing path
      * unless the benchmark explicitly requests paired rows. */
     const char *paired = plan ? getenv("RB_PRESENT_PAIRED_ROWS") : NULL;
-    if (paired && !strcmp(paired, "1")) {
+    if (paired && l->src_w <= 2L * l->dst.w && !strcmp(paired, "1")) {
         reduce_fit(l, dst, dst_stride, src, src_stride, r, plan);
         free(plan);
         free(lines);

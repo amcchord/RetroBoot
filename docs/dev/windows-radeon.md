@@ -856,8 +856,8 @@ On VM 301 each Windows version passed the full-frame texture check
 in a fresh process at 720 × 1080 and 1440 × 2560. Each returned to
 Start and shut down. Use `--fresh-process --sizes 720x1080 1440x2560`
 with the [OpenGL probe](#fullscreen-opengl-mode-changes). These
-results cover settled images. Physical Quake III performance in
-portrait orientation remains unmeasured.
+results cover settled images. See [X1 scaling](#fitting-portrait-games-to-a-landscape-panel)
+for a portrait game on a physical landscape screen.
 
 #### Fullscreen game clipping
 
@@ -992,7 +992,37 @@ At 2560 × 1600 on a 1920 × 1080 panel all 3593 flips changed during
 59.836 seconds of q3dm7. In a separate respawn trial 600 of 601 changed.
 The first flip in that trial had already been submitted before the
 movement keys went down. The comparison still counts the repeat.
-The mouse-enabled build has lab coverage only.
+
+The mouse-enabled build was also tested on a physical X1. A private
+instrumented presenter sent 16 synthetic movements through its local
+mouse callback before a match. The game reported a 42° turn in place.
+PS/2 was active for the turn and the USB tablet was active again at
+Start. This checks software routing on hardware. The test did not
+use a physical mouse.
+
+#### Fitting portrait games to a landscape panel
+
+On the X1 internal display, 1440 × 2560 becomes 608 × 1080. The
+original AVX2 filter prepared horizontal sample positions up to 2:1.
+The development filter uses a second eight-pixel window to handle
+reductions through 4:1. The two windows share a permutation, with
+bit three of each index selecting the window. Both reads stay within
+the source row. Larger reductions keep the general sampling path.
+
+Run the [scaling benchmark](../../presenter/tools/scale_bench.c)
+to measure the CPU work independently. At 1440 × 2560 the median
+time for this step on the X1 fell from 4.51 to 1.69 ms. At
+2160 × 3840 it fell from 4.72 to 2.16 ms. The 2560 × 1600 control
+took 2.76 and 2.75 ms respectively. All output hashes matched.
+
+In two X1 q3dm7 matches at 1440 × 2560 on the 1080p panel, median
+time from ready to submit fell from 7.18 to 3.71 ms. Missed refreshes
+went from 22 to 14. The matches had different spawns and deaths.
+The updated build averaged 59.815 changed display samples per second
+and reached a low of 56 in a rolling second. The separate confirmed
+death and respawn trial reached a low of 47. During the two seconds
+after the death key the presenter received only 100 guest updates.
+Keep the ordinary match and the separate respawn trial in the report.
 
 #### Earlier 97-size profile
 

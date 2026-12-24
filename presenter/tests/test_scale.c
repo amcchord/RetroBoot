@@ -844,6 +844,14 @@ int main(void)
     check_fit_pixels(1080, 90, 1536, 128); /* 64:45, period 45 */
     check_fit_pixels(1536, 96, 1539, 96);  /* 513:512, period 64 */
     check_fit_pixels(1560, 96, 1563, 96);  /* period 65, no reuse */
+    /* Two AVX2 windows per four outputs. Match the horizontal
+     * reductions of portrait games fitted to a 1080-line screen. */
+    check_fit_pixels(608, 76, 1440, 180);
+    check_fit_pixels(608, 76, 2160, 270);
+    check_fit_pixels(8, 40, 17, 85);      /* smallest wide load */
+    check_fit_pixels(65, 42, 195, 126);   /* zero weights and scalar tail */
+    check_fit_pixels(121, 44, 484, 176);  /* 4:1 limit */
+    check_fit_pixels(121, 44, 485, 176);  /* generic fallback */
     check_fit_pixels(63, 31, 105, 51);
     check_fit_pixels(63, 33, 105, 55);
     check_fit_pixels(513, 57, 515, 57);

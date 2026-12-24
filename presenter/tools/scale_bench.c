@@ -73,6 +73,8 @@ int main(void)
     measure(2160, 1350, 1920, 1080, RB_SCALING_FIT, false);
     measure(2560, 1440, 1920, 1080, RB_SCALING_FIT, false);
     measure(2560, 1600, 1920, 1080, RB_SCALING_FIT, false);
+    measure(1440, 2560, 1920, 1080, RB_SCALING_FIT, false);
+    measure(2160, 3840, 1920, 1080, RB_SCALING_FIT, false);
     measure(960, 540, 1920, 1080, RB_SCALING_INTEGER, true);
     measure(960, 540, 3840, 2160, RB_SCALING_INTEGER, true);
     return 0;
