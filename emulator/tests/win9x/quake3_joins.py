@@ -129,7 +129,18 @@ def verify(log, mode, r_mode=6):
         "Writing rb3prefs.cfg.", "execing rb3prefs.cfg"])
 
 
-def verify_local(log, server, r_mode, *, on_demand=False, single_map=None, require_direct=False):
+def verify_menu_driver(log, startup):
+    """The system GL library and MiniGL report the same Radeon renderer."""
+    loads = [line.strip() for line in log.splitlines() if line.startswith("...calling LoadLibrary(")]
+    if (len(loads) != 1 or loads[0] not in startup.splitlines() or
+            not re.fullmatch(r"\.\.\.calling LoadLibrary\( '(?:[^']*\\)?rbq3gl\.dll' \): succeeded",
+                             loads[0], re.I) or
+            "...assuming 'rbq3gl' is a standalone driver" not in startup):
+        raise ValueError("Expected one successful rbq3gl load at Local Play startup")
+
+
+def verify_local(log, server, r_mode, *, on_demand=False, single_map=None, require_direct=False,
+                 require_menu_driver=False):
     """Pair each local map with its server log. Reject carried or missing bots."""
     matches = re.split(r"^Server: ", log, flags=re.M)
     rounds = server.split("InitGame: ")[1:]
@@ -143,6 +154,8 @@ def verify_local(log, server, r_mode, *, on_demand=False, single_map=None, requi
     if log.count("execing rb3local.cfg") != 1 or "execing rb3local.cfg" not in matches[0]:
         raise ValueError("Expected a single Local Play launch")
     startup = matches[0]
+    if require_menu_driver:
+        verify_menu_driver(log, startup)
     if require_direct and ("execing rb3wide.cfg" in log or startup.count("----- R_Init -----") != 1):
         raise ValueError("Expected a single direct renderer startup at the requested size")
     if "execing rb3wide.cfg" in startup:
@@ -338,6 +351,8 @@ if __name__ == "__main__":
                         help="Check a fresh single-map Local Play run instead of map transitions")
     parser.add_argument("--require-direct", action="store_true",
                         help="Require one renderer initialization without the wide startup script")
+    parser.add_argument("--require-menu-driver", action="store_true",
+                        help="Require Local Play to load rbq3gl.dll without falling back to another driver")
     action.add_argument("--check", type=Path, nargs=2, metavar=("ON_DEMAND_LOG", "PRELOAD_LOG"))
     parser.add_argument("--on-demand", action="store_true",
                         help="Use a disposable Local Play control without model preloading")
@@ -359,6 +374,8 @@ if __name__ == "__main__":
         parser.error("--single-map requires --check-local")
     if args.require_direct and not args.check_local:
         parser.error("--require-direct requires --check-local")
+    if args.require_menu_driver and not args.check_local:
+        parser.error("--require-menu-driver requires --check-local")
     if args.on_demand and not (args.prepare_local or args.check_local):
         parser.error("--on-demand requires --prepare-local or --check-local")
     if isinstance(args.r_mode, str):
@@ -378,7 +395,8 @@ if __name__ == "__main__":
     elif args.check_local:
         console, server = (p.read_text(encoding="latin1") for p in args.check_local)
         names = verify_local(console, server, args.r_mode, on_demand=args.on_demand,
-                             single_map=args.single_map, require_direct=args.require_direct)
+                             single_map=args.single_map, require_direct=args.require_direct,
+                             require_menu_driver=args.require_menu_driver)
         print("Local roster and model checks passed for", ", ".join(names))
         if args.play_events:
             with args.play_events.open() as file:

@@ -338,6 +338,15 @@ class Quake3JoinTests(unittest.TestCase):
         self.assertEqual(verify(warm, events, "2560x1600"), ["q3dm7", "q3dm1"])
         direct = init + log.replace("10, 2048 x 1536", "-1, 2560 x 1600")
         self.assertEqual(verify(direct, events, "2560x1600", require_direct=True), ["q3dm7", "q3dm1"])
+        driver = ("...assuming 'rbq3gl' is a standalone driver\n"
+                  "...calling LoadLibrary( 'C:\\WINDOWS\\SYSTEM\\RBQ3GL.DLL' ): succeeded\n")
+        fitted = direct.replace(init, init + driver)
+        self.assertEqual(verify(fitted, events, "2560x1600", require_menu_driver=True),
+                         ["q3dm7", "q3dm1"])
+        for bad in (direct, fitted.replace("succeeded", "failed"), fitted.replace("RBQ3GL", "opengl32"),
+                    fitted + driver.replace("RBQ3GL", "opengl32"), direct + driver):
+            with self.assertRaisesRegex(ValueError, "rbq3gl"):
+                verify(bad, events, "2560x1600", require_menu_driver=True)
         for bad in (warm, init + direct, direct.replace(init, ""), direct.replace("2560", "2048", 1),
                     "execing rb3wide.cfg\n" + direct):
             with self.assertRaisesRegex(ValueError, "direct renderer|Expected MODE"):

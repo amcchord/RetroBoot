@@ -688,6 +688,10 @@ python3 emulator/tests/win9x/quake3_joins.py \
   --single-map q3dm7 --custom-size 2160x1350 --require-direct --check-minute
 ```
 
+For a new image built with `--fit-menus`, add `--require-menu-driver`.
+It checks for one successful load of `rbq3gl.dll` at startup and rejects
+a fallback to the system driver. Both can report the same Radeon renderer.
+
 The check expects ten 5.98-second cycles with 86 press and release
 events. Press F6, F7 and F8 at 2.3 seconds into cycles 2, 5 and 8.
 Release each after 80 ms. Record the guest size and both card counters
