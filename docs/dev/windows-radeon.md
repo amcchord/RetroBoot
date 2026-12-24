@@ -619,6 +619,18 @@ when the driver restores `CP_RB_BASE`. The driver can set the position
 explicitly with `CP_RB_RPTR_WR`. Resetting it on every address write
 let the GPU execute retired commands after a display change.
 
+During a DOS switch, the PC RV100 keeps the current chain-4 memory
+mapping while the sequencer still enables all planes. A bank or window
+change updates the address, offset and size together. Selecting a plane
+mask or leaving chain 4 removes the mapping. The display controller
+applies a combined cursor and mode write once. A cursor-only write
+leaves the current flip pending.
+
+Use the VGA handoff and VESA bank checks in `qtest_x86_radeon.py` to
+exercise A0000, B0000, B8000, the plane write mask and transitions
+between banks. [Windows 98 SE DOS exit](windows-radeon-games.md#windows-98-se-dos-exit)
+also needs a real guest check.
+
 For a 9138 image staged with `--expand-modes`, pass
 `--radeon-matrix --display-9138 --expand-modes` to `capture_modes.py`.
 Expect 57 different desktop sizes followed by a return to 1024 × 768.

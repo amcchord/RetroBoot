@@ -176,6 +176,8 @@ On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon
 
 On prepared Windows 98 SE Base v4, Deluxe v9 and Mega Deluxe v5 Radeon test images, the matching emulator retains delayed timer interrupts when hardware virtualization is active. This helps the game clock keep up during rendering. **Compatibility** mode keeps its usual timer behavior.
 
+If a game runs at **2160 × 1350** on a **1920 × 1080** monitor, RetroBoot can scale it to **1728 × 1080** while preserving the aspect ratio. The experimental Radeon build now supports parallel scaling at this size. The Windows resolution and game settings stay the same.
+
 If your test image calls for the PC BIOS, use these steps in Web Management.
 
 1. Open **Storage & Media** and scroll to **Mac & Hardware ROMs**.

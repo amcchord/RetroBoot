@@ -119,6 +119,29 @@ def check_vga_handoff(card, model):
     card.command('outb 0x3c5 3')
     expected = mode & ~(1 << 24) if model == 'rv100' else mode
     assert card.rreg(0x50) == expected
+    if model == 'rv100':
+        # Keep the same chain-4 window across unrelated register writes,
+        # then move it between the graphics and text apertures. A change
+        # of the plane mask must release the direct mapping.
+        def indexed(port, index, value):
+            card.command(f'outb {port:#x} {index:#x}')
+            card.command(f'outb {port + 1:#x} {value:#x}')
+
+        indexed(0x3c4, 2, 0xf)
+        indexed(0x3c4, 4, 0xe)
+        indexed(0x3ce, 5, 0x40)
+        indexed(0x3ce, 8, 0xff)
+        for base, value in ((0xa0000, 5), (0xb8000, 13), (0xb0000, 9), (0xa0000, 1)):
+            indexed(0x3ce, 6, value)
+            indexed(0x3c4, 0, 3)
+            indexed(0x3ce, 6, value)
+            card.word(base + 128, 0x22334400 | value)
+            assert card.rword(card.BAR0 + 128) == 0x22334400 | value
+        indexed(0x3c4, 2, 0)
+        card.word(0xa0080, 0x88776655)
+        assert card.rword(card.BAR0 + 128) == 0x22334401
+        indexed(0x3c4, 2, 0xf)
+        indexed(0x3ce, 6, 5)
     card.reg(0x50, mode)
     assert card.rreg(0x50) == mode
 
@@ -597,7 +620,7 @@ def check_double_scan(qemu, support):
             card.close()
 
 
-def check_frame_slots(qemu, support):
+def check_frame_slots(qemu, support, *, width=320, height=240, padding=0):
     """Delay releases and check that each submitted scanout stays immutable."""
     import mmap
     import time
@@ -608,8 +631,9 @@ def check_frame_slots(qemu, support):
         listener.listen()
         listener.settimeout(5)
         card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint)
-        width, height = 320, 240
         size = width * height * 4
+        pitch = (width + padding) * 4
+        assert pitch % 32 == 0
         front = 0x400000
         offset = (8 * width + 8) * 4
         conn = mapping = None
@@ -643,12 +667,22 @@ def check_frame_slots(qemu, support):
             raise AssertionError("missing display message")
 
         def flip(n):
-            target = front + (n % 2) * size
-            card.write(card.BAR0 + target + offset, struct.pack("<I", 0xff332200 + n))
-            card.reg(0x224, target)
+            target = card.BAR0 + front + (n % 2) * pitch * height
+            card.word(target + 8 * pitch + 32, 0xff332200 + n)
+            if padding:
+                card.word(target + 8 * pitch + width * 4, 0xffbadbad)
+                card.word(target + 9 * pitch, 0xff554400 + n)
+                card.word(target + (height - 1) * pitch + width * 4 - 4, 0xff776600 + n)
+            card.reg(0x224, target - card.BAR0)
 
         def pixel(slot):
-            return struct.unpack_from("<I", mapping, size * slot + offset)[0] & 0xffffff
+            def rgb(pos):
+                return struct.unpack_from("<I", mapping, size * slot + pos)[0] & 0xffffff
+            sample = rgb(offset)
+            if padding and sample:
+                assert rgb(9 * width * 4) == sample + 0x222200
+                assert rgb(size - 4) == sample + 0x444400
+            return sample
 
         try:
             conn, _ = listener.accept()
@@ -657,7 +691,7 @@ def check_frame_slots(qemu, support):
             card.init_card()
             card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
             card.reg(0x208, ((height - 1) << 16) | (height + 32))
-            card.reg(0x22c, width // 8)
+            card.reg(0x22c, pitch // 32)
             card.reg(0x54, 0)
             flip(0)
             offered = False
@@ -693,7 +727,7 @@ def check_frame_slots(qemu, support):
             new_seq, slot = struct.unpack("=II", wait(7))
             assert new_seq != seq and slot == oldest and pixel(slot) == 0x332205
             # A CPU write to one row must reconstruct the regular base.
-            card.write(card.BAR0 + front + size + 4, struct.pack("<I", 0xffaa5577))
+            card.word(card.BAR0 + front + pitch * height + 4, 0xffaa5577)
             wait(3)
             assert pixel(0) == 0x332205
             assert struct.unpack_from("<I", mapping, 4)[0] & 0xffffff == 0xaa5577
@@ -718,7 +752,8 @@ def check_frame_slots(qemu, support):
             wait(1)
             wait(2)
             assert len(mapping) == size and pixel(0) == 0x332207
-            print("RV100 display slots, partial update, resize and reconnect passed")
+            print("RV100 display slots, partial update, resize and reconnect passed",
+                  width, height, pitch)
         finally:
             if mapping:
                 mapping.close()
@@ -1186,6 +1221,7 @@ if __name__ == '__main__':
         check_portrait_pages(args.qemu, args.support, height)
     check_double_scan(args.qemu, args.support)
     check_frame_slots(args.qemu, args.support)
+    check_frame_slots(args.qemu, args.support, width=2160, height=1350, padding=16)
     for width in (2160, 2256, 2560):
         check_wide_pages(args.qemu, args.support, width)
     for width in (2160, 2304, 2560):

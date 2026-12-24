@@ -1,5 +1,5 @@
 diff --git a/hw/display/ati.c b/hw/display/ati.c
-index ec2beda..26e2cc8 100644
+index ec2beda..6802297 100644
 --- a/hw/display/ati.c
 +++ b/hw/display/ati.c
 @@ -62,6 +62,53 @@ static void ati_vga_set_offset(VGACommonState *vga, uint32_t offs)
@@ -218,7 +218,7 @@ index ec2beda..26e2cc8 100644
          break;
      case GEN_INT_STATUS:
          if (ati_is_radeon(s) && (data & RADEON_SW_INT_FIRE)) {
-@@ -842,6 +966,11 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -842,10 +966,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_GEN_CNTL ... CRTC_GEN_CNTL + 3:
      {
          uint32_t val = s->regs.crtc_gen_cntl;
@@ -229,19 +229,48 @@ index ec2beda..26e2cc8 100644
 +        }
          ati_reg_write_offs(&s->regs.crtc_gen_cntl,
                             addr - CRTC_GEN_CNTL, data, size);
-         if ((val & CRTC2_CUR_EN) != (s->regs.crtc_gen_cntl & CRTC2_CUR_EN)) {
-@@ -857,9 +986,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+-        if ((val & CRTC2_CUR_EN) != (s->regs.crtc_gen_cntl & CRTC2_CUR_EN)) {
++        /* A PC cursor toggle must not cancel an outstanding flip. Apply
++         * simultaneous changes to the CRTC and cursor in a single pass. */
++        if (s->dev_id != PCI_DEVICE_ID_ATI_RADEON_QY) {
++            mode_mask |= CRTC2_CUR_EN;
++        }
++        if ((val ^ s->regs.crtc_gen_cntl) & mode_mask) {
+             ati_vga_switch_mode(s);
++        }
++        if ((val ^ s->regs.crtc_gen_cntl) & CRTC2_CUR_EN) {
+             if (s->cursor_guest_mode) {
+                 s->vga.force_shadow = !!(s->regs.crtc_gen_cntl & CRTC2_CUR_EN);
+             } else {
+@@ -857,11 +993,6 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
                                (s->regs.crtc_gen_cntl & CRTC2_CUR_EN) != 0);
              }
          }
 -        if ((val & (CRTC2_EXT_DISP_EN | CRTC2_EN | CRTC_PIX_WIDTH_MASK)) !=
 -            (s->regs.crtc_gen_cntl &
 -             (CRTC2_EXT_DISP_EN | CRTC2_EN | CRTC_PIX_WIDTH_MASK))) {
-+        if ((val ^ s->regs.crtc_gen_cntl) & mode_mask) {
+-            ati_vga_switch_mode(s);
+-        }
+         break;
+     }
+     case CRTC_EXT_CNTL ... CRTC_EXT_CNTL + 3:
+@@ -875,10 +1006,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+         } else {
+             DPRINTF("Display enabled\n");
+             s->vga.ar_index |= BIT(5);
+-            ati_vga_switch_mode(s);
+         }
+-        if ((val & CRT_CRTC_DISPLAY_DIS) !=
+-            (s->regs.crtc_ext_cntl & CRT_CRTC_DISPLAY_DIS)) {
++        /* Reprogram only on a blanking transition on the PC. The VDD
++         * also writes bytes unrelated to blanking during VGA restore. */
++        if (((val ^ s->regs.crtc_ext_cntl) & CRT_CRTC_DISPLAY_DIS) ||
++            (s->dev_id != PCI_DEVICE_ID_ATI_RADEON_QY &&
++             !(s->regs.crtc_ext_cntl & CRT_CRTC_DISPLAY_DIS))) {
              ati_vga_switch_mode(s);
          }
          break;
-@@ -894,12 +1021,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -894,12 +1027,22 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
       * the enable bits are changed or output bits changed while enabled.
       */
      case GPIO_VGA_DDC ... GPIO_VGA_DDC + 3:
@@ -267,7 +296,7 @@ index ec2beda..26e2cc8 100644
              ati_reg_write_offs(&s->regs.gpio_dvi_ddc,
                                 addr - GPIO_DVI_DDC, data, size);
              if ((addr <= GPIO_DVI_DDC + 2 && addr + size > GPIO_DVI_DDC + 2) ||
-@@ -978,7 +1115,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -978,7 +1121,9 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
      case CRTC_V_SYNC_STRT_WID:
          s->regs.crtc_v_sync_strt_wid = data & 0x9f0fff;
          break;
@@ -278,7 +307,7 @@ index ec2beda..26e2cc8 100644
          s->regs.crtc_offset = data & 0x87fffff8;
          if (ati_is_radeon(s) && s->mode == EXT_MODE) {
              /* a page flip onto a 3D render target: its frame is read back
-@@ -986,7 +1125,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -986,7 +1131,12 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
               * frame has landed in VRAM (a later vblank) */
              uint64_t mc, len;
              ati_scanout_range(s, &mc, &len);
@@ -292,7 +321,7 @@ index ec2beda..26e2cc8 100644
                  s->flip_pending = true;
                  break;
              }
-@@ -994,6 +1138,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
+@@ -994,6 +1144,7 @@ static void ati_mm_write_reg(void *opaque, hwaddr addr,
          s->flip_pending = false;
          ati_vga_set_offset(&s->vga, s->regs.crtc_offset & 0x07ffffff);
          break;
@@ -300,7 +329,7 @@ index ec2beda..26e2cc8 100644
      case CRTC_OFFSET_CNTL:
          s->regs.crtc_offset_cntl = data; /* FIXME */
          break;
-@@ -1451,6 +1596,10 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1451,6 +1602,10 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
      }
      vga_init(vga, OBJECT(s), pci_address_space(dev),
               pci_address_space_io(dev), true);
@@ -311,7 +340,7 @@ index ec2beda..26e2cc8 100644
      vga->con = graphic_console_init(DEVICE(s), 0, s->vga.hw_ops, vga);
      if (s->cursor_guest_mode) {
          vga->cursor_invalidate = ati_cursor_invalidate;
-@@ -1470,6 +1619,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
+@@ -1470,6 +1625,21 @@ static void ati_vga_realize(PCIDevice *dev, Error **errp)
       */
      qemu_edid_generate(s->i2cddc.edid_blob, sizeof(s->i2cddc.edid_blob),
                         &s->i2cddc.edid_info);
@@ -333,7 +362,7 @@ index ec2beda..26e2cc8 100644
      qdev_realize(DEVICE(&s->i2cddc), BUS(i2cbus), &error_abort);
 
      /* mmio register space */
-@@ -1536,6 +1700,9 @@ static void ati_vga_reset(DeviceState *dev)
+@@ -1536,6 +1706,9 @@ static void ati_vga_reset(DeviceState *dev)
      ATIVGAState *s = ATI_VGA(dev);
 
      timer_del(&s->vblank_timer);
@@ -3448,10 +3477,58 @@ index e3a26d2..8bb2446 100644
  #define CP_ME_CNTL                              0x07d0
  #define CP_ME_RAM_ADDR                          0x07d4
 diff --git a/hw/display/vga.c b/hw/display/vga.c
-index ee7d97b..4c47991 100644
+index ee7d97b..042af59 100644
 --- a/hw/display/vga.c
 +++ b/hw/display/vga.c
-@@ -460,6 +460,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
+@@ -141,19 +141,21 @@ static inline uint8_t sr(VGACommonState *s, int idx)
+ static void vga_update_memory_access(VGACommonState *s)
+ {
+     hwaddr base, offset, size;
++    bool chain4;
+
+     if (s->legacy_address_space == NULL) {
+         return;
+     }
+
+-    if (s->has_chain4_alias) {
++    chain4 = (sr(s, VGA_SEQ_PLANE_WRITE) & VGA_SR02_ALL_PLANES) ==
++             VGA_SR02_ALL_PLANES && (sr(s, VGA_SEQ_MEMORY_MODE) & VGA_SR04_CHN_4M);
++    if (s->has_chain4_alias && !(chain4 && s->legacy_mode_set)) {
+         memory_region_del_subregion(s->legacy_address_space, &s->chain4_alias);
+         object_unparent(OBJECT(&s->chain4_alias));
+         s->has_chain4_alias = false;
+         s->plane_updated = 0xf;
+     }
+-    if ((sr(s, VGA_SEQ_PLANE_WRITE) & VGA_SR02_ALL_PLANES) ==
+-        VGA_SR02_ALL_PLANES && sr(s, VGA_SEQ_MEMORY_MODE) & VGA_SR04_CHN_4M) {
++    if (chain4) {
+         offset = 0;
+         switch ((s->gr[VGA_GFX_MISC] >> 2) & 3) {
+         case 0:
+@@ -176,6 +178,22 @@ static void vga_update_memory_access(VGACommonState *s)
+             break;
+         }
+         assert(offset + size <= s->vram_size);
++        if (s->has_chain4_alias) {
++            /*
++             * The RV100 VDD writes a sequence of VGA registers when it
++             * switches DOS tasks. Keep the live alias when chain 4 stays
++             * enabled. The setters skip unchanged values. Change banks
++             * and windows in one transaction without unmapping the old
++             * window between writes. Planar modes still remove the alias.
++             */
++            memory_region_transaction_begin();
++            memory_region_set_alias_offset(&s->chain4_alias, offset);
++            memory_region_set_size(&s->chain4_alias, size);
++            memory_region_set_address(&s->chain4_alias, base);
++            memory_region_transaction_commit();
++            s->plane_updated = 0xf;
++            return;
++        }
+         memory_region_init_alias(&s->chain4_alias, memory_region_owner(&s->vram),
+                                  "vga.chain4", &s->vram, offset, size);
+         memory_region_add_subregion_overlap(s->legacy_address_space, base,
+@@ -460,6 +478,9 @@ void vga_ioport_write(void *opaque, uint32_t addr, uint32_t val)
          s->ar_flip_flop ^= 1;
          break;
      case VGA_MIS_W:
@@ -3461,7 +3538,7 @@ index ee7d97b..4c47991 100644
          s->msr = val & ~0x10;
          s->update_retrace_info(s);
          break;
-@@ -1470,6 +1473,7 @@ void vga_dirty_log_start(VGACommonState *s)
+@@ -1470,6 +1491,7 @@ void vga_dirty_log_start(VGACommonState *s)
 
  void vga_dirty_log_stop(VGACommonState *s)
  {
@@ -3469,7 +3546,7 @@ index ee7d97b..4c47991 100644
      memory_region_set_log(&s->vram, false, DIRTY_MEMORY_VGA);
  }
 
-@@ -1643,10 +1647,29 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+@@ -1643,10 +1665,29 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
      }
 
      if (full_update) {
@@ -3499,7 +3576,7 @@ index ee7d97b..4c47991 100644
              dpy_gfx_replace_surface(s->con, surface);
          } else {
              qemu_console_resize(s->con, disp_width, height);
-@@ -1675,6 +1698,18 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
+@@ -1675,6 +1716,18 @@ static void vga_draw_graphic(VGACommonState *s, int full_update)
          snap = memory_region_snapshot_and_clear_dirty(&s->vram, region_start,
                                                        region_end - region_start,
                                                        DIRTY_MEMORY_VGA);
@@ -3518,7 +3595,7 @@ index ee7d97b..4c47991 100644
      }
 
      for(y = 0; y < height; y++) {
-@@ -1791,6 +1826,9 @@ static void vga_update_display(void *opaque)
+@@ -1791,6 +1844,9 @@ static void vga_update_display(void *opaque)
 
      qemu_flush_coalesced_mmio_buffer();
 
@@ -3603,7 +3680,7 @@ index 2bd7ead..e2824ee 100644
  {
      DisplayChangeListener *dcl;
 diff --git a/ui/retroboot.c b/ui/retroboot.c
-index 4a74df1..887673c 100644
+index 4a74df1..c109031 100644
 --- a/ui/retroboot.c
 +++ b/ui/retroboot.c
 @@ -10,7 +10,8 @@
@@ -3646,7 +3723,7 @@ index 4a74df1..887673c 100644
 
      pixman_region32_t damage;
      bool surface_pending;
-@@ -422,11 +430,22 @@ static void rbd_buffer_free(RetroBootDisplay *rbd)
+@@ -422,11 +430,24 @@ static void rbd_buffer_free(RetroBootDisplay *rbd)
      }
      rbd->mem_fd = -1;
      rbd->mem_size = 0;
@@ -3661,15 +3738,17 @@ index 4a74df1..887673c 100644
 +{
 +    return surface && (surface->flags & QEMU_RADEON_FLIP_FLAG) &&
 +           surface_format(surface) == PIXMAN_x8r8g8b8 &&
-+           surface_stride(surface) == surface_width(surface) * 4 &&
-+           (size_t)surface_stride(surface) * surface_height(surface) <=
++           surface_width(surface) > 0 && surface_height(surface) > 0 &&
++           surface_stride(surface) > 0 &&
++           (uint64_t)surface_stride(surface) >= (uint64_t)surface_width(surface) * 4 &&
++           (uint64_t)surface_stride(surface) * surface_height(surface) <=
 +           16 * 1024 * 1024;
 +}
 +
  /*
   * Make the shared buffer match the current surface geometry.  A fresh,
   * size-sealed memfd is created for every geometry change; the presenter
-@@ -448,15 +467,39 @@ static bool rbd_buffer_ensure(RetroBootDisplay *rbd)
+@@ -448,15 +469,39 @@ static bool rbd_buffer_ensure(RetroBootDisplay *rbd)
      if (!width || !height) {
          return false;
      }
@@ -3713,7 +3792,7 @@ index 4a74df1..887673c 100644
      if (!mem) {
          error_report_err(err);
          return false;
-@@ -595,7 +638,7 @@ static void rbd_copy_full(RetroBootDisplay *rbd)
+@@ -595,7 +640,7 @@ static void rbd_copy_full(RetroBootDisplay *rbd)
  {
      if (surface_is_placeholder(rbd->surface)) {
          /* QEMU's "display not active" notice is never shown to the user. */
@@ -3722,7 +3801,7 @@ index 4a74df1..887673c 100644
          return;
      }
  #if !HOST_BIG_ENDIAN
-@@ -627,6 +670,33 @@ static int rbd_send_damage(RetroBootDisplay *rbd, const pixman_box32_t *boxes,
+@@ -627,6 +672,46 @@ static int rbd_send_damage(RetroBootDisplay *rbd, const pixman_box32_t *boxes,
                      offsetof(RBDDamage, rects) + count * sizeof(RBDRect), -1);
  }
 
@@ -3739,8 +3818,21 @@ index 4a74df1..887673c 100644
 +            RBDPair frame = { ++rbd->damage_seq, i + 1 };
 +            int ret;
 +
-+            memcpy((uint8_t *)rbd->mem + bytes * (i + 1),
-+                   surface_data(rbd->surface), bytes);
++            uint8_t *dst = (uint8_t *)rbd->mem + bytes * (i + 1);
++            const uint8_t *src = surface_data(rbd->surface);
++            size_t pitch = surface_stride(rbd->surface);
++
++            if (pitch == rbd->mem_stride) {
++                memcpy(dst, src, bytes);
++            } else {
++                /* Win9x rounds the pitch to 64 pixels. The negotiated
++                 * XRGB slots have no padding. Keep the immutable frame
++                 * path available to the presenter at these widths too. */
++                for (size_t y = 0; y < rbd->mem_height; y++) {
++                    memcpy(dst + y * rbd->mem_stride, src + y * pitch,
++                           rbd->mem_stride);
++                }
++            }
 +            ret = rbd_send(rbd, RBD_MSG_FRAME, &frame, sizeof(frame), -1);
 +            if (ret > 0) {
 +                rbd->busy_slots |= 1u << i;
@@ -3756,7 +3848,7 @@ index 4a74df1..887673c 100644
  static void rbd_flush(RetroBootDisplay *rbd)
  {
      pixman_box32_t full;
-@@ -637,6 +707,15 @@ static void rbd_flush(RetroBootDisplay *rbd)
+@@ -637,6 +722,15 @@ static void rbd_flush(RetroBootDisplay *rbd)
          return;
      }
 
@@ -3772,7 +3864,7 @@ index 4a74df1..887673c 100644
      if (rbd->surface_pending) {
          RBDSurface msg;
 
-@@ -668,6 +747,30 @@ static void rbd_flush(RetroBootDisplay *rbd)
+@@ -668,6 +762,30 @@ static void rbd_flush(RetroBootDisplay *rbd)
      full = (pixman_box32_t) {
          .x1 = 0, .y1 = 0, .x2 = rbd->mem_width, .y2 = rbd->mem_height,
      };
@@ -3803,7 +3895,7 @@ index 4a74df1..887673c 100644
  #if !HOST_BIG_ENDIAN
      if (!surface_is_placeholder(rbd->surface) &&
          rbd_is_bswap32_format(surface_format(rbd->surface))) {
-@@ -702,6 +805,7 @@ send_damage:
+@@ -702,6 +820,7 @@ send_damage:
          return;
      }
 
@@ -3811,7 +3903,7 @@ index 4a74df1..887673c 100644
      rbd->drew = true;
      if (ret > 0) {
          rbd->full_damage_pending = false;
-@@ -912,6 +1016,24 @@ static void rbd_handle_message(RetroBootDisplay *rbd, const uint8_t *buf,
+@@ -912,6 +1031,24 @@ static void rbd_handle_message(RetroBootDisplay *rbd, const uint8_t *buf,
          return;
      }
 
@@ -3836,7 +3928,7 @@ index 4a74df1..887673c 100644
      if (hdr.type == RBD_MSG_POINTER_REL) {
          if (hdr.len != sizeof(pair)) {
              warn_report_once("retroboot: ignoring malformed relative pointer");
-@@ -1101,6 +1223,9 @@ static void rbd_disconnect(RetroBootDisplay *rbd, const char *reason)
+@@ -1101,6 +1238,9 @@ static void rbd_disconnect(RetroBootDisplay *rbd, const char *reason)
      info_report("retroboot: presenter disconnected (%s); damage sent %"
                  PRIu64 ", dropped %" PRIu64 "; reconnecting", reason,
                  rbd->damage_sent, rbd->damage_dropped);
@@ -3846,7 +3938,7 @@ index 4a74df1..887673c 100644
      /* A presenter that vanished cannot release what it pressed. */
      rbd_release_all(rbd);
      pixman_region32_clear(&rbd->damage);
-@@ -1163,6 +1288,11 @@ static void rbd_gfx_switch(DisplayChangeListener *dcl,
+@@ -1163,6 +1303,11 @@ static void rbd_gfx_switch(DisplayChangeListener *dcl,
      if (!new_surface) {
          return;
      }

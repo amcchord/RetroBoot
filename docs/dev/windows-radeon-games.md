@@ -238,6 +238,30 @@ full-size frames. A flip retains its slot until a matching release or
 a surface change. Moving between frames keeps the remote input session
 on the same screen. Unmodified peers keep the original protocol.
 
+The shared image always has four bytes per visible pixel. At 2160 × 1350
+Windows uses an 8704-byte pitch. Copy 8640 bytes from each row into
+the slot and leave out the 64 bytes of padding. The shared mapping is
+46,656,000 bytes with three slots plus the regular desktop. A mapping
+of 11,664,000 bytes at that size carries only the regular desktop and
+does not enable the parallel frame scaler. Both mappings advertise a
+stride of 8640 bytes. Check the size as well as the stride.
+
+On the X1 we verified the four-image mapping during one Windows 98 SE
+Local Play match on q3dm7 at 2160 × 1350. The 1920 × 1080 panel showed
+a 1728 × 1080 viewport. The game issued 5349 direct presents in 59.834
+seconds. The display completed 3593 flips with no skipped refreshes.
+3568 sampled views changed, or 59.632 per second. The slowest rolling
+second had 36 changes. All 25 repeated samples had fresh guest updates
+between 23.27 and 24.29 seconds into play. The longest gap between
+changes was 166.53 ms. The first local player death in the server log
+was near this interval. The log alone cannot identify the repeated view.
+
+The presenter compared the actual outgoing and pending buffers.
+The median comparison checked one position. The slowest took 206 µs.
+Windows responded to Start after exit and shut down. The earlier
+single-image run lost pixel measurement partway through. This test
+does not establish a frame rate improvement over that run.
+
 Run `emulator/tests/qtest_x86_radeon.py` with `--qemu` and `--support`
 on Linux. It exercises the original single image, all slots held,
 delayed releases, partial writes, mode changes and reconnection. The
@@ -1254,6 +1278,15 @@ change. The DOS and VGA return checks now wait for two consecutive
 frames with detail in the Start button area on the prepared images.
 The menu must then respond, both resizes must work and Windows must shut
 down. Keep the original RAM setting.
+
+With the updated VGA mapping, 128 MiB of RAM and the combined 9138
+profile, another KVM snapshot produced 12 distinct fullscreen captures.
+After `quit`, Winoldap reported an invalid page fault. The Details
+dialog showed an unknown module at 823FD6AC. The displayed instructions
+matched a single location in the prepared image's ATI2CQAG.DLL, at
+relative address 46AC. That implies an aligned load base of 823F9000.
+The match identifies a likely fault site. We have yet to determine the
+source of the invalid pointer. Preserve the Details dialog on any repeat.
 
 For a manual workaround, press **Alt+Enter** during fullscreen DOS Quake,
 wait for the windowed game, then open the console and enter `quit`.
