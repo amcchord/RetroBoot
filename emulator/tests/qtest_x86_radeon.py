@@ -2,6 +2,8 @@
 """Test the optional x86 Radeon port without firmware, a disk or a guest OS."""
 import argparse
 import os
+import re
+import sys
 from pathlib import Path
 import socket
 import struct
@@ -16,7 +18,7 @@ class PCRadeon(RadeonCard):
     BAR2 = 0x90000000
 
     def __init__(self, qemu, support, directory, model, accel="tcg", display="none",
-                 extra=(), vram_mb=32):
+                 extra=(), vram_mb=32, env=None):
         endpoint = str(directory / 'qtest')
         with socket.socket(socket.AF_UNIX) as listener:
             listener.bind(endpoint)
@@ -28,7 +30,7 @@ class PCRadeon(RadeonCard):
                 '-device', f'ati-vga,model={model},id=ati0,romfile=,vgamem_mb={vram_mb},addr=2',
                 '-device', 'voodoo2,addr=3,gl=off', '-qmp', 'stdio',
                 '-qtest', 'unix:' + endpoint, '-qtest-log', os.devnull, *extra,
-            ])
+            ], env=env)
             try:
                 self.sock, _ = listener.accept()
                 self.sock.settimeout(10)
@@ -1041,7 +1043,8 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
         needed = front + 2 * pitch * height
         vram_mb = next(mb for mb in (32, 64, 128) if needed <= mb << 20)
         card = PCRadeon(qemu, support, Path(path), "rv100", display="retroboot,socket=" + endpoint,
-                        vram_mb=vram_mb, accel="kvm" if direct else "tcg")
+                        vram_mb=vram_mb, accel="kvm" if direct else "tcg",
+                        env=dict(os.environ, RB_RADEON_TRACE="1") if direct else None)
         offset = (8 * width + 8) * 4
         conn = mapping = None
 
@@ -1122,8 +1125,10 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 card.set_tex_argb(index, color)
 
             def copy(index):
+                # One large batch should submit draws before readback.
+                vertices = tri * 256 if index == 1 else tri
                 return (card.pkt0(0x1c5c, [card.tex_mc(index)]) +
-                        card.pkt3_draw_immd(1 << 7, 4, tri) +
+                        card.pkt3_draw_immd(1 << 7, 4, vertices) +
                         card.pkt0(0x1434, [0, 0, (height << 16) | width]))
 
             def check(slot, index):
@@ -1257,7 +1262,13 @@ def check_frame_slots(qemu, support, *, width=320, height=240, padding=0, direct
                 mapping.close()
             if conn:
                 conn.close()
-            card.close()
+            trace = card.close()
+            if direct and sys.exc_info()[0] is None:
+                jobs = [dict(re.findall(r"(\w+)=(\d+)", line))
+                        for line in trace.splitlines() if line.startswith("RBRADEON read ")]
+                assert len(jobs) == 6, trace
+                assert 0 < int(jobs[1]["first_draw"]) <= int(jobs[1]["flush"]) <= int(jobs[1]["worker"])
+                assert int(jobs[2]["flush"]) == 0
 
 
 def store_program(directory, address, value):
@@ -1385,9 +1396,11 @@ def check_tall_game_clip(qemu, support):
             card.close()
 
 
-def check_tall_depth(qemu, support, *, compact=False):
+def check_tall_depth(qemu, support, *, compact=False, portrait=False):
     """Rendered depth and a wrapped inset must follow the bottom of a tall page."""
-    width, stride, height = (3840, 3840, 2160) if compact else (720, 768, 2560)
+    width, stride, height = 720, 768, 2560
+    if compact:
+        width, stride, height = (2160, 2176, 3840) if portrait else (3840, 3840, 2160)
     pitch = 2048 if compact else stride
     front = 0x400000
     back = front + stride * 4 * height
@@ -1442,6 +1455,20 @@ def check_tall_depth(qemu, support, *, compact=False):
                 card.reg(0x1d98, card._f2u(1))
                 card.reg(0x1d9c, 0)
 
+            if portrait and compact:
+                # Same 2176-pixel scanout stride and 2048-pixel back
+                # pitch. Growing the GL attachment must retain the real
+                # guest columns through the depth-only draw.
+                card.reg(0x200, ((2120 // 8 - 1) << 16) | (2120 // 8 + 12))
+                cover(0)
+                prior = card.stats()['target_uploads']
+                card.reg(0x200, ((width // 8 - 1) << 16) | (width // 8 + 12))
+                card.reg(0x1c3c, 0x1902)
+                strip(0, 2047.625, 0, 2047.625, 1.)
+                for x in (1, 2047):
+                    for y in (1, height - 1):
+                        assert pixel(x, y) == near, ('grow', x, y)
+                assert card.stats()['target_uploads'] == prior + 1, card.stats_raw()
             cover(0)
             assert pixel(1, height - 60) == near
             # A partial strip must not discard depth elsewhere.
@@ -1449,10 +1476,35 @@ def check_tall_depth(qemu, support, *, compact=False):
             strip(0, 32, 0, 2047.625, 1.)
             cover(1)
             assert pixel(50, height - 60) == near
+            edge_x = 2047.625 if compact else width
+            initial = card.stats()['zclears']
+            # Check a scissored full strip on both sides of its boundary.
+            card.reg(0x1c3c, 0x1902)
+            card.reg(0x1c2c, 0x40000070)
+            card.reg(0x26f0, 1 << 28)
+            card.reg(0x1cd8, 72)
+            card.reg(0x1cdc, ((height - 1) << 16) | 119)
+            strip(0, edge_x, 0, 2047.625, 1.)
+            card.reg(0x26f0, 0)
+            cover(1)
+            for x in (71, 72, 119, 120):
+                assert pixel(x, height - 60) == (far if 72 <= x <= 119 else near)
+            # With all four corners but an outside edge shared by
+            # the two triangles, the strip leaves part of the page alone.
+            card.reg(0x1c3c, 0x1902)
+            card.reg(0x1c2c, 0x40000070)
+            card.reg(0x1c38, 2)
+            points = [(0, 0), (0, 2047.625), (edge_x, 2047.625), (edge_x, 0)]
+            card.exec_ib(card.pkt3_draw_immd(0x80000001, 6,
+                                             [(x, y, 1., 1.) for x, y in points]))
+            assert card.stats()['zclears'] == initial, card.stats_raw()
+            cover(0)
             # The ICD clears depth with a separate full-width identity strip.
             card.reg(0x1c3c, 0x1902)
             card.reg(0x1c2c, 0x40000070)
-            strip(0, 2047.625 if compact else width, 0, 2047.625, 1.)
+            strip(0, edge_x, 0, 2047.625, 1.)
+            assert card.stats()['zclears'] == initial + 1, card.stats_raw()
+            assert pixel(50, height - 1) == near
             cover(1)
             for y in (0, 1919, 1920, 2048, height - 1):
                 value = pixel(50, y)
@@ -2034,6 +2086,7 @@ if __name__ == '__main__':
         check_frame_slots(args.qemu, args.support, width=2160, height=3840, padding=16)
     if not args.group or 'wide' in args.group:
         check_tall_depth(args.qemu, args.support, compact=True)
+        check_tall_depth(args.qemu, args.support, compact=True, portrait=True)
         for width in (2160, 2256, 2560, 3440, 3840):
             check_wide_pages(args.qemu, args.support, width)
         for width in (2160, 2304, 2560, 3440, 3840):

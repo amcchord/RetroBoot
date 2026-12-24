@@ -1243,9 +1243,18 @@ on a disposable PC. Capture its standard error privately. Each
 |---|---|
 | `request` | CRTC page request before waiting on a previous flip. Zero for other paths |
 | `queued` | Renderer submission start |
+| `first_draw` | Worker begins its first draw batch since the last asynchronous read |
+| `flush` | Worker has submitted an early group of draws to GL |
+| `wait`, `resume` | Device waits for the read and returns with the QEMU global lock |
+| `clears` | Cumulative depth clears issued by the device |
+| `next` | The next direct copy is ready to request another read when this one lands |
 | `worker` | Worker starts the read after processing earlier commands |
 | `ready` | Worker publishes the pixels after the transfer |
 | `land`, `end` | Device starts and finishes updating guest VRAM and tracking the page |
+
+Zero means the corresponding timed event did not occur. The draw
+and flush timestamps describe GL calls. GPU completion is observed
+later. A draw batch can run before the earlier transfer completes.
 
 `gen` belongs to a surface. `links` counts shader link attempts when
 the worker starts the read. The device counters are cumulative at
@@ -1384,6 +1393,24 @@ At 2160 × 3840 Windows allocates 2176 pixels per row, or 33,423,360
 bytes. Only visible pixels go into the shared frame. The emulator
 still checks guest edits before reusing a merge reference and preserves
 all 16 padding pixels per row.
+
+For compact Win9x targets above 2048 on both axes, allocate the
+GL attachments at the known viewport extent. Keep the guest pitch
+and preserve the accessible columns before growing a target. The
+depth test covers 2120 × 3840 changing to 2160 × 3840 without
+changing the front or back buffer pitch.
+
+After restoring a clipped depth strip, require all four corners,
+a shared diagonal, exact page bounds, full scissor coverage and
+unconditional depth writes at Z = 1. A qualifying strip uses a GL
+depth clear. Color and stencil stay intact. Partial strips, culling,
+bias, textures, alpha tests and clipped icons use the draw path.
+
+After a direct read of at least 16 MiB, the renderer submits the
+first 768 or more queued vertices with one `glFlush`. This lets
+the GPU start before the guest submits the entire frame. Shorter
+sequences continue to the next read. The completion fence still
+protects the pixel buffer while later draws are in flight.
 
 For a direct read of at least 16 MiB, the device can start the next
 GPU read while the CPU stores the completed frame. Require a clean
