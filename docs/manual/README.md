@@ -1,4 +1,4 @@
-# RetroBoot 7.6.2 User Manual
+# RetroBoot 7.7.0 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,12 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.7.0
+
+- On an x86-64 PC, install a new [Windows 95 or 98 SE edition](14-windows-311-95-98.md#radeon-7000-pci) for Radeon 7000 graphics. The ATI driver is installed. Online setup downloads the [PC video BIOS](06-display-and-3d-graphics.md#windows-radeon-7000-pc-video-bios) after license confirmation.
+- Use system OpenGL for Radeon and Voodoo2 for Glide. The Windows 98 SE Deluxe editions include [Quake III Radeon shortcuts](14-windows-311-95-98.md#quake-iii-arena-demo).
+- A normal update preserves existing Windows disks. Raspberry Pi and Gemini keep their previous Windows editions.
 
 ## Changes in RetroBoot 7.6.2
 

@@ -1,6 +1,6 @@
 # Mac & Windows disk library
 
-RetroBoot **7.5.1** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
+RetroBoot **7.7.0** includes **29 ready-to-run Macs** plus **Windows 3.11, Windows 95, and Windows 98 SE** PC editions—organized cleanly by operating system (**Mac OS 9**, **Mac OS 8**, **System 7**, **System 6**, **Early Macs (System 1–5)**, **Mac OS X**, **Windows 98**, **Windows 95**, and **Windows 3.11**, plus an Archive.org **Apple / Bandai Pippin** game library covered in [Chapter 13](../manual/13-apple-bandai-pippin.md)) across First-Time Setup, **Ctrl+Alt+Delete → Download a System**, Web **Import from Catalog**, and the [RetroBoot downloads portal](https://mcchord.net/retroboot-downloads/#advanced).
 
 **Laptop downloads.** New Mac OS 9.2.2 Deluxe v11, SuperDeluxe v8 and Mega Deluxe v7 catalog installs start with After Dark off on computers with a battery. [Screen saver settings](../manual/05-everyday-use-and-peripherals.md#after-dark-and-battery-use)
 
@@ -17,8 +17,8 @@ RetroBoot automatically filters the library to editions your hardware can run an
 | **Early Macs (System 1–5)** *(5 editions)* | **System 1.1 (`v2`, English MacWrite & MacPaint + games)**, System 3.2, **System 3.2 Deluxe**, System 5.0, **System 5.0 Deluxe** | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
 | **Mac OS X** *(4 editions)* | Jaguar 10.2.8 (G4), Panther 10.3.9 (G4), Tiger 10.4.11 Period Edition & **Tiger Deluxe** (**Power Mac G5 + ATI Radeon 9800** recommended for Tiger) | x86-64 PCs |
 | **Apple / Bandai Pippin** | Searchable Archive.org Redump & non-Redump CD game library + USB `.iso`/`.bin`/`.cue`/`.zip` import | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA |
-| **Windows 98 SE** *(Base v4, Deluxe v9, Mega Deluxe v5)* | Pre-installed Windows 98 SE + 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
-| **Windows 95 OSR2.5** *(Base v4 & Deluxe v5)* | Pre-installed Windows 95 + Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
+| **Windows 98 SE** *(PC v5/v10/v6, ARM v4/v9/v5 for Base, Deluxe and Mega Deluxe)* | Pre-installed Windows 98 SE with Radeon 7000 on PC, 3dfx Voodoo2, ORiNOCO Wi-Fi, ES1370 audio, `Z:` SMB1 share & ACPI battery | x86-64 PCs, Raspberry Pi 4/5 & Gemini PDA *(not Pi Zero 2 W)* |
+| **Windows 95 OSR2.5** *(PC Base v5 and Deluxe v6, ARM Base v4 and Deluxe v5)* | Pre-installed Windows 95 with Radeon 7000 on PC, Plus!, 3dfx Voodoo2, ORiNOCO Wi-Fi, SB16 audio, `Z:` share & APM 1.2 battery | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 | **Windows 3.11 for Workgroups** *(Base v3, Deluxe v4 and Mega Deluxe v3)* | Windows 3.11, adjustable VBE desktop, ORiNOCO Wi-Fi, SB16 audio and the `Z:` share. Deluxe v4 leaves `POWER.EXE` off for SkiFree | x86-64 PCs, Raspberry Pi 4/5, **Pi Zero 2 W** (max `128` MB) & Gemini PDA |
 
 ## Featured & curated editions
@@ -51,10 +51,10 @@ Downloading an edition imports it as a separate machine alongside your existing 
 | Early reading, drawing and music | [Windows 3.11 Mega Deluxe v3](../manual/14-windows-311-95-98.md#windows-311-mega-deluxe-v3) | Open **Start Here → Read Me**. Try Pictures ABC, Coloring Book or Piano. The 53 programs include demos and shareware. |
 | Windows puzzles and DOS classics | Windows 3.11 Deluxe v4 | Open the **Entertainment Pack** groups in Program Manager for JezzBall and SkiFree. Open **DOS Games** for Commander Keen 4, Civilization or Scorched Earth. |
 | Late 1990s PC strategy and action | Windows 95 Deluxe | Open **Start → Programs → Games** for Age of Empires, SimCity 2000 SE and Tomb Raider. |
-| Windows adventures and simulations | Windows 98 SE Deluxe v9 or Mega Deluxe v5 | Open **Start → Programs → Games**. Choose [LucasArts, MECC or Maxis](../manual/14-windows-311-95-98.md#windows-98-game-folders). |
-| Windows activities for kids | [Windows 98 SE Mega Deluxe v5](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) | Open **Start Here** for activity ideas. **Kids** includes 38 activities, seven of them playable demos. |
-| 3dfx games and demos | Windows 98 SE Deluxe | Deluxe v9 includes the LEGO Island sound fix. Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |
+| Windows adventures and simulations | Windows 98 SE Deluxe or Mega Deluxe | Open **Start → Programs → Games**. Choose [LucasArts, MECC or Maxis](../manual/14-windows-311-95-98.md#windows-98-game-folders). |
+| Windows activities for kids | [Windows 98 SE Mega Deluxe](https://mcchord.net/retroboot-downloads/#win-98-mega-deluxe) | Open **Start Here** for activity ideas. **Kids** includes 38 activities, seven of them playable demos. |
+| 3dfx games and demos | Windows 98 SE Deluxe | Deluxe includes the LEGO Island sound fix. Open **Games → 3dfx 3D Games** for LEGO Island, the Quake II test and Need for Speed II SE. Choose **Start → Shut Down** after leaving the game. |
 
 On supported PowerPC Macs, turn on ATI graphics and restart the guest for the Quake III demo, Cro-Mag Rally or Nanosaur. Switch back to standard graphics for games that need a low color depth. For Windows, see [game sound, mouse and display settings](../manual/14-windows-311-95-98.md#before-starting-a-game).
 
-Windows 95 Deluxe v5 includes Encarta 97. Windows 98 SE Deluxe v9 includes Encarta 98. [Open Encarta on the desktop](../manual/14-windows-311-95-98.md#using-encarta) to explore the encyclopedia offline. Age of Empires single-player also requires the original game disc.
+Windows 95 Deluxe includes Encarta 97. Windows 98 SE Deluxe includes Encarta 98. [Open Encarta on the desktop](../manual/14-windows-311-95-98.md#using-encarta) to explore the encyclopedia offline. Age of Empires single-player also requires the original game disc.

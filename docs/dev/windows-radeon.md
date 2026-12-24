@@ -1,5 +1,7 @@
 # Windows 95 and 98 SE graphics experiments
 
+RetroBoot 7.7.0 defaults to Radeon for five new x86-64 PC downloads with the ATI driver. See [release testing](7.7.0-testing.md) for current results. The experiments below describe earlier builds.
+
 The experimental Radeon 7000 PCI primary passes the Windows 95 and 98 SE
 pixel workloads below with the real ATI driver. Keep Voodoo2 for Glide and retain
 the standard VGA configuration for existing guests. These probes used an experimental build based

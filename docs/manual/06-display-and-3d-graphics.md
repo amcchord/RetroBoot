@@ -166,23 +166,19 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## Windows Radeon 7000 PC video BIOS
 
-Standard Windows installations use VGA and can run Glide games on the **3dfx Voodoo2**. Leave these settings in place for existing disks. On x86-64 PCs running RetroBoot 7.5.0 or later, experimental Windows 95 and 98 SE disks prepared with the ATI driver can use the **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Voodoo2 remains available for games with a 3dfx renderer.
+On x86-64 PCs running RetroBoot 7.7.0 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Keep **3dfx Voodoo2** for Glide games. Existing Windows disks retain their graphics configuration.
 
-A prepared Windows 95 or 98 SE archive selects Radeon automatically on a compatible PC build. Install the Windows PC video BIOS separately before starting it. Ordinary archives and existing installations keep their current graphics settings.
+Online setup retrieves the PC video BIOS after you accept the software notice. For offline imports, install the BIOS first. Installing firmware alone cannot add the driver to an existing disk.
 
-The experimental extended-mode image also needs the matching RetroBoot emulator and Windows resize helper. It supports 32-bit Windows desktops including 960 × 540, 1920 × 1080, 2560 × 1600 and 1080 × 1920. The virtual card uses widths divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display choose **2×** to run Windows at 1920 × 1080. Installing a video BIOS alone does not add these sizes to an existing Windows disk.
-
-The experimental [combined Windows image](../../apps/windows/radeon/README.md) includes 104 desktop sizes. For example, choose **2×** on a 3440 × 1440 display for a 1720 × 720 desktop. On a 1440 × 2560 or 1600 × 2560 portrait display, choose **1×** for the full desktop. OpenGL above 2048 pixels on either axis also needs the extended OpenGL driver and matching emulator. Individual games can offer fewer sizes.
-
-A Windows image prepared for specific monitors can have a different set of supplemental sizes. For example, a 2944 × 1856 display at **2×** needs a 1472 × 928 desktop. Check **Display Properties** in Windows for the sizes installed on your disk.
+The [new PC editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 desktop sizes. Widths must be divisible by eight, so a 1366-pixel panel uses 1360 guest pixels. For a 4K display, choose **2×** to run Windows at 1920 × 1080. For 1440 × 2560 or 1600 × 2560, choose **1×** for a full portrait desktop. Individual games can offer fewer sizes. Use landscape for Quake III to keep the menus and status icons visible.
 
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
-On prepared Windows 98 SE Base v4, Deluxe v9 and Mega Deluxe v5 Radeon test images, the matching emulator retains delayed timer interrupts when hardware virtualization is active. This helps the game clock keep up during rendering. **Compatibility** mode keeps its usual timer behavior.
+On Windows 98 SE Base v5, Deluxe v10 and Mega Deluxe v6, the emulator retains delayed timer interrupts when hardware virtualization is active. This helps the game clock keep up during rendering. **Compatibility** mode keeps its usual timer behavior.
 
-If a game runs at **2160 × 1350** on a **1920 × 1080** monitor, RetroBoot can scale it to **1728 × 1080** while preserving the aspect ratio. The experimental Radeon build now supports parallel scaling at this size. The Windows resolution and game settings stay the same.
+If a game runs at **2160 × 1350** on a **1920 × 1080** monitor, RetroBoot can scale it to **1728 × 1080** while preserving the aspect ratio. The Windows resolution and game settings stay the same.
 
-If your test image calls for the PC BIOS, use these steps in Web Management.
+To install the PC BIOS manually, open Web Management.
 
 1. Open **Storage & Media** and scroll to **Mac & Hardware ROMs**.
 2. In **Windows PC (95 and 98 SE)**, choose **Get ROM…** next to **ATI Radeon 7000 PCI for Windows (36 KB)**. The 128 KB Power Mac G5 ROM contains Mac firmware.

@@ -8,9 +8,9 @@ A 7.6.0 stick requires a [one-time upgrade](../guide/usb-760.md). Reflashing a u
 
 ### Windows disks
 
-Use RetroBoot 7.3.0 or later to import the current Windows disks. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
+Use RetroBoot 7.7.0 or later for the [Windows 95 and 98 SE Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) on an x86-64 PC. Install a new edition as a separate PC and copy your files. An update alone leaves the existing video adapter and Windows driver in place. Raspberry Pi and Gemini retain the earlier VGA editions. All eight include mouse wheel support. Windows 3.11 Base v3, Deluxe v4 and Mega Deluxe v3 also include the idle driver. A normal RetroBoot update preserves your installed disks. On an older disk, [add the mouse wheel helper](14-windows-311-95-98.md#existing-windows-installations) or [install the Windows 3.11 idle driver](14-windows-311-95-98.md#windows-311-cpu-use). For adjustable desktop sizes on an older Cirrus disk, install a new Windows 3.11 edition as a separate PC and copy your files.
 
-The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install **Windows 95 Base v3** or **Deluxe v4** as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
+The update corrects device detection for disks installed from the RetroBoot catalog. Your current disk, accounts and saved games stay in place. For Windows Logon and live resolution changes, install the current **Windows 95 Base** or **Deluxe** edition as a separate PC after updating. Copy your files before removing an older installation. Use Display Properties inside Windows on a v1 disk.
 
 Updating the host corrects the Windows 98 AudioPCI playback rate. Windows 98 SE Deluxe v6 includes the **LEGO Island** sound fix. If an older disk has audio gaps, [run the sound update in Windows](14-windows-311-95-98.md#lego-island-sound) after updating RetroBoot. You can keep your installed disk. Deluxe v6 also includes the earlier Quake II Test and Need for Speed II SE sound fixes. Download Windows 95 Deluxe v4 for Encarta 97 or Windows 98 SE Deluxe v6 for Encarta 98. Both open from the desktop without a CD. Keep the older disk until you have copied your saved games and documents.
 
@@ -86,7 +86,7 @@ RetroBoot updates its own Linux system, emulator packages, presenter, and web ma
 
 ### Signed Ed25519 `.rbu` Bundles
 
-Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.6.2-product.rbu` (x86-64 PC), `retroboot-update-7.6.2-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.6.2-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.6.2-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
+Every RetroBoot update is packaged as an uncompressed POSIX tar bundle ending in `.rbu`—for example `retroboot-update-7.7.0-product.rbu` (x86-64 PC), `retroboot-update-7.7.0-rpi-product.rbu` (Raspberry Pi 4/5/400), `retroboot-update-7.7.0-rpi-zero2w-product.rbu` (Raspberry Pi Zero 2 W), or `retroboot-update-7.7.0-gemini-product.rbu` (Planet Gemini PDA). Each bundle contains four members in strict order:
 
 1. `manifest.json` — version, `build_id`, flavor (`product` or `debug`), `min_version`, `settings_schema`, kernel arguments, and payload hashes.
 2. `manifest.sig` — an **Ed25519** signature (`retroboot-update-sig/1`) over the exact bytes of `manifest.json`.
