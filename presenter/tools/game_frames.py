@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Measure completed refreshes with changed RGB samples during active play.
 
-Use RB_PRESENT_TRACE=1 and RB_PRESENT_TRACE_GRID=compare on one output.
+Use RB_PRESENT_TRACE=1 and RB_PRESENT_TRACE_GRID=compare or adaptive on one output.
+Adaptive sampling checks one extra pair of displayed colors on a fixed-grid tie.
 The older RB_PRESENT_TRACE_GRID=1 hash records are also supported. Pass
 CLOCK_MONOTONIC times in microseconds from the same machine. A static camera,
 a hidden view or a paused game cannot be used to measure animation throughput.
@@ -53,7 +54,22 @@ def compared_pixels(grid, previous, submit, last_flip, flip):
             type(pairs) is not int or not 1 <= pairs <= 512 or
             (a == b and pairs != 512) or not 0 <= grid["compare_us"] <= 1000):
         raise ValueError("Incomplete RGB comparison")
-    return a != b
+    if ("localized" in grid) != ("localized" in previous):
+        raise ValueError("Pixel sampling changed during play")
+    local = grid.get("localized", [])
+    if local == []:
+        return a != b
+    if (a != b or not isinstance(local, list) or len(local) != 4 or
+            any(type(n) is not int for n in local)):
+        raise ValueError("Invalid localized comparison")
+    x, y, old, new = local
+    left, top, w, h = grid["viewport"]
+    if (old == new or not 0 <= old <= 0xffffff or not 0 <= new <= 0xffffff or
+            min(left, top) < 0 or min(w, h) < 128 or
+            not any(x == left + w * i // 480 for i in range(61, 418, 4)) or
+            not any(y == top + h * j // 300 for j in range(39, 262, 2))):
+        raise ValueError("Invalid localized comparison")
+    return True
 
 
 def measure(lines, start, end):
@@ -65,6 +81,7 @@ def measure(lines, start, end):
     first_frame = None
     ready_to_submit, damage_to_flip = [], []
     flips, changed, costs, ticks = [], [], [], []
+    localized = 0
     pairs = []
     repeats = []
     source_pairs = same_source = changed_source = 0
@@ -127,6 +144,7 @@ def measure(lines, start, end):
                     raise ValueError("Invalid guest grid comparison")
                 source_pairs += source >= 0
                 different = compared_pixels(grid, previous, submit, last_flip, r)
+                localized += bool(grid.get("localized"))
                 pairs.append(grid["pairs"])
                 costs.append(grid["compare_us"])
             else:
@@ -163,6 +181,9 @@ def measure(lines, start, end):
                     first_changed_with_same_source = dict(
                         flip_offset_us=stamp - start, pairs=grid["pairs"],
                         before=grid["before"], after=grid["after"])
+                    if grid.get("localized"):
+                        x, y, old, new = grid["localized"]
+                        first_changed_with_same_source.update(x=x, y=y, before=old, after=new)
             else:
                 # Source and output grids use their own pixel coordinates.
                 # Equal samples cannot prove that the whole scene was still.
@@ -218,7 +239,10 @@ def measure(lines, start, end):
                 max_gap_repeats=len(held), max_gap_repeats_with_damage=sum(held),
                 max_gap_skipped_between_flips=sum(n for t, n in zip(flips[1:], skipped)
                                                   if first < t <= last),
-                sample_method="compare" if pairs else "hash",
+                sample_method=("adaptive" if "localized" in previous else
+                               "compare" if pairs else "hash"),
+                localized_changes=localized,
+                fixed_grid_repeats=len(repeats) + localized if pairs else None,
                 median_pairs=median(pairs) if pairs else None,
                 max_sample_us=max(costs))
 

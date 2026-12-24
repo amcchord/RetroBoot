@@ -1765,8 +1765,24 @@ flips where the panel grid changed and the guest grid matched.
 its first differing RGB pair. The two grids are sparse. One changed
 color level is enough to change the screen result.
 
+Use `RB_PRESENT_TRACE_GRID=adaptive` when motion covers only a small
+part of the screen. The fixed grid still runs first. On a tie the
+presenter can check one additional position. It picks the first change
+in a 90 × 112 sample of the composited image within the central three
+quarters of the game view. Both scanout buffers must confirm the old
+and new RGB values at that position. The extra check shares the 1 ms
+budget. It can miss motion elsewhere.
+
+Each adaptive record contains `localized`. An empty list means no
+additional proof. A nonempty list gives the output x and y coordinates
+and the two confirmed colors. `fixed_grid_repeats` includes all ties
+on the original grid. `localized_changes` counts ties resolved by the
+extra pair. Unresolved ties remain repeats. Mixed sampling methods
+invalidate the interval. Existing recordings retain their original
+results.
+
 The earlier `RB_PRESENT_TRACE_GRID=1` computes a separate hash of all
-512 positions on each submitted buffer. The analyzer reads both formats.
+512 positions on each submitted buffer. The analyzer reads all three formats.
 Use the same method on both cards throughout a comparison.
 
 Use the regular game clock with sound and the usual desktop launch path.

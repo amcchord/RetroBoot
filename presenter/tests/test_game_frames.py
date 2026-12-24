@@ -48,6 +48,42 @@ class GameFramesTest(unittest.TestCase):
             self.assertEqual(report["median_pairs"], 512)
             self.assertEqual(report["max_sample_us"], 4)
 
+    def test_adaptive_comparison_requires_an_extra_display_pair(self):
+        events = []
+        pair = [640 * 61 // 480, 480 * 39 // 300, 0xff, 0x400]
+        for n in range(7):
+            rows = comparison(n, 6, 6 if n in (1, 2) else 7, 512)
+            rows[0].update(localized=pair if n == 1 else [], source_changes=0 if n < 3 else 1)
+            events += rows
+        report = replay(events)
+        self.assertEqual(report["sample_method"], "adaptive")
+        self.assertEqual(report["changed"], 5)
+        self.assertEqual(report["fixed_grid_repeats"], 2)
+        self.assertEqual(report["localized_changes"], 1)
+        self.assertEqual(report["first_changed_with_same_source"],
+                         dict(x=pair[0], y=pair[1], before=255, after=1024,
+                              flip_offset_us=6666, pairs=512))
+        with self.assertRaises(ValueError):
+            check_play(report, every_refresh=True)
+        events[6]["localized"] = pair
+        check_play(replay(events), every_refresh=True)
+        for invalid in (None, 1, {}, [1], [0, 0, 0, 1], pair[:2] + [1, 1],
+                        pair[:2] + [True, 1], pair[:2] + [0, 1 << 24]):
+            events[6]["localized"] = invalid
+            with self.assertRaisesRegex(ValueError, "localized"):
+                replay(events)
+        events[6]["localized"] = pair
+        events[9]["localized"] = pair
+        with self.assertRaisesRegex(ValueError, "localized"):
+            replay(events)
+        del events[9]["localized"]
+        with self.assertRaisesRegex(ValueError, "sampling changed"):
+            replay(events)
+        events[9]["localized"] = []
+        events[3]["compare_us"] = 1001
+        with self.assertRaisesRegex(ValueError, "Incomplete RGB"):
+            replay(events)
+
     def test_source_samples_explain_repeats_without_changing_results(self):
         events = comparison(0, 6, 7, 1)
         for n, source in enumerate((0, 512, -1, None, 1), 1):

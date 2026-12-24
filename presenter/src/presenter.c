@@ -311,6 +311,7 @@ struct presenter {
     bool trace_pointer_seen;
     bool trace_hash_disabled;
     struct rb_source_grid trace_source;
+    struct rb_motion_grid trace_motion;
     struct rb_sample_row trace_row;
     bool trace_row_configured, trace_row_enabled, trace_row_disabled, trace_row_waiting;
     bool trace_row_seen;
@@ -1529,16 +1530,17 @@ static void trace_submitted_buffer(struct presenter *p)
             viewport.w < 128 || viewport.h < 128 || (int64_t)viewport.x + viewport.w > o->w ||
             (int64_t)viewport.y + viewport.h > o->h)
             return;
-        if (strcmp(grid, "compare") == 0) {
+        bool adaptive = strcmp(grid, "adaptive") == 0;
+        if (adaptive || strcmp(grid, "compare") == 0) {
             /* Both buffers stay immutable until the flip callback retires
              * the front. A modeset or single-buffer update has no pair. */
             if (o->pending < 0 || o->front < 0 || o->front >= o->nfb || o->front == index)
                 return;
             struct rb_fb *prev = &o->fb[o->front];
             struct rb_grid_comparison cmp;
-            if (!rb_compare_grid((struct rb_sample_buffer){prev->map, prev->size, prev->pitch, prev->offset},
-                                 (struct rb_sample_buffer){fb->map, fb->size, fb->pitch, fb->offset},
-                                 o->w, o->h, viewport, &cmp))
+            struct rb_sample_buffer front = {prev->map, prev->size, prev->pitch, prev->offset};
+            struct rb_sample_buffer pending = {fb->map, fb->size, fb->pitch, fb->offset};
+            if (!rb_compare_grid(front, pending, o->w, o->h, viewport, &cmp))
                 return;
             /* An immutable frame is still held by the event loop. Sample
              * in guest coordinates before it can be released. The comparison
@@ -1556,15 +1558,27 @@ static void trace_submitted_buffer(struct presenter *p)
             } else {
                 p->trace_source.valid = false;
             }
+            char extra[96] = "";
+            if (adaptive) {
+                struct rb_motion_sample m;
+                const uint32_t *shadow = p->W == o->w && p->H == o->h ? p->shadow : NULL;
+                if (rb_compare_motion(&p->trace_motion, shadow, front, pending,
+                                      o->w, o->h, viewport, g->surfaces, o->presents,
+                                      o->front, index, cmp.before == cmp.after ? &m : NULL))
+                    snprintf(extra, sizeof extra, ",\"localized\":[%d,%d,%u,%u]",
+                             m.x, m.y, m.before, m.after);
+                else
+                    strcpy(extra, ",\"localized\":[]");
+            }
             uint64_t cost = rb_mono_us() - started;
             fprintf(stderr, "RBPRESENT {\"stage\":\"game-compare\",\"us\":%llu,\"present\":%llu,"
                     "\"guest_pid\":%u,\"seq\":%u,\"crtc\":%u,\"guest\":[%u,%u],\"viewport\":[%d,%d,%d,%d],"
                     "\"front\":%d,\"pending\":%d,\"pairs\":%u,\"before\":%u,\"after\":%u,"
-                    "\"source_changes\":%d,\"compare_us\":%llu}\n",
+                    "\"source_changes\":%d,\"compare_us\":%llu%s}\n",
                     (unsigned long long)started, (unsigned long long)o->presents,
                     p->guest.pid, p->guest.last_seq, o->crtc_id, p->guest.width, p->guest.height,
                     viewport.x, viewport.y, viewport.w, viewport.h, o->front, index,
-                    cmp.pairs, cmp.before, cmp.after, changes, (unsigned long long)cost);
+                    cmp.pairs, cmp.before, cmp.after, changes, (unsigned long long)cost, extra);
             if (cost > 1000) {
                 p->trace_hash_disabled = true;
                 rb_log("game comparison disabled after exceeding its 1ms safety budget");

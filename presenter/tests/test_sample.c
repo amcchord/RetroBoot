@@ -63,9 +63,54 @@ static void check_source(void)
     assert(rb_source_changes(&grid, src, 128, 128, 2, 12, 0, 1) == 0);
 }
 
+static void check_motion(void)
+{
+    static uint8_t a[7 + 540 * 129], b[12 + 528 * 129];
+    static uint32_t shadow[129 * 130];
+    struct rb_sample_buffer front = {a, sizeof a, 540, 7};
+    struct rb_sample_buffer pending = {b, sizeof b, 528, 12};
+    struct rb_motion_grid grid = {0};
+    struct rb_motion_sample m;
+    rb_rect view = {2, 1, 128, 128};
+    /* Choose a point outside the regular grid, on a padded row. */
+    const int x = 2 + 128 * 65 / 480, y = 1 + 128 * 41 / 300;
+    uint32_t *p = &shadow[y * 130 + x];
+    uint8_t *q = b + 12 + y * 528 + x * 4;
+    struct rb_grid_comparison coarse;
+
+    q[3] = 0xff;
+    q[1] = 0x4f;
+    assert(rb_compare_grid(front, pending, 130, 129, view, &coarse));
+    assert(coarse.before == coarse.after && coarse.pairs == 512);
+    assert(!rb_compare_motion(&grid, shadow, pending, front, 130, 129, view, 2, 1, 1, 0, NULL));
+    *p = 0x4f00;
+    assert(rb_compare_motion(&grid, shadow, front, pending, 130, 129, view, 2, 2, 0, 1, &m));
+    assert(m.x == x && m.y == y && m.before == 0 && m.after == *p);
+    /* An apparent change in the shadow alone cannot qualify. */
+    *p = 0;
+    q[1] = 0;
+    assert(!rb_compare_motion(&grid, shadow, pending, front, 130, 129, view, 2, 3, 1, 0, &m));
+    *p = 0xff000000;
+    assert(!rb_compare_motion(&grid, shadow, front, pending, 130, 129, view, 2, 4, 0, 1, &m));
+    q[1] = 0x4f;
+    *p = 0x4f00;
+    assert(!rb_compare_motion(&grid, shadow, front, pending, 130, 129, view, 2, 6, 0, 1, &m));
+    *p = 0;
+    assert(!rb_compare_motion(&grid, shadow, pending, front, 130, 129, view, 3, 7, 1, 0, &m));
+    *p = 0x4f00;
+    assert(!rb_compare_motion(&grid, shadow, front, pending, 130, 129, view, 3, 8, 2, 1, &m));
+    pending.size = 10;
+    assert(!rb_compare_motion(&grid, shadow, pending, front, 130, 129, view, 3, 9, 1, 0, &m));
+    assert(!grid.valid);
+    view.x = INT32_MAX;
+    assert(!rb_compare_motion(&grid, shadow, front, front, 130, 129, view, 3, 10, 0, 1, &m));
+    assert(!grid.valid);
+}
+
 int main(void)
 {
     check_source();
+    check_motion();
     check_grid();
     struct rb_sample_row r, f;
     assert(rb_sample_row_parse("27,63,8,28", &r));

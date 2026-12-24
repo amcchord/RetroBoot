@@ -131,3 +131,47 @@ bool rb_sample_row_read(const uint8_t *map, uint64_t size, uint32_t pitch, uint3
     }
     return true;
 }
+
+bool rb_compare_motion(struct rb_motion_grid *last, const uint32_t *shadow,
+                       struct rb_sample_buffer front, struct rb_sample_buffer pending,
+                       int width, int height, rb_rect view, uint64_t surface,
+                       uint64_t present, int outgoing, int incoming,
+                       struct rb_motion_sample *sample)
+{
+    if (!shadow || outgoing < 0 || incoming < 0 || outgoing == incoming ||
+        view.x < 0 || view.y < 0 || view.w < 128 || view.h < 128 ||
+        (int64_t)view.x + view.w > width || (int64_t)view.y + view.h > height ||
+        !buffer_valid(front, width, height) || !buffer_valid(pending, width, height)) {
+        last->valid = false;
+        return false;
+    }
+    bool seek = sample && last->valid && last->surface == surface &&
+                last->present + 1 == present && last->pending == outgoing &&
+                last->view.x == view.x && last->view.y == view.y &&
+                last->view.w == view.w && last->view.h == view.h;
+    bool found = false;
+    /* Stay inside the same central 3/4 as the fixed grid. Read at most
+     * one additional pair from the potentially uncached scanout maps. */
+    for (unsigned j = 0; j < 112; j++) {
+        int y = view.y + (uint64_t)view.h * (39 + 2 * j) / 300;
+        for (unsigned i = 0; i < 90; i++) {
+            int x = view.x + (uint64_t)view.w * (61 + 4 * i) / 480;
+            uint32_t pixel = shadow[(size_t)y * width + x] & 0xffffffu;
+            if (seek && pixel != last->rgb[j][i]) {
+                uint32_t a = read_rgb(front, x, y), b = read_rgb(pending, x, y);
+                if (a != b && a == last->rgb[j][i] && b == pixel) {
+                    *sample = (struct rb_motion_sample){x, y, a, b};
+                    found = true;
+                }
+                seek = false;
+            }
+            last->rgb[j][i] = pixel;
+        }
+    }
+    last->view = view;
+    last->surface = surface;
+    last->present = present;
+    last->pending = incoming;
+    last->valid = true;
+    return found;
+}

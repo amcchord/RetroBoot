@@ -47,3 +47,24 @@ struct rb_grid_comparison {
  * all 32 x 16 positions. A difference includes the first unequal pair. */
 bool rb_compare_grid(struct rb_sample_buffer front, struct rb_sample_buffer pending,
                      int width, int height, rb_rect view, struct rb_grid_comparison *result);
+
+/* Optional extra sample on quiet frames. Shadow pixels only select a
+ * coordinate. The evidence must come from two immutable output buffers. */
+struct rb_motion_grid {
+    uint32_t rgb[112][90];
+    uint64_t surface, present;
+    rb_rect view;
+    int pending;
+    bool valid;
+};
+
+struct rb_motion_sample {
+    int x, y;
+    uint32_t before, after;
+};
+
+bool rb_compare_motion(struct rb_motion_grid *last, const uint32_t *shadow,
+                       struct rb_sample_buffer front, struct rb_sample_buffer pending,
+                       int width, int height, rb_rect view, uint64_t surface,
+                       uint64_t present, int outgoing, int incoming,
+                       struct rb_motion_sample *sample);
