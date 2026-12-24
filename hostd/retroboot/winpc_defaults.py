@@ -205,26 +205,71 @@ def _tray_setting(machine) -> bool | None:
     return winpc.radeon_selected(machine) if winpc.radeon_prepared(machine) else None
 
 
-async def _ati_tray(fat, enabled):
-    src, dst = (ATI_SAVED, ATI_TRAY) if enabled else (ATI_TRAY, ATI_SAVED)
+async def _listing(fat, path):
     # mtype can concatenate a directory's contents and mmove can move a
     # file into a directory. Check the actual names, including hidden files.
-    if await fat("mdir", "-a", "-b", "-f", dst) is not None:
+    return await fat("mdir", "-a", "-b", "-f", path)
+
+
+async def _verified_file(fat, path, digest):
+    listing = await _listing(fat, path)
+    if (listing or b"").upper().splitlines() != [path.encode("ascii")]:
+        return None
+    data = await fat("mtype", path)
+    return data if hashlib.sha256(data or b"").hexdigest() == digest else None
+
+
+async def _ati_tray(fat, enabled):
+    src, dst = (ATI_SAVED, ATI_TRAY) if enabled else (ATI_TRAY, ATI_SAVED)
+    if await _listing(fat, dst) is not None:
         return
-    listing = await fat("mdir", "-a", "-b", "-f", src)
-    if (listing or b"").upper().splitlines() != [src.encode("ascii")]:
-        return
-    data = await fat("mtype", src)
-    if hashlib.sha256(data or b"").hexdigest() != ATI_TRAY_SHA:
+    data = await _verified_file(fat, src, ATI_TRAY_SHA)
+    if data is None:
         return
     await fat("mmove", "-D", "s", src, dst)
     if await fat("mtype", dst) != data:
         raise OSError("Could not verify the Windows 95 ATI tray utility")
 
 
+SYSTEM_INI = "::/WINDOWS/SYSTEM.INI"
+MOUSE_BACKUP = "::/WINDOWS/RBMS95.OLD"
+MOUSE_STAGED = "::/WINDOWS/RBMS95.INI"
+QEMOUSE = "::/WINDOWS/SYSTEM/QEMOUSE.DRV"
+BASE_INI_SHA = "b29bd7053a03b98413e25121f05ea1865d1b7d87ae4a7b15ca38153a21ca30e2"
+QEMOUSE_SHA = "049b0cc00ba812c00fcf5c7b68e1676c827a3c7d3551bb248e280d18ce4d46b9"
+
+
+async def _mouse95(fat):
+    """Restore the missing mouse driver line on the stock Windows 95 Base disk."""
+    # Keep the original as a backup and a one-time marker. If interrupted
+    # between renames, accept only our verified original and prepared file.
+    backup = await _listing(fat, MOUSE_BACKUP) is not None
+    if backup and await _listing(fat, SYSTEM_INI) is not None:
+        return
+    original = await _verified_file(fat, MOUSE_BACKUP if backup else SYSTEM_INI, BASE_INI_SHA)
+    if original is None or await _verified_file(fat, QEMOUSE, QEMOUSE_SHA) is None:
+        return
+    display = b"display.drv=pnpdrvr.drv\r\n"
+    updated = original.replace(display, display + b"mouse.drv=qemouse.drv\r\n", 1)
+    if not backup and await _listing(fat, MOUSE_STAGED) is None:
+        await fat("mcopy", "-D", "s", "-", MOUSE_STAGED, data=updated)
+    if await _verified_file(fat, MOUSE_STAGED, hashlib.sha256(updated).hexdigest()) != updated:
+        return
+    try:
+        if not backup:
+            await fat("mmove", "-D", "s", SYSTEM_INI, MOUSE_BACKUP)
+            if await fat("mtype", MOUSE_BACKUP) != original:
+                return
+        await fat("mmove", "-D", "s", MOUSE_STAGED, SYSTEM_INI)
+    finally:
+        if await _listing(fat, SYSTEM_INI) is None:
+            await fat("mmove", "-D", "s", MOUSE_BACKUP, SYSTEM_INI)
+
+
 async def _apply(profile, fat, *, ati_tray=None):
     if ati_tray is not None:
         await _ati_tray(fat, ati_tray)
+        await _mouse95(fat)
     if profile:
         await _game(profile, fat)
     if profile == "98":

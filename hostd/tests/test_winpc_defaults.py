@@ -101,6 +101,47 @@ class GameSetup(unittest.IsolatedAsyncioTestCase):
             await game._ati_tray(self.fat, False)
             self.assertEqual(self.files, {game.ATI_SAVED: b"tray"})
 
+    def base_mouse(self):
+        original = b"[boot]\r\ndisplay.drv=pnpdrvr.drv\r\n"
+        self.files = {game.SYSTEM_INI: original, game.QEMOUSE: b"driver"}
+        for name, data in (("BASE_INI_SHA", original), ("QEMOUSE_SHA", b"driver")):
+            mock = patch.object(game, name, digest(data))
+            mock.start()
+            self.addCleanup(mock.stop)
+        return original, original + b"mouse.drv=qemouse.drv\r\n"
+
+    async def test_base_mouse_restores_the_driver_line_only_once(self):
+        original, updated = self.base_mouse()
+        await game._apply(None, self.fat, ati_tray=False)
+        self.assertEqual(self.files[game.MOUSE_BACKUP], original)
+        self.assertEqual(self.files[game.SYSTEM_INI], updated)
+        self.assertNotIn(game.MOUSE_STAGED, self.files)
+        self.files[game.SYSTEM_INI] = original
+        self.writes = 0
+        await game._apply(None, self.fat, ati_tray=True)
+        self.assertEqual(self.writes, 0)
+
+    async def test_base_mouse_skips_custom_files_and_other_downloads(self):
+        self.base_mouse()
+        await game._apply(None, self.fat)
+        for path in (game.SYSTEM_INI, game.QEMOUSE, game.MOUSE_STAGED, game.MOUSE_BACKUP):
+            with patch.dict(self.files, {path: b"keep me"}):
+                await game._mouse95(self.fat)
+                self.assertEqual(self.files[path], b"keep me")
+        self.assertEqual(self.writes, 0)
+
+    async def test_base_mouse_rolls_back_and_resumes_between_renames(self):
+        original, updated = self.base_mouse()
+        self.fail = game.SYSTEM_INI
+        with self.assertRaises(OSError):
+            await game._mouse95(self.fat)
+        self.assertEqual(self.files[game.SYSTEM_INI], original)
+        self.assertEqual(self.files[game.MOUSE_STAGED], updated)
+        self.files[game.MOUSE_BACKUP] = self.files.pop(game.SYSTEM_INI)
+        await game._mouse95(self.fat)
+        self.assertEqual(self.files[game.SYSTEM_INI], updated)
+        self.assertEqual(self.files[game.MOUSE_BACKUP], original)
+
     def wallpaper(self):
         for key in ("AUTOEXEC", "PRESET", "PLUS98"):
             mock = patch.object(game, key, digest(key.encode()))
