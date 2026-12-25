@@ -170,7 +170,9 @@ Because ATI Radeon 9800 and 7000 Mac FCode ROMs (128 KB) are copyrighted Apple/A
 
 ## Windows Radeon 7000 PC video BIOS
 
-On x86-64 PCs running RetroBoot 7.7.3 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Leave **Graphics card** on **Automatic** for Glide games. Existing Windows disks retain their graphics configuration.
+On x86-64 PCs running RetroBoot 7.7.4 or later, new Windows 95 and 98 SE downloads include the ATI driver and use **Radeon 7000 PCI** for the desktop, DirectDraw, Direct3D and system OpenGL. Leave **Graphics card** on **Automatic** for Glide games. Existing Windows disks retain their graphics configuration.
+
+If the Radeon pointer appears as a [striped square](11-updates-recovery-and-troubleshooting.md#the-windows-pointer-looks-like-a-striped-square), use **Software Update** to install RetroBoot 7.7.4 or later. Keep your current Windows disk and video BIOS.
 
 The built-in PC catalog offers the video BIOS after you accept the software notice. For a custom catalog or USB import, install the BIOS first. Installing firmware alone cannot add the driver to an existing disk.
 
@@ -178,7 +180,7 @@ The [Radeon editions](14-windows-311-95-98.md#radeon-7000-pci) support 104 deskt
 
 On the tested ThinkPad X1 Carbon with Intel UHD 620 graphics, the Windows Radeon profile raises the GPU minimum from 300 to 900 MHz on AC power when the GPU supports it. This can reduce pauses at high resolutions and increase fan noise. RetroBoot restores the previous minimum on battery power or when Windows exits. It leaves custom minimum settings alone.
 
-On Windows 98 SE Base v5, Deluxe v10 and Mega Deluxe v6, the emulator normally queues delayed timer interrupts when the Radeon desktop and hardware virtualization are both active. This helps the game clock keep up during rendering. On Intel Alder Lake-N processors such as the N100, RetroBoot 7.7.3 uses the standard KVM timer instead. **Compatibility** mode keeps its usual timer behavior.
+On Windows 98 SE Base v5, Deluxe v10 and Mega Deluxe v6, the emulator normally queues delayed timer interrupts when the Radeon desktop and hardware virtualization are both active. This helps the game clock keep up during rendering. On Intel Alder Lake-N processors such as the N100, RetroBoot 7.7.3 and later use the standard KVM timer instead. **Compatibility** mode keeps its usual timer behavior.
 
 If a game runs at **2160 × 1350** on a **1920 × 1080** monitor, RetroBoot can scale it to **1728 × 1080** while preserving the aspect ratio. The Windows resolution and game settings stay the same.
 

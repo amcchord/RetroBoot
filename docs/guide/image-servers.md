@@ -10,7 +10,7 @@ An image server publishes a small JSON catalog and downloadable machine archives
 
 ![The Image Servers panel shows the public RetroBoot catalog URL](../images/image-servers.png)
 
-RetroBoot 7.7.3 offers 29 Mac and eight Windows downloads. The [PC catalog](https://mcchord.net/retroboot-downloads/catalog-7.7.json) includes the Radeon editions. Raspberry Pi and Gemini use the [VGA catalog](https://mcchord.net/retroboot-downloads/catalog-7.5.json). To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
+RetroBoot 7.7.4 offers 29 Mac and eight Windows downloads. The [PC catalog](https://mcchord.net/retroboot-downloads/catalog-7.7.json) includes the Radeon editions. Raspberry Pi and Gemini use the [VGA catalog](https://mcchord.net/retroboot-downloads/catalog-7.5.json). To also browse ClassicMac's catalog, add `https://mcchord.net/classicmac/catalog.json`.
 
 Use addresses such as `https://macs.example.org/catalog.json` with a certificate trusted by RetroBoot. URLs accept no embedded credentials, query strings or fragments. Custom servers do not receive your RetroBoot downloads sign-in. Removing a server removes its listings. Macs already imported from it stay on your disk.
 

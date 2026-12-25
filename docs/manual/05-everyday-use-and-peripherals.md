@@ -105,6 +105,8 @@ For Mac OS 9 games such as Quake III Arena, leave **Legacy mouse tracking** enab
 
 Windows 3.11 and 95 use the relative PS/2 mouse while the absolute driver is inactive. When Windows takes control again, old motion is discarded. If [the mouse does not move in Windows 95 Base](11-updates-recovery-and-troubleshooting.md#the-mouse-does-not-move-in-windows-95-base), update RetroBoot and start that disk again. On Compact Macs, Old World Macs and Pippin, short movements accumulate so fine adjustments at low speed still move the pointer.
 
+If the pointer moves but looks like a [striped square in Windows 95 or 98 SE](11-updates-recovery-and-troubleshooting.md#the-windows-pointer-looks-like-a-striped-square), update RetroBoot to 7.7.4 or later.
+
 Open **Ctrl+Alt+Delete → Keyboard & Mouse** (or the **Keyboard** tab inside **Display & Sound**, or **Display & Input** in the Web UI) to tune keyboard shortcuts and pointer feel:
 
 <img src="../images/manual/panel-keyboard-mouse.png" width="540" alt="Display & Sound Keyboard & Mouse tab with Command key mapping, recovery keys, gamepad mode, Legacy mouse tracking, Mouse DPI and drawing tablet pressure">

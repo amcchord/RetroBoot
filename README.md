@@ -15,7 +15,7 @@ Press the power button on a ThinkPad and watch Mac OS 9 boot straight to the Fin
 
 ## One laptop, several startup disks
 
-If Windows stops at startup on RetroBoot 7.7.1, [update to 7.7.3](docs/manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). Keep your existing Windows disk.
+On PCs, RetroBoot 7.7.4 fixes a [striped mouse pointer in Windows 95 and 98 SE](docs/manual/11-updates-recovery-and-troubleshooting.md#the-windows-pointer-looks-like-a-striped-square) and includes the fix for [Windows startup on 7.7.1](docs/manual/11-updates-recovery-and-troubleshooting.md#windows-stops-at-startup-on-retroboot-771). A normal update keeps your Windows disks and graphics settings.
 
 You can keep Mac OS 9 and Windows 98 on the same laptop. Press **Ctrl+Alt+Delete** to open RetroBoot, choose **Startup Disk** and pick what boots next. Each system keeps its own files and saved games. On x86-64 PCs, new [Windows 95 and 98 SE downloads](docs/manual/14-windows-311-95-98.md#radeon-7000-pci) use Radeon 7000 graphics and retain Voodoo2 for Glide games. You can [choose a graphics card](docs/manual/14-windows-311-95-98.md#choosing-a-windows-graphics-card) for each Windows PC in **Startup Disk → Options**.
 

@@ -390,8 +390,8 @@ def free_port() -> int:
 
 
 # Shared PC build examples for the local panel and browser. No live device data.
-CURRENT_BUILD = "7.7.3-20261224T182849Z-af205de5"
-PREVIOUS_BUILD = "7.7.2-20261224T172320Z-320ab283"
+CURRENT_BUILD = "7.7.4-20261225T024323Z-8152e39d"
+PREVIOUS_BUILD = "7.7.3-20261224T182849Z-af205de5"
 # Chapter 11 shows Software Update on an installation affected by the 7.7.1 firmware issue.
 RECOVERY_BUILD = "7.7.1-20261224T112859Z-0b6c19fa"
 
@@ -412,10 +412,9 @@ def manual_update_status(*, offer: bool = False) -> dict:
         for item, stamp in ((current, installed), (previous, earlier))
     ]
     url = "https://mcchord.net/retroboot-downloads/feed.json"
-    latest = dict(current, bytes=617_052_160, notes=(
-        "Choose ATI Radeon, 3dfx Voodoo2 or None per Windows 95 or 98 SE disk. "
-        "Also repairs the mouse on Windows 95 Base and allows more time for Windows 98 SE "
-        "hardware virtualization. Use a normal update to keep your disks and applications."
+    latest = dict(current, bytes=617_041_920, notes=(
+        "On PCs, Windows 95 and 98 SE now show the correct Radeon pointer instead of a "
+        "large striped square. Your existing Windows disks and graphics choices are preserved."
     ))
     return {
         "available": True,

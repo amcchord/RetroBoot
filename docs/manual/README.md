@@ -1,4 +1,4 @@
-# RetroBoot 7.7.3 User Manual
+# RetroBoot 7.7.4 User Manual
 
 RetroBoot starts a classic Macintosh, Apple / Bandai Pippin or Windows PC on an x86-64 PC, Intel Mac, Raspberry Pi or Planet Computers Gemini PDA. Use **Ctrl+Alt+Delete** to open the local panel or connect from a paired browser.
 
@@ -57,6 +57,10 @@ flowchart LR
 *For contributors and AI agents:* see the **[Manual Maintenance Guide](MAINTENANCE.md)** for the code-to-manual impact matrix, screenshot regeneration scripts, and verification checks.
 
 ---
+
+## Changes in RetroBoot 7.7.4
+
+- On PCs, the [Radeon pointer in Windows 95 and 98 SE](11-updates-recovery-and-troubleshooting.md#the-windows-pointer-looks-like-a-striped-square) now shows the correct shape instead of a large striped square. Use **Software Update** to keep your Windows disks and graphics settings.
 
 ## Changes in RetroBoot 7.7.3
 
