@@ -779,6 +779,38 @@ after rejecting smaller sizes. These were file substitutions on an
 existing ATI installation. Test a complete driver installation separately
 before drawing conclusions about the packages.
 
+### Radeon pointers in Windows 95 and 98 SE
+
+The Windows driver uses Radeon cursor mode 1 for a color pointer.
+Reading the image as two monochrome bit planes produced a striped
+square. Read each 64-pixel row as 32-bit pixels and apply the
+horizontal clipping offset in pixels. The driver includes skipped
+rows in the base address.
+
+In mode 1, a clear high bit selects an opaque color. A set high bit
+applies the low 24 bits as an XOR mask. In particular, `0x80000000`
+leaves the background unchanged and `0x80ffffff` inverts it. Windows
+95 uses the latter for the I-beam. Treating both values as transparent
+can leave an otherwise working mouse without a visible pointer over text.
+
+When the emulator draws into the framebuffer, it applies the XOR mask
+directly. A separate host cursor cannot read the background, so it uses
+QEMU’s contrasting outline for inverted pixels. The renderer preserves
+neighboring colors and clips the outline to the visible cursor area.
+The alpha blending rules for modes 2 and 3 still apply.
+
+Run the mouse checks on the PC emulator package. They exercise both
+rendering paths, including clipped rows and columns, changes at the
+same cursor address, and reads at the end of video memory.
+
+```sh
+python3 emulator/tests/qtest_x86_radeon.py --qemu "$QEMU" --support "$SUPPORT" --group mouse
+```
+
+For a guest check, move across the desktop, click Start and open
+Notepad. Check the arrow and the I-beam over plain and selected
+text. Repeat with Radeon alone and with both cards enabled.
+
 ### Repeated mode changes on Windows 98 SE
 
 Use the [optional four-file profile](../../apps/windows/radeon/README.md#windows-98-se-low-game-resolutions)
