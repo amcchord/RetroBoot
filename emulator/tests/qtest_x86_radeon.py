@@ -1058,6 +1058,27 @@ def check_color_cursor(qemu, support, *, guest):
                 # A change in left clipping does not change the VRAM offset.
                 card.reg(0x268, 0x00210020)
                 verify({(1, 0): 0x305070, (30, 31): 0x123456})
+                # Win95's I-beam uses XOR pixels. Reuse the locked address,
+                # straddle a mask-byte boundary and clip two corner outlines.
+                card.reg(0x260, lock | offset)
+                card.reg(0x268, lock | 0x00200020)
+                sprite = [0x80000000] * (32 * 64)
+                invert = {(0, 0), (7, 6), (8, 6), (8, 7), (31, 31)}
+                for x, y in invert:
+                    sprite[y * 64 + x + 32] = 0x80ffffff
+                sprite[33] = 0x00abc123
+                card.write(card.BAR0 + offset, struct.pack('<2048I', *sprite))
+                card.reg(0x260, offset)
+                expected = {(1, 0): 0xabc123}
+                if guest:
+                    expected.update(dict.fromkeys(invert, bg ^ 0xffffff))
+                else:
+                    expected.update(dict.fromkeys(invert, 0xffffff))
+                    for x, y in invert:
+                        for col, row in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)):
+                            if 0 <= col < 32 and 0 <= row < 32:
+                                expected.setdefault((col, row), 0)
+                verify(expected)
                 # An incomplete row at the end of the aperture is invisible.
                 card.reg(0x260, (32 << 20) - 16)
                 verify({})
@@ -2294,7 +2315,7 @@ if __name__ == '__main__':
         check_game_mouse(args.qemu, args.support)
         for guest in (False, True):
             check_color_cursor(args.qemu, args.support, guest=guest)
-        print('Radeon host and guest color cursor checks passed')
+        print('Radeon host and guest color and XOR cursor checks passed')
     if not args.group or 'modes' in args.group:
         check_pll(args.qemu, args.support)
         check_double_scan(args.qemu, args.support)
