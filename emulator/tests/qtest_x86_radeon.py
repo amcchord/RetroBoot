@@ -996,6 +996,75 @@ def check_double_scan(qemu, support):
             card.close()
 
 
+def check_color_cursor(qemu, support, *, guest):
+    """Decode a clipped Win9x mode 1 sprite on the wire and in guest scanout."""
+    with TemporaryDirectory() as path, socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as listener:
+        endpoint = str(Path(path) / 'display')
+        listener.bind(endpoint)
+        listener.listen()
+        listener.settimeout(5)
+        card = PCRadeon(qemu, support, Path(path), 'rv100',
+                        display='retroboot,socket=' + endpoint,
+                        extra=('-global', 'ati-vga.guest_hwcursor=on') if guest else ())
+        shot = Path(path) / 'cursor.ppm'
+        bg = 0x193659
+        offset = 0xe000
+        lock = 1 << 31
+        try:
+            with listener.accept()[0] as conn:
+                conn.settimeout(5)
+
+                def verify(pixels):
+                    if guest:
+                        card.qmp.cmd('screendump', filename=str(shot))
+                        magic, size, depth, rgb = shot.read_bytes().split(b'\n', 3)
+                        assert (magic, size, depth) == (b'P6', b'64 64', b'255'), size
+                        expected = bytearray(bg.to_bytes(3, 'big') * 4096)
+                        for (x, y), color in pixels.items():
+                            pos = ((y + 3) * 64 + x + 4) * 3
+                            expected[pos:pos + 3] = color.to_bytes(3, 'big')
+                        assert rgb == expected, 'guest color cursor'
+                        return
+                    expected = [0] * 4096
+                    for (x, y), color in pixels.items():
+                        expected[y * 64 + x] = color | 0xff000000
+                    for _ in range(40):
+                        packet = conn.recv(65536)
+                        kind, length = struct.unpack_from('=II', packet)
+                        assert len(packet) == 8 + length
+                        if kind == 5 and length > 20:
+                            assert struct.unpack_from('=4I', packet, 8) == (64, 64, 0, 0)
+                            assert packet[28:] == struct.pack('<4096I', *expected), 'host color cursor'
+                            return
+                    raise AssertionError('missing cursor packet')
+
+                card.init_card()
+                card.reg(0x54, 0)
+                card.write(card.BAR0, struct.pack('<I', bg) * 4096)
+                # The driver advances CUR_OFFSET for the skipped rows but
+                # leaves 32 unused columns at the start of each 256-byte row.
+                sprite = [0x80000000] * (33 * 64)
+                pixels = {(0, 0): 0, (2, 0): 0x305070, (0, 1): 0xffffff, (31, 31): 0x123456}
+                for (x, y), color in pixels.items():
+                    sprite[y * 64 + x + 32] = color
+                sprite[31] = sprite[32 * 64 + 32] = 0xffaa11  # outside the image
+                card.write(card.BAR0 + offset, struct.pack('<2112I', *sprite))
+                card.reg(0x260, lock | offset)
+                card.reg(0x268, lock | 0x00200020)
+                card.reg(0x264, lock | 0x00040003)
+                card.reg(0x50, 0x03110600)
+                card.reg(0x260, offset)
+                verify(pixels)
+                # A change in left clipping does not change the VRAM offset.
+                card.reg(0x268, 0x00210020)
+                verify({(1, 0): 0x305070, (30, 31): 0x123456})
+                # An incomplete row at the end of the aperture is invisible.
+                card.reg(0x260, (32 << 20) - 16)
+                verify({})
+        finally:
+            card.close()
+
+
 def check_game_mouse(qemu, support):
     """Request relative game input, renew it and let the guest stop sending."""
     import json
@@ -2223,6 +2292,9 @@ if __name__ == '__main__':
         parser.error('--expect-wide-readback requires wide checks or --kvm-flips')
     if not args.group or 'mouse' in args.group:
         check_game_mouse(args.qemu, args.support)
+        for guest in (False, True):
+            check_color_cursor(args.qemu, args.support, guest=guest)
+        print('Radeon host and guest color cursor checks passed')
     if not args.group or 'modes' in args.group:
         check_pll(args.qemu, args.support)
         check_double_scan(args.qemu, args.support)
