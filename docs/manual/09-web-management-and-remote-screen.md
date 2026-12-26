@@ -57,6 +57,12 @@ To verify that the desktop responds, open **Screen**, select **View and control*
 
 3. **Files (`#/files`)** — Finder-style browser for **RetroBoot Share**, drag-and-drop uploads with automatic MacBinary/BinHex/AppleDouble/StuffIt handling, inline previews (`PICT`, JPEG, PNG, GIF, PDF, text), `.zip` folder downloads, **Mount as CD** (live hot-swap), **Attach as Extra Drive…** for `.img`/`.dsk`/`.raw`/`.qcow2` disk images, and **USB Drives** safe eject (detailed in [Chapter 8](08-files-usb-and-printing.md)).
 
+**Copy files to a Power Mac 7500.** The browser can store files on the host, but this Mac cannot mount RetroBoot Share. Choose **Files → Add Files…** or drop files on the live screen. Choose **Make CD** to save a read-only disc in the media library and insert it into the CD drive. Open **TRANSFER** in Finder and copy the files to your hard disk. If the drive is busy, eject the previous disc in Finder first.
+
+- Select up to 40 individual files totaling 650 MiB or less. The ISO uses uppercase names of up to eight characters and a three-character extension. It preserves file bytes without converting text or expanding archives. Pack folders or classic Mac applications in a StuffIt archive first to preserve resource forks.
+- For files already in the browser, download them first and select the downloads in **Add Files…**. For a ready-made disc image, choose **Mount as CD** instead.
+- **Save in Files** keeps files on the host for browser access or another machine. **Make CD** saves a separate image. Ejecting the disc leaves that image in the media library.
+
 <img src="../images/manual/web-files.png" width="760" alt="Web Files page showing RetroBoot Share Finder list view and toolbar">
 
 ### Settings

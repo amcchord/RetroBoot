@@ -13,6 +13,7 @@ import { h, formatBytes, plural, uid } from './util.js';
 import { button, dialog, toast, progressBar, docWindow } from './ui.js';
 import { store, refreshSettings, refreshStatus, guestRunning, pollFast } from './store.js';
 import { track } from './jobs.js';
+import { transferTarget, transferCD } from './transfercd.js';
 import { osName, isMac } from './theme.js';
 import { fileIcon, iconForName } from './fileicons.js';
 
@@ -547,7 +548,7 @@ class Batch {
         this.win.update();
       },
     }).catch(async (err) => {
-      if (err.code !== 'unsupported-media') throw err;
+      if (this.opts.transfer || err.code !== 'unsupported-media') throw err;
       // Not a disc RetroBoot can put in the drive (a UDIF .dmg, say): copy it instead.
       this.sentBytes = base;
       it.kind = 'file';
@@ -578,6 +579,43 @@ export async function copyToMac(tops, dest = { path: '', label: shareState.volum
   }
   running = true;
   try {
+    // Leave existing disc images on the normal Mount as CD path. Never
+    // silently redirect an upload or split a folder across two destinations.
+    const target = transferTarget(store.status);
+    if (target && tops.every(t => t.kind === 'file' && !isCd(t.file.name))) {
+      let disc, problem;
+      try {
+        disc = transferCD(tops.map(t => t.file));
+      } catch (err) {
+        problem = err.message;
+      }
+      const choice = await dialog({
+        title: 'Copy files to Power Mac 7500',
+        message: [
+          'This Mac cannot mount the shared folder. Save in Files keeps the upload on the RetroBoot host.',
+          problem || 'Make CD saves a read-only image in the media library and inserts it in the CD drive. Open TRANSFER in Finder and copy the files to your hard disk.',
+          'CD names are shortened to uppercase 8.3 names. For resource forks, use a StuffIt or MacBinary archive.',
+        ],
+        buttons: [
+          { label: 'Cancel', value: 'cancel' },
+          { label: 'Save in Files', value: 'share' },
+          ...(disc ? [{ label: 'Make CD', value: 'cd', variant: 'default', autofocus: true }] : []),
+        ],
+      });
+      if (choice === 'cd' && disc) {
+        if (target !== transferTarget(store.status)) {
+          toast('The selected Mac changed. Choose your files again.', { level: 'warning' });
+          return null;
+        }
+        const batch = new Batch({ path: '', label: 'CD-ROM' }, [{ kind: 'file', file: disc }],
+          { cd: new Set([disc]), transfer: target });
+        await batch.run();
+        running = false;
+        await afterCopy(batch);
+        return batch;
+      }
+      if (choice !== 'share') return null;
+    }
     let share = shareState.state;
     try {
       const listing = await get(`/api/v1/share/list?path=${encodeURIComponent(dest.path || '')}`);
@@ -623,13 +661,19 @@ async function afterCopy(batch) {
     const notes = one && files[0].notes && files[0].notes.length ? ` ${files[0].notes.join(' ')}` : '';
     // The Finder doesn't look at an open window of this volume again by itself (classicvirtio
     // reports no folder dates; web/reports/webfiles-2026-10-11.md), so say how to see new items.
-    const later = guestRunning()
-      ? ` If ${q(shareState.volume)} is already open in ${osName()}, close its window and open it again to see ${one ? 'it' : 'them'}.`
-      : ` ${osName()} shows ${one ? 'it' : 'them'} in ${q(shareState.volume)} when it starts.`;
+    const later = transferTarget(store.status)
+      ? ' Saved on the host. Power Mac 7500 cannot mount the shared folder.'
+      : guestRunning()
+        ? ` If ${q(shareState.volume)} is already open in ${osName()}, close its window and open it again to see ${one ? 'it' : 'them'}.`
+        : ` ${osName()} shows ${one ? 'it' : 'them'} in ${q(shareState.volume)} when it starts.`;
     toast(`Copied ${what} to ${q(batch.dest.label)}.${notes}${later}`, { level: 'ok', timeout: 7000 });
   }
   const cd = ok.find((i) => i.kind === 'cd');
-  if (cd && batch.cdItem) await insertCd(batch.cdItem);
+  if (cd && batch.cdItem) {
+    if (batch.opts.transfer && batch.opts.transfer !== transferTarget(store.status)) {
+      toast('The selected Mac changed. Your CD is in Storage & Media.', { level: 'warning' });
+    } else await insertCd(batch.cdItem);
+  }
 }
 
 /** Put a media-library CD image in the CD-ROM drive (live when running, else on next start). */
@@ -697,7 +741,7 @@ function light(zone) {
   if (zone && !lit) {
     lit = zone.el;
     lit.classList.add('is-drop-target');
-    if (zone.screen) lit.dataset.dropLabel = `Copy to ${q(shareState.volume)}`;
+    if (zone.screen) lit.dataset.dropLabel = transferTarget(store.status) ? 'Add Files' : `Copy to ${q(shareState.volume)}`;
   }
   clearTimeout(litTimer);
   if (zone) litTimer = setTimeout(() => light(null), 250);

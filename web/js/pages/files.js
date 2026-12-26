@@ -5,7 +5,8 @@
 import { get, post, friendlyMessage } from '../api.js';
 import { h, Scope, formatBytes, plural, uid, toDate } from '../util.js';
 import { button, notice, loading, errorState, dialog, confirm, toast, pageHeader } from '../ui.js';
-import { subscribe, guestRunning } from '../store.js';
+import { transferTarget } from '../transfercd.js';
+import { store, subscribe, guestRunning } from '../store.js';
 import { fileIcon } from '../fileicons.js';
 import { copyToMac, readPicked, onShareChanged, noteShareState, setSetting, shareState, DEFAULT_VOLUME } from '../filecopy.js';
 import { lifecycle } from '../actions.js';
@@ -259,7 +260,7 @@ export function render() {
     const head = h('div', { class: 'fl-head', role: 'row' }, ...COLUMNS.map((c) => h('button', { type: 'button', role: 'columnheader', class: ['fl-col', `fl-${c.key}`, sort.key === c.key && 'is-sorted'], 'aria-sort': sort.key === c.key ? (sort.dir > 0 ? 'ascending' : 'descending') : 'none', onclick: () => setSort(c.key) }, c.label)), h('button', { type: 'button', class: 'fl-dir', 'aria-label': sort.dir > 0 ? 'Sort descending' : 'Sort ascending', onclick: () => setSort(sort.key, -sort.dir) }));
     const body = rows.length
       ? h('div', { class: 'fl-body', role: 'rowgroup' }, ...rows)
-      : h('div', { class: 'fl-empty' }, h('p', null, path ? 'This folder is empty.' : `${q(vol)} is empty.`), h('p', { class: 'small' }, `Drag files here, or use Copy to ${shortName()}.`));
+      : h('div', { class: 'fl-empty' }, h('p', null, path ? 'This folder is empty.' : `${q(vol)} is empty.`), h('p', { class: 'small' }, `Drag files here, or use ${transferTarget(store.status) ? 'Add Files' : `Copy to ${shortName()}`}.`));
     const list = h('div', { class: ['finder-list', sort.key && `sorted-${sort.key}`], role: 'grid', 'aria-label': `Contents of ${folderLabel()}`, 'aria-rowcount': String(rows.length + 1), tabindex: rows.length ? null : '0', onkeydown: onKey }, head, body);
     const hadFocus = listEl.contains(document.activeElement);
     listEl.replaceChildren(list);
@@ -418,7 +419,17 @@ export function render() {
   function drawNotices() {
     const st = data && data.share;
     const out = [];
-    if (st && !st.enabled) {
+    const transfer = !!transferTarget(store.status);
+    hint.hidden = transfer;
+    btns.copy.querySelector('.btn-label').textContent = transfer ? 'Add Files…' : `Copy to ${shortName()}…`;
+    btns.copy.title = transfer ? 'Make a transfer CD or save files on the host' : `Choose files on this device to copy to ${osName()}`;
+    if (btns.folder) btns.folder.title = transfer ? 'Save a folder on the host' : `Choose a folder on this device to copy to ${osName()}`;
+    if (transfer) {
+      out.push(notice({
+        title: 'Power Mac 7500 cannot mount the shared folder',
+        message: 'Choose Add Files and then Make CD to copy files to this Mac. For an existing disc image, choose Mount as CD. Save in Files keeps uploads on the host. Pack folders in an archive to put them on a CD.',
+      }));
+    } else if (st && !st.enabled) {
       out.push(
         notice({
           level: 'warning',
