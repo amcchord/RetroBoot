@@ -84,7 +84,7 @@ On a phone, the pages stack into one column, and the list of pages moves into th
 
 **Overview** and **Diagnostics** show the [startup timeline](../manual/09-web-management-and-remote-screen.md#92-complete-13-page-tour). Emulator launch, first video and idle time are separate events. To check that Windows responds, open **Screen** and try **File** in Program Manager on Windows 3.11 or **Start** in Windows 95 or 98 SE. Mac sessions can also report Finder detection.
 
-Changing the startup disk affects the next launch. The last session keeps its timeline after shutdown. Drop files on the live picture to copy them to RetroBoot Share.
+Changing the startup disk affects the next launch. The last session keeps its timeline after shutdown. Drop files on the live picture to copy them to RetroBoot Share. On a **Power Mac 7500**, those files stay on the host. Use [Mount as CD](../manual/08-files-usb-and-printing.md#copy-files-to-a-power-mac-7500) to transfer files into the Mac.
 
 If the guest stops responding, the page says **Needs attention** and suggests collecting evidence before you try a clean **Restart** or a **Force Restart** on the **Recovery** page.
 

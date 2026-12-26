@@ -8,7 +8,17 @@ RetroBoot gives Classic Mac OS seamless ways to move documents in and out, mount
 
 ## 8.1 RetroBoot Share (`classicvirtio` 9P Volume & Windows `Z:` SMB1 Share)
 
-On the Mac OS desktop, **RetroBoot Share** appears as a mounted disk backed directly by `/var/lib/retroboot/share/` on the RetroBoot computer's `RBDATA` partition via RetroBoot's `classicvirtio` 9P volume driver (`classicvirtio-6`).
+**Files** in the paired browser shows the folder `/var/lib/retroboot/share/` on RetroBoot’s `RBDATA` partition. A successful upload confirms that the file reached RetroBoot. Whether Finder can see it depends on the emulated Mac.
+
+On **Quadra 800** and **classic Power Mac G3/G4 (Mac99)**, a normal hard disk start with **Shared volume** enabled presents the folder as a disk through the `classicvirtio` 9P driver. This connection works independently of guest Ethernet, TCP/IP and AppleTalk. Check the configured volume name if you renamed it. Starting from CD skips the share on these machines.
+
+### Copy files to a Power Mac 7500
+
+The **Power Mac 7500** (Old World PowerPC) has no RetroBoot Share disk, including under Mac OS 8.1 and 8.6. Turning sharing on or restarting cannot add it. The Quadra 800 edition of 8.1 uses different hardware. Check the machine in **Storage & Media** if you are unsure which edition you have.
+
+1. On your other computer, put the files in a Mac-readable CD image, such as an ISO 9660 `.iso`. If the only copy is in **Files**, download it first. Keep classic applications in a StuffIt or MacBinary archive to preserve resource forks.
+2. Drop the image onto **Files** and choose **Mount as CD**. Eject any previous disc in Finder first. If the Mac is off, start it normally from its hard disk.
+3. Open the CD in Finder and drag the files to **Macintosh HD**. Expand archives there with a compatible utility. The CD is read-only and cannot copy changes back to the browser.
 
 On **Windows 3.11, Windows 95, and Windows 98** guests (`winpc`), the exact same `/var/lib/retroboot/share/` folder is exposed automatically as network drive **`Z:`** (`\\10.0.2.4\RETROBOOT`) over a loopback-only SMB1 server (`win_share.py`) bridged through SLIRP `guestfwd` (`10.0.2.4:445` / `10.0.2.4:139`).
 

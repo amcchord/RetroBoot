@@ -124,8 +124,8 @@ The Power Mac G5 uses the built-in USB controller for the keyboard and pointer. 
 | Key | UI Label | Default | Allowed Values / Range | Apply Policy | Platform / Family / Capability Notes |
 | --- | --- | --- | --- | --- | --- |
 | `media.cd` | CD-ROM drive | `"none"` | `"none"`, registered Media Library disc image name, or `drive:<id>` | **Live** | Changes apply immediately without restarting the guest (or at next startup if shut down) via QMP `blockdev-change-medium` / `eject` (inline **Force Eject / Force Replace** if guest locks the tray). |
-| `share.enabled` | Shared volume | `true` | `true`, `false` | Mac OS Restart | Exposes **RetroBoot Share** via `virtio-9p`; unavailable on Mac OS X. |
-| `share.volume_name` | Shared volume name | `"RetroBoot Share"` | 1–27 chars (`^[A-Za-z0-9 _-]{1,27}$`) | Mac OS Restart | Volume label shown on the Mac OS desktop; unavailable on Mac OS X. |
+| `share.enabled` | Shared volume | `true` | `true`, `false` | Mac OS Restart | Classic Mac99 and Quadra 800 use 9P on hard disk starts. For Power Mac 7500, use [Mount as CD](08-files-usb-and-printing.md#copy-files-to-a-power-mac-7500). Windows uses a separate SMB connection. The control is unavailable on Mac OS X. |
+| `share.volume_name` | Shared volume name | `"RetroBoot Share"` | 1–27 chars (`^[A-Za-z0-9 _-]{1,27}$`) | Mac OS Restart | Finder label on supported Macs. Unavailable on Power Mac 7500 and Mac OS X. |
 | `printer.enabled` | Enable printing | `true` | `true`, `false` | Live | Enables RetroBoot's virtual PostScript printer (`LPD 515`, `IPP 631`, `AppSocket 9100`) out of the box. |
 | `printer.target` | Mac printer output | `"pdf"` | `"pdf"` or `cups:<queue-name>` (`^(pdf\|cups:[A-Za-z0-9][A-Za-z0-9_-]{0,47})$`) | Live | Routes Mac OS print jobs to `RetroBoot Share/Printed PDFs` or a configured CUPS queue. |
 | `printer.keep_pdf` | Also save a PDF copy in RetroBoot Share | `false` | `true`, `false` | Live | When printing to a CUPS queue, also archives a PDF in `RetroBoot Share/Printed PDFs`. |

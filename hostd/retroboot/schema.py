@@ -365,6 +365,13 @@ class Setting:
             elif self.key == "display.winpc_3d" and (ctx.machine_guest_os or {}).get(
                     (ctx.values or {}).get("machine.active")) == "win311":
                 d.update(available=False, unavailable_reason="3dfx Voodoo2 requires Windows 95 or 98.")
+        # These controls apply at restart. The running machine may still be a different family.
+        if self.key in ("share.enabled", "share.volume_name") and ctx is not None:
+            selected = (ctx.values or {}).get("machine.active")
+            if (ctx.machine_families or {}).get(selected) == "oldworld-ppc":
+                note = ("Power Mac 7500 cannot mount the shared volume. "
+                        "Use Files → Mount as CD with a disc image to copy files to this Mac.")
+                d.update(available=False, unavailable_reason=note, help=note)
         if ctx is not None and (ctx.machine_guest_os or {}).get((ctx.values or {}).get("machine.active"),
                                                                "classic").startswith("macosx-"):
             if self.key == "display.pixel_scale":
