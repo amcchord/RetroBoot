@@ -315,6 +315,34 @@ async def main(a) -> int:
             await dlg.locator("button[value=later]").click()
             await page.wait_for_selector(".notice:has-text('The shared folder is turned off')", state="detached", timeout=15000)
             check(True, "Turn On Sharing turns it on for the next Mac OS start")
+            print("Power Mac 7500 transfer CD")
+
+            async def oldworld_status(route):
+                res = await route.fetch()
+                status = await res.json()
+                status["guest"].update(family="oldworld-ppc", machine="ppc8", state="running")
+                await route.fulfill(response=res, json=status)
+
+            await page.route("**/api/v1/status", oldworld_status)
+            await page.reload()
+            await page.wait_for_selector(".notice:has-text('Power Mac 7500 cannot mount')")
+            await page.wait_for_selector(".finder-list .fl-row")
+            check(not await page.locator("button:has-text('Turn On Sharing')").count(),
+                  "no ineffective sharing prompt on the 7500")
+            await drop(".page-files .finder-list", [("sample.dat", b"tiny", "")])
+            await dlg.locator("button[value=cancel]").click()
+            check("sample.dat" not in files_in(), "cancelling the transfer leaves Files alone")
+            await drop(".page-files .finder-list", [("sample.dat", b"tiny", "")])
+            async with page.expect_response("**/api/v1/media/cd/change") as inserted:
+                await dlg.locator("button[value=cd]").click()
+            check((await inserted.value).ok, "Make CD inserts a disc through the media API")
+            media = await page.evaluate("fetch('/api/v1/media').then(r => r.json())")
+            check(media["cd"]["applied"] == "Transfer.iso" and "sample.dat" not in files_in(),
+                  "the transfer CD bypasses the shared folder")
+            await page.wait_for_selector(".copy-win", state="detached")
+            await drop(".page-files .finder-list", [("sample.dat", b"tiny", "")])
+            await dlg.locator("button[value=share]").click()
+            check(await landed("sample.dat"), "Save in Files still stores an ordinary upload on the host")
             check(not errors, f"no page errors ({errors[:2]})")
             await browser.close()
     except Failure as e:
