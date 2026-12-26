@@ -12,6 +12,23 @@ from retroboot.settings import NothingToConfirm, SettingsService, SettingsStore,
 
 
 class SchemaTests(unittest.TestCase):
+    def test_share_controls_follow_the_selected_startup_machine(self):
+        families = {"ppc8": "oldworld-ppc", "quadra": "quadra800", "mac99": "powermac"}
+        values = {"share.enabled": True, "share.volume_name": "Exchange"}
+        for selected in families:
+            ctx = schema.ValidationContext(machine_families=families,
+                                           display_family="quadra800" if selected == "ppc8" else "oldworld-ppc",
+                                           values={**values, "machine.active": selected})
+            for key in values:
+                with self.subTest(machine=selected, key=key):
+                    field = schema.BY_KEY[key].describe(ctx)
+                    self.assertEqual(field["available"], selected != "ppc8")
+                    if selected == "ppc8":
+                        self.assertIn("Power Mac 7500", field["unavailable_reason"])
+                        self.assertIn("Mount as CD", field["help"])
+            self.assertEqual(ctx.values, {**values, "machine.active": selected})
+
+
     def test_osx_memory_is_separate_from_classic_and_round_trips(self):
         ctx = schema.ValidationContext(machines={"classic", "tiger"},
                                        machine_guest_os={"classic": "classic", "tiger": "macosx-10.4"},

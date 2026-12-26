@@ -252,6 +252,24 @@ class OldWorldPpcTests(unittest.TestCase):
         with self.assertRaises(MachineUnavailable):
             build_argv(m, _base_settings(), self.paths, None, LaunchOptions())
 
+    def test_transfer_cd_is_independent_of_the_global_share_setting(self):
+        _enable_ppc_oldworld(self.root)
+        self.store.add_bytes(b"pmac7500test" + bytes(oldworld.ROM_BYTES - 12), kind=roms.PMAC_7500_KIND)
+        m = self._make_machine()
+        oldworld.prepare(m, self.paths.qemu_package, self.paths)
+        cd = self.root / "Transfer.iso"
+        cd.write_bytes(bytes(4096))
+        for version in ("8.1", "8.6"):
+            m.meta["os_version"] = version
+            for enabled in (True, False):
+                with self.subTest(version=version, enabled=enabled):
+                    settings = {**_base_settings(), "share.enabled": enabled, "share.volume_name": "Exchange"}
+                    argv = build_argv(m, settings, self.paths, None, LaunchOptions(cd_image=cd))
+                    self.assertIn(f"file={cd.resolve()},if=none,id=cd0,media=cdrom,readonly=on,format=raw", argv)
+                    self.assertTrue(any(a.startswith("scsi-cd,bus=mesh-scsi.0,scsi-id=3,drive=cd0,") for a in argv))
+                    self.assertNotIn("-fsdev", argv)
+                    self.assertFalse(any("virtio-9p" in a or "ndrvloader" in a for a in argv))
+
     def test_pmac7500_prepare_argv_and_launch_spec(self):
         _enable_ppc_oldworld(self.root)
         rom_data = b"pmac7500test" + bytes(oldworld.ROM_BYTES - 12)
